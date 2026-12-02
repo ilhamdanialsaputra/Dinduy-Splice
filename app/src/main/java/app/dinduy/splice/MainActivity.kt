@@ -27,7 +27,8 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun App() {
-    val store = remember { Store(applicationContextOf()) }
+    val appCtx = applicationContextOf()
+    val store = remember { Store(appCtx) }
     var projects by remember { mutableStateOf(store.loadAll()) }
     var open by remember { mutableStateOf<Project?>(null) }
     var sharedKey by remember { mutableStateOf("") }
