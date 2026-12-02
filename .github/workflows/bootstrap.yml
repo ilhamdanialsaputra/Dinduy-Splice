@@ -1,0 +1,5006 @@
+name: Bootstrap & Build Dinduy Splice
+​on:
+push:
+paths:
+- '.github/workflows/bootstrap.yml'
+workflow_dispatch:
+​permissions:
+contents: write
+​jobs:
+scaffold-and-build:
+name: Unpack Project to Repo & Build APK
+runs-on: ubuntu-latest
+​steps:
+- name: Checkout Repository
+uses: actions/checkout@v4
+​- name: Generate Complete Dinduy Splice Codebase
+run: |
+python3 - << 'PYEOF'
+import os
+​def write_file(path, content):
+folder = os.path.dirname(path)
+if folder:
+os.makedirs(folder, exist_ok=True)
+with open(path, "w", encoding="utf-8") as f:
+f.write(content.lstrip("\n"))
+​write_file("settings.gradle.kts", r"""
+pluginManagement {
+repositories {
+google {
+content {
+includeGroupByRegex("com\.android.")
+includeGroupByRegex("com\.google.")
+includeGroupByRegex("androidx.*")
+}
+}
+mavenCentral()
+gradlePluginPortal()
+}
+}
+​dependencyResolutionManagement {
+repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+repositories {
+google()
+mavenCentral()
+}
+}
+​rootProject.name = "DinduySplice"
+include(":app")
+""")
+​write_file("build.gradle.kts", r"""
+plugins {
+id("com.android.application") version "8.7.3" apply false
+id("org.jetbrains.kotlin.android") version "2.1.20" apply false
+id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
+}
+""")
+​write_file("gradle.properties", r"""
+org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8
+org.gradle.parallel=true
+org.gradle.caching=true
+android.useAndroidX=true
+android.enableJetifier=false
+kotlin.code.style=official
+android.nonTransitiveRClass=true
+""")
+​write_file("app/proguard-rules.pro", r"""
+-keep class ai.onnxruntime. { ; }
+-keep class androidx.media3.* { ; }
+-keep class com.airbnb.lottie.* { *; }
+""")
+​write_file("app/build.gradle.kts", r"""
+plugins {
+id("com.android.application")
+id("org.jetbrains.kotlin.android")
+id("org.jetbrains.kotlin.plugin.compose")
+}
+​android {
+namespace = "com.dinduy.splice"
+compileSdk = 35
+​defaultConfig {
+applicationId = "com.dinduy.splice"
+minSdk = 26
+targetSdk = 35
+versionCode = 1
+versionName = "1.0.0"
+​testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+vectorDrawables {
+useSupportLibrary = true
+}
+}
+​buildTypes {
+release {
+isMinifyEnabled = true
+isShrinkResources = true
+proguardFiles(
+getDefaultProguardFile("proguard-android-optimize.txt"),
+"proguard-rules.pro"
+)
+}
+debug {
+isMinifyEnabled = false
+}
+}
+​compileOptions {
+sourceCompatibility = JavaVersion.VERSION_17
+targetCompatibility = JavaVersion.VERSION_17
+}
+​kotlinOptions {
+jvmTarget = "17"
+freeCompilerArgs += listOf(
+"-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+"-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+"-opt-in=androidx.compose.animation.ExperimentalSharedTransitionApi",
+"-opt-in=androidx.media3.common.util.UnstableApi"
+)
+}
+​buildFeatures {
+compose = true
+buildConfig = true
+}
+​packaging {
+resources {
+excludes += "/META-INF/{AL2.0,LGPL2.1}"
+}
+}
+}
+​dependencies {
+val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
+implementation(composeBom)
+​implementation("androidx.core:core-ktx:1.15.0")
+implementation("androidx.activity:activity-compose:1.10.1")
+implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+​// Jetpack Compose & Material 3 Expressive
+implementation("androidx.compose.ui:ui")
+implementation("androidx.compose.ui:ui-graphics")
+implementation("androidx.compose.ui:ui-tooling-preview")
+implementation("androidx.compose.foundation:foundation")
+implementation("androidx.compose.animation:animation")
+implementation("androidx.compose.material3:material3:1.4.0-alpha15")
+implementation("androidx.compose.material:material-icons-extended")
+implementation("androidx.compose.ui:ui-text-google-fonts")
+​// AndroidX Media3 Transformer, ExoPlayer & OpenGL Effects
+val media3Version = "1.6.0"
+implementation("androidx.media3:media3-transformer:$media3Version")
+implementation("androidx.media3:media3-exoplayer:$media3Version")
+implementation("androidx.media3:media3-effect:$media3Version")
+implementation("androidx.media3:media3-common:$media3Version")
+implementation("androidx.media3:media3-ui:$media3Version")
+​// Lottie Vector Motion Engine
+implementation("com.airbnb.android:lottie-compose:6.6.2")
+​// ONNX Runtime Offline AI Engine
+implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+​// DataStore & Coroutines
+implementation("androidx.datastore:datastore-preferences:1.1.4")
+implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+}
+""")
+​write_file("app/src/main/AndroidManifest.xml", r"""
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+​<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+<uses-permission
+android:name="android.permission.READ_EXTERNAL_STORAGE"
+android:maxSdkVersion="32" />
+<uses-permission
+android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+android:maxSdkVersion="28" />
+​<uses-feature
+android:glEsVersion="0x00030000"
+android:required="true" />
+​<application
+android:allowBackup="true"
+android:enableOnBackInvokedCallback="true"
+android:hardwareAccelerated="true"
+android:icon="@mipmap/ic_launcher"
+android:label="@string/app_name"
+android:largeHeap="true"
+android:roundIcon="@mipmap/ic_launcher_round"
+android:supportsRtl="true"
+android:theme="@style/Theme.DinduySplice">
+​<activity
+android:name=".MainActivity"
+android:exported="true"
+android:screenOrientation="portrait"
+android:windowSoftInputMode="adjustResize">
+<intent-filter>
+<action android:name="android.intent.action.MAIN" />
+<category android:name="android.intent.category.LAUNCHER" />
+</intent-filter>
+</activity>
+</application>
+</manifest>
+""")
+​write_file("app/src/main/res/values/strings.xml", r"""
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+<string name="app_name">Dinduy Splice</string>
+</resources>
+""")
+​write_file("app/src/main/res/values/themes.xml", r"""
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+<style name="Theme.DinduySplice" parent="android:Theme.Material.NoActionBar">
+<item name="android:windowSplashScreenBackground">#0D0E12</item>
+</style>
+</resources>
+""")
+​write_file("app/src/main/res/values/ic_launcher_background.xml", r"""
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+<color name="ic_launcher_background">#14161F</color>
+</resources>
+""")
+​write_file("app/src/main/res/drawable/ic_launcher_foreground.xml", r"""
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+android:width="108dp"
+android:height="108dp"
+android:viewportWidth="108"
+android:viewportHeight="108">
+<path
+android:fillColor="#A8C7FA"
+android:pathData="M34,36 L52,36 L52,72 L34,72 Z" />
+<path
+android:fillColor="#D3E3FD"
+android:pathData="M56,30 L74,30 L74,78 L56,78 Z" />
+</vector>
+""")
+​write_file("app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", r"""
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+<background android:drawable="@color/ic_launcher_background" />
+<foreground android:drawable="@drawable/ic_launcher_foreground" />
+<monochrome android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
+""")
+​write_file("app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml", r"""
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+<background android:drawable="@color/ic_launcher_background" />
+<foreground android:drawable="@drawable/ic_launcher_foreground" />
+<monochrome android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
+""")
+​write_file("app/src/main/assets/shaders/transitions.glsl", r"""
+precision mediump float;
+varying vec2 vTexSamplingCoord;
+uniform sampler2D uTexSampler;
+uniform float uProgress;
+uniform int uTransitionMode;
+const float PI = 3.14159265359;
+​vec2 zoomUv(vec2 uv, float amount) {
+return 0.5 + ((uv - 0.5) * (1.0 - amount));
+}
+​void main() {
+vec2 uv = vTexSamplingCoord;
+float p = clamp(uProgress, 0.0, 1.0);
+float ease = p * p * (3.0 - 2.0 * p);
+​if (uTransitionMode == 1) {
+vec2 warped = mix(uv, vec2(0.5), sin(ease * PI) * 0.35);
+gl_FragColor = texture2D(uTexSampler, clamp(warped, 0.001, 0.999));
+} else if (uTransitionMode == 2) {
+float edge = smoothstep(p - 0.15, p + 0.15, uv.x);
+vec4 col = texture2D(uTexSampler, uv);
+gl_FragColor = vec4(col.rgb * (1.0 - edge * 0.85), col.a);
+} else if (uTransitionMode == 3) {
+vec2 zUv = zoomUv(uv, sin(ease * PI) * 0.45);
+gl_FragColor = texture2D(uTexSampler, clamp(zUv, 0.001, 0.999));
+} else if (uTransitionMode == 4) {
+vec2 center = vec2(0.5, 0.5);
+vec2 tc = uv - center;
+float dist = length(tc);
+float radius = 0.5;
+if (dist < radius) {
+float percent = (radius - dist) / radius;
+float theta = percent * percent * sin(ease * PI) * 4.5;
+float s = sin(theta);
+float c = cos(theta);
+tc = vec2(dot(tc, vec2(c, -s)), dot(tc, vec2(s, c)));
+}
+gl_FragColor = texture2D(uTexSampler, clamp(tc + center, 0.001, 0.999));
+} else if (uTransitionMode == 5) {
+float squares = mix(120.0, 14.0, sin(ease * PI));
+vec2 pUv = floor(uv * squares) / squares;
+gl_FragColor = texture2D(uTexSampler, clamp(pUv, 0.001, 0.999));
+} else if (uTransitionMode == 6) {
+float shift = sin(ease * PI) * 0.06 * sin(uv.y * 42.0);
+float r = texture2D(uTexSampler, clamp(uv + vec2(shift, 0.0), 0.001, 0.999)).r;
+float g = texture2D(uTexSampler, uv).g;
+float b = texture2D(uTexSampler, clamp(uv - vec2(shift, 0.0), 0.001, 0.999)).b;
+gl_FragColor = vec4(r, g, b, 1.0);
+} else {
+gl_FragColor = texture2D(uTexSampler, uv);
+}
+}
+""")
+​write_file("app/src/main/assets/shaders/filters.glsl", r"""
+precision mediump float;
+varying vec2 vTexSamplingCoord;
+uniform sampler2D uTexSampler;
+uniform int uFilterMode;
+uniform float uIntensity;
+​void main() {
+vec2 uv = vTexSamplingCoord;
+vec4 base = texture2D(uTexSampler, uv);
+vec3 color = base.rgb;
+vec3 graded = color;
+​if (uFilterMode == 1) {
+float luma = dot(color, vec3(0.299, 0.587, 0.114));
+graded = mix(vec3(luma), color, 1.38);
+graded = (graded - 0.5) * 1.12 + 0.5;
+} else if (uFilterMode == 2) {
+graded.r = pow(color.r, 0.92) * 1.06;
+graded.g = color.g * 1.01;
+graded.b = pow(color.b, 1.08) * 1.05;
+graded = (graded - 0.5) * 1.16 + 0.5;
+} else if (uFilterMode == 3) {
+float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+luma = smoothstep(0.08, 0.94, luma);
+graded = vec3(luma);
+} else if (uFilterMode == 4) {
+graded = vec3(color.r * 1.10 + 0.02, color.g * 1.02 + 0.01, color.b * 0.88);
+} else if (uFilterMode == 5) {
+graded = vec3(color.r * 0.90, color.g * 1.02, color.b * 1.14 + 0.02);
+} else if (uFilterMode == 6) {
+graded = (color - 0.5) * 1.28 + 0.5;
+}
+​vec3 finalRgb = clamp(mix(color, graded, clamp(uIntensity, 0.0, 1.0)), 0.0, 1.0);
+gl_FragColor = vec4(finalRgb, base.a);
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/engine/SpliceModels.kt", r"""
+package com.dinduy.splice.engine
+​import androidx.compose.runtime.Immutable
+import java.util.UUID
+​enum class ThemeMode(val label: String, val subtitle: String) {
+SYSTEM("System", "Matches Android dynamic wallpaper theme"),
+LIGHT("Light", "Crisp high-contrast daylight surfaces"),
+DARK("Dark", "Material 3 expressive deep slate tones"),
+AMOLED("AMOLED Black", "Pure #000000 zero-pixel-glow surfaces")
+}
+​enum class AspectRatioPreset(
+val label: String,
+val ratio: Float,
+val width: Int,
+val height: Int
+) {
+RATIO_16_9("16:9", 16f / 9f, 1920, 1080),
+RATIO_9_16("9:16", 9f / 16f, 1080, 1920),
+RATIO_1_1("1:1", 1f, 1080, 1080),
+RATIO_4_5("4:5", 4f / 5f, 1080, 1350),
+RATIO_21_9("21:9", 21f / 9f, 2560, 1080)
+}
+​enum class ClipType {
+VIDEO,
+OVERLAY_MEDIA,
+TEXT,
+SHAPE,
+AUDIO
+}
+​enum class ShapeKind(val label: String) {
+ROUNDED_BOX("Rounded Box"),
+CIRCLE("Circle"),
+PILL_BADGE("Pill Badge"),
+DIAMOND("Diamond"),
+STAR_BURST("Star")
+}
+​enum class TransitionKind(val id: Int, val label: String, val category: String) {
+NONE(0, "Cut", "Basic"),
+CROSS_WARP(1, "Cross Warp", "GL-Warp"),
+DIRECTIONAL_WIPE(2, "Wipe", "GL-Slide"),
+RADIAL_ZOOM(3, "Radial Zoom", "GL-Lens"),
+SWIRL(4, "Swirl", "GL-Distort"),
+PIXELIZE(5, "Pixelize", "GL-Digital"),
+GLITCH_SLICE(6, "Glitch Slice", "GL-FX")
+}
+​enum class FilterKind(val id: Int, val label: String) {
+NONE(0, "Original"),
+VIVID(1, "Vivid"),
+CINEMA(2, "Cinema"),
+MONOCHROME(3, "Mono"),
+WARM_FILM(4, "Warm Film"),
+COOL_ARCTIC(5, "Arctic"),
+HIGH_CONTRAST(6, "Punch")
+}
+​@Immutable
+data class CubicBezierCurve(
+val x1: Float = 0.25f,
+val y1: Float = 0.10f,
+val x2: Float = 0.25f,
+val y2: Float = 1.00f,
+val name: String = "Smooth"
+) {
+companion object {
+val LINEAR = CubicBezierCurve(0.0f, 0.0f, 1.0f, 1.0f, "Linear")
+val SMOOTH = CubicBezierCurve(0.25f, 0.1f, 0.25f, 1.0f, "Smooth")
+val EXPRESSIVE_SPRING = CubicBezierCurve(0.22f, 1.35f, 0.36f, 1.0f, "Spring")
+val FAST_OUT_SLOW_IN = CubicBezierCurve(0.4f, 0.0f, 0.2f, 1.0f, "Standard")
+val OVERSHOOT = CubicBezierCurve(0.34f, 1.56f, 0.64f, 1.0f, "Overshoot")
+val DRAMATIC_IN = CubicBezierCurve(0.7f, 0.0f, 0.84f, 0.0f, "Snap In")
+​val PRESETS = listOf(
+LINEAR,
+SMOOTH,
+EXPRESSIVE_SPRING,
+FAST_OUT_SLOW_IN,
+OVERSHOOT,
+DRAMATIC_IN
+)
+}
+}
+​@Immutable
+data class Keyframe(
+val id: String = UUID.randomUUID().toString(),
+val timeOffsetMs: Long,
+val positionX: Float = 0f,
+val positionY: Float = 0f,
+val scale: Float = 1f,
+val rotationDeg: Float = 0f,
+val opacity: Float = 1f,
+val curveToNext: CubicBezierCurve = CubicBezierCurve.SMOOTH
+)
+​@Immutable
+data class TextStyleSpec(
+val text: String = "Dinduy Splice",
+val fontSizeSp: Float = 28f,
+val colorArgb: Long = 0xFFFFFFFF,
+val containerColorArgb: Long = 0xFF1E222D,
+val hasContainerPill: Boolean = true,
+val isBold: Boolean = true
+)
+​@Immutable
+data class ShapeStyleSpec(
+val kind: ShapeKind = ShapeKind.ROUNDED_BOX,
+val fillColorArgb: Long = 0xFFA8C7FA,
+val strokeColorArgb: Long = 0xFFFFFFFF,
+val strokeWidthDp: Float = 2f
+)
+​@Immutable
+data class TimelineClip(
+val id: String = UUID.randomUUID().toString(),
+val type: ClipType,
+val title: String,
+val mediaUri: String? = null,
+val startTimeMs: Long,
+val durationMs: Long,
+val trimStartMs: Long = 0L,
+val sourceDurationMs: Long = durationMs,
+val speed: Float = 1.0f,
+val volume: Float = 1.0f,
+val transitionIn: TransitionKind = TransitionKind.NONE,
+val transitionDurationMs: Long = 500L,
+val filter: FilterKind = FilterKind.NONE,
+val filterIntensity: Float = 1.0f,
+val positionX: Float = 0f,
+val positionY: Float = 0f,
+val scale: Float = 1f,
+val rotationDeg: Float = 0f,
+val opacity: Float = 1f,
+val keyframes: List<Keyframe> = emptyList(),
+val textSpec: TextStyleSpec? = null,
+val shapeSpec: ShapeStyleSpec? = null
+) {
+val endTimeMs: Long get() = startTimeMs + durationMs
+}
+​@Immutable
+data class SpliceProject(
+val id: String = UUID.randomUUID().toString(),
+val name: String,
+val updatedAtMs: Long = System.currentTimeMillis(),
+val aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_9_16,
+val clips: List<TimelineClip> = emptyList()
+) {
+val totalDurationMs: Long
+get() = (clips.maxOfOrNull { it.endTimeMs } ?: 5000L).coerceAtLeast(1000L)
+}
+​@Immutable
+data class EvaluatedTransform(
+val positionX: Float,
+val positionY: Float,
+val scale: Float,
+val rotationDeg: Float,
+val opacity: Float
+)
+​enum class ExportResolution(val label: String, val shortEdge: Int) {
+HD_720("720p HD", 720),
+FHD_1080("1080p Full HD", 1080),
+UHD_4K("4K Ultra HD", 2160)
+}
+​enum class ExportFps(val value: Int, val label: String) {
+FPS_24(24, "24 FPS"),
+FPS_30(30, "30 FPS"),
+FPS_60(60, "60 FPS")
+}
+​@Immutable
+data class ExportConfig(
+val resolution: ExportResolution = ExportResolution.FHD_1080,
+val fps: ExportFps = ExportFps.FPS_60,
+val useHevc: Boolean = false
+)
+""")
+​write_file("app/src/main/java/com/dinduy/splice/engine/MotionCurveEngine.kt", r"""
+package com.dinduy.splice.engine
+​import kotlin.math.abs
+​object MotionCurveEngine {
+​fun sampleCurve(curve: CubicBezierCurve, fraction: Float): Float {
+val x = fraction.coerceIn(0f, 1f)
+if (x <= 0f) return 0f
+if (x >= 1f) return 1f
+if (curve.x1 == curve.y1 && curve.x2 == curve.y2) return x
+​var t = x
+for (i in 0 until 8) {
+val currentX = bezierCoord(t, curve.x1, curve.x2) - x
+if (abs(currentX) < 1e-5f) break
+val derivative = bezierDerivative(t, curve.x1, curve.x2)
+if (abs(derivative) < 1e-6f) break
+t -= currentX / derivative
+t = t.coerceIn(0f, 1f)
+}
+return bezierCoord(t, curve.y1, curve.y2)
+}
+​private fun bezierCoord(t: Float, p1: Float, p2: Float): Float {
+val inv = 1f - t
+return 3f * inv * inv * t * p1 + 3f * inv * t * t * p2 + t * t * t
+}
+​private fun bezierDerivative(t: Float, p1: Float, p2: Float): Float {
+val inv = 1f - t
+return 3f * inv * inv * p1 + 6f * inv * t * (p2 - p1) + 3f * t * t * (1f - p2)
+}
+​fun evaluateClipTransform(clip: TimelineClip, globalPlayheadMs: Long): EvaluatedTransform {
+val sorted = clip.keyframes.sortedBy { it.timeOffsetMs }
+if (sorted.isEmpty()) {
+return EvaluatedTransform(
+positionX = clip.positionX,
+positionY = clip.positionY,
+scale = clip.scale,
+rotationDeg = clip.rotationDeg,
+opacity = clip.opacity
+)
+}
+​val localMs = (globalPlayheadMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+val first = sorted.first()
+if (localMs <= first.timeOffsetMs) {
+return EvaluatedTransform(
+positionX = first.positionX,
+positionY = first.positionY,
+scale = first.scale,
+rotationDeg = first.rotationDeg,
+opacity = first.opacity
+)
+}
+​val last = sorted.last()
+if (localMs >= last.timeOffsetMs) {
+return EvaluatedTransform(
+positionX = last.positionX,
+positionY = last.positionY,
+scale = last.scale,
+rotationDeg = last.rotationDeg,
+opacity = last.opacity
+)
+}
+​for (i in 0 until sorted.lastIndex) {
+val k0 = sorted[i]
+val k1 = sorted[i + 1]
+if (localMs in k0.timeOffsetMs..k1.timeOffsetMs) {
+val span = (k1.timeOffsetMs - k0.timeOffsetMs).coerceAtLeast(1L).toFloat()
+val rawFraction = ((localMs - k0.timeOffsetMs).toFloat() / span).coerceIn(0f, 1f)
+val eased = sampleCurve(k0.curveToNext, rawFraction)
+​return EvaluatedTransform(
+positionX = lerp(k0.positionX, k1.positionX, eased),
+positionY = lerp(k0.positionY, k1.positionY, eased),
+scale = lerp(k0.scale, k1.scale, eased),
+rotationDeg = lerp(k0.rotationDeg, k1.rotationDeg, eased),
+opacity = lerp(k0.opacity, k1.opacity, eased).coerceIn(0f, 1f)
+)
+}
+}
+​return EvaluatedTransform(
+positionX = clip.positionX,
+positionY = clip.positionY,
+scale = clip.scale,
+rotationDeg = clip.rotationDeg,
+opacity = clip.opacity
+)
+}
+​private fun lerp(start: Float, end: Float, fraction: Float): Float {
+return start + (end - start) * fraction
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/engine/GlMedia3ShaderEngine.kt", r"""
+package com.dinduy.splice.engine
+​import android.content.Context
+import android.opengl.GLES20
+import androidx.media3.common.VideoFrameProcessingException
+import androidx.media3.common.util.GlProgram
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
+import androidx.media3.effect.BaseGlShaderProgram
+import androidx.media3.effect.GlEffect
+import androidx.media3.effect.GlShaderProgram
+​class SpliceShaderEffect(
+private val filter: FilterKind,
+private val filterIntensity: Float,
+private val transition: TransitionKind,
+private val transitionDurationMs: Long
+) : GlEffect {
+​override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+return SpliceGlShaderProgram(
+useHdr = useHdr,
+filter = filter,
+filterIntensity = filterIntensity,
+transition = transition,
+transitionDurationMs = transitionDurationMs
+)
+}
+​override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean {
+return filter == FilterKind.NONE && transition == TransitionKind.NONE
+}
+}
+​private class SpliceGlShaderProgram(
+useHdr: Boolean,
+private val filter: FilterKind,
+private val filterIntensity: Float,
+private val transition: TransitionKind,
+private val transitionDurationMs: Long
+) : BaseGlShaderProgram(useHdr, 1) {
+​private val glProgram: GlProgram
+​init {
+try {
+glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+glProgram.setBufferAttribute(
+"aFramePosition",
+GlUtil.getNormalizedCoordinateBounds(),
+GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+)
+} catch (e: Exception) {
+throw VideoFrameProcessingException(e)
+}
+}
+​override fun configure(inputWidth: Int, inputHeight: Int): Size {
+return Size(inputWidth, inputHeight)
+}
+​override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+try {
+glProgram.use()
+glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+glProgram.setIntUniform("uFilterMode", filter.id)
+glProgram.setFloatUniform("uIntensity", filterIntensity)
+glProgram.setIntUniform("uTransitionMode", transition.id)
+​val presentationMs = presentationTimeUs / 1000L
+val progress = if (transition != TransitionKind.NONE && transitionDurationMs > 0L) {
+(presentationMs.toFloat() / transitionDurationMs.toFloat()).coerceIn(0f, 1f)
+} else {
+1f
+}
+glProgram.setFloatUniform("uProgress", progress)
+glProgram.bindAttributesAndUniforms()
+​GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+GlUtil.checkGlError()
+} catch (e: Exception) {
+throw VideoFrameProcessingException(e)
+}
+}
+​override fun release() {
+super.release()
+try {
+glProgram.delete()
+} catch (e: Exception) {
+throw VideoFrameProcessingException(e)
+}
+}
+​companion object {
+private const val VERTEX_SHADER =
+"attribute vec4 aFramePosition;\n" +
+"varying vec2 vTexSamplingCoord;\n" +
+"void main() {\n" +
+"    gl_Position = aFramePosition;\n" +
+"    vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);\n" +
+"}\n"
+​private const val FRAGMENT_SHADER =
+"precision mediump float;\n" +
+"varying vec2 vTexSamplingCoord;\n" +
+"uniform sampler2D uTexSampler;\n" +
+"uniform int uFilterMode;\n" +
+"uniform float uIntensity;\n" +
+"uniform int uTransitionMode;\n" +
+"uniform float uProgress;\n" +
+"const float PI = 3.14159265359;\n" +
+"void main() {\n" +
+"    vec2 uv = vTexSamplingCoord;\n" +
+"    float p = clamp(uProgress, 0.0, 1.0);\n" +
+"    float ease = p * p * (3.0 - 2.0 * p);\n" +
+"    if (uTransitionMode == 1 && p < 1.0) {\n" +
+"        uv = mix(uv, vec2(0.5), sin(ease * PI) * 0.32);\n" +
+"    } else if (uTransitionMode == 3 && p < 1.0) {\n" +
+"        uv = 0.5 + ((uv - 0.5) * (1.0 - sin(ease * PI) * 0.4));\n" +
+"    } else if (uTransitionMode == 4 && p < 1.0) {\n" +
+"        vec2 tc = uv - vec2(0.5);\n" +
+"        float dist = length(tc);\n" +
+"        if (dist < 0.5) {\n" +
+"            float pct = (0.5 - dist) / 0.5;\n" +
+"            float theta = pct * pct * sin(ease * PI) * 4.2;\n" +
+"            float s = sin(theta);\n" +
+"            float c = cos(theta);\n" +
+"            tc = vec2(dot(tc, vec2(c, -s)), dot(tc, vec2(s, c)));\n" +
+"        }\n" +
+"        uv = tc + vec2(0.5);\n" +
+"    } else if (uTransitionMode == 5 && p < 1.0) {\n" +
+"        float sq = mix(140.0, 16.0, sin(ease * PI));\n" +
+"        uv = floor(uv * sq) / sq;\n" +
+"    }\n" +
+"    vec4 base = texture2D(uTexSampler, clamp(uv, 0.001, 0.999));\n" +
+"    vec3 color = base.rgb;\n" +
+"    if (uTransitionMode == 2 && p < 1.0) {\n" +
+"        float edge = smoothstep(p - 0.12, p + 0.12, vTexSamplingCoord.x);\n" +
+"        color *= (1.0 - edge * 0.85);\n" +
+"    } else if (uTransitionMode == 6 && p < 1.0) {\n" +
+"        float shift = sin(ease * PI) * 0.04 * sin(vTexSamplingCoord.y * 40.0);\n" +
+"        color.r = texture2D(uTexSampler, clamp(uv + vec2(shift, 0.0), 0.001, 0.999)).r;\n" +
+"        color.b = texture2D(uTexSampler, clamp(uv - vec2(shift, 0.0), 0.001, 0.999)).b;\n" +
+"    }\n" +
+"    vec3 graded = color;\n" +
+"    if (uFilterMode == 1) {\n" +
+"        float luma = dot(color, vec3(0.299, 0.587, 0.114));\n" +
+"        graded = (mix(vec3(luma), color, 1.38) - 0.5) * 1.12 + 0.5;\n" +
+"    } else if (uFilterMode == 2) {\n" +
+"        graded = (vec3(pow(color.r, 0.92) * 1.06, color.g * 1.01, pow(color.b, 1.08) * 1.05) - 0.5) * 1.16 + 0.5;\n" +
+"    } else if (uFilterMode == 3) {\n" +
+"        float luma = smoothstep(0.08, 0.94, dot(color, vec3(0.2126, 0.7152, 0.0722)));\n" +
+"        graded = vec3(luma);\n" +
+"    } else if (uFilterMode == 4) {\n" +
+"        graded = vec3(color.r * 1.10 + 0.02, color.g * 1.02 + 0.01, color.b * 0.88);\n" +
+"    } else if (uFilterMode == 5) {\n" +
+"        graded = vec3(color.r * 0.90, color.g * 1.02, color.b * 1.14 + 0.02);\n" +
+"    } else if (uFilterMode == 6) {\n" +
+"        graded = (color - 0.5) * 1.28 + 0.5;\n" +
+"    }\n" +
+"    vec3 finalRgb = clamp(mix(color, graded, clamp(uIntensity, 0.0, 1.0)), 0.0, 1.0);\n" +
+"    gl_FragColor = vec4(finalRgb, base.a);\n" +
+"}\n"
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/engine/FilmstripThumbnailEngine.kt", r"""
+package com.dinduy.splice.engine
+​import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+​object FilmstripThumbnailEngine {
+​private val memoryCache = object : LruCache<String, List<Bitmap>>(32) {}
+​suspend fun extractFilmstrip(
+context: Context,
+uriString: String?,
+frameCount: Int = 8
+): List<Bitmap> = withContext(Dispatchers.IO) {
+if (uriString.isNullOrBlank()) return@withContext emptyList()
+val cacheKey = "$uriString#$frameCount"
+memoryCache.get(cacheKey)?.let { return@withContext it }
+​val bitmaps = mutableListOf<Bitmap>()
+val retriever = MediaMetadataRetriever()
+try {
+retriever.setDataSource(context, Uri.parse(uriString))
+val durationMs = retriever.extractMetadata(
+MediaMetadataRetriever.METADATA_KEY_DURATION
+)?.toLongOrNull() ?: 3000L
+​val stepUs = ((durationMs * 1000L) / frameCount.coerceAtLeast(1)).coerceAtLeast(100_000L)
+for (i in 0 until frameCount) {
+val timeUs = i * stepUs
+val frame = retriever.getScaledFrameAtTime(
+timeUs,
+MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+160,
+90
+)
+if (frame != null) {
+bitmaps.add(frame)
+}
+}
+if (bitmaps.isNotEmpty()) {
+memoryCache.put(cacheKey, bitmaps)
+}
+} catch (: Exception) {
+} finally {
+try {
+retriever.release()
+} catch (: Exception) {
+}
+}
+bitmaps
+}
+​suspend fun probeMediaDurationMs(context: Context, uriString: String): Long =
+withContext(Dispatchers.IO) {
+val retriever = MediaMetadataRetriever()
+try {
+retriever.setDataSource(context, Uri.parse(uriString))
+retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+?.toLongOrNull()
+?.coerceAtLeast(1000L) ?: 5000L
+} catch (: Exception) {
+5000L
+} finally {
+try {
+retriever.release()
+} catch (: Exception) {
+}
+}
+}
+​fun clearCache() {
+memoryCache.evictAll()
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/engine/OnnxSmartEngine.kt", r"""
+package com.dinduy.splice.engine
+​import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.FloatBuffer
+​class OnnxSmartEngine(private val context: Context) {
+​private var ortEnv: OrtEnvironment? = null
+private var ortSession: OrtSession? = null
+var loadedModelName: String? = null
+private set
+​fun initialize(): Boolean {
+return try {
+if (ortEnv == null) {
+ortEnv = OrtEnvironment.getEnvironment()
+}
+val modelDir = File(context.filesDir, "onnx_models").apply { mkdirs() }
+val modelFile = modelDir.listFiles()?.firstOrNull { it.extension.equals("onnx", true) }
+if (modelFile != null && ortSession == null) {
+ortSession = ortEnv?.createSession(modelFile.absolutePath, OrtSession.SessionOptions())
+loadedModelName = modelFile.name
+}
+true
+} catch (_: Exception) {
+false
+}
+}
+​suspend fun loadCustomOnnxModel(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+try {
+initialize()
+val modelDir = File(context.filesDir, "onnx_models").apply { mkdirs() }
+val targetFile = File(modelDir, "custom_scene_detector.onnx")
+context.contentResolver.openInputStream(uri)?.use { input ->
+targetFile.outputStream().use { output -> input.copyTo(output) }
+}
+ortSession?.close()
+ortSession = ortEnv?.createSession(targetFile.absolutePath, OrtSession.SessionOptions())
+loadedModelName = targetFile.name
+Result.success(targetFile.name)
+} catch (e: Exception) {
+Result.failure(e)
+}
+}
+​suspend fun detectSmartCutPoints(clip: TimelineClip): List<Long> = withContext(Dispatchers.IO) {
+initialize()
+val uriString = clip.mediaUri ?: return@withContext emptyList()
+val cutPoints = mutableListOf<Long>()
+val retriever = MediaMetadataRetriever()
+​try {
+retriever.setDataSource(context, Uri.parse(uriString))
+val samples = 12
+val stepMs = (clip.durationMs / samples).coerceAtLeast(400L)
+var prevLuma = -1f
+​for (i in 1 until samples) {
+val offsetMs = i * stepMs
+val frame = retriever.getScaledFrameAtTime(
+(clip.trimStartMs + offsetMs) * 1000L,
+MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+32,
+32
+) ?: continue
+​var sum = 0f
+val pixels = IntArray(32 * 32)
+frame.getPixels(pixels, 0, 32, 0, 0, 32, 32)
+for (px in pixels) {
+val r = (px shr 16) and 0xFF
+val g = (px shr 8) and 0xFF
+val b = px and 0xFF
+sum += (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+}
+val avgLuma = sum / pixels.size
+​val score = if (ortSession != null && ortEnv != null) {
+runOnnxFrameScore(avgLuma, prevLuma.coerceAtLeast(0f))
+} else {
+if (prevLuma >= 0f) kotlin.math.abs(avgLuma - prevLuma) else 0f
+}
+​if (score > 0.16f && offsetMs in 600L..(clip.durationMs - 600L)) {
+cutPoints.add(clip.startTimeMs + offsetMs)
+}
+prevLuma = avgLuma
+}
+} catch (: Exception) {
+} finally {
+try {
+retriever.release()
+} catch (: Exception) {
+}
+}
+cutPoints
+}
+​private fun runOnnxFrameScore(curr: Float, prev: Float): Float {
+return try {
+val env = ortEnv ?: return kotlin.math.abs(curr - prev)
+val session = ortSession ?: return kotlin.math.abs(curr - prev)
+val inputName = session.inputNames.firstOrNull() ?: return kotlin.math.abs(curr - prev)
+val tensor = OnnxTensor.createTensor(
+env,
+FloatBuffer.wrap(floatArrayOf(curr, prev)),
+longArrayOf(1, 2)
+)
+tensor.use { t ->
+val result = session.run(mapOf(inputName to t))
+result.use { out ->
+val arr = out[0].value as? Array<*>
+val row = arr?.firstOrNull() as? FloatArray
+row?.firstOrNull() ?: kotlin.math.abs(curr - prev)
+}
+}
+} catch (_: Exception) {
+kotlin.math.abs(curr - prev)
+}
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/engine/VideoExportEngine.kt", r"""
+package com.dinduy.splice.engine
+​import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
+import androidx.media3.effect.SpeedChangeEffect
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import com.google.common.collect.ImmutableList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import java.io.File
+​sealed interface ExportState {
+data object Idle : ExportState
+data class Exporting(val progress: Float, val statusMessage: String) : ExportState
+data class Completed(val outputUri: Uri, val filePath: String) : ExportState
+data class Failed(val errorMessage: String) : ExportState
+}
+​class VideoExportEngine(private val context: Context) {
+​fun exportProject(project: SpliceProject, config: ExportConfig): Flow<ExportState> = flow {
+emit(ExportState.Exporting(0.02f, "Preparing Media3 composition..."))
+​val videoClips = project.clips
+.filter { it.type == ClipType.VIDEO && !it.mediaUri.isNullOrBlank() }
+.sortedBy { it.startTimeMs }
+​if (videoClips.isEmpty()) {
+emit(ExportState.Failed("Add at least one video clip to export."))
+return@flow
+}
+​val tempOutputFile = File(context.cacheDir, "splice_export_${System.currentTimeMillis()}.mp4")
+if (tempOutputFile.exists()) tempOutputFile.delete()
+​val textAndShapeClips = project.clips.filter {
+it.type == ClipType.TEXT || it.type == ClipType.SHAPE
+}
+​val editedItems = videoClips.map { clip ->
+val clippingConfig = MediaItem.ClippingConfiguration.Builder()
+.setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
+.setEndPositionMs((clip.trimStartMs + clip.durationMs).coerceAtLeast(clip.trimStartMs + 250L))
+.build()
+​val mediaItem = MediaItem.Builder()
+.setUri(Uri.parse(clip.mediaUri!!))
+.setClippingConfiguration(clippingConfig)
+.build()
+​val videoEffects = mutableListOf<Effect>()
+videoEffects.add(Presentation.createForHeight(config.resolution.shortEdge))
+​if (clip.speed != 1.0f) {
+videoEffects.add(SpeedChangeEffect(clip.speed.coerceIn(0.25f, 4.0f)))
+}
+​if (clip.filter != FilterKind.NONE || clip.transitionIn != TransitionKind.NONE) {
+videoEffects.add(
+SpliceShaderEffect(
+filter = clip.filter,
+filterIntensity = clip.filterIntensity,
+transition = clip.transitionIn,
+transitionDurationMs = clip.transitionDurationMs
+)
+)
+}
+​if (textAndShapeClips.isNotEmpty()) {
+val overlayBitmap = renderOverlayLayerBitmap(
+clips = textAndShapeClips,
+width = project.aspectRatio.width,
+height = project.aspectRatio.height
+)
+val bitmapOverlay = BitmapOverlay.createStaticBitmapOverlay(overlayBitmap)
+videoEffects.add(OverlayEffect(ImmutableList.of(bitmapOverlay)))
+}
+​EditedMediaItem.Builder(mediaItem)
+.setEffects(Effects(emptyList(), videoEffects))
+.setRemoveAudio(clip.volume <= 0.01f)
+.build()
+}
+​val sequence = EditedMediaItemSequence(editedItems)
+val composition = Composition.Builder(listOf(sequence)).build()
+​var isFinished = false
+var exportError: String? = null
+​val mimeType = if (config.useHevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
+val transformer = Transformer.Builder(context)
+.setVideoMimeType(mimeType)
+.addListener(object : Transformer.Listener {
+override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+isFinished = true
+}
+​override fun onError(
+composition: Composition,
+exportResult: ExportResult,
+exportException: ExportException
+) {
+exportError = exportException.localizedMessage ?: "Hardware encoder error"
+isFinished = true
+}
+})
+.build()
+​transformer.start(composition, tempOutputFile.absolutePath)
+​val progressHolder = ProgressHolder()
+while (!isFinished) {
+val state = transformer.getProgress(progressHolder)
+val fraction = if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+(progressHolder.progress / 100f).coerceIn(0.05f, 0.96f)
+} else {
+0.25f
+}
+emit(ExportState.Exporting(fraction, "Encoding {config.resolution.label} ({(fraction * 100).toInt()}%)"))
+delay(150L)
+}
+​if (exportError != null) {
+emit(ExportState.Failed(exportError!!))
+return@flow
+}
+​emit(ExportState.Exporting(0.98f, "Saving to Movies/DinduySplice..."))
+val savedUri = saveToMediaStore(tempOutputFile, "{project.name}_{System.currentTimeMillis()}.mp4")
+if (savedUri != null) {
+emit(ExportState.Completed(savedUri, tempOutputFile.absolutePath))
+} else {
+emit(ExportState.Failed("Unable to save output file to gallery."))
+}
+}.flowOn(Dispatchers.Main)
+​private fun renderOverlayLayerBitmap(
+clips: List<TimelineClip>,
+width: Int,
+height: Int
+): Bitmap {
+val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+val canvas = Canvas(bitmap)
+val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+​for (clip in clips) {
+val cx = width * 0.5f + clip.positionX * (width * 0.4f)
+val cy = height * 0.5f + clip.positionY * (height * 0.4f)
+​canvas.save()
+canvas.translate(cx, cy)
+canvas.rotate(clip.rotationDeg)
+canvas.scale(clip.scale, clip.scale)
+​clip.shapeSpec?.let { shape ->
+paint.style = Paint.Style.FILL
+paint.color = shape.fillColorArgb.toInt()
+paint.alpha = (clip.opacity * 255).toInt().coerceIn(0, 255)
+val half = width * 0.14f
+when (shape.kind) {
+ShapeKind.CIRCLE -> canvas.drawCircle(0f, 0f, half, paint)
+ShapeKind.ROUNDED_BOX -> canvas.drawRoundRect(
+RectF(-half, -half, half, half),
+48f,
+48f,
+paint
+)
+ShapeKind.PILL_BADGE -> canvas.drawRoundRect(
+RectF(-half * 1.4f, -half * 0.6f, half * 1.4f, half * 0.6f),
+999f,
+999f,
+paint
+)
+else -> canvas.drawRoundRect(RectF(-half, -half, half, half), 32f, 32f, paint)
+}
+}
+​clip.textSpec?.let { textSpec ->
+paint.style = Paint.Style.FILL
+paint.textSize = textSpec.fontSizeSp * 3.0f
+paint.typeface = if (textSpec.isBold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+paint.textAlign = Paint.Align.CENTER
+​val textWidth = paint.measureText(textSpec.text)
+if (textSpec.hasContainerPill) {
+paint.color = textSpec.containerColorArgb.toInt()
+val padX = 48f
+val padY = 28f
+canvas.drawRoundRect(
+RectF(
+-textWidth / 2f - padX,
+-paint.textSize - padY / 2f,
+textWidth / 2f + padX,
+padY
+),
+999f,
+999f,
+paint
+)
+}
+paint.color = textSpec.colorArgb.toInt()
+canvas.drawText(textSpec.text, 0f, 0f, paint)
+}
+​canvas.restore()
+}
+return bitmap
+}
+​private fun saveToMediaStore(sourceFile: File, displayName: String): Uri? {
+return try {
+val values = ContentValues().apply {
+put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+put(
+MediaStore.Video.Media.RELATIVE_PATH,
+Environment.DIRECTORY_MOVIES + "/DinduySplice"
+)
+put(MediaStore.Video.Media.IS_PENDING, 1)
+}
+}
+val resolver = context.contentResolver
+val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+?: return Uri.fromFile(sourceFile)
+​resolver.openOutputStream(uri)?.use { out ->
+sourceFile.inputStream().use { input -> input.copyTo(out) }
+}
+​if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+values.clear()
+values.put(MediaStore.Video.Media.IS_PENDING, 0)
+resolver.update(uri, values, null, null)
+}
+uri
+} catch (_: Exception) {
+Uri.fromFile(sourceFile)
+}
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/data/SpliceRepositories.kt", r"""
+package com.dinduy.splice.data
+​import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.dinduy.splice.engine.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+​private val Context.spliceDataStore by preferencesDataStore(name = "dinduy_splice_prefs")
+​data class UserSettings(
+val themeMode: ThemeMode = ThemeMode.DARK,
+val defaultAspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_9_16,
+val defaultResolution: ExportResolution = ExportResolution.FHD_1080,
+val defaultFps: ExportFps = ExportFps.FPS_60,
+val hardwareAcceleration: Boolean = true,
+val hapticTimelineSnap: Boolean = true
+)
+​class SettingsRepository(private val context: Context) {
+private object Keys {
+val THEME_MODE = stringPreferencesKey("theme_mode")
+val DEFAULT_ASPECT = stringPreferencesKey("default_aspect")
+val DEFAULT_RES = stringPreferencesKey("default_res")
+val DEFAULT_FPS = stringPreferencesKey("default_fps")
+val HW_ACCEL = booleanPreferencesKey("hw_accel")
+val HAPTICS = booleanPreferencesKey("haptics")
+}
+​val settingsFlow: Flow<UserSettings> = context.spliceDataStore.data.map { prefs ->
+UserSettings(
+themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+?: ThemeMode.DARK,
+defaultAspectRatio = prefs[Keys.DEFAULT_ASPECT]?.let {
+runCatching { AspectRatioPreset.valueOf(it) }.getOrNull()
+} ?: AspectRatioPreset.RATIO_9_16,
+defaultResolution = prefs[Keys.DEFAULT_RES]?.let {
+runCatching { ExportResolution.valueOf(it) }.getOrNull()
+} ?: ExportResolution.FHD_1080,
+defaultFps = prefs[Keys.DEFAULT_FPS]?.let {
+runCatching { ExportFps.valueOf(it) }.getOrNull()
+} ?: ExportFps.FPS_60,
+hardwareAcceleration = prefs[Keys.HW_ACCEL] ?: true,
+hapticTimelineSnap = prefs[Keys.HAPTICS] ?: true
+)
+}
+​suspend fun updateThemeMode(mode: ThemeMode) {
+context.spliceDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+}
+​suspend fun updateDefaultAspectRatio(ratio: AspectRatioPreset) {
+context.spliceDataStore.edit { it[Keys.DEFAULT_ASPECT] = ratio.name }
+}
+​suspend fun updateDefaultResolution(res: ExportResolution) {
+context.spliceDataStore.edit { it[Keys.DEFAULT_RES] = res.name }
+}
+​suspend fun updateDefaultFps(fps: ExportFps) {
+context.spliceDataStore.edit { it[Keys.DEFAULT_FPS] = fps.name }
+}
+​suspend fun setHardwareAcceleration(enabled: Boolean) {
+context.spliceDataStore.edit { it[Keys.HW_ACCEL] = enabled }
+}
+​suspend fun setHapticSnap(enabled: Boolean) {
+context.spliceDataStore.edit { it[Keys.HAPTICS] = enabled }
+}
+}
+​class ProjectRepository(private val context: Context) {
+private val projectDir: File
+get() = File(context.filesDir, "splice_projects").apply { mkdirs() }
+​suspend fun loadAllProjects(): List<SpliceProject> = withContext(Dispatchers.IO) {
+val files = projectDir.listFiles()?.filter { it.extension == "json" } ?: emptyList()
+files.mapNotNull { file ->
+runCatching { parseProjectJson(file.readText()) }.getOrNull()
+}.sortedByDescending { it.updatedAtMs }
+}
+​suspend fun saveProject(project: SpliceProject) = withContext(Dispatchers.IO) {
+val file = File(projectDir, "${project.id}.json")
+file.writeText(serializeProjectJson(project).toString(2))
+}
+​suspend fun deleteProject(projectId: String) = withContext(Dispatchers.IO) {
+File(projectDir, "$projectId.json").delete()
+}
+​fun calculateCacheSizeMb(): String {
+val cacheBytes = context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+val mb = cacheBytes / (1024.0 * 1024.0)
+return String.format("%.1f MB", mb)
+}
+​private fun serializeProjectJson(project: SpliceProject): JSONObject {
+val clipsArray = JSONArray()
+for (clip in project.clips) {
+val kfArray = JSONArray()
+for (kf in clip.keyframes) {
+kfArray.put(JSONObject().apply {
+put("id", kf.id)
+put("timeOffsetMs", kf.timeOffsetMs)
+put("positionX", kf.positionX.toDouble())
+put("positionY", kf.positionY.toDouble())
+put("scale", kf.scale.toDouble())
+put("rotationDeg", kf.rotationDeg.toDouble())
+put("opacity", kf.opacity.toDouble())
+put("cx1", kf.curveToNext.x1.toDouble())
+put("cy1", kf.curveToNext.y1.toDouble())
+put("cx2", kf.curveToNext.x2.toDouble())
+put("cy2", kf.curveToNext.y2.toDouble())
+put("cname", kf.curveToNext.name)
+})
+}
+​clipsArray.put(JSONObject().apply {
+put("id", clip.id)
+put("type", clip.type.name)
+put("title", clip.title)
+put("mediaUri", clip.mediaUri ?: JSONObject.NULL)
+put("startTimeMs", clip.startTimeMs)
+put("durationMs", clip.durationMs)
+put("trimStartMs", clip.trimStartMs)
+put("sourceDurationMs", clip.sourceDurationMs)
+put("speed", clip.speed.toDouble())
+put("volume", clip.volume.toDouble())
+put("transitionIn", clip.transitionIn.name)
+put("transitionDurationMs", clip.transitionDurationMs)
+put("filter", clip.filter.name)
+put("filterIntensity", clip.filterIntensity.toDouble())
+put("positionX", clip.positionX.toDouble())
+put("positionY", clip.positionY.toDouble())
+put("scale", clip.scale.toDouble())
+put("rotationDeg", clip.rotationDeg.toDouble())
+put("opacity", clip.opacity.toDouble())
+put("keyframes", kfArray)
+​clip.textSpec?.let { t ->
+put("textSpec", JSONObject().apply {
+put("text", t.text)
+put("fontSizeSp", t.fontSizeSp.toDouble())
+put("colorArgb", t.colorArgb)
+put("containerColorArgb", t.containerColorArgb)
+put("hasContainerPill", t.hasContainerPill)
+put("isBold", t.isBold)
+})
+}
+clip.shapeSpec?.let { s ->
+put("shapeSpec", JSONObject().apply {
+put("kind", s.kind.name)
+put("fillColorArgb", s.fillColorArgb)
+put("strokeColorArgb", s.strokeColorArgb)
+put("strokeWidthDp", s.strokeWidthDp.toDouble())
+})
+}
+})
+}
+​return JSONObject().apply {
+put("id", project.id)
+put("name", project.name)
+put("updatedAtMs", project.updatedAtMs)
+put("aspectRatio", project.aspectRatio.name)
+put("clips", clipsArray)
+}
+}
+​private fun parseProjectJson(raw: String): SpliceProject {
+val root = JSONObject(raw)
+val clipsArr = root.optJSONArray("clips") ?: JSONArray()
+val clips = mutableListOf<TimelineClip>()
+for (i in 0 until clipsArr.length()) {
+val c = clipsArr.getJSONObject(i)
+val kfArr = c.optJSONArray("keyframes") ?: JSONArray()
+val keyframes = mutableListOf<Keyframe>()
+for (j in 0 until kfArr.length()) {
+val k = kfArr.getJSONObject(j)
+keyframes.add(
+Keyframe(
+id = k.getString("id"),
+timeOffsetMs = k.getLong("timeOffsetMs"),
+positionX = k.getDouble("positionX").toFloat(),
+positionY = k.getDouble("positionY").toFloat(),
+scale = k.getDouble("scale").toFloat(),
+rotationDeg = k.getDouble("rotationDeg").toFloat(),
+opacity = k.getDouble("opacity").toFloat(),
+curveToNext = CubicBezierCurve(
+x1 = k.optDouble("cx1", 0.25).toFloat(),
+y1 = k.optDouble("cy1", 0.10).toFloat(),
+x2 = k.optDouble("cx2", 0.25).toFloat(),
+y2 = k.optDouble("cy2", 1.00).toFloat(),
+name = k.optString("cname", "Smooth")
+)
+)
+)
+}
+​val textSpec = c.optJSONObject("textSpec")?.let { t ->
+TextStyleSpec(
+text = t.getString("text"),
+fontSizeSp = t.getDouble("fontSizeSp").toFloat(),
+colorArgb = t.getLong("colorArgb"),
+containerColorArgb = t.getLong("containerColorArgb"),
+hasContainerPill = t.getBoolean("hasContainerPill"),
+isBold = t.getBoolean("isBold")
+)
+}
+​val shapeSpec = c.optJSONObject("shapeSpec")?.let { s ->
+ShapeStyleSpec(
+kind = ShapeKind.valueOf(s.getString("kind")),
+fillColorArgb = s.getLong("fillColorArgb"),
+strokeColorArgb = s.getLong("strokeColorArgb"),
+strokeWidthDp = s.getDouble("strokeWidthDp").toFloat()
+)
+}
+​clips.add(
+TimelineClip(
+id = c.getString("id"),
+type = ClipType.valueOf(c.getString("type")),
+title = c.getString("title"),
+mediaUri = if (c.isNull("mediaUri")) null else c.getString("mediaUri"),
+startTimeMs = c.getLong("startTimeMs"),
+durationMs = c.getLong("durationMs"),
+trimStartMs = c.getLong("trimStartMs"),
+sourceDurationMs = c.getLong("sourceDurationMs"),
+speed = c.optDouble("speed", 1.0).toFloat(),
+volume = c.optDouble("volume", 1.0).toFloat(),
+transitionIn = TransitionKind.valueOf(c.optString("transitionIn", "NONE")),
+transitionDurationMs = c.optLong("transitionDurationMs", 500L),
+filter = FilterKind.valueOf(c.optString("filter", "NONE")),
+filterIntensity = c.optDouble("filterIntensity", 1.0).toFloat(),
+positionX = c.optDouble("positionX", 0.0).toFloat(),
+positionY = c.optDouble("positionY", 0.0).toFloat(),
+scale = c.optDouble("scale", 1.0).toFloat(),
+rotationDeg = c.optDouble("rotationDeg", 0.0).toFloat(),
+opacity = c.optDouble("opacity", 1.0).toFloat(),
+keyframes = keyframes,
+textSpec = textSpec,
+shapeSpec = shapeSpec
+)
+)
+}
+​return SpliceProject(
+id = root.getString("id"),
+name = root.getString("name"),
+updatedAtMs = root.getLong("updatedAtMs"),
+aspectRatio = AspectRatioPreset.valueOf(root.optString("aspectRatio", "RATIO_9_16")),
+clips = clips
+)
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/viewmodel/SpliceViewModel.kt", r"""
+package com.dinduy.splice.viewmodel
+​import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.dinduy.splice.data.ProjectRepository
+import com.dinduy.splice.data.SettingsRepository
+import com.dinduy.splice.data.UserSettings
+import com.dinduy.splice.engine.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+​enum class MainDestination {
+HOME,
+EDITOR,
+SETTINGS
+}
+​enum class EditorSubPage {
+NONE,
+CURVE_STUDIO,
+TRANSITION_STUDIO,
+FILTER_STUDIO,
+TEXT_STUDIO,
+SHAPE_STUDIO,
+EXPORT_STUDIO
+}
+​data class SpliceUiState(
+val destination: MainDestination = MainDestination.HOME,
+val editorSubPage: EditorSubPage = EditorSubPage.NONE,
+val projects: List<SpliceProject> = emptyList(),
+val activeProject: SpliceProject? = null,
+val selectedClipId: String? = null,
+val selectedKeyframeId: String? = null,
+val playheadMs: Long = 0L,
+val isPlaying: Boolean = false,
+val timelineZoomPxPerSec: Float = 96f,
+val filmstrips: Map<String, List<Bitmap>> = emptyMap(),
+val settings: UserSettings = UserSettings(),
+val cacheSizeLabel: String = "0.0 MB",
+val exportState: ExportState = ExportState.Idle,
+val statusBanner: String? = null,
+val onnxModelName: String? = null
+) {
+val selectedClip: TimelineClip?
+get() = activeProject?.clips?.find { it.id == selectedClipId }
+}
+​class SpliceViewModel(application: Application) : AndroidViewModel(application) {
+​private val settingsRepo = SettingsRepository(application)
+private val projectRepo = ProjectRepository(application)
+private val exportEngine = VideoExportEngine(application)
+val onnxEngine = OnnxSmartEngine(application)
+​private val _uiState = MutableStateFlow(SpliceUiState())
+val uiState: StateFlow<SpliceUiState> = _uiState.asStateFlow()
+​private val undoStack = ArrayDeque<SpliceProject>()
+private val redoStack = ArrayDeque<SpliceProject>()
+private var playbackJob: Job? = null
+private var exportJob: Job? = null
+​init {
+viewModelScope.launch {
+settingsRepo.settingsFlow.collect { userSettings ->
+_uiState.update { it.copy(settings = userSettings) }
+}
+}
+refreshProjects()
+viewModelScope.launch {
+onnxEngine.initialize()
+_uiState.update {
+it.copy(
+onnxModelName = onnxEngine.loadedModelName,
+cacheSizeLabel = projectRepo.calculateCacheSizeMb()
+)
+}
+}
+}
+​fun refreshProjects() {
+viewModelScope.launch {
+val loaded = projectRepo.loadAllProjects()
+_uiState.update {
+it.copy(
+projects = loaded,
+cacheSizeLabel = projectRepo.calculateCacheSizeMb()
+)
+}
+}
+}
+​fun navigateTo(destination: MainDestination) {
+pausePlayback()
+_uiState.update {
+it.copy(
+destination = destination,
+editorSubPage = EditorSubPage.NONE
+)
+}
+}
+​fun openEditorSubPage(subPage: EditorSubPage) {
+pausePlayback()
+_uiState.update { it.copy(editorSubPage = subPage) }
+}
+​fun closeEditorSubPage() {
+_uiState.update {
+it.copy(
+editorSubPage = EditorSubPage.NONE,
+exportState = ExportState.Idle
+)
+}
+}
+​fun createNewProject(initialMediaUris: List<Uri> = emptyList()) {
+viewModelScope.launch {
+val defaultRatio = _uiState.value.settings.defaultAspectRatio
+val projectIndex = _uiState.value.projects.size + 1
+val builtClips = mutableListOf<TimelineClip>()
+var cursorMs = 0L
+​for ((idx, uri) in initialMediaUris.withIndex()) {
+val uriStr = uri.toString()
+val duration = FilmstripThumbnailEngine.probeMediaDurationMs(getApplication(), uriStr)
+builtClips.add(
+TimelineClip(
+type = ClipType.VIDEO,
+title = "Clip ${idx + 1}",
+mediaUri = uriStr,
+startTimeMs = cursorMs,
+durationMs = duration,
+sourceDurationMs = duration
+)
+)
+cursorMs += duration
+}
+​if (builtClips.isEmpty()) {
+builtClips.add(
+TimelineClip(
+type = ClipType.TEXT,
+title = "Title Layer",
+startTimeMs = 0L,
+durationMs = 4000L,
+textSpec = TextStyleSpec(
+text = "Tap + Video to Start",
+fontSizeSp = 24f,
+hasContainerPill = true
+)
+)
+)
+}
+​val project = SpliceProject(
+name = "Project $projectIndex",
+aspectRatio = defaultRatio,
+clips = builtClips
+)
+projectRepo.saveProject(project)
+undoStack.clear()
+redoStack.clear()
+​_uiState.update {
+it.copy(
+activeProject = project,
+selectedClipId = builtClips.firstOrNull()?.id,
+playheadMs = 0L,
+destination = MainDestination.EDITOR,
+editorSubPage = EditorSubPage.NONE
+)
+}
+refreshProjects()
+preloadFilmstrips(project)
+}
+}
+​fun openProject(project: SpliceProject) {
+undoStack.clear()
+redoStack.clear()
+_uiState.update {
+it.copy(
+activeProject = project,
+selectedClipId = project.clips.firstOrNull()?.id,
+playheadMs = 0L,
+destination = MainDestination.EDITOR,
+editorSubPage = EditorSubPage.NONE
+)
+}
+preloadFilmstrips(project)
+}
+​fun deleteProject(projectId: String) {
+viewModelScope.launch {
+projectRepo.deleteProject(projectId)
+refreshProjects()
+}
+}
+​private fun preloadFilmstrips(project: SpliceProject) {
+viewModelScope.launch {
+val map = _uiState.value.filmstrips.toMutableMap()
+for (clip in project.clips) {
+val uri = clip.mediaUri ?: continue
+if (!map.containsKey(uri)) {
+val frames = FilmstripThumbnailEngine.extractFilmstrip(getApplication(), uri, 10)
+if (frames.isNotEmpty()) {
+map[uri] = frames
+_uiState.update { it.copy(filmstrips = map.toMap()) }
+}
+}
+}
+}
+}
+​fun selectClip(clipId: String?) {
+_uiState.update { it.copy(selectedClipId = clipId, selectedKeyframeId = null) }
+}
+​fun setTimelineZoom(newZoom: Float) {
+_uiState.update { it.copy(timelineZoomPxPerSec = newZoom.coerceIn(36f, 320f)) }
+}
+​fun scrubTo(timeMs: Long) {
+val total = _uiState.value.activeProject?.totalDurationMs ?: 5000L
+_uiState.update { it.copy(playheadMs = timeMs.coerceIn(0L, total)) }
+}
+​fun togglePlayPause() {
+if (_uiState.value.isPlaying) {
+pausePlayback()
+} else {
+startPlayback()
+}
+}
+​private fun startPlayback() {
+val total = _uiState.value.activeProject?.totalDurationMs ?: return
+if (_uiState.value.playheadMs >= total) {
+_uiState.update { it.copy(playheadMs = 0L) }
+}
+_uiState.update { it.copy(isPlaying = true) }
+playbackJob?.cancel()
+playbackJob = viewModelScope.launch {
+var lastTick = System.nanoTime()
+while (_uiState.value.isPlaying) {
+delay(16L)
+val now = System.nanoTime()
+val deltaMs = ((now - lastTick) / 1_000_000L).coerceIn(1L, 64L)
+lastTick = now
+val current = _uiState.value.playheadMs
+val maxDuration = _uiState.value.activeProject?.totalDurationMs ?: 5000L
+val next = current + deltaMs
+if (next >= maxDuration) {
+_uiState.update { it.copy(playheadMs = 0L, isPlaying = false) }
+break
+} else {
+_uiState.update { it.copy(playheadMs = next) }
+}
+}
+}
+}
+​fun pausePlayback() {
+playbackJob?.cancel()
+_uiState.update { it.copy(isPlaying = false) }
+}
+​fun setAspectRatio(preset: AspectRatioPreset) {
+mutateProject { it.copy(aspectRatio = preset) }
+}
+​fun appendMediaClips(uris: List<Uri>, asOverlay: Boolean = false) {
+if (uris.isEmpty()) return
+viewModelScope.launch {
+val project = _uiState.value.activeProject ?: return@launch
+val startAt = if (asOverlay) {
+_uiState.value.playheadMs
+} else {
+project.clips.filter { it.type == ClipType.VIDEO }.maxOfOrNull { it.endTimeMs } ?: 0L
+}
+​var cursor = startAt
+val newClips = mutableListOf<TimelineClip>()
+for ((idx, uri) in uris.withIndex()) {
+val uriStr = uri.toString()
+val duration = FilmstripThumbnailEngine.probeMediaDurationMs(getApplication(), uriStr)
+newClips.add(
+TimelineClip(
+type = if (asOverlay) ClipType.OVERLAY_MEDIA else ClipType.VIDEO,
+title = if (asOverlay) "Overlay ${idx + 1}" else "Clip ${project.clips.size + idx + 1}",
+mediaUri = uriStr,
+startTimeMs = cursor,
+durationMs = duration,
+sourceDurationMs = duration,
+scale = if (asOverlay) 0.55f else 1.0f
+)
+)
+cursor += duration
+}
+​mutateProject { current ->
+current.copy(clips = current.clips + newClips)
+}
+newClips.firstOrNull()?.let { selectClip(it.id) }
+_uiState.value.activeProject?.let { preloadFilmstrips(it) }
+}
+}
+​fun addTextLayer(text: String = "Expressive Title") {
+val playhead = _uiState.value.playheadMs
+val newClip = TimelineClip(
+type = ClipType.TEXT,
+title = text.take(18),
+startTimeMs = playhead,
+durationMs = 3000L,
+textSpec = TextStyleSpec(text = text)
+)
+mutateProject { it.copy(clips = it.clips + newClip) }
+selectClip(newClip.id)
+openEditorSubPage(EditorSubPage.TEXT_STUDIO)
+}
+​fun addShapeLayer(kind: ShapeKind = ShapeKind.ROUNDED_BOX) {
+val playhead = _uiState.value.playheadMs
+val newClip = TimelineClip(
+type = ClipType.SHAPE,
+title = kind.label,
+startTimeMs = playhead,
+durationMs = 3000L,
+shapeSpec = ShapeStyleSpec(kind = kind)
+)
+mutateProject { it.copy(clips = it.clips + newClip) }
+selectClip(newClip.id)
+openEditorSubPage(EditorSubPage.SHAPE_STUDIO)
+}
+​fun addAudioLayer(uri: Uri) {
+viewModelScope.launch {
+val uriStr = uri.toString()
+val duration = FilmstripThumbnailEngine.probeMediaDurationMs(getApplication(), uriStr)
+val newClip = TimelineClip(
+type = ClipType.AUDIO,
+title = "Audio Track",
+mediaUri = uriStr,
+startTimeMs = _uiState.value.playheadMs,
+durationMs = duration,
+sourceDurationMs = duration
+)
+mutateProject { it.copy(clips = it.clips + newClip) }
+selectClip(newClip.id)
+}
+}
+​fun splitSelectedClipAtPlayhead() {
+val selected = _uiState.value.selectedClip ?: return
+val playhead = _uiState.value.playheadMs
+​if (playhead <= selected.startTimeMs + 200L || playhead >= selected.endTimeMs - 200L) {
+showBanner("Move playhead inside the clip to split")
+return
+}
+​val firstDuration = playhead - selected.startTimeMs
+val secondDuration = selected.durationMs - firstDuration
+​val firstHalf = selected.copy(durationMs = firstDuration)
+val secondHalf = selected.copy(
+id = java.util.UUID.randomUUID().toString(),
+title = "${selected.title} (2)",
+startTimeMs = playhead,
+durationMs = secondDuration,
+trimStartMs = selected.trimStartMs + firstDuration,
+keyframes = emptyList()
+)
+​mutateProject { current ->
+val updated = current.clips.flatMap { clip ->
+if (clip.id == selected.id) listOf(firstHalf, secondHalf) else listOf(clip)
+}
+current.copy(clips = updated)
+}
+selectClip(secondHalf.id)
+}
+​fun deleteSelectedClip() {
+val selectedId = _uiState.value.selectedClipId ?: return
+mutateProject { current ->
+current.copy(clips = current.clips.filterNot { it.id == selectedId })
+}
+selectClip(_uiState.value.activeProject?.clips?.firstOrNull()?.id)
+}
+​fun trimClip(clipId: String, newStartMs: Long, newDurationMs: Long) {
+val safeDuration = newDurationMs.coerceAtLeast(300L)
+val safeStart = newStartMs.coerceAtLeast(0L)
+mutateProject(recordUndo = false) { current ->
+current.copy(
+clips = current.clips.map { clip ->
+if (clip.id == clipId) {
+val deltaStart = safeStart - clip.startTimeMs
+clip.copy(
+startTimeMs = safeStart,
+durationMs = safeDuration,
+trimStartMs = (clip.trimStartMs + deltaStart).coerceAtLeast(0L)
+)
+} else clip
+}
+)
+}
+}
+​fun moveClipTimelinePosition(clipId: String, newStartMs: Long) {
+val safeStart = newStartMs.coerceAtLeast(0L)
+mutateProject(recordUndo = false) { current ->
+current.copy(
+clips = current.clips.map { clip ->
+if (clip.id == clipId) clip.copy(startTimeMs = safeStart) else clip
+}
+)
+}
+}
+​fun updateLayerTransform(
+clipId: String,
+deltaX: Float = 0f,
+deltaY: Float = 0f,
+scaleFactor: Float = 1f,
+rotationDelta: Float = 0f
+) {
+val playhead = _uiState.value.playheadMs
+mutateProject(recordUndo = false) { current ->
+current.copy(
+clips = current.clips.map { clip ->
+if (clip.id != clipId) return@map clip
+val newX = (clip.positionX + deltaX).coerceIn(-1.5f, 1.5f)
+val newY = (clip.positionY + deltaY).coerceIn(-1.5f, 1.5f)
+val newScale = (clip.scale * scaleFactor).coerceIn(0.15f, 5.0f)
+val newRot = (clip.rotationDeg + rotationDelta) % 360f
+​val localMs = (playhead - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+val updatedKeyframes = if (clip.keyframes.isNotEmpty()) {
+val existing = clip.keyframes.find { kotlin.math.abs(it.timeOffsetMs - localMs) < 120L }
+if (existing != null) {
+clip.keyframes.map {
+if (it.id == existing.id) {
+it.copy(
+positionX = newX,
+positionY = newY,
+scale = newScale,
+rotationDeg = newRot
+)
+} else it
+}
+} else {
+clip.keyframes + Keyframe(
+timeOffsetMs = localMs,
+positionX = newX,
+positionY = newY,
+scale = newScale,
+rotationDeg = newRot,
+opacity = clip.opacity
+)
+}
+} else clip.keyframes
+​clip.copy(
+positionX = newX,
+positionY = newY,
+scale = newScale,
+rotationDeg = newRot,
+keyframes = updatedKeyframes
+)
+}
+)
+}
+}
+​fun addOrToggleKeyframeAtPlayhead() {
+val clip = _uiState.value.selectedClip ?: return
+val playhead = _uiState.value.playheadMs
+if (playhead !in clip.startTimeMs..clip.endTimeMs) {
+showBanner("Place playhead over selected clip")
+return
+}
+val localMs = playhead - clip.startTimeMs
+val existing = clip.keyframes.find { kotlin.math.abs(it.timeOffsetMs - localMs) < 120L }
+​mutateProject { current ->
+current.copy(
+clips = current.clips.map { item ->
+if (item.id != clip.id) return@map item
+if (existing != null) {
+item.copy(keyframes = item.keyframes.filterNot { it.id == existing.id })
+} else {
+val eval = MotionCurveEngine.evaluateClipTransform(item, playhead)
+val kf = Keyframe(
+timeOffsetMs = localMs,
+positionX = eval.positionX,
+positionY = eval.positionY,
+scale = eval.scale,
+rotationDeg = eval.rotationDeg,
+opacity = eval.opacity
+)
+item.copy(keyframes = (item.keyframes + kf).sortedBy { it.timeOffsetMs })
+}
+}
+)
+}
+}
+​fun updateKeyframeCurve(curve: CubicBezierCurve) {
+val clip = _uiState.value.selectedClip ?: return
+val sorted = clip.keyframes.sortedBy { it.timeOffsetMs }
+if (sorted.isEmpty()) return
+val playhead = _uiState.value.playheadMs
+val localMs = (playhead - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+val targetKf = sorted.lastOrNull { it.timeOffsetMs <= localMs } ?: sorted.first()
+​mutateProject { current ->
+current.copy(
+clips = current.clips.map { item ->
+if (item.id != clip.id) return@map item
+item.copy(
+keyframes = item.keyframes.map { kf ->
+if (kf.id == targetKf.id) kf.copy(curveToNext = curve) else kf
+}
+)
+}
+)
+}
+}
+​fun setClipTransition(transition: TransitionKind, durationMs: Long = 500L) {
+val clipId = _uiState.value.selectedClipId ?: return
+mutateProject { current ->
+current.copy(
+clips = current.clips.map {
+if (it.id == clipId) it.copy(
+transitionIn = transition,
+transitionDurationMs = durationMs
+) else it
+}
+)
+}
+}
+​fun setClipFilter(filter: FilterKind, intensity: Float = 1.0f) {
+val clipId = _uiState.value.selectedClipId ?: return
+mutateProject { current ->
+current.copy(
+clips = current.clips.map {
+if (it.id == clipId) it.copy(
+filter = filter,
+filterIntensity = intensity.coerceIn(0f, 1f)
+) else it
+}
+)
+}
+}
+​fun setClipSpeed(speed: Float) {
+val clipId = _uiState.value.selectedClipId ?: return
+mutateProject { current ->
+current.copy(
+clips = current.clips.map { clip ->
+if (clip.id == clipId) {
+val safeSpeed = speed.coerceIn(0.25f, 4.0f)
+val ratio = clip.speed / safeSpeed
+clip.copy(
+speed = safeSpeed,
+durationMs = (clip.durationMs * ratio).toLong().coerceAtLeast(300L)
+)
+} else clip
+}
+)
+}
+}
+​fun updateTextSpec(spec: TextStyleSpec) {
+val clipId = _uiState.value.selectedClipId ?: return
+mutateProject { current ->
+current.copy(
+clips = current.clips.map {
+if (it.id == clipId) it.copy(
+title = spec.text.take(18).ifBlank { "Text" },
+textSpec = spec
+) else it
+}
+)
+}
+}
+​fun updateShapeSpec(spec: ShapeStyleSpec) {
+val clipId = _uiState.value.selectedClipId ?: return
+mutateProject { current ->
+current.copy(
+clips = current.clips.map {
+if (it.id == clipId) it.copy(
+title = spec.kind.label,
+shapeSpec = spec
+) else it
+}
+)
+}
+}
+​fun runAiSmartCutOnSelected() {
+val clip = _uiState.value.selectedClip ?: return
+if (clip.type != ClipType.VIDEO) {
+showBanner("Select a video clip for AI Smart Cut")
+return
+}
+viewModelScope.launch {
+showBanner("Analyzing scene transitions offline...")
+val cuts = onnxEngine.detectSmartCutPoints(clip)
+if (cuts.isEmpty()) {
+showBanner("No sudden scene cuts detected in clip")
+return@launch
+}
+val allPoints = (listOf(clip.startTimeMs) + cuts + listOf(clip.endTimeMs)).distinct().sorted()
+val segments = mutableListOf<TimelineClip>()
+for (i in 0 until allPoints.lastIndex) {
+val segStart = allPoints[i]
+val segDur = allPoints[i + 1] - segStart
+if (segDur >= 300L) {
+segments.add(
+clip.copy(
+id = if (i == 0) clip.id else java.util.UUID.randomUUID().toString(),
+title = "{clip.title} #{i + 1}",
+startTimeMs = segStart,
+durationMs = segDur,
+trimStartMs = clip.trimStartMs + (segStart - clip.startTimeMs),
+keyframes = emptyList()
+)
+)
+}
+}
+if (segments.size > 1) {
+mutateProject { current ->
+current.copy(clips = current.clips.flatMap {
+if (it.id == clip.id) segments else listOf(it)
+})
+}
+showBanner("AI Smart Cut created ${segments.size} scene segments")
+}
+}
+}
+​fun undo() {
+val current = _uiState.value.activeProject ?: return
+val prev = undoStack.removeLastOrNull() ?: return
+redoStack.addLast(current)
+_uiState.update { it.copy(activeProject = prev) }
+saveProjectAsync(prev)
+}
+​fun redo() {
+val current = _uiState.value.activeProject ?: return
+val next = redoStack.removeLastOrNull() ?: return
+undoStack.addLast(current)
+_uiState.update { it.copy(activeProject = next) }
+saveProjectAsync(next)
+}
+​val canUndo: Boolean get() = undoStack.isNotEmpty()
+val canRedo: Boolean get() = redoStack.isNotEmpty()
+​private fun mutateProject(recordUndo: Boolean = true, transform: (SpliceProject) -> SpliceProject) {
+val current = _uiState.value.activeProject ?: return
+if (recordUndo) {
+if (undoStack.size >= 30) undoStack.removeFirst()
+undoStack.addLast(current)
+redoStack.clear()
+}
+val updated = transform(current).copy(updatedAtMs = System.currentTimeMillis())
+_uiState.update { it.copy(activeProject = updated) }
+saveProjectAsync(updated)
+}
+​private fun saveProjectAsync(project: SpliceProject) {
+viewModelScope.launch {
+projectRepo.saveProject(project)
+refreshProjects()
+}
+}
+​fun startExport(config: ExportConfig) {
+val project = _uiState.value.activeProject ?: return
+exportJob?.cancel()
+exportJob = viewModelScope.launch {
+exportEngine.exportProject(project, config).collect { state ->
+_uiState.update { it.copy(exportState = state) }
+}
+}
+}
+​fun cancelExport() {
+exportJob?.cancel()
+_uiState.update { it.copy(exportState = ExportState.Idle) }
+}
+​fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsRepo.updateThemeMode(mode) }
+fun setDefaultAspectRatio(ratio: AspectRatioPreset) =
+viewModelScope.launch { settingsRepo.updateDefaultAspectRatio(ratio) }
+fun setDefaultResolution(res: ExportResolution) =
+viewModelScope.launch { settingsRepo.updateDefaultResolution(res) }
+fun setDefaultFps(fps: ExportFps) =
+viewModelScope.launch { settingsRepo.updateDefaultFps(fps) }
+fun setHardwareAcceleration(enabled: Boolean) =
+viewModelScope.launch { settingsRepo.setHardwareAcceleration(enabled) }
+fun setHapticSnap(enabled: Boolean) =
+viewModelScope.launch { settingsRepo.setHapticSnap(enabled) }
+​fun importOnnxModel(uri: Uri) {
+viewModelScope.launch {
+val result = onnxEngine.loadCustomOnnxModel(uri)
+result.onSuccess { name ->
+_uiState.update { it.copy(onnxModelName = name) }
+showBanner("Loaded ONNX model: $name")
+}.onFailure {
+showBanner("Invalid ONNX model file")
+}
+}
+}
+​fun clearAllCache() {
+viewModelScope.launch {
+FilmstripThumbnailEngine.clearCache()
+getApplication<Application>().cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+_uiState.update {
+it.copy(
+filmstrips = emptyMap(),
+cacheSizeLabel = projectRepo.calculateCacheSizeMb()
+)
+}
+showBanner("Filmstrip & render cache cleared")
+}
+}
+​fun showBanner(message: String) {
+_uiState.update { it.copy(statusBanner = message) }
+viewModelScope.launch {
+delay(2600L)
+_uiState.update { if (it.statusBanner == message) it.copy(statusBanner = null) else it }
+}
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/ui/theme/Type.kt", r"""
+package com.dinduy.splice.ui.theme
+​import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.googlefonts.Font
+import androidx.compose.ui.text.googlefonts.GoogleFont
+import androidx.compose.ui.unit.sp
+​val GoogleSansFlexFont = GoogleFont("Google Sans Flex")
+​val GoogleSansFlexFamily = FontFamily(
+Font(googleFont = GoogleSansFlexFont, weight = FontWeight.Normal),
+Font(googleFont = GoogleSansFlexFont, weight = FontWeight.Medium),
+Font(googleFont = GoogleSansFlexFont, weight = FontWeight.SemiBold),
+Font(googleFont = GoogleSansFlexFont, weight = FontWeight.Bold),
+Font(googleFont = GoogleSansFlexFont, weight = FontWeight.ExtraBold)
+)
+​val SpliceTypography = Typography(
+displayLarge = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.ExtraBold,
+fontSize = 44.sp,
+lineHeight = 50.sp,
+letterSpacing = (-0.5).sp
+),
+headlineLarge = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.Bold,
+fontSize = 30.sp,
+lineHeight = 36.sp,
+letterSpacing = (-0.3).sp
+),
+headlineMedium = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.Bold,
+fontSize = 24.sp,
+lineHeight = 30.sp
+),
+titleLarge = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.Bold,
+fontSize = 20.sp,
+lineHeight = 26.sp
+),
+titleMedium = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.SemiBold,
+fontSize = 16.sp,
+lineHeight = 22.sp
+),
+titleSmall = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.SemiBold,
+fontSize = 14.sp,
+lineHeight = 20.sp
+),
+bodyLarge = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.Normal,
+fontSize = 16.sp,
+lineHeight = 24.sp
+),
+bodyMedium = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.Normal,
+fontSize = 14.sp,
+lineHeight = 20.sp
+),
+bodySmall = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.Medium,
+fontSize = 12.sp,
+lineHeight = 16.sp
+),
+labelLarge = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.Bold,
+fontSize = 14.sp,
+lineHeight = 20.sp
+),
+labelMedium = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.SemiBold,
+fontSize = 12.sp,
+lineHeight = 16.sp
+),
+labelSmall = TextStyle(
+fontFamily = GoogleSansFlexFamily,
+fontWeight = FontWeight.Bold,
+fontSize = 11.sp,
+lineHeight = 14.sp
+)
+)
+""")
+​write_file("app/src/main/java/com/dinduy/splice/ui/theme/Theme.kt", r"""
+package com.dinduy.splice.ui.theme
+​import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.dinduy.splice.engine.ThemeMode
+​private val ExpressiveLightScheme = lightColorScheme(
+primary = Color(0xFF1A56DB),
+onPrimary = Color(0xFFFFFFFF),
+primaryContainer = Color(0xFFD9E2FF),
+onPrimaryContainer = Color(0xFF001946),
+secondary = Color(0xFF475D92),
+onSecondary = Color(0xFFFFFFFF),
+secondaryContainer = Color(0xFFD9E2FF),
+onSecondaryContainer = Color(0xFF001946),
+tertiary = Color(0xFF006A6A),
+onTertiary = Color(0xFFFFFFFF),
+tertiaryContainer = Color(0xFF9CF1F0),
+onTertiaryContainer = Color(0xFF002020),
+background = Color(0xFFF8F9FE),
+onBackground = Color(0xFF171C22),
+surface = Color(0xFFF8F9FE),
+onSurface = Color(0xFF171C22),
+surfaceVariant = Color(0xFFE0E2EC),
+onSurfaceVariant = Color(0xFF43474E),
+surfaceContainerLowest = Color(0xFFFFFFFF),
+surfaceContainerLow = Color(0xFFF2F3FA),
+surfaceContainer = Color(0xFFECEEF5),
+surfaceContainerHigh = Color(0xFFE6E8EF),
+surfaceContainerHighest = Color(0xFFE0E2E9),
+outline = Color(0xFF74777F),
+outlineVariant = Color(0xFFC4C6D0)
+)
+​private val ExpressiveDarkScheme = darkColorScheme(
+primary = Color(0xFFA8C7FA),
+onPrimary = Color(0xFF062E6F),
+primaryContainer = Color(0xFF0842A0),
+onPrimaryContainer = Color(0xFFD3E3FD),
+secondary = Color(0xFFB4C5FF),
+onSecondary = Color(0xFF1D305F),
+secondaryContainer = Color(0xFF344777),
+onSecondaryContainer = Color(0xFFDCE1FF),
+tertiary = Color(0xFF80D5D4),
+onTertiary = Color(0xFF003737),
+tertiaryContainer = Color(0xFF004F4F),
+onTertiaryContainer = Color(0xFF9CF1F0),
+background = Color(0xFF0E1015),
+onBackground = Color(0xFFE2E2E9),
+surface = Color(0xFF0E1015),
+onSurface = Color(0xFFE2E2E9),
+surfaceVariant = Color(0xFF43474E),
+onSurfaceVariant = Color(0xFFC4C6D0),
+surfaceContainerLowest = Color(0xFF090B0F),
+surfaceContainerLow = Color(0xFF151820),
+surfaceContainer = Color(0xFF1B1E27),
+surfaceContainerHigh = Color(0xFF232732),
+surfaceContainerHighest = Color(0xFF2C313E),
+outline = Color(0xFF8E9099),
+outlineVariant = Color(0xFF3A3F4B)
+)
+​private val ExpressiveAmoledScheme = darkColorScheme(
+primary = Color(0xFFA8C7FA),
+onPrimary = Color(0xFF002A70),
+primaryContainer = Color(0xFF0A398C),
+onPrimaryContainer = Color(0xFFD3E3FD),
+secondary = Color(0xFFB4C5FF),
+onSecondary = Color(0xFF132654),
+secondaryContainer = Color(0xFF273968),
+onSecondaryContainer = Color(0xFFDCE1FF),
+tertiary = Color(0xFF80D5D4),
+onTertiary = Color(0xFF003737),
+tertiaryContainer = Color(0xFF004B4B),
+onTertiaryContainer = Color(0xFF9CF1F0),
+background = Color(0xFF000000),
+onBackground = Color(0xFFF1F2F6),
+surface = Color(0xFF000000),
+onSurface = Color(0xFFF1F2F6),
+surfaceVariant = Color(0xFF1E2026),
+onSurfaceVariant = Color(0xFFC4C6D0),
+surfaceContainerLowest = Color(0xFF000000),
+surfaceContainerLow = Color(0xFF08090C),
+surfaceContainer = Color(0xFF101217),
+surfaceContainerHigh = Color(0xFF181B22),
+surfaceContainerHighest = Color(0xFF222630),
+outline = Color(0xFF8E9099),
+outlineVariant = Color(0xFF2A2E39)
+)
+​val SpliceExpressiveShapes = Shapes(
+extraSmall = RoundedCornerShape(12.dp),
+small = RoundedCornerShape(16.dp),
+medium = RoundedCornerShape(22.dp),
+large = RoundedCornerShape(28.dp),
+extraLarge = RoundedCornerShape(34.dp)
+)
+​@Composable
+fun DinduySpliceTheme(
+themeMode: ThemeMode,
+content: @Composable () -> Unit
+) {
+val context = LocalContext.current
+val systemDark = isSystemInDarkTheme()
+​val colorScheme = when (themeMode) {
+ThemeMode.AMOLED -> ExpressiveAmoledScheme
+ThemeMode.DARK -> ExpressiveDarkScheme
+ThemeMode.LIGHT -> ExpressiveLightScheme
+ThemeMode.SYSTEM -> {
+if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+} else {
+if (systemDark) ExpressiveDarkScheme else ExpressiveLightScheme
+}
+}
+}
+​MaterialExpressiveTheme(
+colorScheme = colorScheme,
+motionScheme = MotionScheme.expressive(),
+shapes = SpliceExpressiveShapes,
+typography = SpliceTypography,
+content = content
+)
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/ui/components/ExpressiveComponents.kt", r"""
+package com.dinduy.splice.ui.components
+​import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+​@Composable
+fun SpringSurfaceButton(
+onClick: () -> Unit,
+modifier: Modifier = Modifier,
+containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+contentColor: Color = MaterialTheme.colorScheme.onSurface,
+borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+shape: Shape = CircleShape,
+enabled: Boolean = true,
+content: @Composable RowScope.() -> Unit
+) {
+val interactionSource = remember { MutableInteractionSource() }
+val isPressed by interactionSource.collectIsPressedAsState()
+val haptics = LocalHapticFeedback.current
+​val scale by animateFloatAsState(
+targetValue = if (isPressed && enabled) 0.93f else 1f,
+animationSpec = spring(
+dampingRatio = Spring.DampingRatioMediumBouncy,
+stiffness = Spring.StiffnessMedium
+),
+label = "springButtonScale"
+)
+​Surface(
+modifier = modifier
+.graphicsLayer {
+scaleX = scale
+scaleY = scale
+}
+.clip(shape)
+.clickable(
+interactionSource = interactionSource,
+indication = null,
+enabled = enabled
+) {
+haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+onClick()
+},
+shape = shape,
+color = if (enabled) containerColor else containerColor.copy(alpha = 0.45f),
+contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.45f),
+border = BorderStroke(1.dp, borderColor),
+shadowElevation = 0.dp,
+tonalElevation = 0.dp
+) {
+Row(
+modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.Center,
+content = content
+)
+}
+}
+​@Composable
+fun ExpressiveToolPill(
+icon: ImageVector,
+label: String,
+selected: Boolean = false,
+accentColor: Color = MaterialTheme.colorScheme.primaryContainer,
+onAccentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+onClick: () -> Unit
+) {
+val container = if (selected) accentColor else MaterialTheme.colorScheme.surfaceContainerHigh
+val content = if (selected) onAccentColor else MaterialTheme.colorScheme.onSurface
+val border = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+​SpringSurfaceButton(
+onClick = onClick,
+containerColor = container,
+contentColor = content,
+borderColor = border,
+shape = RoundedCornerShape(18.dp)
+) {
+Icon(
+imageVector = icon,
+contentDescription = label,
+modifier = Modifier.size(18.dp)
+)
+Spacer(modifier = Modifier.width(6.dp))
+Text(
+text = label,
+style = MaterialTheme.typography.labelMedium,
+fontWeight = FontWeight.Bold
+)
+}
+}
+​@Composable
+fun ExpressiveStatusToast(
+message: String?,
+modifier: Modifier = Modifier
+) {
+if (message != null) {
+Box(
+modifier = modifier
+.clip(CircleShape)
+.background(MaterialTheme.colorScheme.inverseSurface)
+.padding(horizontal = 18.dp, vertical = 10.dp),
+contentAlignment = Alignment.Center
+) {
+Text(
+text = message,
+style = MaterialTheme.typography.labelMedium,
+color = MaterialTheme.colorScheme.inverseOnSurface
+)
+}
+}
+}
+​fun formatTimecodeMs(ms: Long): String {
+val safe = ms.coerceAtLeast(0L)
+val totalSec = safe / 1000L
+val mins = totalSec / 60L
+val secs = totalSec % 60L
+val tenths = (safe % 1000L) / 100L
+return String.format("%02d:%02d.%d", mins, secs, tenths)
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/ui/screens/HomeScreen.kt", r"""
+package com.dinduy.splice.ui.screens
+​import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.dinduy.splice.engine.AspectRatioPreset
+import com.dinduy.splice.engine.SpliceProject
+import com.dinduy.splice.ui.components.SpringSurfaceButton
+import com.dinduy.splice.ui.components.formatTimecodeMs
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+​@Composable
+fun HomeScreen(
+projects: List<SpliceProject>,
+cacheSizeLabel: String,
+onCreateProjectWithMedia: (List<Uri>) -> Unit,
+onCreateBlankProject: () -> Unit,
+onOpenProject: (SpliceProject) -> Unit,
+onDeleteProject: (String) -> Unit
+) {
+var selectedFilterRatio by remember { mutableStateOf<AspectRatioPreset?>(null) }
+​val mediaPickerLauncher = rememberLauncherForActivityResult(
+contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 12)
+) { uris ->
+if (uris.isNotEmpty()) {
+onCreateProjectWithMedia(uris)
+}
+}
+​val filteredProjects = remember(projects, selectedFilterRatio) {
+if (selectedFilterRatio == null) projects
+else projects.filter { it.aspectRatio == selectedFilterRatio }
+}
+​Column(
+modifier = Modifier
+.fillMaxSize()
+.background(MaterialTheme.colorScheme.background)
+.padding(horizontal = 20.dp)
+) {
+Spacer(modifier = Modifier.height(16.dp))
+​Row(
+modifier = Modifier.fillMaxWidth(),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column {
+Text(
+text = "Projects",
+style = MaterialTheme.typography.headlineLarge,
+color = MaterialTheme.colorScheme.onBackground
+)
+Text(
+text = "${projects.size} saved • Cache $cacheSizeLabel",
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+​SpringSurfaceButton(
+onClick = onCreateBlankProject,
+containerColor = MaterialTheme.colorScheme.secondaryContainer,
+contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+borderColor = MaterialTheme.colorScheme.outlineVariant
+) {
+Icon(
+imageVector = Icons.Rounded.AspectRatio,
+contentDescription = "Blank Canvas",
+modifier = Modifier.size(18.dp)
+)
+Spacer(modifier = Modifier.width(6.dp))
+Text(
+text = "Canvas",
+style = MaterialTheme.typography.labelLarge
+)
+}
+}
+​Spacer(modifier = Modifier.height(16.dp))
+​Surface(
+modifier = Modifier
+.fillMaxWidth()
+.clip(RoundedCornerShape(28.dp))
+.clickable {
+mediaPickerLauncher.launch(
+PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+)
+},
+shape = RoundedCornerShape(28.dp),
+color = MaterialTheme.colorScheme.primaryContainer,
+contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+shadowElevation = 0.dp
+) {
+Row(
+modifier = Modifier
+.fillMaxWidth()
+.padding(horizontal = 22.dp, vertical = 22.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column(modifier = Modifier.weight(1f)) {
+Text(
+text = "New Video Project",
+style = MaterialTheme.typography.titleLarge,
+fontWeight = FontWeight.ExtraBold
+)
+Spacer(modifier = Modifier.height(4.dp))
+Text(
+text = "Import clips, animate keyframes, apply GL shaders",
+style = MaterialTheme.typography.bodyMedium,
+color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+)
+}
+​Spacer(modifier = Modifier.width(14.dp))
+​Box(
+modifier = Modifier
+.size(52.dp)
+.clip(RoundedCornerShape(18.dp))
+.background(MaterialTheme.colorScheme.primary),
+contentAlignment = Alignment.Center
+) {
+Icon(
+imageVector = Icons.Rounded.Add,
+contentDescription = "Create Project",
+tint = MaterialTheme.colorScheme.onPrimary,
+modifier = Modifier.size(28.dp)
+)
+}
+}
+}
+​Spacer(modifier = Modifier.height(16.dp))
+​LazyRow(
+horizontalArrangement = Arrangement.spacedBy(8.dp),
+modifier = Modifier.fillMaxWidth()
+) {
+item {
+FilterChip(
+selected = selectedFilterRatio == null,
+onClick = { selectedFilterRatio = null },
+label = { Text("All", style = MaterialTheme.typography.labelMedium) },
+shape = CircleShape
+)
+}
+items(AspectRatioPreset.entries) { ratio ->
+FilterChip(
+selected = selectedFilterRatio == ratio,
+onClick = {
+selectedFilterRatio = if (selectedFilterRatio == ratio) null else ratio
+},
+label = { Text(ratio.label, style = MaterialTheme.typography.labelMedium) },
+shape = CircleShape
+)
+}
+}
+​Spacer(modifier = Modifier.height(12.dp))
+​if (filteredProjects.isEmpty()) {
+Box(
+modifier = Modifier
+.fillMaxWidth()
+.weight(1f),
+contentAlignment = Alignment.Center
+) {
+Surface(
+shape = RoundedCornerShape(28.dp),
+color = MaterialTheme.colorScheme.surfaceContainerLow,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+shadowElevation = 0.dp
+) {
+Column(
+modifier = Modifier.padding(28.dp),
+horizontalAlignment = Alignment.CenterHorizontally
+) {
+Icon(
+imageVector = Icons.Rounded.MovieEdit,
+contentDescription = null,
+tint = MaterialTheme.colorScheme.primary,
+modifier = Modifier.size(40.dp)
+)
+Spacer(modifier = Modifier.height(12.dp))
+Text(
+text = "No projects yet",
+style = MaterialTheme.typography.titleMedium
+)
+Spacer(modifier = Modifier.height(4.dp))
+Text(
+text = "Tap New Video Project above to select videos from your device.",
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+}
+}
+} else {
+LazyColumn(
+modifier = Modifier
+.fillMaxWidth()
+.weight(1f)
+.animateContentSize(
+animationSpec = spring(
+dampingRatio = Spring.DampingRatioLowBouncy,
+stiffness = Spring.StiffnessMediumLow
+)
+),
+verticalArrangement = Arrangement.spacedBy(12.dp),
+contentPadding = PaddingValues(bottom = 24.dp)
+) {
+items(filteredProjects, key = { it.id }) { project ->
+ProjectExpressiveCard(
+project = project,
+onOpen = { onOpenProject(project) },
+onDelete = { onDeleteProject(project.id) }
+)
+}
+}
+}
+}
+}
+​@Composable
+private fun ProjectExpressiveCard(
+project: SpliceProject,
+onOpen: () -> Unit,
+onDelete: () -> Unit
+) {
+val dateLabel = remember(project.updatedAtMs) {
+SimpleDateFormat("MMM dd, HH:mm", Locale.US).format(Date(project.updatedAtMs))
+}
+​Surface(
+modifier = Modifier
+.fillMaxWidth()
+.clip(RoundedCornerShape(24.dp))
+.clickable(onClick = onOpen),
+shape = RoundedCornerShape(24.dp),
+color = MaterialTheme.colorScheme.surfaceContainer,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+shadowElevation = 0.dp
+) {
+Row(
+modifier = Modifier
+.fillMaxWidth()
+.padding(16.dp),
+verticalAlignment = Alignment.CenterVertically
+) {
+Box(
+modifier = Modifier
+.size(56.dp)
+.clip(RoundedCornerShape(16.dp))
+.background(MaterialTheme.colorScheme.secondaryContainer),
+contentAlignment = Alignment.Center
+) {
+Text(
+text = project.aspectRatio.label,
+style = MaterialTheme.typography.labelLarge,
+color = MaterialTheme.colorScheme.onSecondaryContainer
+)
+}
+​Spacer(modifier = Modifier.width(14.dp))
+​Column(modifier = Modifier.weight(1f)) {
+Text(
+text = project.name,
+style = MaterialTheme.typography.titleMedium,
+maxLines = 1,
+overflow = TextOverflow.Ellipsis
+)
+Spacer(modifier = Modifier.height(4.dp))
+Text(
+text = "${formatTimecodeMs(project.totalDurationMs)} • ${project.clips.size} layers • $dateLabel",
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+​IconButton(onClick = onDelete) {
+Icon(
+imageVector = Icons.Rounded.DeleteOutline,
+contentDescription = "Delete Project",
+tint = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+}
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/ui/screens/SettingsScreen.kt", r"""
+package com.dinduy.splice.ui.screens
+​import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.dinduy.splice.data.UserSettings
+import com.dinduy.splice.engine.AspectRatioPreset
+import com.dinduy.splice.engine.ExportFps
+import com.dinduy.splice.engine.ExportResolution
+import com.dinduy.splice.engine.ThemeMode
+import com.dinduy.splice.ui.components.SpringSurfaceButton
+​@Composable
+fun SettingsScreen(
+settings: UserSettings,
+cacheSizeLabel: String,
+onnxModelName: String?,
+onSelectThemeMode: (ThemeMode) -> Unit,
+onSelectDefaultRatio: (AspectRatioPreset) -> Unit,
+onSelectDefaultRes: (ExportResolution) -> Unit,
+onSelectDefaultFps: (ExportFps) -> Unit,
+onToggleHwAccel: (Boolean) -> Unit,
+onToggleHaptics: (Boolean) -> Unit,
+onImportOnnxModel: (Uri) -> Unit,
+onClearCache: () -> Unit
+) {
+val onnxPicker = rememberLauncherForActivityResult(
+contract = ActivityResultContracts.OpenDocument()
+) { uri ->
+if (uri != null) onImportOnnxModel(uri)
+}
+​Column(
+modifier = Modifier
+.fillMaxSize()
+.background(MaterialTheme.colorScheme.background)
+.verticalScroll(rememberScrollState())
+.padding(horizontal = 20.dp, vertical = 16.dp),
+verticalArrangement = Arrangement.spacedBy(16.dp)
+) {
+Text(
+text = "Settings",
+style = MaterialTheme.typography.headlineLarge,
+color = MaterialTheme.colorScheme.onBackground
+)
+​SettingsSectionCard(title = "Appearance & AMOLED") {
+ThemeMode.entries.forEach { mode ->
+val selected = settings.themeMode == mode
+Surface(
+modifier = Modifier
+.fillMaxWidth()
+.clip(RoundedCornerShape(18.dp))
+.clickable { onSelectThemeMode(mode) },
+shape = RoundedCornerShape(18.dp),
+color = if (selected) {
+MaterialTheme.colorScheme.primaryContainer
+} else {
+MaterialTheme.colorScheme.surfaceContainerLow
+},
+border = BorderStroke(
+1.dp,
+if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+),
+shadowElevation = 0.dp
+) {
+Row(
+modifier = Modifier
+.fillMaxWidth()
+.padding(horizontal = 16.dp, vertical = 14.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column(modifier = Modifier.weight(1f)) {
+Text(
+text = mode.label,
+style = MaterialTheme.typography.titleSmall,
+color = if (selected) {
+MaterialTheme.colorScheme.onPrimaryContainer
+} else {
+MaterialTheme.colorScheme.onSurface
+}
+)
+Text(
+text = mode.subtitle,
+style = MaterialTheme.typography.bodySmall,
+color = if (selected) {
+MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+} else {
+MaterialTheme.colorScheme.onSurfaceVariant
+}
+)
+}
+if (selected) {
+Icon(
+imageVector = Icons.Rounded.CheckCircle,
+contentDescription = "Selected",
+tint = MaterialTheme.colorScheme.primary
+)
+}
+}
+}
+}
+}
+​SettingsSectionCard(title = "Default Canvas & Export") {
+Text(
+text = "Default Aspect Ratio",
+style = MaterialTheme.typography.labelLarge,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+Row(
+modifier = Modifier.fillMaxWidth(),
+horizontalArrangement = Arrangement.spacedBy(8.dp)
+) {
+AspectRatioPreset.entries.forEach { preset ->
+FilterChip(
+selected = settings.defaultAspectRatio == preset,
+onClick = { onSelectDefaultRatio(preset) },
+label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
+shape = CircleShape
+)
+}
+}
+​Spacer(modifier = Modifier.height(6.dp))
+Text(
+text = "Export Resolution",
+style = MaterialTheme.typography.labelLarge,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+Row(
+modifier = Modifier.fillMaxWidth(),
+horizontalArrangement = Arrangement.spacedBy(8.dp)
+) {
+ExportResolution.entries.forEach { res ->
+FilterChip(
+selected = settings.defaultResolution == res,
+onClick = { onSelectDefaultRes(res) },
+label = { Text(res.label, style = MaterialTheme.typography.labelSmall) },
+shape = CircleShape
+)
+}
+}
+​Spacer(modifier = Modifier.height(6.dp))
+Text(
+text = "Frame Rate",
+style = MaterialTheme.typography.labelLarge,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+Row(
+modifier = Modifier.fillMaxWidth(),
+horizontalArrangement = Arrangement.spacedBy(8.dp)
+) {
+ExportFps.entries.forEach { fps ->
+FilterChip(
+selected = settings.defaultFps == fps,
+onClick = { onSelectDefaultFps(fps) },
+label = { Text(fps.label, style = MaterialTheme.typography.labelSmall) },
+shape = CircleShape
+)
+}
+}
+}
+​SettingsSectionCard(title = "Media3 Engine & Offline AI") {
+Row(
+modifier = Modifier.fillMaxWidth(),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column(modifier = Modifier.weight(1f)) {
+Text("Hardware OpenGL Acceleration", style = MaterialTheme.typography.titleSmall)
+Text(
+"Use Media3 GPU shaders for real-time preview & export",
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+Switch(
+checked = settings.hardwareAcceleration,
+onCheckedChange = onToggleHwAccel
+)
+}
+​Row(
+modifier = Modifier.fillMaxWidth(),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column(modifier = Modifier.weight(1f)) {
+Text("Timeline Magnetic Haptics", style = MaterialTheme.typography.titleSmall)
+Text(
+"Tactile feedback when snapping clips & keyframes",
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+Switch(
+checked = settings.hapticTimelineSnap,
+onCheckedChange = onToggleHaptics
+)
+}
+​HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+​Row(
+modifier = Modifier.fillMaxWidth(),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column(modifier = Modifier.weight(1f)) {
+Text("ONNX Runtime Smart Engine", style = MaterialTheme.typography.titleSmall)
+Text(
+text = onnxModelName ?: "Built-in offline scene detector active",
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+SpringSurfaceButton(
+onClick = { onnxPicker.launch(arrayOf("/")) },
+containerColor = MaterialTheme.colorScheme.secondaryContainer,
+contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+) {
+Text("Load .onnx", style = MaterialTheme.typography.labelMedium)
+}
+}
+​Row(
+modifier = Modifier.fillMaxWidth(),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column(modifier = Modifier.weight(1f)) {
+Text("Filmstrip & Render Cache", style = MaterialTheme.typography.titleSmall)
+Text(
+text = "Currently using $cacheSizeLabel",
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+SpringSurfaceButton(
+onClick = onClearCache,
+containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+contentColor = MaterialTheme.colorScheme.onSurface
+) {
+Text("Clear", style = MaterialTheme.typography.labelMedium)
+}
+}
+}
+​Spacer(modifier = Modifier.height(24.dp))
+}
+}
+​@Composable
+private fun SettingsSectionCard(
+title: String,
+content: @Composable ColumnScope.() -> Unit
+) {
+Surface(
+modifier = Modifier.fillMaxWidth(),
+shape = RoundedCornerShape(26.dp),
+color = MaterialTheme.colorScheme.surfaceContainer,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+shadowElevation = 0.dp
+) {
+Column(
+modifier = Modifier
+.fillMaxWidth()
+.padding(18.dp),
+verticalArrangement = Arrangement.spacedBy(12.dp)
+) {
+Text(
+text = title,
+style = MaterialTheme.typography.titleMedium,
+fontWeight = FontWeight.Bold,
+color = MaterialTheme.colorScheme.primary
+)
+content()
+}
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/ui/screens/EditorScreen.kt", r"""
+package com.dinduy.splice.ui.screens
+​import android.graphics.Bitmap
+import android.net.Uri
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.dinduy.splice.engine.*
+import com.dinduy.splice.ui.components.ExpressiveToolPill
+import com.dinduy.splice.ui.components.SpringSurfaceButton
+import com.dinduy.splice.ui.components.formatTimecodeMs
+import com.dinduy.splice.viewmodel.EditorSubPage
+import com.dinduy.splice.viewmodel.SpliceUiState
+import com.dinduy.splice.viewmodel.SpliceViewModel
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+​@Composable
+fun EditorScreen(
+state: SpliceUiState,
+viewModel: SpliceViewModel,
+onNavigateBack: () -> Unit
+) {
+val project = state.activeProject ?: return
+val selectedClip = state.selectedClip
+val haptics = LocalHapticFeedback.current
+​val addVideoLauncher = rememberLauncherForActivityResult(
+contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8)
+) { uris ->
+if (uris.isNotEmpty()) viewModel.appendMediaClips(uris, asOverlay = false)
+}
+​val addOverlayLauncher = rememberLauncherForActivityResult(
+contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+) { uris ->
+if (uris.isNotEmpty()) viewModel.appendMediaClips(uris, asOverlay = true)
+}
+​val addAudioLauncher = rememberLauncherForActivityResult(
+contract = ActivityResultContracts.OpenDocument()
+) { uri ->
+if (uri != null) viewModel.addAudioLayer(uri)
+}
+​Column(
+modifier = Modifier
+.fillMaxSize()
+.background(MaterialTheme.colorScheme.background)
+) {
+Row(
+modifier = Modifier
+.fillMaxWidth()
+.padding(horizontal = 12.dp, vertical = 8.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Row(verticalAlignment = Alignment.CenterVertically) {
+IconButton(onClick = onNavigateBack) {
+Icon(
+imageVector = Icons.Rounded.ArrowBack,
+contentDescription = "Back to Projects",
+tint = MaterialTheme.colorScheme.onBackground
+)
+}
+​SpringSurfaceButton(
+onClick = {
+val all = AspectRatioPreset.entries
+val next = all[(all.indexOf(project.aspectRatio) + 1) % all.size]
+viewModel.setAspectRatio(next)
+},
+containerColor = MaterialTheme.colorScheme.secondaryContainer,
+contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+) {
+Icon(
+imageVector = Icons.Rounded.CropFree,
+contentDescription = "Aspect Ratio",
+modifier = Modifier.size(16.dp)
+)
+Spacer(modifier = Modifier.width(6.dp))
+Text(
+text = project.aspectRatio.label,
+style = MaterialTheme.typography.labelMedium
+)
+}
+}
+​Row(
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.spacedBy(4.dp)
+) {
+IconButton(
+onClick = { viewModel.undo() },
+enabled = viewModel.canUndo
+) {
+Icon(
+imageVector = Icons.Rounded.Undo,
+contentDescription = "Undo"
+)
+}
+IconButton(
+onClick = { viewModel.redo() },
+enabled = viewModel.canRedo
+) {
+Icon(
+imageVector = Icons.Rounded.Redo,
+contentDescription = "Redo"
+)
+}
+​SpringSurfaceButton(
+onClick = { viewModel.openEditorSubPage(EditorSubPage.EXPORT_STUDIO) },
+containerColor = MaterialTheme.colorScheme.primary,
+contentColor = MaterialTheme.colorScheme.onPrimary,
+borderColor = MaterialTheme.colorScheme.primary
+) {
+Icon(
+imageVector = Icons.Rounded.IosShare,
+contentDescription = "Export",
+modifier = Modifier.size(16.dp)
+)
+Spacer(modifier = Modifier.width(6.dp))
+Text(
+text = "Export",
+style = MaterialTheme.typography.labelLarge
+)
+}
+}
+}
+​Box(
+modifier = Modifier
+.fillMaxWidth()
+.weight(0.44f)
+.padding(horizontal = 16.dp),
+contentAlignment = Alignment.Center
+) {
+InteractivePreviewStage(
+project = project,
+playheadMs = state.playheadMs,
+isPlaying = state.isPlaying,
+selectedClipId = state.selectedClipId,
+onSelectClip = { viewModel.selectClip(it) },
+onTransformClip = { clipId, dx, dy, scaleFactor, rotDelta ->
+viewModel.updateLayerTransform(clipId, dx, dy, scaleFactor, rotDelta)
+}
+)
+}
+​Row(
+modifier = Modifier
+.fillMaxWidth()
+.padding(horizontal = 16.dp, vertical = 6.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Text(
+text = "${formatTimecodeMs(state.playheadMs)} / ${formatTimecodeMs(project.totalDurationMs)}",
+style = MaterialTheme.typography.labelMedium,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+​SpringSurfaceButton(
+onClick = { viewModel.togglePlayPause() },
+containerColor = MaterialTheme.colorScheme.primaryContainer,
+contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+) {
+Icon(
+imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+contentDescription = if (state.isPlaying) "Pause" else "Play",
+modifier = Modifier.size(22.dp)
+)
+}
+​Row(
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.spacedBy(8.dp)
+) {
+val hasKeyframeHere = remember(selectedClip, state.playheadMs) {
+val clip = selectedClip ?: return@remember false
+val local = state.playheadMs - clip.startTimeMs
+clip.keyframes.any { abs(it.timeOffsetMs - local) < 120L }
+}
+​SpringSurfaceButton(
+onClick = {
+haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+viewModel.addOrToggleKeyframeAtPlayhead()
+},
+enabled = selectedClip != null,
+containerColor = if (hasKeyframeHere) {
+MaterialTheme.colorScheme.tertiaryContainer
+} else {
+MaterialTheme.colorScheme.surfaceContainerHigh
+},
+contentColor = if (hasKeyframeHere) {
+MaterialTheme.colorScheme.onTertiaryContainer
+} else {
+MaterialTheme.colorScheme.onSurface
+}
+) {
+Icon(
+imageVector = Icons.Rounded.Diamond,
+contentDescription = "Toggle Keyframe",
+modifier = Modifier.size(16.dp)
+)
+Spacer(modifier = Modifier.width(4.dp))
+Text("Key", style = MaterialTheme.typography.labelSmall)
+}
+​if ((selectedClip?.keyframes?.size ?: 0) >= 2) {
+SpringSurfaceButton(
+onClick = { viewModel.openEditorSubPage(EditorSubPage.CURVE_STUDIO) },
+containerColor = MaterialTheme.colorScheme.secondaryContainer,
+contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+) {
+Icon(
+imageVector = Icons.Rounded.Timeline,
+contentDescription = "Curve Editor",
+modifier = Modifier.size(16.dp)
+)
+Spacer(modifier = Modifier.width(4.dp))
+Text("Curve", style = MaterialTheme.typography.labelSmall)
+}
+}
+}
+}
+​Surface(
+modifier = Modifier
+.fillMaxWidth()
+.weight(0.42f)
+.padding(horizontal = 12.dp),
+shape = RoundedCornerShape(24.dp),
+color = MaterialTheme.colorScheme.surfaceContainerLow,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+shadowElevation = 0.dp
+) {
+MultiLayerTimeline(
+project = project,
+playheadMs = state.playheadMs,
+selectedClipId = state.selectedClipId,
+pxPerSec = state.timelineZoomPxPerSec,
+filmstrips = state.filmstrips,
+onZoomChange = { viewModel.setTimelineZoom(it) },
+onScrub = { viewModel.scrubTo(it) },
+onSelectClip = { viewModel.selectClip(it) },
+onTrimClip = { id, start, dur -> viewModel.trimClip(id, start, dur) },
+onMoveClip = { id, start -> viewModel.moveClipTimelinePosition(id, start) },
+onTapTransitionBadge = { clipId ->
+viewModel.selectClip(clipId)
+viewModel.openEditorSubPage(EditorSubPage.TRANSITION_STUDIO)
+}
+)
+}
+​LazyRow(
+modifier = Modifier
+.fillMaxWidth()
+.padding(vertical = 10.dp),
+contentPadding = PaddingValues(horizontal = 14.dp),
+horizontalArrangement = Arrangement.spacedBy(8.dp)
+) {
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.VideoLibrary,
+label = "+ Video",
+onClick = {
+addVideoLauncher.launch(
+PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+)
+}
+)
+}
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.Layers,
+label = "+ Overlay",
+onClick = {
+addOverlayLauncher.launch(
+PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+)
+}
+)
+}
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.TextFields,
+label = "+ Text",
+onClick = { viewModel.addTextLayer() }
+)
+}
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.Category,
+label = "+ Shape",
+onClick = { viewModel.addShapeLayer() }
+)
+}
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.MusicNote,
+label = "+ Audio",
+onClick = { addAudioLauncher.launch(arrayOf("audio/*")) }
+)
+}
+​if (selectedClip != null) {
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.ContentCut,
+label = "Split",
+onClick = { viewModel.splitSelectedClipAtPlayhead() }
+)
+}
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.AutoAwesomeMotion,
+label = "Transition",
+selected = selectedClip.transitionIn != TransitionKind.NONE,
+onClick = { viewModel.openEditorSubPage(EditorSubPage.TRANSITION_STUDIO) }
+)
+}
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.Tune,
+label = "Filter",
+selected = selectedClip.filter != FilterKind.NONE,
+onClick = { viewModel.openEditorSubPage(EditorSubPage.FILTER_STUDIO) }
+)
+}
+if (selectedClip.type == ClipType.TEXT) {
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.Edit,
+label = "Edit Text",
+onClick = { viewModel.openEditorSubPage(EditorSubPage.TEXT_STUDIO) }
+)
+}
+}
+if (selectedClip.type == ClipType.SHAPE) {
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.Interests,
+label = "Edit Shape",
+onClick = { viewModel.openEditorSubPage(EditorSubPage.SHAPE_STUDIO) }
+)
+}
+}
+if (selectedClip.type == ClipType.VIDEO) {
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.Speed,
+label = "Speed ${selectedClip.speed}x",
+onClick = {
+val speeds = listOf(0.5f, 1.0f, 1.5f, 2.0f)
+val next = speeds[(speeds.indexOf(selectedClip.speed) + 1) % speeds.size]
+viewModel.setClipSpeed(next)
+}
+)
+}
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.AutoFixHigh,
+label = "AI Smart Cut",
+onClick = { viewModel.runAiSmartCutOnSelected() }
+)
+}
+}
+item {
+ExpressiveToolPill(
+icon = Icons.Rounded.DeleteOutline,
+label = "Delete",
+accentColor = MaterialTheme.colorScheme.errorContainer,
+onAccentColor = MaterialTheme.colorScheme.onErrorContainer,
+selected = true,
+onClick = { viewModel.deleteSelectedClip() }
+)
+}
+}
+}
+}
+}
+​@Composable
+private fun InteractivePreviewStage(
+project: SpliceProject,
+playheadMs: Long,
+isPlaying: Boolean,
+selectedClipId: String?,
+onSelectClip: (String?) -> Unit,
+onTransformClip: (String, Float, Float, Float, Float) -> Unit
+) {
+val context = LocalContext.current
+val animatedRatio by animateFloatAsState(
+targetValue = project.aspectRatio.ratio,
+animationSpec = spring(
+dampingRatio = Spring.DampingRatioLowBouncy,
+stiffness = Spring.StiffnessMediumLow
+),
+label = "canvasAspectMorph"
+)
+​val activeVideoClip = remember(project.clips, playheadMs) {
+project.clips
+.filter { it.type == ClipType.VIDEO && !it.mediaUri.isNullOrBlank() }
+.firstOrNull { playheadMs in it.startTimeMs..it.endTimeMs }
+?: project.clips.firstOrNull { it.type == ClipType.VIDEO && !it.mediaUri.isNullOrBlank() }
+}
+​val exoPlayer = remember {
+ExoPlayer.Builder(context).build().apply {
+repeatMode = ExoPlayer.REPEAT_MODE_ONE
+}
+}
+​DisposableEffect(Unit) {
+onDispose { exoPlayer.release() }
+}
+​val currentMediaUri = activeVideoClip?.mediaUri
+LaunchedEffect(currentMediaUri) {
+if (currentMediaUri != null) {
+exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(currentMediaUri)))
+exoPlayer.prepare()
+} else {
+exoPlayer.clearMediaItems()
+}
+}
+​LaunchedEffect(isPlaying) {
+if (isPlaying && currentMediaUri != null) exoPlayer.play() else exoPlayer.pause()
+}
+​LaunchedEffect(playheadMs, isPlaying, activeVideoClip?.id) {
+if (!isPlaying && activeVideoClip != null && currentMediaUri != null) {
+val localOffset = (playheadMs - activeVideoClip.startTimeMs).coerceAtLeast(0L)
+val targetPos = activeVideoClip.trimStartMs + (localOffset * activeVideoClip.speed).toLong()
+exoPlayer.seekTo(targetPos)
+}
+}
+​val visibleLayers = remember(project.clips, playheadMs) {
+project.clips.filter { playheadMs in it.startTimeMs..it.endTimeMs }
+}
+​Box(
+modifier = Modifier
+.aspectRatio(animatedRatio)
+.fillMaxHeight()
+.clip(RoundedCornerShape(20.dp))
+.background(Color(0xFF0A0B0E))
+.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
+contentAlignment = Alignment.Center
+) {
+if (activeVideoClip != null && currentMediaUri != null) {
+val videoTransform = MotionCurveEngine.evaluateClipTransform(activeVideoClip, playheadMs)
+AndroidView(
+factory = { ctx ->
+PlayerView(ctx).apply {
+useController = false
+player = exoPlayer
+layoutParams = FrameLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT,
+ViewGroup.LayoutParams.MATCH_PARENT
+)
+}
+},
+modifier = Modifier
+.fillMaxSize()
+.graphicsLayer {
+translationX = videoTransform.positionX * 180f
+translationY = videoTransform.positionY * 180f
+scaleX = videoTransform.scale
+scaleY = videoTransform.scale
+rotationZ = videoTransform.rotationDeg
+alpha = videoTransform.opacity
+}
+)
+}
+​visibleLayers.filter { it.type != ClipType.VIDEO && it.type != ClipType.AUDIO }.forEach { layer ->
+val eval = MotionCurveEngine.evaluateClipTransform(layer, playheadMs)
+val isSelected = layer.id == selectedClipId
+​Box(
+modifier = Modifier
+.graphicsLayer {
+translationX = eval.positionX * 180f
+translationY = eval.positionY * 180f
+scaleX = eval.scale
+scaleY = eval.scale
+rotationZ = eval.rotationDeg
+alpha = eval.opacity
+}
+.pointerInput(layer.id) {
+detectTransformGestures { _, pan, zoom, rotation ->
+onSelectClip(layer.id)
+onTransformClip(
+layer.id,
+pan.x / 180f,
+pan.y / 180f,
+zoom,
+rotation
+)
+}
+}
+.clickable { onSelectClip(layer.id) }
+.then(
+if (isSelected) {
+Modifier.border(
+1.5.dp,
+MaterialTheme.colorScheme.primary,
+RoundedCornerShape(12.dp)
+)
+} else Modifier
+)
+.padding(6.dp),
+contentAlignment = Alignment.Center
+) {
+when (layer.type) {
+ClipType.TEXT -> {
+val spec = layer.textSpec ?: TextStyleSpec()
+Box(
+modifier = Modifier
+.clip(CircleShape)
+.background(
+if (spec.hasContainerPill) Color(spec.containerColorArgb)
+else Color.Transparent
+)
+.padding(horizontal = 14.dp, vertical = 6.dp)
+) {
+Text(
+text = spec.text,
+color = Color(spec.colorArgb),
+fontSize = spec.fontSizeSp.sp,
+fontWeight = if (spec.isBold) FontWeight.Bold else FontWeight.Normal
+)
+}
+}
+ClipType.SHAPE -> {
+val spec = layer.shapeSpec ?: ShapeStyleSpec()
+val fillColor = Color(spec.fillColorArgb)
+val strokeColor = Color(spec.strokeColorArgb)
+Canvas(modifier = Modifier.size(96.dp)) {
+val strokePx = spec.strokeWidthDp.dp.toPx()
+when (spec.kind) {
+ShapeKind.CIRCLE -> {
+drawCircle(color = fillColor)
+drawCircle(color = strokeColor, style = Stroke(strokePx))
+}
+ShapeKind.ROUNDED_BOX -> {
+drawRoundRect(
+color = fillColor,
+cornerRadius = androidx.compose.ui.geometry.CornerRadius(24f, 24f)
+)
+}
+ShapeKind.PILL_BADGE -> {
+drawRoundRect(
+color = fillColor,
+topLeft = Offset(0f, size.height * 0.22f),
+size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.56f),
+cornerRadius = androidx.compose.ui.geometry.CornerRadius(999f, 999f)
+)
+}
+ShapeKind.DIAMOND -> {
+val path = androidx.compose.ui.graphics.Path().apply {
+moveTo(size.width / 2f, 0f)
+lineTo(size.width, size.height / 2f)
+lineTo(size.width / 2f, size.height)
+lineTo(0f, size.height / 2f)
+close()
+}
+drawPath(path, color = fillColor)
+}
+ShapeKind.STAR_BURST -> {
+val path = androidx.compose.ui.graphics.Path()
+val cx = size.width / 2f
+val cy = size.height / 2f
+val outerR = size.minDimension / 2f
+val innerR = outerR * 0.45f
+for (i in 0 until 10) {
+val angle = Math.toRadians((i * 36.0) - 90.0)
+val r = if (i % 2 == 0) outerR else innerR
+val x = cx + (r * cos(angle)).toFloat()
+val y = cy + (r * sin(angle)).toFloat()
+if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+}
+path.close()
+drawPath(path, color = fillColor)
+}
+}
+}
+}
+ClipType.OVERLAY_MEDIA -> {
+Surface(
+shape = RoundedCornerShape(12.dp),
+color = MaterialTheme.colorScheme.tertiaryContainer,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary)
+) {
+Row(
+modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+verticalAlignment = Alignment.CenterVertically
+) {
+Icon(
+imageVector = Icons.Rounded.PictureInPictureAlt,
+contentDescription = null,
+modifier = Modifier.size(16.dp)
+)
+Spacer(modifier = Modifier.width(6.dp))
+Text(layer.title, style = MaterialTheme.typography.labelMedium)
+}
+}
+}
+else -> Unit
+}
+}
+}
+}
+}
+​@Composable
+private fun MultiLayerTimeline(
+project: SpliceProject,
+playheadMs: Long,
+selectedClipId: String?,
+pxPerSec: Float,
+filmstrips: Map<String, List<Bitmap>>,
+onZoomChange: (Float) -> Unit,
+onScrub: (Long) -> Unit,
+onSelectClip: (String?) -> Unit,
+onTrimClip: (String, Long, Long) -> Unit,
+onMoveClip: (String, Long) -> Unit,
+onTapTransitionBadge: (String) -> Unit
+) {
+val density = LocalDensity.current
+val horizontalScroll = rememberScrollState()
+val verticalScroll = rememberScrollState()
+val haptics = LocalHapticFeedback.current
+​val totalSec = ((project.totalDurationMs + 3000L) / 1000f).coerceAtLeast(8f)
+val timelineWidthDp = (totalSec * pxPerSec).dp
+val playheadOffsetDp = ((playheadMs / 1000f) * pxPerSec).dp
+​val tracks = remember(project.clips) {
+listOf(
+"Video" to project.clips.filter { it.type == ClipType.VIDEO },
+"Overlay" to project.clips.filter { it.type == ClipType.OVERLAY_MEDIA },
+"Text & Shape" to project.clips.filter { it.type == ClipType.TEXT || it.type == ClipType.SHAPE },
+"Audio" to project.clips.filter { it.type == ClipType.AUDIO }
+)
+}
+​Box(
+modifier = Modifier
+.fillMaxSize()
+.pointerInput(pxPerSec) {
+detectTransformGestures { _, _, zoom, _ ->
+if (abs(zoom - 1f) > 0.01f) {
+onZoomChange(pxPerSec * zoom)
+}
+}
+}
+) {
+Column(
+modifier = Modifier
+.fillMaxSize()
+.horizontalScroll(horizontalScroll)
+.verticalScroll(verticalScroll)
+.padding(horizontal = 16.dp, vertical = 10.dp)
+) {
+Box(
+modifier = Modifier
+.width(timelineWidthDp)
+.height(26.dp)
+.pointerInput(pxPerSec) {
+detectHorizontalDragGestures { change, _ ->
+change.consume()
+val xPx = change.position.x.coerceAtLeast(0f)
+val xDp = with(density) { xPx.toDp().value }
+val targetMs = ((xDp / pxPerSec) * 1000f).toLong()
+onScrub(targetMs)
+}
+}
+) {
+val tickCount = totalSec.toInt()
+for (sec in 0..tickCount) {
+val xPos = (sec * pxPerSec).dp
+Column(
+modifier = Modifier.offset(x = xPos),
+horizontalAlignment = Alignment.Start
+) {
+Text(
+text = "${sec}s",
+style = MaterialTheme.typography.labelSmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+Box(
+modifier = Modifier
+.width(1.dp)
+.height(6.dp)
+.background(MaterialTheme.colorScheme.outline)
+)
+}
+}
+}
+​Spacer(modifier = Modifier.height(6.dp))
+​tracks.forEach { (trackLabel, trackClips) ->
+Text(
+text = trackLabel,
+style = MaterialTheme.typography.labelSmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant,
+modifier = Modifier.padding(bottom = 3.dp)
+)
+​Box(
+modifier = Modifier
+.width(timelineWidthDp)
+.height(48.dp)
+.clip(RoundedCornerShape(14.dp))
+.background(MaterialTheme.colorScheme.surfaceContainer)
+.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+) {
+trackClips.forEach { clip ->
+val startDp = ((clip.startTimeMs / 1000f) * pxPerSec).dp
+val widthDp = ((clip.durationMs / 1000f) * pxPerSec).dp.coerceAtLeast(36.dp)
+val isSelected = clip.id == selectedClipId
+​val clipFill by animateColorAsState(
+targetValue = when {
+isSelected -> MaterialTheme.colorScheme.primaryContainer
+clip.type == ClipType.VIDEO -> MaterialTheme.colorScheme.surfaceContainerHigh
+clip.type == ClipType.AUDIO -> MaterialTheme.colorScheme.tertiaryContainer
+else -> MaterialTheme.colorScheme.secondaryContainer
+},
+label = "clipFillColor"
+)
+​Box(
+modifier = Modifier
+.offset(x = startDp)
+.width(widthDp)
+.fillMaxHeight()
+.clip(RoundedCornerShape(12.dp))
+.background(clipFill)
+.border(
+width = if (isSelected) 2.dp else 1.dp,
+color = if (isSelected) MaterialTheme.colorScheme.primary
+else MaterialTheme.colorScheme.outline,
+shape = RoundedCornerShape(12.dp)
+)
+.pointerInput(clip.id, pxPerSec) {
+detectDragGestures(
+onDragStart = {
+onSelectClip(clip.id)
+haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+},
+onDrag = { change, dragAmount ->
+change.consume()
+val deltaDp = with(density) { dragAmount.x.toDp().value }
+val deltaMs = ((deltaDp / pxPerSec) * 1000f).toLong()
+onMoveClip(clip.id, clip.startTimeMs + deltaMs)
+}
+)
+}
+.clickable { onSelectClip(clip.id) }
+) {
+val frames = clip.mediaUri?.let { filmstrips[it] }.orEmpty()
+if (frames.isNotEmpty()) {
+Row(modifier = Modifier.fillMaxSize()) {
+frames.forEach { bmp ->
+Image(
+bitmap = bmp.asImageBitmap(),
+contentDescription = null,
+contentScale = ContentScale.Crop,
+modifier = Modifier
+.weight(1f)
+.fillMaxHeight()
+)
+}
+}
+}
+​Row(
+modifier = Modifier
+.fillMaxSize()
+.padding(horizontal = 14.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Text(
+text = clip.title,
+style = MaterialTheme.typography.labelSmall,
+color = MaterialTheme.colorScheme.onSurface,
+maxLines = 1,
+overflow = TextOverflow.Ellipsis,
+modifier = Modifier
+.clip(CircleShape)
+.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+.padding(horizontal = 6.dp, vertical = 2.dp)
+)
+​if (clip.keyframes.isNotEmpty()) {
+Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+clip.keyframes.forEach { _ ->
+Icon(
+imageVector = Icons.Rounded.Diamond,
+contentDescription = "Keyframe",
+tint = MaterialTheme.colorScheme.tertiary,
+modifier = Modifier.size(12.dp)
+)
+}
+}
+}
+}
+​Box(
+modifier = Modifier
+.align(Alignment.CenterStart)
+.width(12.dp)
+.fillMaxHeight()
+.background(
+if (isSelected) MaterialTheme.colorScheme.primary
+else Color.Transparent
+)
+.pointerInput(clip.id, pxPerSec) {
+detectHorizontalDragGestures { change, dragAmount ->
+change.consume()
+val deltaDp = with(density) { dragAmount.x.toDp().value }
+val deltaMs = ((deltaDp / pxPerSec) * 1000f).toLong()
+onTrimClip(
+clip.id,
+clip.startTimeMs + deltaMs,
+clip.durationMs - deltaMs
+)
+}
+}
+)
+​Box(
+modifier = Modifier
+.align(Alignment.CenterEnd)
+.width(12.dp)
+.fillMaxHeight()
+.background(
+if (isSelected) MaterialTheme.colorScheme.primary
+else Color.Transparent
+)
+.pointerInput(clip.id, pxPerSec) {
+detectHorizontalDragGestures { change, dragAmount ->
+change.consume()
+val deltaDp = with(density) { dragAmount.x.toDp().value }
+val deltaMs = ((deltaDp / pxPerSec) * 1000f).toLong()
+onTrimClip(
+clip.id,
+clip.startTimeMs,
+clip.durationMs + deltaMs
+)
+}
+}
+)
+}
+​if (clip.type == ClipType.VIDEO) {
+Box(
+modifier = Modifier
+.offset(x = (startDp - 12.dp).coerceAtLeast(0.dp), y = 12.dp)
+.size(24.dp)
+.clip(RoundedCornerShape(8.dp))
+.background(
+if (clip.transitionIn != TransitionKind.NONE) {
+MaterialTheme.colorScheme.tertiary
+} else {
+MaterialTheme.colorScheme.surfaceContainerHighest
+}
+)
+.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+.clickable { onTapTransitionBadge(clip.id) },
+contentAlignment = Alignment.Center
+) {
+Icon(
+imageVector = Icons.Rounded.AutoAwesomeMotion,
+contentDescription = "Transition",
+tint = if (clip.transitionIn != TransitionKind.NONE) {
+MaterialTheme.colorScheme.onTertiary
+} else {
+MaterialTheme.colorScheme.onSurfaceVariant
+},
+modifier = Modifier.size(14.dp)
+)
+}
+}
+}
+}
+​Spacer(modifier = Modifier.height(6.dp))
+}
+​Box(
+modifier = Modifier
+.offset(x = playheadOffsetDp, y = (-260).dp)
+.width(2.dp)
+.height(260.dp)
+.background(MaterialTheme.colorScheme.primary)
+)
+}
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/ui/screens/EditorSubPages.kt", r"""
+package com.dinduy.splice.ui.screens
+​import android.content.Intent
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.dinduy.splice.data.UserSettings
+import com.dinduy.splice.engine.*
+import com.dinduy.splice.ui.components.SpringSurfaceButton
+import com.dinduy.splice.viewmodel.EditorSubPage
+import com.dinduy.splice.viewmodel.SpliceViewModel
+​@Composable
+fun EditorSubPageRouter(
+subPage: EditorSubPage,
+selectedClip: TimelineClip?,
+settings: UserSettings,
+exportState: ExportState,
+viewModel: SpliceViewModel
+) {
+Surface(
+modifier = Modifier.fillMaxSize(),
+color = MaterialTheme.colorScheme.background
+) {
+when (subPage) {
+EditorSubPage.CURVE_STUDIO -> MotionCurveStudioPage(
+clip = selectedClip,
+onApplyCurve = { viewModel.updateKeyframeCurve(it) },
+onClose = { viewModel.closeEditorSubPage() }
+)
+EditorSubPage.TRANSITION_STUDIO -> TransitionStudioPage(
+clip = selectedClip,
+onSelectTransition = { kind, dur -> viewModel.setClipTransition(kind, dur) },
+onClose = { viewModel.closeEditorSubPage() }
+)
+EditorSubPage.FILTER_STUDIO -> FilterStudioPage(
+clip = selectedClip,
+onSelectFilter = { kind, intensity -> viewModel.setClipFilter(kind, intensity) },
+onClose = { viewModel.closeEditorSubPage() }
+)
+EditorSubPage.TEXT_STUDIO -> TextStudioPage(
+clip = selectedClip,
+onUpdateText = { viewModel.updateTextSpec(it) },
+onClose = { viewModel.closeEditorSubPage() }
+)
+EditorSubPage.SHAPE_STUDIO -> ShapeStudioPage(
+clip = selectedClip,
+onUpdateShape = { viewModel.updateShapeSpec(it) },
+onClose = { viewModel.closeEditorSubPage() }
+)
+EditorSubPage.EXPORT_STUDIO -> ExportStudioPage(
+settings = settings,
+exportState = exportState,
+onStartExport = { viewModel.startExport(it) },
+onCancelExport = { viewModel.cancelExport() },
+onClose = { viewModel.closeEditorSubPage() }
+)
+EditorSubPage.NONE -> Unit
+}
+}
+}
+​@Composable
+private fun SubPageHeader(
+title: String,
+subtitle: String,
+onClose: () -> Unit
+) {
+Row(
+modifier = Modifier
+.fillMaxWidth()
+.padding(horizontal = 16.dp, vertical = 14.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column(modifier = Modifier.weight(1f)) {
+Text(text = title, style = MaterialTheme.typography.headlineMedium)
+Text(
+text = subtitle,
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+SpringSurfaceButton(
+onClick = onClose,
+containerColor = MaterialTheme.colorScheme.primary,
+contentColor = MaterialTheme.colorScheme.onPrimary,
+borderColor = MaterialTheme.colorScheme.primary
+) {
+Icon(Icons.Rounded.Check, contentDescription = "Done", modifier = Modifier.size(18.dp))
+Spacer(modifier = Modifier.width(6.dp))
+Text("Done", style = MaterialTheme.typography.labelLarge)
+}
+}
+}
+​@Composable
+private fun MotionCurveStudioPage(
+clip: TimelineClip?,
+onApplyCurve: (CubicBezierCurve) -> Unit,
+onClose: () -> Unit
+) {
+val initialCurve = clip?.keyframes?.firstOrNull()?.curveToNext ?: CubicBezierCurve.EXPRESSIVE_SPRING
+var x1 by remember { mutableFloatStateOf(initialCurve.x1) }
+var y1 by remember { mutableFloatStateOf(initialCurve.y1) }
+var x2 by remember { mutableFloatStateOf(initialCurve.x2) }
+var y2 by remember { mutableFloatStateOf(initialCurve.y2) }
+var label by remember { mutableStateOf(initialCurve.name) }
+​val currentCurve = remember(x1, y1, x2, y2, label) {
+CubicBezierCurve(x1, y1, x2, y2, label)
+}
+​val infiniteTransition = rememberInfiniteTransition(label = "curvePreviewLoop")
+val rawLoop by infiniteTransition.animateFloat(
+initialValue = 0f,
+targetValue = 1f,
+animationSpec = infiniteRepeatable(
+animation = tween(durationMillis = 1400, easing = LinearEasing),
+repeatMode = RepeatMode.Restart
+),
+label = "curveFraction"
+)
+val easedSample = MotionCurveEngine.sampleCurve(currentCurve, rawLoop)
+​Column(
+modifier = Modifier
+.fillMaxSize()
+.verticalScroll(rememberScrollState())
+) {
+SubPageHeader(
+title = "Motion Curve",
+subtitle = "Drag P1 & P2 handles to shape keyframe easing",
+onClose = onClose
+)
+​Surface(
+modifier = Modifier
+.fillMaxWidth()
+.padding(horizontal = 20.dp),
+shape = RoundedCornerShape(22.dp),
+color = MaterialTheme.colorScheme.surfaceContainer,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+shadowElevation = 0.dp
+) {
+BoxWithConstraints(
+modifier = Modifier
+.fillMaxWidth()
+.height(54.dp)
+.padding(horizontal = 20.dp),
+contentAlignment = Alignment.CenterStart
+) {
+val travel = (maxWidth - 28.dp) * easedSample
+Box(
+modifier = Modifier
+.offset(x = travel)
+.size(28.dp)
+.clip(CircleShape)
+.background(MaterialTheme.colorScheme.primary)
+)
+}
+}
+​Spacer(modifier = Modifier.height(16.dp))
+​val primaryColor = MaterialTheme.colorScheme.primary
+val tertiaryColor = MaterialTheme.colorScheme.tertiary
+val gridColor = MaterialTheme.colorScheme.outlineVariant
+​Surface(
+modifier = Modifier
+.fillMaxWidth()
+.height(290.dp)
+.padding(horizontal = 20.dp),
+shape = RoundedCornerShape(28.dp),
+color = MaterialTheme.colorScheme.surfaceContainerLow,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+shadowElevation = 0.dp
+) {
+BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(28.dp)) {
+val widthPx = constraints.maxWidth.toFloat()
+val heightPx = constraints.maxHeight.toFloat()
+​Canvas(modifier = Modifier.fillMaxSize()) {
+for (i in 0..4) {
+val gx = size.width * (i / 4f)
+val gy = size.height * (i / 4f)
+drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
+drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
+}
+​val p0 = Offset(0f, size.height)
+val p3 = Offset(size.width, 0f)
+val p1 = Offset(x1 * size.width, size.height * (1f - y1))
+val p2 = Offset(x2 * size.width, size.height * (1f - y2))
+​drawLine(tertiaryColor.copy(alpha = 0.6f), p0, p1, strokeWidth = 3f)
+drawLine(tertiaryColor.copy(alpha = 0.6f), p3, p2, strokeWidth = 3f)
+​val path = Path().apply {
+moveTo(p0.x, p0.y)
+cubicTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y)
+}
+drawPath(
+path = path,
+color = primaryColor,
+style = Stroke(width = 6f, cap = StrokeCap.Round)
+)
+​drawCircle(color = tertiaryColor, radius = 16f, center = p1)
+drawCircle(color = primaryColor, radius = 16f, center = p2)
+}
+​Box(
+modifier = Modifier
+.offset(
+x = (x1 * maxWidth.value - 18f).dp,
+y = ((1f - y1) * maxHeight.value - 18f).dp
+)
+.size(36.dp)
+.pointerInput(widthPx, heightPx) {
+detectDragGestures { change, drag ->
+change.consume()
+x1 = (x1 + drag.x / widthPx).coerceIn(0f, 1f)
+y1 = (y1 - drag.y / heightPx).coerceIn(-0.6f, 1.6f)
+label = "Custom"
+onApplyCurve(CubicBezierCurve(x1, y1, x2, y2, "Custom"))
+}
+}
+)
+​Box(
+modifier = Modifier
+.offset(
+x = (x2 * maxWidth.value - 18f).dp,
+y = ((1f - y2) * maxHeight.value - 18f).dp
+)
+.size(36.dp)
+.pointerInput(widthPx, heightPx) {
+detectDragGestures { change, drag ->
+change.consume()
+x2 = (x2 + drag.x / widthPx).coerceIn(0f, 1f)
+y2 = (y2 - drag.y / heightPx).coerceIn(-0.6f, 1.6f)
+label = "Custom"
+onApplyCurve(CubicBezierCurve(x1, y1, x2, y2, "Custom"))
+}
+}
+)
+}
+}
+​Spacer(modifier = Modifier.height(16.dp))
+​Text(
+text = "Expressive Presets",
+style = MaterialTheme.typography.titleMedium,
+modifier = Modifier.padding(horizontal = 20.dp)
+)
+Spacer(modifier = Modifier.height(10.dp))
+​LazyVerticalGrid(
+columns = GridCells.Fixed(3),
+modifier = Modifier
+.fillMaxWidth()
+.height(160.dp)
+.padding(horizontal = 20.dp),
+horizontalArrangement = Arrangement.spacedBy(8.dp),
+verticalArrangement = Arrangement.spacedBy(8.dp)
+) {
+items(CubicBezierCurve.PRESETS) { preset ->
+val selected = label == preset.name
+Surface(
+modifier = Modifier
+.clip(RoundedCornerShape(16.dp))
+.clickable {
+x1 = preset.x1
+y1 = preset.y1
+x2 = preset.x2
+y2 = preset.y2
+label = preset.name
+onApplyCurve(preset)
+},
+shape = RoundedCornerShape(16.dp),
+color = if (selected) MaterialTheme.colorScheme.primaryContainer
+else MaterialTheme.colorScheme.surfaceContainer,
+border = BorderStroke(
+1.dp,
+if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+),
+shadowElevation = 0.dp
+) {
+Box(
+modifier = Modifier.padding(vertical = 14.dp),
+contentAlignment = Alignment.Center
+) {
+Text(preset.name, style = MaterialTheme.typography.labelLarge)
+}
+}
+}
+}
+}
+}
+​@Composable
+private fun TransitionStudioPage(
+clip: TimelineClip?,
+onSelectTransition: (TransitionKind, Long) -> Unit,
+onClose: () -> Unit
+) {
+val active = clip?.transitionIn ?: TransitionKind.NONE
+var durationMs by remember(clip?.id) {
+mutableFloatStateOf((clip?.transitionDurationMs ?: 500L).toFloat())
+}
+​Column(modifier = Modifier.fillMaxSize()) {
+SubPageHeader(
+title = "GL Transitions",
+subtitle = "Hardware OpenGL ES shaders powered by GL-Transitions",
+onClose = onClose
+)
+​Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+Text(
+text = "Transition Duration: ${durationMs.toInt()} ms",
+style = MaterialTheme.typography.labelLarge
+)
+Slider(
+value = durationMs,
+onValueChange = {
+durationMs = it
+onSelectTransition(active, it.toLong())
+},
+valueRange = 200f..1500f
+)
+}
+​LazyVerticalGrid(
+columns = GridCells.Fixed(2),
+modifier = Modifier
+.fillMaxSize()
+.padding(horizontal = 20.dp),
+horizontalArrangement = Arrangement.spacedBy(12.dp),
+verticalArrangement = Arrangement.spacedBy(12.dp)
+) {
+items(TransitionKind.entries) { kind ->
+val selected = active == kind
+Surface(
+modifier = Modifier
+.clip(RoundedCornerShape(22.dp))
+.clickable { onSelectTransition(kind, durationMs.toLong()) },
+shape = RoundedCornerShape(22.dp),
+color = if (selected) MaterialTheme.colorScheme.primaryContainer
+else MaterialTheme.colorScheme.surfaceContainer,
+border = BorderStroke(
+1.dp,
+if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+),
+shadowElevation = 0.dp
+) {
+Column(modifier = Modifier.padding(18.dp)) {
+Text(
+text = kind.category,
+style = MaterialTheme.typography.labelSmall,
+color = MaterialTheme.colorScheme.primary
+)
+Spacer(modifier = Modifier.height(4.dp))
+Text(
+text = kind.label,
+style = MaterialTheme.typography.titleMedium,
+fontWeight = FontWeight.Bold
+)
+}
+}
+}
+}
+}
+}
+​@Composable
+private fun FilterStudioPage(
+clip: TimelineClip?,
+onSelectFilter: (FilterKind, Float) -> Unit,
+onClose: () -> Unit
+) {
+val active = clip?.filter ?: FilterKind.NONE
+var intensity by remember(clip?.id) {
+mutableFloatStateOf(clip?.filterIntensity ?: 1.0f)
+}
+​Column(modifier = Modifier.fillMaxSize()) {
+SubPageHeader(
+title = "Color & GPU Shaders",
+subtitle = "Real-time Media3 fragment shader color grading",
+onClose = onClose
+)
+​Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+Text(
+text = "Shader Intensity: ${(intensity * 100).toInt()}%",
+style = MaterialTheme.typography.labelLarge
+)
+Slider(
+value = intensity,
+onValueChange = {
+intensity = it
+onSelectFilter(active, it)
+},
+valueRange = 0f..1f
+)
+}
+​LazyVerticalGrid(
+columns = GridCells.Fixed(2),
+modifier = Modifier
+.fillMaxSize()
+.padding(horizontal = 20.dp),
+horizontalArrangement = Arrangement.spacedBy(12.dp),
+verticalArrangement = Arrangement.spacedBy(12.dp)
+) {
+items(FilterKind.entries) { kind ->
+val selected = active == kind
+Surface(
+modifier = Modifier
+.clip(RoundedCornerShape(22.dp))
+.clickable { onSelectFilter(kind, intensity) },
+shape = RoundedCornerShape(22.dp),
+color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+else MaterialTheme.colorScheme.surfaceContainer,
+border = BorderStroke(
+1.dp,
+if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+),
+shadowElevation = 0.dp
+) {
+Box(
+modifier = Modifier.padding(20.dp),
+contentAlignment = Alignment.CenterStart
+) {
+Text(
+text = kind.label,
+style = MaterialTheme.typography.titleMedium,
+fontWeight = FontWeight.Bold
+)
+}
+}
+}
+}
+}
+}
+​@Composable
+private fun TextStudioPage(
+clip: TimelineClip?,
+onUpdateText: (TextStyleSpec) -> Unit,
+onClose: () -> Unit
+) {
+val initial = clip?.textSpec ?: TextStyleSpec()
+var textValue by remember(clip?.id) { mutableStateOf(initial.text) }
+var fontSize by remember(clip?.id) { mutableFloatStateOf(initial.fontSizeSp) }
+var hasPill by remember(clip?.id) { mutableStateOf(initial.hasContainerPill) }
+var colorArgb by remember(clip?.id) { mutableLongStateOf(initial.colorArgb) }
+​val swatches = listOf(0xFFFFFFFF, 0xFFA8C7FA, 0xFF80D5D4, 0xFFFFB4AB, 0xFFFDE293, 0xFF111318)
+​Column(
+modifier = Modifier
+.fillMaxSize()
+.verticalScroll(rememberScrollState())
+) {
+SubPageHeader(
+title = "Text Layer",
+subtitle = "Customize typography & M3 expressive badge style",
+onClose = onClose
+)
+​Column(
+modifier = Modifier.padding(horizontal = 20.dp),
+verticalArrangement = Arrangement.spacedBy(16.dp)
+) {
+OutlinedTextField(
+value = textValue,
+onValueChange = {
+textValue = it
+onUpdateText(initial.copy(text = it, fontSizeSp = fontSize, hasContainerPill = hasPill, colorArgb = colorArgb))
+},
+modifier = Modifier.fillMaxWidth(),
+shape = RoundedCornerShape(20.dp),
+label = { Text("Overlay Caption") }
+)
+​Text("Size: ${fontSize.toInt()} sp", style = MaterialTheme.typography.labelLarge)
+Slider(
+value = fontSize,
+onValueChange = {
+fontSize = it
+onUpdateText(initial.copy(text = textValue, fontSizeSp = it, hasContainerPill = hasPill, colorArgb = colorArgb))
+},
+valueRange = 14f..64f
+)
+​Row(
+modifier = Modifier.fillMaxWidth(),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Text("Expressive Pill Backdrop", style = MaterialTheme.typography.titleSmall)
+Switch(
+checked = hasPill,
+onCheckedChange = {
+hasPill = it
+onUpdateText(initial.copy(text = textValue, fontSizeSp = fontSize, hasContainerPill = it, colorArgb = colorArgb))
+}
+)
+}
+​Text("Text Color", style = MaterialTheme.typography.labelLarge)
+Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+swatches.forEach { argb ->
+Box(
+modifier = Modifier
+.size(40.dp)
+.clip(CircleShape)
+.background(Color(argb))
+.border(
+width = if (colorArgb == argb) 3.dp else 1.dp,
+color = if (colorArgb == argb) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+shape = CircleShape
+)
+.clickable {
+colorArgb = argb
+onUpdateText(initial.copy(text = textValue, fontSizeSp = fontSize, hasContainerPill = hasPill, colorArgb = argb))
+}
+)
+}
+}
+}
+}
+}
+​@Composable
+private fun ShapeStudioPage(
+clip: TimelineClip?,
+onUpdateShape: (ShapeStyleSpec) -> Unit,
+onClose: () -> Unit
+) {
+val initial = clip?.shapeSpec ?: ShapeStyleSpec()
+var kind by remember(clip?.id) { mutableStateOf(initial.kind) }
+var fillColor by remember(clip?.id) { mutableLongStateOf(initial.fillColorArgb) }
+​val swatches = listOf(0xFFA8C7FA, 0xFF80D5D4, 0xFFFFB4AB, 0xFFFDE293, 0xFFD0BCFF, 0xFFFFFFFF)
+​Column(
+modifier = Modifier
+.fillMaxSize()
+.verticalScroll(rememberScrollState())
+) {
+SubPageHeader(
+title = "Vector Shape",
+subtitle = "Select geometric primitives for motion graphics",
+onClose = onClose
+)
+​Column(
+modifier = Modifier.padding(horizontal = 20.dp),
+verticalArrangement = Arrangement.spacedBy(16.dp)
+) {
+ShapeKind.entries.forEach { item ->
+val selected = kind == item
+Surface(
+modifier = Modifier
+.fillMaxWidth()
+.clip(RoundedCornerShape(18.dp))
+.clickable {
+kind = item
+onUpdateShape(initial.copy(kind = item, fillColorArgb = fillColor))
+},
+shape = RoundedCornerShape(18.dp),
+color = if (selected) MaterialTheme.colorScheme.primaryContainer
+else MaterialTheme.colorScheme.surfaceContainer,
+border = BorderStroke(
+1.dp,
+if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+),
+shadowElevation = 0.dp
+) {
+Row(
+modifier = Modifier.padding(16.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Text(item.label, style = MaterialTheme.typography.titleMedium)
+if (selected) {
+Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+}
+}
+}
+}
+​Text("Fill Color", style = MaterialTheme.typography.labelLarge)
+Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+swatches.forEach { argb ->
+Box(
+modifier = Modifier
+.size(40.dp)
+.clip(CircleShape)
+.background(Color(argb))
+.border(
+width = if (fillColor == argb) 3.dp else 1.dp,
+color = if (fillColor == argb) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+shape = CircleShape
+)
+.clickable {
+fillColor = argb
+onUpdateShape(initial.copy(kind = kind, fillColorArgb = argb))
+}
+)
+}
+}
+}
+}
+}
+​@Composable
+private fun ExportStudioPage(
+settings: UserSettings,
+exportState: ExportState,
+onStartExport: (ExportConfig) -> Unit,
+onCancelExport: () -> Unit,
+onClose: () -> Unit
+) {
+val context = LocalContext.current
+var resolution by remember { mutableStateOf(settings.defaultResolution) }
+var fps by remember { mutableStateOf(settings.defaultFps) }
+var useHevc by remember { mutableStateOf(false) }
+​Column(
+modifier = Modifier
+.fillMaxSize()
+.verticalScroll(rememberScrollState())
+) {
+SubPageHeader(
+title = "Export Video",
+subtitle = "Hardware Media3 Transformer encoding to MP4",
+onClose = onClose
+)
+​Column(
+modifier = Modifier.padding(horizontal = 20.dp),
+verticalArrangement = Arrangement.spacedBy(16.dp)
+) {
+Surface(
+shape = RoundedCornerShape(24.dp),
+color = MaterialTheme.colorScheme.surfaceContainer,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+shadowElevation = 0.dp
+) {
+Column(
+modifier = Modifier.padding(18.dp),
+verticalArrangement = Arrangement.spacedBy(12.dp)
+) {
+Text("Resolution", style = MaterialTheme.typography.titleSmall)
+Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+ExportResolution.entries.forEach { res ->
+FilterChip(
+selected = resolution == res,
+onClick = { resolution = res },
+label = { Text(res.label) },
+shape = CircleShape
+)
+}
+}
+​Text("Frame Rate", style = MaterialTheme.typography.titleSmall)
+Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+ExportFps.entries.forEach { f ->
+FilterChip(
+selected = fps == f,
+onClick = { fps = f },
+label = { Text(f.label) },
+shape = CircleShape
+)
+}
+}
+​Row(
+modifier = Modifier.fillMaxWidth(),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+Column {
+Text("H.265 HEVC High Efficiency", style = MaterialTheme.typography.titleSmall)
+Text(
+"Smaller file size with higher dynamic range",
+style = MaterialTheme.typography.bodySmall,
+color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+}
+Switch(checked = useHevc, onCheckedChange = { useHevc = it })
+}
+}
+}
+​when (exportState) {
+is ExportState.Idle -> {
+SpringSurfaceButton(
+onClick = { onStartExport(ExportConfig(resolution, fps, useHevc)) },
+modifier = Modifier.fillMaxWidth(),
+containerColor = MaterialTheme.colorScheme.primary,
+contentColor = MaterialTheme.colorScheme.onPrimary,
+borderColor = MaterialTheme.colorScheme.primary
+) {
+Icon(Icons.Rounded.MovieCreation, contentDescription = null)
+Spacer(modifier = Modifier.width(8.dp))
+Text("Render & Save MP4", style = MaterialTheme.typography.titleMedium)
+}
+}
+is ExportState.Exporting -> {
+Surface(
+modifier = Modifier.fillMaxWidth(),
+shape = RoundedCornerShape(24.dp),
+color = MaterialTheme.colorScheme.primaryContainer,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+shadowElevation = 0.dp
+) {
+Column(
+modifier = Modifier.padding(20.dp),
+horizontalAlignment = Alignment.CenterHorizontally,
+verticalArrangement = Arrangement.spacedBy(12.dp)
+) {
+LinearWavyProgressIndicator(
+progress = { exportState.progress },
+modifier = Modifier.fillMaxWidth()
+)
+Text(
+text = exportState.statusMessage,
+style = MaterialTheme.typography.titleSmall
+)
+SpringSurfaceButton(onClick = onCancelExport) {
+Text("Cancel")
+}
+}
+}
+}
+is ExportState.Completed -> {
+Surface(
+modifier = Modifier.fillMaxWidth(),
+shape = RoundedCornerShape(24.dp),
+color = MaterialTheme.colorScheme.tertiaryContainer,
+border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
+shadowElevation = 0.dp
+) {
+Column(
+modifier = Modifier.padding(20.dp),
+horizontalAlignment = Alignment.CenterHorizontally,
+verticalArrangement = Arrangement.spacedBy(12.dp)
+) {
+Icon(
+imageVector = Icons.Rounded.CheckCircle,
+contentDescription = null,
+modifier = Modifier.size(40.dp)
+)
+Text(
+text = "Saved to Movies/DinduySplice",
+style = MaterialTheme.typography.titleMedium
+)
+SpringSurfaceButton(
+onClick = {
+val shareIntent = Intent(Intent.ACTION_SEND).apply {
+type = "video/mp4"
+putExtra(Intent.EXTRA_STREAM, exportState.outputUri)
+addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+context.startActivity(Intent.createChooser(shareIntent, "Share Video"))
+},
+containerColor = MaterialTheme.colorScheme.primary,
+contentColor = MaterialTheme.colorScheme.onPrimary
+) {
+Icon(Icons.Rounded.Share, contentDescription = null)
+Spacer(modifier = Modifier.width(8.dp))
+Text("Share Video")
+}
+}
+}
+}
+is ExportState.Failed -> {
+Surface(
+modifier = Modifier.fillMaxWidth(),
+shape = RoundedCornerShape(24.dp),
+color = MaterialTheme.colorScheme.errorContainer,
+shadowElevation = 0.dp
+) {
+Column(
+modifier = Modifier.padding(20.dp),
+verticalArrangement = Arrangement.spacedBy(10.dp)
+) {
+Text(
+text = exportState.errorMessage,
+style = MaterialTheme.typography.bodyMedium,
+color = MaterialTheme.colorScheme.onErrorContainer
+)
+SpringSurfaceButton(
+onClick = { onStartExport(ExportConfig(resolution, fps, useHevc)) }
+) {
+Text("Retry Export")
+}
+}
+}
+}
+}
+}
+}
+}
+""")
+​write_file("app/src/main/java/com/dinduy/splice/MainActivity.kt", r"""
+package com.dinduy.splice
+​import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.*
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dinduy.splice.ui.components.ExpressiveStatusToast
+import com.dinduy.splice.ui.screens.EditorScreen
+import com.dinduy.splice.ui.screens.EditorSubPageRouter
+import com.dinduy.splice.ui.screens.HomeScreen
+import com.dinduy.splice.ui.screens.SettingsScreen
+import com.dinduy.splice.ui.theme.DinduySpliceTheme
+import com.dinduy.splice.viewmodel.EditorSubPage
+import com.dinduy.splice.viewmodel.MainDestination
+import com.dinduy.splice.viewmodel.SpliceViewModel
+​class MainActivity : ComponentActivity() {
+override fun onCreate(savedInstanceState: Bundle?) {
+super.onCreate(savedInstanceState)
+enableEdgeToEdge()
+setContent {
+val viewModel: SpliceViewModel = viewModel()
+val state by viewModel.uiState.collectAsStateWithLifecycle()
+​DinduySpliceTheme(themeMode = state.settings.themeMode) {
+DinduySpliceApp(state = state, viewModel = viewModel)
+}
+}
+}
+}
+​@Composable
+private fun DinduySpliceApp(
+state: com.dinduy.splice.viewmodel.SpliceUiState,
+viewModel: SpliceViewModel
+) {
+BackHandler(enabled = state.editorSubPage != EditorSubPage.NONE || state.destination == MainDestination.EDITOR) {
+if (state.editorSubPage != EditorSubPage.NONE) {
+viewModel.closeEditorSubPage()
+} else if (state.destination == MainDestination.EDITOR) {
+viewModel.navigateTo(MainDestination.HOME)
+}
+}
+​val springOffsetSpec = spring<IntOffset>(
+dampingRatio = Spring.DampingRatioLowBouncy,
+stiffness = Spring.StiffnessMediumLow
+)
+val springFloatSpec = spring<Float>(
+dampingRatio = Spring.DampingRatioNoBouncy,
+stiffness = Spring.StiffnessMediumLow
+)
+​Scaffold(
+modifier = Modifier.fillMaxSize(),
+containerColor = MaterialTheme.colorScheme.background,
+bottomBar = {
+if (state.destination != MainDestination.EDITOR) {
+NavigationBar(
+containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+tonalElevation = 0.dp
+) {
+NavigationBarItem(
+selected = state.destination == MainDestination.HOME,
+onClick = { viewModel.navigateTo(MainDestination.HOME) },
+icon = {
+Icon(
+imageVector = Icons.Rounded.VideoLibrary,
+contentDescription = "Projects"
+)
+},
+label = { Text("Projects") }
+)
+NavigationBarItem(
+selected = state.destination == MainDestination.SETTINGS,
+onClick = { viewModel.navigateTo(MainDestination.SETTINGS) },
+icon = {
+Icon(
+imageVector = Icons.Rounded.Settings,
+contentDescription = "Settings"
+)
+},
+label = { Text("Settings") }
+)
+}
+}
+}
+) { innerPadding ->
+Box(
+modifier = Modifier
+.fillMaxSize()
+.padding(innerPadding)
+) {
+SharedTransitionLayout {
+AnimatedContent(
+targetState = Triple(state.destination, state.editorSubPage, state.activeProject?.id),
+transitionSpec = {
+(slideInHorizontally(springOffsetSpec) { fullWidth -> fullWidth / 4 } +
+scaleIn(springFloatSpec, initialScale = 0.96f)) togetherWith
+(slideOutHorizontally(springOffsetSpec) { fullWidth -> -fullWidth / 4 } +
+scaleOut(springFloatSpec, targetScale = 0.96f))
+},
+label = "rootExpressiveMorph"
+) { (destination, subPage, _) ->
+when {
+destination == MainDestination.EDITOR && subPage != EditorSubPage.NONE -> {
+EditorSubPageRouter(
+subPage = subPage,
+selectedClip = state.selectedClip,
+settings = state.settings,
+exportState = state.exportState,
+viewModel = viewModel
+)
+}
+destination == MainDestination.EDITOR -> {
+EditorScreen(
+state = state,
+viewModel = viewModel,
+onNavigateBack = { viewModel.navigateTo(MainDestination.HOME) }
+)
+}
+destination == MainDestination.SETTINGS -> {
+SettingsScreen(
+settings = state.settings,
+cacheSizeLabel = state.cacheSizeLabel,
+onnxModelName = state.onnxModelName,
+onSelectThemeMode = { viewModel.setThemeMode(it) },
+onSelectDefaultRatio = { viewModel.setDefaultAspectRatio(it) },
+onSelectDefaultRes = { viewModel.setDefaultResolution(it) },
+onSelectDefaultFps = { viewModel.setDefaultFps(it) },
+onToggleHwAccel = { viewModel.setHardwareAcceleration(it) },
+onToggleHaptics = { viewModel.setHapticSnap(it) },
+onImportOnnxModel = { viewModel.importOnnxModel(it) },
+onClearCache = { viewModel.clearAllCache() }
+)
+}
+else -> {
+HomeScreen(
+projects = state.projects,
+cacheSizeLabel = state.cacheSizeLabel,
+onCreateProjectWithMedia = { viewModel.createNewProject(it) },
+onCreateBlankProject = { viewModel.createNewProject(emptyList()) },
+onOpenProject = { viewModel.openProject(it) },
+onDeleteProject = { viewModel.deleteProject(it) }
+)
+}
+}
+}
+}
+​ExpressiveStatusToast(
+message = state.statusBanner,
+modifier = Modifier
+.align(Alignment.TopCenter)
+.padding(top = 12.dp)
+)
+}
+}
+}
+""")
+​write_file(".github/workflows/build.yml", r"""
+name: Build Dinduy Splice APK
+​on:
+push:
+branches: [ main, master ]
+paths-ignore:
+- '.github/workflows/bootstrap.yml'
+workflow_dispatch:
+​jobs:
+build-android:
+name: Compile Debug & Release APKs
+runs-on: ubuntu-latest
+​steps:
+- name: Checkout Repository
+uses: actions/checkout@v4
+​- name: Set up JDK 17
+uses: actions/setup-java@v4
+with:
+distribution: 'temurin'
+java-version: '17'
+​- name: Set up Android SDK
+uses: android-actions/setup-android@v3
+​- name: Setup Gradle
+uses: gradle/actions/setup-gradle@v4
+with:
+gradle-version: '8.11.1'
+​- name: Build Debug APK
+run: gradle assembleDebug --stacktrace
+​- name: Build Unsigned Release APK
+run: gradle assembleRelease --stacktrace
+​- name: Upload Debug APK Artifact
+uses: actions/upload-artifact@v4
+with:
+name: DinduySplice-Debug-APK
+path: app/build/outputs/apk/debug/app-debug.apk
+if-no-files-found: error
+​- name: Upload Release APK Artifact
+uses: actions/upload-artifact@v4
+with:
+name: DinduySplice-Release-APK
+path: app/build/outputs/apk/release/app-release-unsigned.apk
+if-no-files-found: warn
+""")
+PYEOF
+​- name: Commit Unpacked Project Files to Repository
+run: |
+git config user.name "github-actions[bot]"
+git config user.email "github-actions[bot]@users.noreply.github.com"
+git add -A
+if ! git diff --cached --quiet; then
+git commit -m "Unpack complete Dinduy Splice Android project"
+git push
+fi
+​- name: Set up JDK 17
+uses: actions/setup-java@v4
+with:
+distribution: 'temurin'
+java-version: '17'
+​- name: Set up Android SDK
+uses: android-actions/setup-android@v3
+​- name: Setup Gradle
+uses: gradle/actions/setup-gradle@v4
+with:
+gradle-version: '8.11.1'
+​- name: Build Debug APK Immediately
+run: gradle assembleDebug --stacktrace
+​- name: Upload Debug APK Artifact
+uses: actions/upload-artifact@v4
+with:
+name: DinduySplice-Debug-APK
+path: app/build/outputs/apk/debug/app-debug.apk
+if-no-files-found: error
