@@ -20,11 +20,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK (lisensi otomatis)
-        uses: android-actions/setup-android@v3
-
+      # Runner ubuntu-latest sudah membawa Android SDK (ANDROID_HOME).
+      # Action setup-android dibuang karena gagal: "Failed to find package 'tools'".
       - name: Pasang platform SDK
-        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM=$(command -v sdkmanager)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;35.0.0"
 
       # Icon otomatis: taruh icon/foreground.png di repo, sisanya diurus di sini.
       - name: Proses icon
