@@ -584,7 +584,7 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
 fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val (bg, fg) = when (c.type) { "text" -> cs.tertiaryContainer to cs.onTertiaryContainer; "shape" -> cs.secondaryContainer to cs.onSecondaryContainer; else -> cs.primaryContainer to cs.onPrimaryContainer }
-    val w = (c.dur * ed.pps).coerceAtMost(40000f).dp
+    val w = (c.dur * ed.pps).coerceAtMost(40000.0).dp
     val ring by animateDpAsState(if (selected) 3.dp else 0.dp, m.bounce(1), label = "ring")
     val hw by animateDpAsState(if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
     val kdS by animateDpAsState(if (selected) 13.dp else 9.dp, m.bounce(1), label = "kd")
