@@ -592,7 +592,8 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
         }
     }
     val X0 = 30f; val X1 = 290f; val Y0 = 270f; val Y1 = 90f
-    fun gx(x: Double) = (X0 + x * (X1 - X0)).toFloat(); fun gy(y: Double) = (Y0 - y * (Y0 - Y1)).toFloat()
+    fun gx(x: Double) = (X0 + x * (X1 - X0)).toFloat()
+fun gy(y: Double) = (Y0 - y * (Y0 - Y1)).toFloat()
     val tm = rememberTextMeasurer(); val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(650)) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 24.dp + navBottom())) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -607,7 +608,8 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
                 awaitEachGesture {
                     val dn = awaitFirstDown(requireUnconsumed = false)
                     val sc = min(size.width / 320f, size.height / 360f); val ox = (size.width - 320f * sc) / 2; val oy = (size.height - 360f * sc) / 2
-                    fun vx(px: Float) = (px - ox) / sc; fun vy(py: Float) = (py - oy) / sc
+                    fun vx(px: Float) = (px - ox) / sc
+fun vy(py: Float) = (py - oy) / sc
                     if (ease.t != "bezier") return@awaitEachGesture
                     val q = Offset(vx(dn.position.x), vy(dn.position.y)); val p = ease.p
                     val d1 = hypot(q.x - gx(p[0]), q.y - gy(p[1])); val d2 = hypot(q.x - gx(p[2]), q.y - gy(p[3]))
