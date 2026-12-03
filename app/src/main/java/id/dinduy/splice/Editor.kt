@@ -609,10 +609,10 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
         if (bad) Box(Modifier.fillMaxSize().background(cs.errorContainer.copy(alpha = .75f)))
         val icon = when (c.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> if (mr?.kind == "image") Icons.Rounded.Image else Icons.Rounded.Movie }
         val label = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; else -> c.name + (if (c.speed != 1.0) " · ${c.speed}x" else "") }
-        Row(Modifier.padding(start = 6.dp, top = 6.dp).height(20.dp).widthIn(max = (w - 12.dp).coerceAtLeast(0.dp)).clip(RoundedCornerShape(10.dp)).background(cs.inverseSurface).padding(horizontal = 8.dp),
+        if (w >= 60.dp) Row(Modifier.padding(start = 6.dp, top = 6.dp).height(20.dp).widthIn(max = (w - 12.dp).coerceAtLeast(0.dp)).clip(RoundedCornerShape(10.dp)).background(cs.inverseSurface).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Ic(if (bad) Icons.Rounded.Warning else icon, tint = cs.inverseOnSurface, size = 13.dp)
-            Text(if (bad) "Missing · $label" else label, color = cs.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+            Text(if (bad) "Missing · $label" else label, Modifier.weight(1f, fill = false), color = cs.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip)
         }
         val kc = if (selected) cs.tertiary else cs.primary
         Canvas(Modifier.fillMaxSize()) {
