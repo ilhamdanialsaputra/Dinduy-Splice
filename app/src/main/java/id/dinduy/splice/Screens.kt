@@ -39,6 +39,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -290,17 +293,18 @@ fun ProjectThumb(app: AppState, p: Project, modifier: Modifier) {
 
 @Composable
 fun SampleArt(hue: Int, modifier: Modifier) {
-    val cookie = remember { android.graphics.Path().also { SHAPES["cookie"]!!.build(it) }.asComposePath2() }
+    val cookie = remember { android.graphics.Path().also { SHAPES["cookie"]!!.build(it) }.asComposePath() }
     Canvas(modifier) {
         val h = hue.toDouble(); drawRect(Color(oklch(.78, .1, h)))
         val k = size.minDimension / 100f
-        androidx.compose.ui.graphics.drawscope.translate(size.width / 2, size.height / 2) { androidx.compose.ui.graphics.drawscope.scale(k, k, Offset.Zero) {
-            androidx.compose.ui.graphics.drawscope.scale(.95f, .95f, Offset.Zero) { drawPath(cookie, Color(oklch(.9, .08, h + 35))) }
-            drawCircle(Color(oklch(.5, .16, h - 25)), 9f, Offset(12f, -10f))
-        } }
+        translate(size.width / 2, size.height / 2) {
+            scale(k, k, Offset.Zero) {
+                scale(.95f, .95f, Offset.Zero) { drawPath(cookie, Color(oklch(.9, .08, h + 35))) }
+                drawCircle(Color(oklch(.5, .16, h - 25)), 9f, Offset(12f, -10f))
+            }
+        }
     }
 }
-private fun android.graphics.Path.asComposePath2() = androidx.compose.ui.graphics.asComposePath(this)
 
 fun LazyGridScope.assetItems(app: AppState, sel: MutableList<String>, onToggle: () -> Unit, launcher: () -> Unit) {
     item(span = { GridItemSpan(maxLineSpan) }) { Text("Your media", Modifier.padding(top = 4.dp, bottom = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
