@@ -1,0 +1,478 @@
+package id.dinduy.splice
+
+import android.content.Context
+import android.graphics.Path
+import androidx.datastore.preferences.core.*
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.util.UUID
+import kotlin.math.*
+
+/* ================= model (immutable) ================= */
+
+val E_STD = listOf(.4, 0.0, .2, 1.0)
+
+@Serializable data class Ease(val t: String = "bezier", val p: List<Double> = E_STD, val z: Double = .45)
+@Serializable data class Kf(val t: Double, val v: Double, val ease: Ease = Ease())
+@Serializable data class Base(val x: Double = 0.0, val y: Double = 0.0, val s: Double = 1.0, val r: Double = 0.0, val o: Double = 1.0)
+@Serializable data class Trans(val type: String, val dur: Double)
+@Serializable data class MediaRef(
+    val kind: String, val path: String? = null, val thumb: String? = null, val hue: Int = 0, val label: String = "",
+    val srcDur: Double = 3600.0, val w: Int = 0, val h: Int = 0, val fit: String = "cover",
+)
+@Serializable data class TextSpec(val text: String, val size: Double = 120.0, val weight: Double = 800.0, val color: Int = -1, val font: String = "sans", val bg: Boolean = false)
+@Serializable data class ShapeSpec(val shape: String, val fill: Int, val stroke: Int? = null, val sw: Double = 0.0, val size: Double = 300.0, val asp: Double = 1.0)
+@Serializable data class Clip(
+    val id: String, val type: String, val name: String, val start: Double, val dur: Double,
+    val inn: Double = 0.0, val speed: Double = 1.0, val base: Base = Base(),
+    val kf: Map<String, List<Kf>> = emptyMap(), val trans: Trans? = null,
+    val m: MediaRef? = null, val tx: TextSpec? = null, val sh: ShapeSpec? = null,
+)
+@Serializable data class Track(val id: String, val clips: List<Clip>)
+@Serializable data class CanvasSpec(val w: Int, val h: Int, val rid: String, val rw: Int, val rh: Int, val bg: Int = 0xFF101010.toInt())
+@Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long)
+@Serializable data class Asset(val id: String, val name: String, val kind: String, val path: String? = null, val thumb: String? = null, val dur: Double = 3.0, val w: Int = 0, val h: Int = 0, val hue: Int = 0)
+
+data class Settings(
+    val theme: String = "system", val motion: String = "expressive", val snap: Boolean = true,
+    val guides: Boolean = true, val haptics: Boolean = true, val fps: Int = 30, val loop: Boolean = false,
+)
+
+fun uid(p: String) = p + UUID.randomUUID().toString().take(6)
+
+/* ================= colors (hanya untuk palet konten/sample, BUKAN tema) ================= */
+
+fun oklch(l: Double, c: Double, hDeg: Double): Int {
+    val hr = Math.toRadians(hDeg); val a = c * cos(hr); val b = c * sin(hr)
+    val l_ = l + .3963377774 * a + .2158037573 * b
+    val m_ = l - .1055613458 * a - .0638541728 * b
+    val s_ = l - .0894841775 * a - 1.2914855480 * b
+    val l3 = l_ * l_ * l_; val m3 = m_ * m_ * m_; val s3 = s_ * s_ * s_
+    val r = 4.0767416621 * l3 - 3.3077115913 * m3 + .2309699292 * s3
+    val g = -1.2684380046 * l3 + 2.6097574011 * m3 - .3413193965 * s3
+    val bl = -.0041960863 * l3 - .7034186147 * m3 + 1.7076147010 * s3
+    fun gm(x: Double): Int { val v = if (x <= .0031308) 12.92 * x else 1.055 * x.coerceAtLeast(0.0).pow(1 / 2.4) - .055; return (v.coerceIn(0.0, 1.0) * 255).roundToInt() }
+    return (0xFF shl 24) or (gm(r) shl 16) or (gm(g) shl 8) or gm(bl)
+}
+
+val PAL: List<Int> = listOf(
+    oklch(.72, .19, 25.0), oklch(.82, .16, 75.0), oklch(.88, .17, 110.0), oklch(.78, .17, 150.0), oklch(.78, .12, 200.0),
+    oklch(.68, .17, 255.0), oklch(.66, .2, 295.0), oklch(.76, .19, 345.0), 0xFFFFFFFF.toInt(), 0xFF141414.toInt(),
+)
+
+/* ================= shapes (rumus polar dari JS) ================= */
+
+class ShapeDef(val name: String, val build: (Path) -> Unit, val starStroke: Boolean = false)
+
+private fun polar(n: Int, fn: (Double) -> Double): (Path) -> Unit = { p ->
+    for (i in 0 until n) {
+        val a = i.toDouble() / n * PI * 2; val r = fn(a)
+        val x = (cos(a) * r).toFloat(); val y = (sin(a) * r).toFloat()
+        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    }
+    p.close()
+}
+private val heartFn: (Path) -> Unit = { p ->
+    for (i in 0 until 90) {
+        val t = i / 90.0 * PI * 2
+        val x = (16 * sin(t).pow(3) * 2.7).toFloat()
+        val y = (-(13 * cos(t) - 5 * cos(2 * t) - 2 * cos(3 * t) - cos(4 * t)) * 2.7 + 4).toFloat()
+        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    }
+    p.close()
+}
+private val starFn: (Path) -> Unit = { p ->
+    for (i in 0 until 10) {
+        val a = -PI / 2 + i * PI / 5; val r = if (i % 2 == 1) 19.0 else 44.0
+        val x = (cos(a) * r).toFloat(); val y = (sin(a) * r).toFloat()
+        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    }
+    p.close()
+}
+val SHAPES: Map<String, ShapeDef> = linkedMapOf(
+    "square" to ShapeDef("Square", { it.addRoundRect(-42f, -42f, 42f, 42f, 14f, 14f, Path.Direction.CW) }),
+    "circle" to ShapeDef("Circle", { it.addCircle(0f, 0f, 44f, Path.Direction.CW) }),
+    "cookie" to ShapeDef("Cookie", polar(110) { a -> 38 + 5 * cos(9 * a) }),
+    "sunny" to ShapeDef("Sunny", polar(110) { a -> 35 + 9 * abs(cos(4 * a)).pow(.55) }),
+    "flower" to ShapeDef("Flower", polar(110) { a -> 26 + 19 * abs(cos(2.5 * a)) }),
+    "heart" to ShapeDef("Heart", heartFn),
+    "star" to ShapeDef("Star", starFn, starStroke = true),
+    "pill" to ShapeDef("Pill", { it.addRoundRect(-46f, -24f, 46f, 24f, 24f, 24f, Path.Direction.CW) }),
+)
+val LOADER_FNS: List<(Double) -> Double> = listOf(
+    { a -> 38 + 5 * cos(9 * a) }, { a -> 26 + 19 * abs(cos(2.5 * a)) },
+    { a -> 35 + 9 * abs(cos(4 * a)).pow(.55) }, { a -> 37 + 7 * cos(6 * a) },
+)
+
+/* ================= ratios & canvas ================= */
+
+data class Ratio(val id: String, val w: Int, val h: Int, val n: String, val u: String)
+val RATIOS = listOf(
+    Ratio("9:16", 9, 16, "Vertical", "Reels"), Ratio("16:9", 16, 9, "Landscape", "YouTube"), Ratio("1:1", 1, 1, "Square", "Posts"),
+    Ratio("4:5", 4, 5, "Portrait", "Feed"), Ratio("3:4", 3, 4, "Classic", "Photos"), Ratio("4:3", 4, 3, "Standard", "Slides"),
+    Ratio("21:9", 21, 9, "Cinema", "Wide"), Ratio("2:3", 2, 3, "Tall", "Pins"),
+)
+fun canvasSize(rw: Int, rh: Int) = if (rw >= rh) 1000 to (1000.0 * rh / rw).roundToInt() else (1000.0 * rw / rh).roundToInt() to 1000
+fun pxDims(rw: Int, rh: Int, s: Int = 1080): Pair<Int, Int> {
+    fun ev(n: Double) = ((n / 2).roundToInt() * 2)
+    return if (rw >= rh) ev(s.toDouble() * rw / rh) to s else s to ev(s.toDouble() * rh / rw)
+}
+
+/* ================= easing / eval (port apa adanya) ================= */
+
+fun bez(x1: Double, y1: Double, x2: Double, y2: Double, x: Double): Double {
+    if (x <= 0) return 0.0; if (x >= 1) return 1.0
+    var lo = 0.0; var hi = 1.0; var t = x
+    for (i in 0 until 22) {
+        val cx = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t
+        if (abs(cx - x) < 1e-5) break
+        if (cx < x) lo = t else hi = t
+        t = (lo + hi) / 2
+    }
+    return 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t
+}
+
+fun evalEase(e: Ease?, u0: Double): Double {
+    val u = u0.coerceIn(0.0, 1.0)
+    if (e == null || e.t == "bezier") { val p = e?.p ?: E_STD; return bez(p[0], p[1], p[2], p[3], u) }
+    when (e.t) {
+        "hold" -> return if (u >= 1) 1.0 else 0.0
+        "bounce" -> {
+            val n = 7.5625; val d = 2.75; var x = u
+            if (x < 1 / d) return n * x * x
+            if (x < 2 / d) { x -= 1.5 / d; return n * x * x + .75 }
+            if (x < 2.5 / d) { x -= 2.25 / d; return n * x * x + .9375 }
+            x -= 2.625 / d; return n * x * x + .984375
+        }
+        "spring" -> {
+            val z = e.z.coerceIn(.12, .95); if (u >= 1) return 1.0
+            val w = ln(1 / .004) / z; val wd = w * sqrt(1 - z * z)
+            return 1 - exp(-z * w * u) * (cos(wd * u) + (z * w / wd) * sin(wd * u))
+        }
+    }
+    return u
+}
+
+fun baseOf(c: Clip, k: String): Double = when (k) {
+    "x" -> c.base.x; "y" -> c.base.y; "s" -> c.base.s; "r" -> c.base.r; "o" -> c.base.o
+    "ts" -> c.tx?.size ?: 0.0; "tw" -> c.tx?.weight ?: 0.0; "ss" -> c.sh?.size ?: 0.0; "sw" -> c.sh?.sw ?: 0.0
+    else -> 0.0
+}
+
+fun evalProp(c: Clip, k: String, tl: Double): Double {
+    val a = c.kf[k]; if (a.isNullOrEmpty()) return baseOf(c, k)
+    if (tl <= a[0].t) return a[0].v
+    val last = a.last(); if (tl >= last.t) return last.v
+    var i = 0; while (i < a.size - 2 && tl >= a[i + 1].t) i++
+    val p = a[i]; val q = a[i + 1]; val u = (tl - p.t) / (q.t - p.t)
+    return p.v + (q.v - p.v) * evalEase(p.ease, u)
+}
+
+data class Props(val x: Double, val y: Double, val s: Double, val r: Double, val o: Double)
+fun propsAt(c: Clip, tl: Double) = Props(evalProp(c, "x", tl), evalProp(c, "y", tl), evalProp(c, "s", tl), evalProp(c, "r", tl), evalProp(c, "o", tl))
+
+val KP = listOf("x", "y", "s", "r", "o")
+fun xpFor(c: Clip) = when (c.type) { "text" -> listOf("ts", "tw"); "shape" -> listOf("ss", "sw"); else -> emptyList() }
+fun keyedProps(c: Clip) = KP + xpFor(c)
+fun valOf(c: Clip, k: String, tl: Double) = evalProp(c, k, tl)
+
+fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
+    "x" -> c.copy(base = c.base.copy(x = v)); "y" -> c.copy(base = c.base.copy(y = v))
+    "s" -> c.copy(base = c.base.copy(s = v)); "r" -> c.copy(base = c.base.copy(r = v)); "o" -> c.copy(base = c.base.copy(o = v))
+    "ts" -> c.copy(tx = c.tx?.copy(size = v)); "tw" -> c.copy(tx = c.tx?.copy(weight = v))
+    "ss" -> c.copy(sh = c.sh?.copy(size = v)); "sw" -> c.copy(sh = c.sh?.copy(sw = v))
+    else -> c
+}
+
+fun r3(v: Double) = (v * 1000).roundToInt() / 1000.0
+
+fun upsertKf(c: Clip, k: String, t: Double, v: Double): Clip {
+    val a = (c.kf[k] ?: emptyList()).toMutableList()
+    val i = a.indexOfFirst { abs(it.t - t) < .04 }
+    if (i >= 0) a[i] = a[i].copy(v = v) else { a.add(Kf(r3(t), v)); a.sortBy { it.t } }
+    return c.copy(kf = c.kf + (k to a))
+}
+
+fun keyAll(c0: Clip, tl2: Double): Clip {
+    var c = c0; val t = r3(tl2.coerceIn(0.0, c.dur))
+    if (keyedProps(c).none { !c.kf[it].isNullOrEmpty() })
+        keyedProps(c).forEach { k -> c = c.copy(kf = c.kf + (k to listOf(Kf(0.0, valOf(c0, k, 0.0))))) }
+    keyedProps(c).forEach { k -> c = upsertKf(c, k, t, valOf(c, k, t)) }
+    return c
+}
+
+fun setPropAt(c: Clip, k: String, v: Double, tNow: Double): Clip {
+    val tl2 = (tNow - c.start).coerceIn(0.0, c.dur)
+    return upsertKf(keyAll(c, tl2), k, tl2, v)
+}
+
+fun kfNear(c: Clip, k: String, tl: Double) = (c.kf[k] ?: emptyList()).indexOfFirst { abs(it.t - tl) < .04 }
+
+fun toggleKeyProp(c: Clip, k: String, tl2: Double): Clip {
+    val a = (c.kf[k] ?: emptyList()).toMutableList(); val i = kfNear(c, k, tl2)
+    return if (i >= 0) { val v = a[i].v; a.removeAt(i); val cc = c.copy(kf = c.kf + (k to a)); if (a.isEmpty()) setBase(cc, k, v) else cc }
+    else upsertKf(c, k, tl2.coerceIn(0.0, c.dur), valOf(c, k, tl2))
+}
+
+fun keyHere(c0: Clip, tNow: Double): Clip {
+    val t = (tNow - c0.start).coerceIn(0.0, c0.dur)
+    if (!c0.kf["x"].isNullOrEmpty() && c0.kf["x"]!!.any { abs(it.t - t) < .04 }) {
+        var c = c0
+        keyedProps(c0).forEach { k ->
+            val a = (c.kf[k] ?: emptyList()).toMutableList(); val i = a.indexOfFirst { abs(it.t - t) < .04 }
+            if (i >= 0) { val v = a[i].v; a.removeAt(i); c = c.copy(kf = c.kf + (k to a)); if (a.isEmpty()) c = setBase(c, k, v) }
+        }
+        return c
+    }
+    return keyAll(c0, t)
+}
+
+fun kfTimes(c: Clip): List<Double> = c.kf.values.flatten().map { r3(it.t) }.distinct().sorted()
+
+/* ================= transitions ================= */
+
+sealed interface TrClip
+data class Circ(val pct: Double) : TrClip
+data class Inset(val top: Double, val right: Double, val bottom: Double, val left: Double, val roundPct: Double) : TrClip
+class Fx(var dx: Double = 0.0, var dy: Double = 0.0, var dr: Double = 0.0, var sm: Double = 1.0, var clip: TrClip? = null)
+
+val TRANS = listOf("slide" to "Slide", "push" to "Push", "expand" to "Expand", "iris" to "Iris", "wipe" to "Wipe", "spin" to "Spin", "zoom" to "Zoom")
+private fun lerpD(a: Double, b: Double, t: Double) = a + (b - a) * t
+
+fun trFx(type: String, p: Double, role: String, cw: Double): Fx {
+    val q = p.coerceIn(0.0, 1.0); val e = bez(.2, 0.0, 0.0, 1.0, q); val o = Fx()
+    if (role == "in") when (type) {
+        "slide", "push" -> o.dx = (1 - e) * cw
+        "iris" -> o.clip = Circ(e * 75)
+        "wipe" -> o.clip = Inset(0.0, (1 - e) * 100, 0.0, 0.0, 0.0)
+        "expand" -> { val ee = bez(.34, 1.35, .64, 1.0, q); val i = max(0.0, (1 - ee) * 42); o.clip = Inset(i, i, i, i, max(0.0, (1 - ee) * 50)) }
+        "spin" -> { o.dr = (1 - e) * -100; o.sm = max(.001, e); o.clip = Circ(e * 75) }
+        "zoom" -> { o.sm = lerpD(.3, 1.0, e); o.clip = Circ(e * 75) }
+    } else when (type) {
+        "slide" -> o.dx = -e * cw * .3
+        "push" -> o.dx = -e * cw
+        "spin" -> { o.dr = e * 100; o.sm = max(.001, 1 - e * .7) }
+        "zoom" -> o.sm = 1 + e * .2
+    }
+    return o
+}
+
+/* ================= project ops (pure) ================= */
+
+fun Project.dur(): Double = tracks.maxOfOrNull { t -> t.clips.maxOfOrNull { it.start + it.dur } ?: 0.0 } ?: 0.0
+data class Found(val ti: Int, val ci: Int, val c: Clip)
+fun Project.find(id: String): Found? {
+    tracks.forEachIndexed { ti, t -> val ci = t.clips.indexOfFirst { it.id == id }; if (ci >= 0) return Found(ti, ci, t.clips[ci]) }
+    return null
+}
+fun Project.mapClip(id: String, f: (Clip) -> Clip) = copy(tracks = tracks.map { t -> t.copy(clips = t.clips.map { if (it.id == id) f(it) else it }) })
+fun adj(a: Clip, b: Clip) = abs(a.start + a.dur - b.start) < .02
+
+fun sortNorm(p: Project): Project {
+    val tr = p.tracks.map { t ->
+        val cl = t.clips.sortedBy { it.start }
+        t.copy(clips = cl.mapIndexed { i, c -> if (c.trans != null && !(i > 0 && adj(cl[i - 1], c))) c.copy(trans = null) else c })
+    }.filter { it.clips.isNotEmpty() }
+    return p.copy(tracks = tr)
+}
+
+fun fitsIn(t: Track, c: Clip, s: Double) = t.clips.all { it.id == c.id || s + c.dur <= it.start + .001 || s >= it.start + it.dur - .001 }
+
+fun placeNew(p: Project, c: Clip, mode: String): Project {
+    val idx = p.tracks.indices.toList(); val order = if (mode == "overlay") idx else idx.reversed()
+    for (i in order) if (fitsIn(p.tracks[i], c, c.start)) {
+        return p.copy(tracks = p.tracks.mapIndexed { j, t -> if (j == i) t.copy(clips = t.clips + c) else t })
+    }
+    return p.copy(tracks = listOf(Track(uid("t"), listOf(c))) + p.tracks)
+}
+
+data class Place(val ti: Int = 0, val start: Double, val newRow: String? = null, val swap: Boolean = false)
+
+fun resolvePlace(p: Project, c: Clip, ri: Int, ts: Double, newRow: String?): Place {
+    if (newRow != null) return Place(start = ts, newRow = newRow)
+    val tr = p.tracks[ri]; if (fitsIn(tr, c, ts)) return Place(ti = ri, start = ts)
+    val cands = mutableListOf(0.0); tr.clips.forEach { o -> if (o.id != c.id) { cands.add(o.start + o.dur); cands.add(o.start - c.dur) } }
+    val ok = cands.filter { it >= 0 && fitsIn(tr, c, it) }.sortedBy { abs(it - ts) }
+    if (ok.isNotEmpty()) return Place(ti = ri, start = ok[0])
+    return Place(start = ts, newRow = if (ri >= p.tracks.size / 2.0) "bottom" else "top")
+}
+
+fun dropClip(p: Project, id: String, ti0: Int, pl: Place): Project {
+    val c0 = p.find(id)?.c ?: return p
+    if (pl.swap) {
+        val src = p.tracks[ti0]; val dst = p.tracks[pl.ti]; val st = r3(pl.start); val en = st + c0.dur
+        val c = c0.copy(start = st)
+        val hit = dst.clips.filter { !(en <= it.start + .001 || st >= it.start + it.dur - .001) }
+        val rest = src.clips.filter { it.id != id }
+        val fits = hit.all { o -> rest.all { x -> o.start + o.dur <= x.start + .001 || o.start >= x.start + x.dur - .001 } }
+        val tr = p.tracks.toMutableList()
+        if (hit.isEmpty() || fits) {
+            tr[pl.ti] = dst.copy(clips = dst.clips.filter { it !in hit } + c); tr[ti0] = src.copy(clips = rest + hit)
+        } else {
+            val cc = if (fitsIn(src, c0, st)) c else c0
+            tr[ti0] = dst; tr[pl.ti] = src.copy(clips = src.clips.map { if (it.id == id) cc else it })
+        }
+        return p.copy(tracks = tr)
+    }
+    val c = c0.copy(start = r3(pl.start))
+    var tr = p.tracks.map { t -> t.copy(clips = t.clips.filter { it.id != id }) }
+    if (pl.newRow != null) { val nt = Track(uid("t"), listOf(c)); tr = if (pl.newRow == "top") listOf(nt) + tr else tr + nt }
+    else tr = tr.mapIndexed { i, t -> if (i == pl.ti) t.copy(clips = t.clips + c) else t }
+    return p.copy(tracks = tr)
+}
+
+fun splitClip(p: Project, t: Double, selId: String?): Pair<Project, String>? {
+    fun ok(c: Clip) = t > c.start + .1 && t < c.start + c.dur - .1
+    var f = selId?.let { p.find(it) }?.takeIf { ok(it.c) }
+    if (f == null) for (ti in p.tracks.indices) { val ci = p.tracks[ti].clips.indexOfFirst { ok(it) }; if (ci >= 0) { f = Found(ti, ci, p.tracks[ti].clips[ci]); break } }
+    f ?: return null
+    val c = f.c; val cut = t - c.start; val nid = uid("c")
+    val lk = mutableMapOf<String, List<Kf>>(); val rk = mutableMapOf<String, List<Kf>>()
+    for ((k, arr) in c.kf) {
+        if (arr.isEmpty()) { lk[k] = arr; rk[k] = arr; continue }
+        val v = evalProp(c, k, cut); val seg = arr.filter { it.t <= cut + .001 }; val eC = seg.lastOrNull()?.ease ?: Ease()
+        lk[k] = arr.filter { it.t < cut - .001 } + Kf(r3(cut), v)
+        rk[k] = listOf(Kf(0.0, v, eC)) + arr.filter { it.t > cut + .001 }.map { it.copy(t = r3(it.t - cut)) }
+    }
+    val left = c.copy(dur = r3(cut), kf = lk)
+    val right = c.copy(id = nid, trans = null, start = r3(t), dur = r3(c.dur - cut), inn = if (c.type == "media") c.inn + cut * c.speed else c.inn, kf = rk)
+    val tr = p.tracks.mapIndexed { i, tk -> if (i != f.ti) tk else tk.copy(clips = tk.clips.flatMap { if (it.id == c.id) listOf(left, right) else listOf(it) }) }
+    return p.copy(tracks = tr) to nid
+}
+
+fun dupClip(p: Project, id: String): Pair<Project, String>? {
+    val f = p.find(id) ?: return null; val nid = uid("c"); val end = f.c.start + f.c.dur
+    val c = f.c.copy(id = nid, trans = null, start = end)
+    val tk = p.tracks[f.ti]
+    return if (!fitsIn(tk, c, end)) sortNorm(p.copy(tracks = listOf(Track(uid("t"), listOf(c.copy(start = f.c.start)))) + p.tracks)) to nid
+    else p.copy(tracks = p.tracks.mapIndexed { i, t -> if (i == f.ti) t.copy(clips = t.clips + c) else t }) to nid
+}
+
+/* ================= factories & seeds ================= */
+
+fun baseClip(type: String, name: String, start: Double, dur: Double) = Clip(uid("c"), type, name, start, dur)
+fun mediaOf(a: Asset) = MediaRef(a.kind, a.path, a.thumb, a.hue, a.name, if (a.kind == "image") 3600.0 else a.dur, a.w, a.h)
+fun cMedia(a: Asset, start: Double, dur: Double? = null) = baseClip("media", a.name, start, dur ?: a.dur).copy(m = mediaOf(a))
+fun cText(text: String, start: Double, dur: Double) = baseClip("text", "Text", start, dur).copy(tx = TextSpec(text))
+fun cShape(shape: String, start: Double, dur: Double) = baseClip("shape", SHAPES[shape]!!.name, start, dur).copy(sh = ShapeSpec(shape, PAL[5]))
+fun withKf(c: Clip, k: String, pts: List<Pair<Double, Double>>, ease: Ease = Ease()) = c.copy(kf = c.kf + (k to pts.map { Kf(it.first, it.second, ease) }))
+
+val SAMPLES: List<Asset> = listOf(
+    Triple("Sunrise", 55, 6), Triple("Lagoon", 205, 6), Triple("Orchard", 140, 5), Triple("Neon", 335, 5),
+    Triple("Dusk", 285, 7), Triple("Ember", 28, 4), Triple("Citrus", 100, 6), Triple("Glacier", 235, 5),
+).mapIndexed { i, (n, h, d) -> Asset("sm${i + 1}", n, "sample", hue = h, dur = d.toDouble()) }
+
+fun mkProj(name: String, rid: String, rw: Int, rh: Int, ago: Long, fps: Int = 30): Project {
+    val (w, h) = canvasSize(rw, rh)
+    return Project(uid("p"), name, CanvasSpec(w, h, rid, rw, rh), fps, emptyList(), System.currentTimeMillis() - ago)
+}
+fun mkTrack(vararg c: Clip) = Track(uid("t"), c.toList())
+
+fun seedProjects(): List<Project> {
+    val A = SAMPLES
+    val overshoot = Ease("bezier", listOf(.34, 1.56, .64, 1.0))
+    val p1 = run {
+        val m1 = cMedia(A[0], 0.0, 5.0); val m2 = cMedia(A[1], 5.0, 5.0).copy(trans = Trans("slide", .8))
+        var tx = cText("Hello,\nsummer", .6, 4.0); tx = tx.copy(tx = tx.tx!!.copy(size = 130.0))
+        tx = withKf(tx, "s", listOf(0.0 to .4, .8 to 1.0), overshoot); tx = withKf(tx, "y", listOf(0.0 to 140.0, .8 to -210.0))
+        var sh = cShape("cookie", 1.2, 3.6); sh = sh.copy(sh = sh.sh!!.copy(fill = PAL[1], size = 340.0), base = sh.base.copy(y = 300.0))
+        sh = withKf(sh, "r", listOf(0.0 to 0.0, 3.6 to 200.0)); sh = withKf(sh, "s", listOf(0.0 to .2, .9 to 1.0), Ease("spring", z = .45))
+        mkProj("Summer trip", "9:16", 9, 16, 300000).copy(tracks = listOf(mkTrack(tx), mkTrack(sh), mkTrack(m1, m2)))
+    }
+    val p2 = run {
+        val m1 = cMedia(A[6], 0.0, 6.0); val m2 = cMedia(A[7], 6.0, 5.0).copy(trans = Trans("iris", 1.0))
+        var tx = cText("New\nSeason", .8, 5.0); tx = tx.copy(tx = tx.tx!!.copy(size = 150.0), base = tx.base.copy(x = -250.0))
+        tx = withKf(tx, "x", listOf(0.0 to -700.0, .9 to -250.0), Ease("spring", z = .5))
+        var sh = cShape("circle", 2.0, 4.0); sh = sh.copy(sh = sh.sh!!.copy(fill = PAL[8], size = 260.0), base = sh.base.copy(x = 300.0))
+        sh = withKf(sh, "s", listOf(0.0 to 0.0, .6 to 1.0, 3.4 to 1.0, 4.0 to 0.0), Ease("bounce"))
+        mkProj("Product teaser", "16:9", 16, 9, 2600000).copy(tracks = listOf(mkTrack(tx), mkTrack(sh), mkTrack(m1, m2)))
+    }
+    val p3 = run {
+        val m1 = cMedia(A[3], 0.0, 5.0)
+        var s1 = cShape("sunny", .5, 4.0); s1 = s1.copy(sh = s1.sh!!.copy(fill = PAL[7], size = 420.0)); s1 = withKf(s1, "r", listOf(0.0 to 0.0, 4.0 to 360.0), Ease("bezier", listOf(.3, 0.0, .7, 1.0)))
+        var s2 = cShape("heart", 1.5, 3.0); s2 = s2.copy(sh = s2.sh!!.copy(fill = PAL[8], size = 200.0)); s2 = withKf(s2, "y", listOf(0.0 to 300.0, 1.2 to -40.0), overshoot)
+        mkProj("Loop test", "1:1", 1, 1, 9000000).copy(tracks = listOf(mkTrack(s2), mkTrack(s1), mkTrack(m1)))
+    }
+    return listOf(p1, p2, p3)
+}
+
+/* ================= undo / redo (snapshot stack) ================= */
+
+class History(first: Project) {
+    private val undo = ArrayDeque<Project>(); private val redo = ArrayDeque<Project>()
+    var last: Project = first; private set
+    val canUndo get() = undo.isNotEmpty(); val canRedo get() = redo.isNotEmpty()
+    fun push(p: Project) { undo.addLast(last); if (undo.size > 80) undo.removeFirst(); last = p; redo.clear() }
+    fun undo(): Project? { val p = undo.removeLastOrNull() ?: return null; redo.addLast(last); last = p; return p }
+    fun redo(): Project? { val p = redo.removeLastOrNull() ?: return null; undo.addLast(last); last = p; return p }
+}
+
+/* ================= Room + DataStore ================= */
+
+@Entity(tableName = "projects") data class ProjectEntity(@PrimaryKey val id: String, val json: String, val ts: Long)
+@Entity(tableName = "assets") data class AssetEntity(@PrimaryKey val id: String, val json: String, val ts: Long)
+
+@Dao interface Dao {
+    @Query("SELECT * FROM projects ORDER BY ts DESC") fun projects(): Flow<List<ProjectEntity>>
+    @Query("SELECT * FROM projects WHERE id = :id") suspend fun project(id: String): ProjectEntity?
+    @Upsert suspend fun upsert(e: ProjectEntity)
+    @Query("DELETE FROM projects WHERE id IN (:ids)") suspend fun deleteProjects(ids: List<String>)
+    @Query("DELETE FROM projects") suspend fun clearProjects()
+    @Query("SELECT * FROM assets ORDER BY ts DESC") fun assets(): Flow<List<AssetEntity>>
+    @Upsert suspend fun upsertAsset(e: AssetEntity)
+    @Query("DELETE FROM assets WHERE id IN (:ids)") suspend fun deleteAssets(ids: List<String>)
+}
+
+@Database(entities = [ProjectEntity::class, AssetEntity::class], version = 1, exportSchema = false)
+abstract class Db : RoomDatabase() { abstract fun dao(): Dao }
+
+val Context.dataStore by preferencesDataStore("settings")
+
+class Repo(val ctx: Context) {
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val db = Room.databaseBuilder(ctx, Db::class.java, "ds.db").build()
+    private val dao = db.dao()
+
+    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() } }
+    val assets: Flow<List<Asset>> = dao.assets().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Asset>(it.json) }.getOrNull() } }
+
+    suspend fun load(id: String): Project? = dao.project(id)?.let { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() }
+    suspend fun save(p: Project) = dao.upsert(ProjectEntity(p.id, json.encodeToString(Project.serializer(), p), p.ts))
+    suspend fun delete(ids: List<String>) = dao.deleteProjects(ids)
+    suspend fun saveAsset(a: Asset) = dao.upsertAsset(AssetEntity(a.id, json.encodeToString(Asset.serializer(), a), System.currentTimeMillis()))
+    suspend fun resetDemo() { dao.clearProjects(); seedProjects().forEach { save(it) } }
+
+    private val SEEDED = booleanPreferencesKey("seeded")
+    suspend fun seedOnce() {
+        val seeded = ctx.dataStore.data.first()[SEEDED] ?: false
+        if (!seeded) { seedProjects().forEach { save(it) }; ctx.dataStore.edit { it[SEEDED] = true } }
+    }
+
+    val settings: Flow<Settings> = ctx.dataStore.data.map { p ->
+        Settings(p[stringPreferencesKey("theme")] ?: "system", p[stringPreferencesKey("motion")] ?: "expressive",
+            p[booleanPreferencesKey("snap")] ?: true, p[booleanPreferencesKey("guides")] ?: true,
+            p[booleanPreferencesKey("haptics")] ?: true, p[intPreferencesKey("fps")] ?: 30, p[booleanPreferencesKey("loop")] ?: false)
+    }
+    suspend fun setSettings(s: Settings) = ctx.dataStore.edit {
+        it[stringPreferencesKey("theme")] = s.theme; it[stringPreferencesKey("motion")] = s.motion
+        it[booleanPreferencesKey("snap")] = s.snap; it[booleanPreferencesKey("guides")] = s.guides
+        it[booleanPreferencesKey("haptics")] = s.haptics; it[intPreferencesKey("fps")] = s.fps; it[booleanPreferencesKey("loop")] = s.loop
+    }
+}
+
+/* ================= format helpers ================= */
+
+fun pad2(n: Int) = n.toString().padStart(2, '0')
+fun fmt(t0: Double): String { val t = max(0.0, t0); return pad2((t / 60).toInt()) + ":" + pad2((t % 60).toInt()) + "." + ((t * 10) % 10).toInt() }
+fun fmtS(t0: Double): String { val t = t0.roundToInt(); return "${t / 60}:${pad2(t % 60)}" }
+fun rel(ts: Long): String {
+    val s = (System.currentTimeMillis() - ts) / 1000
+    return when { s < 60 -> "Just now"; s < 3600 -> "${s / 60} min ago"; s < 86400 -> "${s / 3600} h ago"; else -> "${s / 86400} d ago" }
+}
+

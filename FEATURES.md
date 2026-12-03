@@ -1,0 +1,12 @@
+# FEATURES (centang = kode sudah ditulis; belum diuji build/device)
+- [x] Home: grid/list, select, duplicate, delete, header collapse, FAB, bottom nav + pager spring
+- [x] Media: import (Photo Picker), sample, select -> Create project
+- [x] Settings (tanpa hue/AMOLED; Material You dinamis)
+- [x] New project: ratio picker, custom ratio, nama, fps
+- [x] Editor: stage (move/scale/rotate/pinch, snap, guides, double-tap inspector), timeline (scrub, fling, zoom, drag, trim, split, join/transition, snap, ruler), dock
+- [x] Inspector: transform + keyframe (scrub, prev/next, tombol key), style teks/shape/media, speed, fit
+- [x] Curve editor, Transition, Canvas, Export (progress, cancel, share)
+- [x] Undo/redo, autosave, restore proses mati (id editor)
+- [x] Export MP4 (H.264) + foreground service
+- [ ] Beda dari HTML: format MOV/WebM dihapus (MediaMuxer hanya MP4); "Save" hanya toast karena file sudah di Movies/DinduySplice
+- [ ] Font Google Sans Flex/Outfit belum ada di res/font (fallback font sistem); tambahkan google_sans_flex.ttf

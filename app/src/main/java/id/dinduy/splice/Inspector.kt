@@ -1,0 +1,818 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
+package id.dinduy.splice
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compare
+import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.*
+
+/* =====================================================================================
+ * Inspector.kt — inspector (Transform / Style), keyframe scrub + tombol, editor kurva,
+ * panel Transition / Canvas / Export. Semua tampil di panel bawah EditorState.
+ * ===================================================================================== */
+
+class PropDef(val k: String, val l: String, val min: Double, val max: Double, val step: Double, val icon: ImageVector, val f: (Double) -> String)
+
+val PROPS = listOf(
+    PropDef("x", "Position X", -700.0, 700.0, 1.0, Icons.Rounded.SwapHoriz) { it.roundToInt().toString() },
+    PropDef("y", "Position Y", -1000.0, 1000.0, 1.0, Icons.Rounded.SwapVert) { it.roundToInt().toString() },
+    PropDef("s", "Scale", .05, 4.0, .01, Icons.Rounded.OpenInFull) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("r", "Rotation", -360.0, 360.0, 1.0, Icons.Rounded.RotateRight) { it.roundToInt().toString() + "°" },
+    PropDef("o", "Opacity", 0.0, 1.0, .01, Icons.Rounded.Opacity) { (it * 100).roundToInt().toString() + "%" },
+)
+val XPD: Map<String, PropDef> = listOf(
+    PropDef("ts", "Text size", 24.0, 400.0, 2.0, Icons.Rounded.TextFields) { it.roundToInt().toString() + "px" },
+    PropDef("tw", "Text weight", 100.0, 900.0, 50.0, Icons.Rounded.Tune) { it.roundToInt().toString() },
+    PropDef("ss", "Shape size", 40.0, 1400.0, 5.0, Icons.Rounded.OpenInFull) { it.roundToInt().toString() + "px" },
+    PropDef("sw", "Outline width", 0.0, 14.0, .5, Icons.Rounded.Tune) { String.format("%.1f", it) },
+).associateBy { it.k }
+fun propDef(k: String): PropDef? = PROPS.firstOrNull { it.k == k } ?: XPD[k]
+
+val TRANS_ICONS: Map<String, ImageVector> = mapOf(
+    "none" to Icons.Rounded.Block, "slide" to Icons.Rounded.SwapHoriz, "push" to Icons.Rounded.KeyboardDoubleArrowRight, "expand" to Icons.Rounded.OpenInFull,
+    "iris" to Icons.Rounded.RadioButtonChecked, "wipe" to Icons.Rounded.Compare, "spin" to Icons.Rounded.Autorenew, "zoom" to Icons.Rounded.ZoomIn,
+)
+
+/* ---------- potongan umum ---------- */
+
+@Composable
+fun MiniCap(text: String) = Text(text.uppercase(), Modifier.padding(start = 6.dp, top = 12.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(700), letterSpacing = .44.sp)
+
+@Composable
+fun StatusLine(text: String, has: Boolean, at: Boolean) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
+    val sc by animateFloatAsState(if (at) 1.5f else 1f, m.bounce(1), label = "dot")
+    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(8.dp).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).background(if (has) cs.tertiary else cs.outline))
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+@Composable
+fun HeadBtn(icon: ImageVector, onClick: () -> Unit, enabled: Boolean = true, shape: RoundedCornerShape = RoundedCornerShape(12.dp), size: androidx.compose.ui.unit.DpSize = androidx.compose.ui.unit.DpSize(36.dp, 40.dp), done: Boolean = false) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    Box(Modifier.size(size).clip(shape).background(if (done) cs.primary else cs.surfaceContainerHighest).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
+        Ic(icon, tint = if (done) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = if (done) 26.dp else 22.dp)
+    }
+}
+
+@Composable
+fun SizeBtn(ed: EditorState) = HeadBtn(if (ed.panelBig) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore, { ed.panelBig = !ed.panelBig; ed.panelDragDp = null }, shape = RoundedCornerShape(8.dp, 20.dp, 20.dp, 8.dp))
+
+@Composable
+fun DoneBtn(ed: EditorState) = HeadBtn(Icons.Rounded.Check, { ed.closePanel() }, shape = RoundedCornerShape(18.dp), size = androidx.compose.ui.unit.DpSize(52.dp, 48.dp), done = true)
+
+/** Header halaman panel biasa (Transition / Canvas / Export). */
+@Composable
+fun PanelPageHead(ed: EditorState, title: String, sub: String, onCancel: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f).padding(start = 6.dp)) {
+            Text(title, fontSize = 22.sp, fontWeight = FontWeight(850), letterSpacing = (-.44).sp, maxLines = 1)
+            if (sub.isNotEmpty()) StatusLine(sub, true, false)
+        }
+        SizeBtn(ed)
+        if (onCancel != null) HeadBtn(Icons.Rounded.Close, onCancel)
+        DoneBtn(ed)
+    }
+}
+
+@Composable
+fun SwatchRow(cur: Int?, onPick: (Int?) -> Unit, none: Boolean = false, list: List<Int> = PAL, border: Boolean = false) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val all: List<Int?> = if (none) listOf<Int?>(null) + list else list
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val per = max(1, ((maxWidth.value + 10) / 56).toInt())
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            all.chunked(per).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { col ->
+                        val on = cur == col
+                        val r by animateDpAsState(if (on) 15.dp else 23.dp, m.bounce(1), label = "sr")
+                        val ic by animateFloatAsState(if (on) 1f else 0f, m.bounce(1), label = "si")
+                        val bg = if (col == null) cs.surfaceContainerHighest else Color(col)
+                        val fg = if (col == null) cs.onSurface else if (col == 0xFF141414.toInt()) Color.White else Color(0xFF111111)
+                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(r)).background(bg).then(if (border) Modifier.border(2.dp, cs.outlineVariant, RoundedCornerShape(r)) else Modifier)
+                            .clickable { hap.tick(); onPick(col) }, Alignment.Center) {
+                            Ic(if (col == null) Icons.Rounded.Block else Icons.Rounded.Check, Modifier.graphicsLayer { scaleX = ic; scaleY = ic }, tint = fg, size = 22.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontWeight = FontWeight(650), fontSize = 16.sp); DSwitch(on, onChange)
+    }
+}
+
+/* ================= inspector ================= */
+
+fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false) {
+    if (ed.playing) ed.pause()
+    ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.setT(c.start + min(.5, c.dur / 2)) }
+    ed.openPanel(PanelSpec(.72f) { InspectorPanel(ed, id, tab, focus) })
+}
+
+private fun segAt(c: Clip, k: String, tl: Double): Int {
+    val a = c.kf[k] ?: return -1
+    for (i in a.size - 2 downTo 0) if (tl >= a[i].t - .04) return if (abs(a[i + 1].v - a[i].v) > 1e-6) i else -1
+    return -1
+}
+
+@Composable
+fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
+    val c0 = ed.clipOf(id)
+    if (c0 == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    var tab by remember { mutableIntStateOf(startTab) }
+    val typeIcon = when (c0.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
+    val rot = remember { Animatable(-200f) }; val sc = remember { Animatable(.3f) }
+    LaunchedEffect(Unit) { delay(100); launch { sc.animateTo(1f, m.bounce(3)) }; rot.animateTo(0f, m.bounce(3)) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.size(48.dp), Alignment.Center) {
+                ShapeIcon("cookie", cs.primary, Modifier.fillMaxSize().graphicsLayer { rotationZ = rot.value; scaleX = sc.value; scaleY = sc.value })
+                Ic(typeIcon, tint = cs.onPrimary, size = 24.dp)
+            }
+            Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                Text(c0.name, fontSize = 22.sp, fontWeight = FontWeight(850), letterSpacing = (-.44).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                KfStatus(ed, id)
+            }
+            HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 8.dp, 8.dp, 20.dp))
+            HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(8.dp))
+            SizeBtn(ed); DoneBtn(ed)
+        }
+        Column(Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.primaryContainer).padding(8.dp)) {
+            KeyScrub(ed, id); KeyBar(ed, id)
+        }
+        // tabs
+        val tabs = listOf(Icons.Rounded.OpenWith to "Transform", when (c0.type) { "text" -> Icons.Rounded.TextFields to "Text"; "shape" -> Icons.Rounded.Palette to "Shape"; else -> Icons.Rounded.Speed to "Clip" })
+        BoxWithConstraints(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHighest).padding(4.dp)) {
+            val half = (maxWidth) / 2
+            val ix by animateDpAsState(half * tab, m.bounce(2), label = "ind")
+            Box(Modifier.offset(x = ix).width(half).height(36.dp).clip(RoundedCornerShape(18.dp)).background(cs.primary))
+            Row {
+                tabs.forEachIndexed { i, (ic, label) ->
+                    val fg by animateColorAsState(if (tab == i) cs.onPrimary else cs.onSurfaceVariant, tween(250), label = "tf")
+                    Row(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(18.dp)).clickable { hap.tick(); tab = i }, Arrangement.Center, Alignment.CenterVertically) {
+                        Ic(ic, tint = fg, size = 19.dp); Spacer(Modifier.width(6.dp)); Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750))
+                    }
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AnimatedContent(tab, transitionSpec = {
+                val f = targetState > initialState
+                (slideInHorizontally(m.spatial(2)) { if (f) it else -it } + fadeIn()) togetherWith (slideOutHorizontally(m.spatial(2)) { if (f) -it else it } + fadeOut()) using SizeTransform(clip = true)
+            }, label = "pane") { n ->
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 24.dp + navBottom())) {
+                    if (n == 0) PROPS.forEach { PropRow(ed, id, it) } else StylePane(ed, id, focus)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun KfStatus(ed: EditorState, id: String) {
+    val c = ed.clipOf(id) ?: return
+    val times = ed.allKf(c); val at = times.any { abs(it - ed.t) < .04 }; val idx = times.count { it <= ed.t + .04 }
+    StatusLine(fmt(ed.t) + " · " + (if (times.isEmpty()) "no keys" else if (at) "key $idx/${times.size}" else "${times.size} keys"), times.isNotEmpty(), at)
+}
+
+@Composable
+fun PropRow(ed: EditorState, id: String, def: PropDef) {
+    val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme
+    val tl = (ed.t - c.start).coerceIn(0.0, c.dur); val v = valOf(c, def.k, tl); val seg = segAt(c, def.k, ed.t - c.start)
+    val a = c.kf[def.k] ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 0.dp)) {
+        Row(Modifier.heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Ic(def.icon, size = 18.dp, tint = cs.onSurfaceVariant)
+            Text(def.l, fontSize = 13.sp, fontWeight = FontWeight(700))
+            if (moving) Box(Modifier.size(7.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(2.dp)).background(cs.tertiary))
+            Spacer(Modifier.weight(1f))
+            if (seg >= 0) Box(Modifier.size(30.dp, 26.dp).clip(RoundedCornerShape(9.dp)).background(cs.tertiary).clickable { openCurve(ed, id, def.k, seg) }, Alignment.Center) { Ic(Icons.Rounded.ShowChart, tint = cs.surface, size = 18.dp) }
+            Text(def.f(v), Modifier.clip(RoundedCornerShape(9.dp)).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.sp, fontWeight = FontWeight(750))
+        }
+        DSlider(v, def.min, def.max, { ed.setProp(id, def.k, it) }, Modifier.height(38.dp), step = def.step, onEnd = { ed.commit() })
+    }
+}
+
+@Composable
+private fun StylePane(ed: EditorState, id: String, focus: Boolean) {
+    val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    when (c.type) {
+        "text" -> {
+            val t = c.tx!!
+            var tf by remember { mutableStateOf(TextFieldValue(t.text, if (focus) TextRange(0, t.text.length) else TextRange(t.text.length))) }
+            val fr = remember { FocusRequester() }
+            LaunchedEffect(tf.text) { if (tf.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.text)) }; delay(600); ed.commit() } }
+            LaunchedEffect(Unit) { if (focus) { delay(500); runCatching { fr.requestFocus() } } }
+            BasicTextField(tf, { tf = it }, Modifier.fillMaxWidth().focusRequester(fr).clip(RoundedCornerShape(18.dp, 18.dp, 8.dp, 8.dp)).background(cs.surfaceContainer).padding(horizontal = 14.dp, vertical = 10.dp).heightIn(min = 64.dp),
+                textStyle = TextStyle(color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary))
+            MiniCap("Size & weight"); PropRow(ed, id, XPD["ts"]!!); PropRow(ed, id, XPD["tw"]!!)
+            MiniCap("Font"); Seg(listOf(SegOpt("sans", "Sans"), SegOpt("serif", "Serif"), SegOpt("mono", "Mono")), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, height = 40.dp)
+            MiniCap("Color"); SwatchRow(t.color, { col -> if (col != null) { ed.modify(id) { it.copy(tx = it.tx!!.copy(color = col)) }; ed.commit() } })
+            SwitchRow("Pill background", t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
+        }
+        "shape" -> {
+            val sh = c.sh!!
+            MiniCap("Shape")
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val cell = (maxWidth - 6.dp * 5) / 6
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SHAPES.keys.toList().chunked(6).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { k ->
+                                val on = sh.shape == k; val m = LocalMotion.current
+                                val r by animateDpAsState(if (on) cell / 2 else 14.dp, m.bounce(1), label = "shr")
+                                Box(Modifier.size(cell).clip(RoundedCornerShape(r)).background(if (on) cs.primary else cs.surfaceContainer)
+                                    .clickable { hap.click(); ed.modify(id) { it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k)) }; ed.commit() }, Alignment.Center) {
+                                    ShapeIcon(k, if (on) cs.onPrimary else cs.onSurfaceVariant, Modifier.size(cell * .6f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            MiniCap("Fill"); SwatchRow(sh.fill, { col -> if (col != null) { ed.modify(id) { it.copy(sh = it.sh!!.copy(fill = col)) }; ed.commit() } })
+            MiniCap("Outline"); SwatchRow(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, none = true)
+            Spacer(Modifier.height(6.dp)); PropRow(ed, id, XPD["sw"]!!); PropRow(ed, id, XPD["ss"]!!)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer).padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
+                Text("Stretch", fontSize = 13.sp, fontWeight = FontWeight(700))
+                DSlider(sh.asp, .2, 3.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, Modifier.height(38.dp), step = .05, onEnd = { ed.commit() })
+            }
+        }
+        else -> {
+            MiniCap("Playback")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer).padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Ic(Icons.Rounded.Speed, size = 18.dp, tint = cs.onSurfaceVariant); Spacer(Modifier.width(6.dp)); Text("Speed", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight(700))
+                    Text("${c.speed}x", Modifier.clip(RoundedCornerShape(9.dp)).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.sp, fontWeight = FontWeight(750))
+                }
+                DSlider(c.speed, .25, 4.0, { v ->
+                    val f = ed.project.find(id); val next = f?.let { ed.project.tracks[it.ti].clips.getOrNull(it.ci + 1) }
+                    val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
+                    val sp = (v * 100).roundToInt() / 100.0
+                    ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.setT(ed.t)
+                }, Modifier.height(38.dp), step = .05, onEnd = { ed.commit() })
+            }
+            MiniCap("Framing")
+            Seg(listOf(SegOpt("cover", "Fill", Icons.Rounded.FitScreen), SegOpt("contain", "Fit", Icons.Rounded.CropFree)), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, height = 40.dp)
+            if (c.m?.kind == "sample") {
+                MiniCap("Tone")
+                val hues = listOf(55, 205, 140, 335, 285, 28, 100, 235); val cols = hues.map { oklch(.7, .14, it.toDouble()) }
+                SwatchRow(oklch(.7, .14, c.m.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, list = cols)
+            }
+        }
+    }
+}
+
+/* ---------- keyframe scrub ---------- */
+
+private class KGroup(var x: Float, val ts: MutableList<Double>)
+private fun kGroups(c: Clip, cur: Double, w: Float, span: Float, dn: Float): List<KGroup> {
+    val p = w / span; val half = w / 2; val gs = ArrayList<KGroup>()
+    for (t in kfTimes(c)) {
+        val x = half + ((t - cur) * p).toFloat(); if (x < -24 * dn || x > w + 24 * dn) continue
+        val g = gs.lastOrNull()
+        if (g != null && x - g.x < 26 * dn) { g.ts.add(t); g.x = (g.x * (g.ts.size - 1) + x) / g.ts.size } else gs.add(KGroup(x, mutableListOf(t)))
+    }
+    return gs
+}
+
+@Composable
+fun KeyScrub(ed: EditorState, id: String) {
+    val cs = MaterialTheme.colorScheme; val tm = rememberTextMeasurer()
+    val dur0 = ed.clipOf(id)?.dur ?: 1.0
+    var span by remember(id) { mutableFloatStateOf(min(dur0, 4.0).toFloat().coerceAtLeast(.2f)) }
+    val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight(700)) }
+    val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
+    val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant
+    Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(20.dp, 20.dp, 8.dp, 8.dp)).background(cs.surface).pointerInput(id) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false); ed.touchStart()
+            val c0 = ed.clipOf(id) ?: return@awaitEachGesture
+            val w = size.width.toFloat(); val dn = density; val x0 = down.position.x; val t0 = (ed.t - c0.start).coerceIn(0.0, c0.dur); val s0 = span
+            var pinch = false; var d0 = 1f; var moved = false
+            while (true) {
+                val ev = awaitPointerEvent(); val pr = ev.changes.filter { it.pressed }
+                if (pr.size >= 2) {
+                    val dd = abs(pr[0].position.x - pr[1].position.x).coerceAtLeast(1f)
+                    if (!pinch) { pinch = true; d0 = dd }
+                    span = (s0 * d0 / dd).coerceIn(.2f, max(.2f, c0.dur.toFloat())); ev.changes.forEach { it.consume() }; continue
+                }
+                if (pinch) { if (pr.isEmpty()) break else continue }
+                val ch = ev.changes.first()
+                if (!ch.pressed) {
+                    if (!moved && ch.position.y > size.height - 28 * dn) {
+                        val cur = (ed.t - c0.start).coerceIn(0.0, c0.dur)
+                        kGroups(c0, cur, w, span, dn).firstOrNull { abs(it.x - ch.position.x) <= 20 * dn }?.let { g ->
+                            val a = g.ts.first(); val z = g.ts.last()
+                            if (g.ts.size > 1) span = ((z - a) * 1.8).toFloat().coerceIn(.3f, max(.3f, c0.dur.toFloat()))
+                            ed.animT(c0.start + (a + z) / 2)
+                        }
+                    }
+                    break
+                }
+                val dx = ch.position.x - x0; if (abs(dx) > 8 * dn) moved = true
+                if (moved) ed.setT(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur))
+                ch.consume()
+            }
+        }
+    }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val c = ed.clipOf(id) ?: return@Canvas
+            val w = size.width; val half = w / 2; val cur = (ed.t - c.start).coerceIn(0.0, c.dur); val p = w / span
+            val stp = doubleArrayOf(.1, .2, .5, 1.0, 2.0, 5.0, 10.0, 30.0).firstOrNull { it * (p / density) >= 60 } ?: 60.0
+            var i = ceil((cur - half / p) / stp).toInt()
+            while (i * stp <= cur + half / p) {
+                val t = i * stp
+                if (t >= 0 && t <= c.dur + 1e-6) {
+                    val x = half + ((t - cur) * p).toFloat()
+                    drawLine(onV.copy(alpha = .55f), Offset(x, 0f), Offset(x, 5.dp.toPx()), 1.dp.toPx())
+                    val lbl = String.format(if (stp < 1) "%.1fs" else "%.0fs", t); val r = tm.measure(lbl, style)
+                    drawText(tm, lbl, Offset(x - r.size.width / 2f, 7.dp.toPx()), style)
+                }
+                i++
+            }
+            val bh = size.height
+            drawRect(tert, Offset(half - 2.dp.toPx(), 20.dp.toPx()), Size(4.dp.toPx(), bh - 20.dp.toPx()))
+            withTransform({ translate(half, bh - 12.dp.toPx()); rotate(45f, Offset.Zero) }) { drawRoundRect(tert, Offset(-5.dp.toPx(), -5.dp.toPx()), Size(10.dp.toPx(), 10.dp.toPx()), CornerRadius(3.dp.toPx())) }
+            for (g in kGroups(c, cur, w, span, density)) {
+                val cy = bh - 12.dp.toPx()
+                withTransform({ translate(g.x, cy); rotate(45f, Offset.Zero) }) {
+                    drawRoundRect(surf, Offset(-8.dp.toPx(), -8.dp.toPx()), Size(16.dp.toPx(), 16.dp.toPx()), CornerRadius(4.dp.toPx()))
+                    drawRoundRect(tert, Offset(-6.dp.toPx(), -6.dp.toPx()), Size(12.dp.toPx(), 12.dp.toPx()), CornerRadius(3.dp.toPx()))
+                }
+                if (g.ts.size > 1) {
+                    val lbl = g.ts.size.toString(); val r = tm.measure(lbl, bStyle); val bw = max(18.dp.toPx(), r.size.width + 10.dp.toPx())
+                    drawRoundRect(prim, Offset(g.x + 6.dp.toPx(), cy - 22.dp.toPx()), Size(bw, 18.dp.toPx()), CornerRadius(9.dp.toPx()))
+                    drawText(tm, lbl, Offset(g.x + 6.dp.toPx() + (bw - r.size.width) / 2, cy - 22.dp.toPx() + (18.dp.toPx() - r.size.height) / 2), bStyle)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val ww by animateDpAsState(w, m.bounce(2), label = "bw")
+    Box(Modifier.size(ww, 52.dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
+        Ic(icon, tint = if (primary) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = if (primary) 30.dp else 24.dp)
+    }
+}
+
+@Composable
+fun KeyBar(ed: EditorState, id: String) {
+    val c = ed.clipOf(id) ?: return
+    val times = ed.allKf(c); val prevT = times.lastOrNull { it < ed.t - .03 }; val nextT = times.firstOrNull { it > ed.t + .03 }
+    val at = !ed.playing && times.any { abs(it - ed.t) < .04 }
+    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(26.dp, 8.dp, 8.dp, 26.dp), enabled = prevT != null) { prevT?.let { ed.animT(it) } }
+        BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(14.dp) else RoundedCornerShape(26.dp), w = if (ed.playing) 64.dp else 56.dp, primary = true) { ed.toggle() }
+        BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 26.dp, 26.dp, 8.dp), enabled = nextT != null) { nextT?.let { ed.animT(it) } }
+        KeyButton(at, Modifier.weight(1f).padding(start = 5.dp)) {
+            if (ed.playing) ed.pause(); ed.keyNow(id)
+            val cc = ed.clipOf(id); cc != null && ed.allKf(cc).any { abs(it - ed.t) < .04 }
+        }
+    }
+}
+
+private fun gemR(a: Double): Double = 40 / (Math.pow(Math.pow(abs(cos(a)), 2.6) + Math.pow(abs(sin(a)), 2.6), 1 / 2.6))
+private fun cookieR(a: Double): Double = 45 + 4 * cos(9 * a)
+
+@Composable
+fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    var on by remember { mutableStateOf(false) }
+    LaunchedEffect(want) { if (want != on) { delay(140); on = want } }
+    val prog = remember { Animatable(0f) }
+    LaunchedEffect(on) { prog.animateTo(if (on) 1f else 0f, spring(.53f, 260f)) }
+    val r by animateDpAsState(if (on) 16.dp else 26.dp, m.bounce(2), label = "kr")
+    val burst = remember { Animatable(1f) }; var burstOn by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    val pop = remember { Animatable(1f) }
+    Box(modifier.height(52.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(r)).background(cs.primary).clickable {
+        hap.confirm(); val v = onTap(); on = v
+        if (!m.reduced) scope.launch {
+            burstOn = v; burst.snapTo(0f); launch { burst.animateTo(1f, tween(m.d3)) }
+            pop.snapTo(1f); pop.animateTo(.6f, tween(m.d3 / 4)); pop.animateTo(1.12f, tween(m.d3 / 3)); pop.animateTo(1f, tween(m.d3 / 3))
+        }
+    }) {
+        Canvas(Modifier.matchParentSize()) {
+            val rr = prog.value.coerceIn(0f, 1f) * size.width * 1.5f
+            if (rr > 0f) drawCircle(cs.tertiary, rr, Offset(26.dp.toPx(), size.height / 2))
+        }
+        Box(Modifier.padding(6.dp).size(40.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val k = size.minDimension / 100f; val x = prog.value
+                val path = Path()
+                for (i in 0 until 90) {
+                    val a = i / 90.0 * PI * 2; val rd = cookieR(a) + (gemR(a - PI / 4) - cookieR(a)) * x
+                    val px = (cos(a) * rd).toFloat(); val py = (sin(a) * rd).toFloat(); if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                translate(size.width / 2, size.height / 2) { rotate(x * 180f, Offset.Zero) { scale(k, k, Offset.Zero) { drawPath(path, cs.surface) } } }
+                val bc = androidx.compose.ui.graphics.lerp(cs.primary, cs.tertiary, x.coerceIn(0f, 1f))
+                val bw = 16.dp.toPx(); val bt = 3.dp.toPx()
+                drawRoundRect(bc, Offset(size.width / 2 - bw / 2, size.height / 2 - bt / 2), Size(bw, bt), CornerRadius(bt / 2))
+                rotate(90f + (x * 270f), Offset(size.width / 2, size.height / 2)) { drawRoundRect(bc, Offset(size.width / 2 - bw / 2, size.height / 2 - bt / 2), Size(bw, bt), CornerRadius(bt / 2)) }
+            }
+        }
+        Box(Modifier.matchParentSize().padding(start = 50.dp, end = 8.dp), Alignment.Center) {
+            AnimatedContent(on, transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.bounce(2)) { -it } + fadeOut()) }, label = "kt") { o ->
+                Text(if (o) "Remove" else "Keyframe", color = if (o) cs.surface else cs.onPrimary, fontWeight = FontWeight(850), fontSize = 15.sp, maxLines = 1)
+            }
+        }
+        Canvas(Modifier.matchParentSize()) {
+            val b = burst.value; if (b < 1f) {
+                val q = if (burstOn) b else 1f - b
+                for (i in 0 until 8) {
+                    val a = i / 8f * (PI * 2).toFloat(); val dst = 40.dp.toPx() * q
+                    withTransform({ translate(26.dp.toPx() + cos(a) * dst, size.height / 2 + sin(a) * dst); rotate(180f * q, Offset.Zero) }) {
+                        val sz = 10.dp.toPx() * (1.2f * (1f - q)); drawRoundRect(cs.tertiary.copy(alpha = (1f - q * .4f)), Offset(-sz / 2, -sz / 2), Size(sz, sz), CornerRadius(3.dp.toPx()))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ================= curve editor ================= */
+
+private val PRESETS = listOf(
+    "Linear" to Ease("bezier", listOf(0.0, 0.0, 1.0, 1.0)), "Ease" to Ease("bezier", listOf(.25, .1, .25, 1.0)), "Ease in" to Ease("bezier", listOf(.42, 0.0, 1.0, 1.0)),
+    "Ease out" to Ease("bezier", listOf(0.0, 0.0, .58, 1.0)), "In-out" to Ease("bezier", listOf(.42, 0.0, .58, 1.0)), "Emphasized" to Ease("bezier", listOf(.2, 0.0, 0.0, 1.0)),
+    "Overshoot" to Ease("bezier", listOf(.34, 1.56, .64, 1.0)), "Spring" to Ease("spring", E_STD, .45), "Bounce" to Ease("bounce"), "Hold" to Ease("hold"),
+)
+private fun sameE(p: Ease, q: Ease) = p.t == q.t && (p.t != "bezier" || p.p.zip(q.p).all { (a, b) -> abs(a - b) < .005 })
+
+fun openCurve(ed: EditorState, id: String, k: String, i: Int) {
+    if (ed.playing) ed.pause(); val t0 = ed.t
+    ed.panelSub(onClose = { ed.commit(); ed.setT(t0) }) { CurvePage(ed, id, k, i) }
+}
+
+@Composable
+fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
+    val c0 = ed.clipOf(id)
+    val arr0 = c0?.kf?.get(k)
+    if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.panelBack() }; return }
+    val a = arr0[i]; val b = arr0[i + 1]; val pm = propDef(k)
+    val cs = MaterialTheme.colorScheme; val scope = rememberCoroutineScope(); val hap = LocalHaptics.current
+    var ease by remember { mutableStateOf(a.ease) }
+    var saved by remember { mutableStateOf(a.ease) }
+    val hist = remember { mutableStateListOf<Ease>() }; val fut = remember { mutableStateListOf<Ease>() }
+    var dragIdx by remember { mutableIntStateOf(-1) }
+    var ballU by remember { mutableFloatStateOf(0f) }
+    var animating by remember { mutableStateOf(false) }
+    fun write(e: Ease) { ed.modify(id) { cl -> cl.copy(kf = cl.kf + (k to (cl.kf[k] ?: emptyList()).mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q })) } }
+    fun set(e: Ease) { ease = e; write(e) }
+    fun mark() { if (ease == saved) return; hist.add(saved); if (hist.size > 60) hist.removeAt(0); fut.clear(); saved = ease; ed.commit() }
+    fun jump(e: Ease) { saved = e; set(e); ed.commit() }
+    // loop preview
+    LaunchedEffect(Unit) {
+        var ph = 0.0; var last = androidx.compose.runtime.withFrameNanos { it }; val len = (b.t - a.t).coerceIn(.8, 3.0)
+        while (true) {
+            val now = androidx.compose.runtime.withFrameNanos { it }; ph += (now - last) / 1e9; last = now
+            val u = ((ph % (len + .5)) / len).coerceIn(0.0, 1.0)
+            ed.setT(ed.clipOf(id)!!.start + a.t + u * (b.t - a.t)); ballU = u.toFloat()
+        }
+    }
+    val X0 = 30f; val X1 = 290f; val Y0 = 270f; val Y1 = 90f
+    fun gx(x: Double) = (X0 + x * (X1 - X0)).toFloat(); fun gy(y: Double) = (Y0 - y * (Y0 - Y1)).toFloat()
+    val tm = rememberTextMeasurer(); val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(650)) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 24.dp + navBottom())) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() })
+            Text("Curve · " + (pm?.l ?: k), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight(800), maxLines = 1)
+            IBtn(Icons.AutoMirrored.Rounded.Undo, { if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty())
+            IBtn(Icons.AutoMirrored.Rounded.Redo, { if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty())
+        }
+        val boxH = 300.dp
+        Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(boxH).clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(10.dp)) {
+            Canvas(Modifier.fillMaxSize().pointerInput(id, i) {
+                awaitEachGesture {
+                    val dn = awaitFirstDown(requireUnconsumed = false)
+                    val sc = min(size.width / 320f, size.height / 360f); val ox = (size.width - 320f * sc) / 2; val oy = (size.height - 360f * sc) / 2
+                    fun vx(px: Float) = (px - ox) / sc; fun vy(py: Float) = (py - oy) / sc
+                    if (ease.t != "bezier") return@awaitEachGesture
+                    val q = Offset(vx(dn.position.x), vy(dn.position.y)); val p = ease.p
+                    val d1 = hypot(q.x - gx(p[0]), q.y - gy(p[1])); val d2 = hypot(q.x - gx(p[2]), q.y - gy(p[3]))
+                    if (min(d1, d2) > 48f) return@awaitEachGesture
+                    dragIdx = if (d1 < d2) 0 else 2; hap.tick(); dn.consume()
+                    while (true) {
+                        val ev = awaitPointerEvent(); val ch = ev.changes.first()
+                        if (!ch.pressed) break
+                        val np = ease.p.toMutableList()
+                        np[dragIdx] = ((vx(ch.position.x) - X0) / (X1 - X0)).toDouble().coerceIn(0.0, 1.0)
+                        np[dragIdx + 1] = ((Y0 - vy(ch.position.y)) / (Y0 - Y1)).toDouble().coerceIn(-.5, 1.5)
+                        set(ease.copy(p = np)); ch.consume()
+                    }
+                    dragIdx = -1; mark()
+                }
+            }) {
+                val sc = min(size.width / 320f, size.height / 360f); val ox = (size.width - 320f * sc) / 2; val oy = (size.height - 360f * sc) / 2
+                translate(ox, oy) { scale(sc, sc, Offset.Zero) {
+                    val e = ease
+                    drawLine(cs.outlineVariant, Offset(X0, Y1), Offset(X1, Y1), 1f); drawLine(cs.outlineVariant, Offset(X1, Y1), Offset(X1, Y0), 1f)
+                    drawLine(cs.outline, Offset(X0, Y0), Offset(X1, Y0), 1.5f); drawLine(cs.outline, Offset(X0, Y1), Offset(X0, Y0), 1.5f)
+                    val path = Path()
+                    if (e.t == "bezier") { val p = e.p; path.moveTo(gx(0.0), gy(0.0)); path.cubicTo(gx(p[0]), gy(p[1]), gx(p[2]), gy(p[3]), gx(1.0), gy(1.0)) }
+                    else for (q in 0..100) { val u = q / 100.0; val px = gx(u); val py = gy(evalEase(e, u)); if (q == 0) path.moveTo(px, py) else path.lineTo(px, py) }
+                    drawPath(path, cs.primary, style = Stroke(4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    if (e.t == "bezier") {
+                        val p = e.p
+                        drawLine(cs.tertiary, Offset(gx(0.0), gy(0.0)), Offset(gx(p[0]), gy(p[1])), 2.5f, StrokeCap.Round); drawLine(cs.tertiary, Offset(gx(1.0), gy(1.0)), Offset(gx(p[2]), gy(p[3])), 2.5f, StrokeCap.Round)
+                        drawCircle(cs.tertiary, if (dragIdx == 0) 22f else 16f, Offset(gx(p[0]), gy(p[1]))); drawCircle(cs.tertiary, if (dragIdx == 2) 22f else 16f, Offset(gx(p[2]), gy(p[3])))
+                    }
+                    drawCircle(cs.primary, 7f, Offset(gx(ballU.toDouble()), gy(evalEase(e, ballU.toDouble()))))
+                } }
+                // etiket (di luar transform supaya tajam)
+                fun put(t: String, vx: Float, vy: Float, end: Boolean) { val r = tm.measure(t, ts); val x = ox + vx * sc - (if (end) r.size.width else 0); drawText(tm, t, Offset(x, oy + vy * sc - r.size.height / 2f), ts) }
+                put("0", X0 - 8, Y0, true); put("1", X0 - 8, Y1, true); put(String.format("%.1fs", a.t), X0, Y0 + 22, false); put(String.format("%.1fs", b.t), X1, Y0 + 22, true)
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PRESETS.forEach { (n, pe) ->
+                Chip(n, {
+                    hap.tick(); val from = ease.p
+                    if (ease.t == "bezier" && pe.t == "bezier") scope.launch {
+                        animating = true; Animatable(0f).animateTo(1f, spring(.9f, 240f)) { val mm = value; set(ease.copy(p = from.mapIndexed { j, v -> val x = v + (pe.p[j] - v) * mm; if (j % 2 == 1) x.coerceIn(-.5, 1.5) else x.coerceIn(0.0, 1.0) })) }
+                        animating = false; mark()
+                    } else { set(pe); mark() }
+                }, on = sameE(pe, ease), height = 44.dp)
+            }
+        }
+        val e = ease
+        Text(if (e.t == "bezier") "cubic-bezier(" + e.p.joinToString(", ") { String.format("%.2f", it) } + ")" else if (e.t == "spring") "Spring · damping " + String.format("%.2f", e.z) else if (e.t == "bounce") "Bounce" else "Hold, then jump",
+            Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(700), fontSize = 14.sp)
+        Text("Drag the dots to shape the motion. Above the top line means overshoot.", Modifier.fillMaxWidth().padding(vertical = 14.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 14.sp)
+        if (e.t == "spring") Column(Modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(start = 18.dp, end = 8.dp, top = 10.dp)) {
+            Text("Bounciness (lower is bouncier)", fontWeight = FontWeight(650), fontSize = 15.sp)
+            DSlider(e.z, .15, .9, { v -> set(ease.copy(z = v)) }, step = .01, onEnd = { mark() })
+        }
+    }
+}
+
+/* ================= transition panel ================= */
+
+fun openTransition(ed: EditorState, id: String) {
+    val f = ed.project.find(id) ?: return; val prev = ed.project.tracks[f.ti].clips.getOrNull(f.ci - 1) ?: return
+    if (ed.playing) ed.pause(); val t0 = ed.t
+    val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
+    if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
+    ed.openPanel(PanelSpec(.58f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.setT(t0) }) { TransitionPanel(ed, id, prev.name, maxD) })
+}
+
+@Composable
+fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double) {
+    val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val cur = c.trans?.type ?: "none"
+    var restart by remember { mutableIntStateOf(0) }
+    LaunchedEffect(restart) {
+        var ph = 0.0; var last = androidx.compose.runtime.withFrameNanos { it }
+        while (true) {
+            val now = androidx.compose.runtime.withFrameNanos { it }; ph += (now - last) / 1e9; last = now
+            val cl = ed.clipOf(id) ?: break; val d = cl.trans?.dur ?: .6
+            val s0 = max(0.0, cl.start - d / 2 - .6); val s1 = cl.start + d / 2 + .6; val len = s1 - s0 + .4
+            ed.setT(min(s1, s0 + ph % len))
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        PanelPageHead(ed, "Transition", "$prevName → ${c.name}")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 24.dp + navBottom())) {
+            val items = listOf("none" to "None") + TRANS
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val cell = (maxWidth - 8.dp * 3) / 4
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items.chunked(4).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { (v, l) ->
+                                val on = cur == v
+                                val r by animateDpAsState(if (on) cell / 2 else 24.dp, m.bounce(1), label = "tr")
+                                val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainer, tween(250), label = "tb")
+                                val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(250), label = "tf")
+                                Column(Modifier.size(cell).clip(RoundedCornerShape(r)).background(bg).clickable {
+                                    hap.click()
+                                    if (v == "none") ed.modify(id) { it.copy(trans = null) } else ed.modify(id) { it.copy(trans = Trans(v, it.trans?.dur ?: min(.8, maxD))) }
+                                    restart++
+                                }, Arrangement.Center, Alignment.CenterHorizontally) {
+                                    Ic(TRANS_ICONS[v] ?: Icons.Rounded.Block, tint = fg, size = 28.dp); Spacer(Modifier.height(4.dp)); Text(l, color = fg, fontSize = 12.sp, fontWeight = FontWeight(700))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val dur = c.trans?.dur ?: .8
+            Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(start = 18.dp, end = 8.dp, top = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Text("Duration", Modifier.weight(1f), fontWeight = FontWeight(650), fontSize = 15.sp); Text(String.format("%.2fs", dur), fontWeight = FontWeight(750), fontSize = 15.sp, modifier = Modifier.padding(end = 10.dp)) }
+                DSlider(dur, .2, max(.25, maxD), { v -> if (c.trans != null) ed.modify(id) { it.copy(trans = it.trans!!.copy(dur = v)) } }, step = .05, enabled = c.trans != null, onEnd = { restart++ })
+            }
+        }
+    }
+}
+
+/* ================= canvas panel ================= */
+
+fun openCanvasPanel(ed: EditorState) {
+    val orig = ed.project.canvas
+    ed.openPanel(PanelSpec(.62f, onClose = { ed.commit() }) { CanvasPanel(ed, orig) })
+}
+
+@Composable
+fun CanvasPanel(ed: EditorState, orig: CanvasSpec) {
+    val cv = ed.project.canvas; val cs = MaterialTheme.colorScheme
+    fun upd(rid: String, rw: Int, rh: Int, bg: Int) { val (w, h) = canvasSize(rw, rh); ed.live(ed.project.copy(canvas = CanvasSpec(w, h, rid, rw, rh, bg))) }
+    val d = pxDims(cv.rw, cv.rh)
+    Column(Modifier.fillMaxSize()) {
+        PanelPageHead(ed, "Canvas", "${cv.rw}:${cv.rh} · ${d.first} × ${d.second}", onCancel = { ed.live(ed.project.copy(canvas = orig)); ed.closePanel() })
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 24.dp + navBottom())) {
+            RatioPicker(RatioSel(cv.rid, cv.rw, cv.rh), { s -> upd(s.rid, s.rw, s.rh, ed.project.canvas.bg) }, showStage = false)
+            MiniCap("Background")
+            SwatchRow(cv.bg, { col -> if (col != null) upd(cv.rid, cv.rw, cv.rh, col) }, list = listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF141414.toInt()) + PAL.take(8), border = true)
+        }
+    }
+}
+
+/* ================= export panel ================= */
+
+fun openExportPanel(ed: EditorState) {
+    if (ExportBus.state.value !is ExportState.Run) ExportBus.state.value = ExportState.Idle
+    ed.openPanel(PanelSpec(.7f) { ExportPanel(ed) })
+}
+
+@Composable
+fun ExportPanel(ed: EditorState) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val ctx = LocalContext.current; val hap = LocalHaptics.current; val scope = rememberCoroutineScope()
+    val p = ed.project; var res by remember { mutableIntStateOf(1080) }; var fps by remember { mutableIntStateOf(p.fps) }
+    val st by ExportBus.state.collectAsState()
+    val dims = pxDims(p.canvas.rw, p.canvas.rh, res); val mb = max(.3, p.dur() * (res / 1080.0).pow(2) * (fps / 30.0) * .9 * 1.1)
+    LaunchedEffect(st) { if (st is ExportState.Fail) { Toasts.show((st as ExportState.Fail).msg); ExportBus.state.value = ExportState.Idle } }
+    val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+    fun start() {
+        if (p.dur() <= 0.0) { Toasts.show("Add something to the timeline first"); return }
+        if (Build.VERSION.SDK_INT >= 33) notif.launch(Manifest.permission.POST_NOTIFICATIONS)
+        hap.heavy()
+        scope.launch { ed.app.repo.save(ed.project); ExportWorker.start(ctx, ed.project.id, res, fps) }
+    }
+    val s = if (st is ExportState.Run) 1 else if (st is ExportState.Done) 2 else 0
+    val h by animateDpAsState(if (s == 0) 88.dp else 200.dp, m.spatial(3), label = "xh"); val r by animateDpAsState(if (s == 0) 44.dp else 36.dp, m.spatial(3), label = "xr")
+    val bg by animateColorAsState(when (s) { 0 -> cs.primary; 1 -> cs.surfaceContainerHigh; else -> cs.primaryContainer }, tween(400), label = "xb")
+    val fg = when (s) { 0 -> cs.onPrimary; 1 -> cs.onSurface; else -> cs.onPrimaryContainer }
+    Column(Modifier.fillMaxSize()) {
+        PanelPageHead(ed, "Export", "${dims.first} × ${dims.second} · about ${String.format("%.1f", mb)} MB")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 24.dp + navBottom())) {
+            MiniCap("Resolution"); Seg(listOf(SegOpt(720, "720p"), SegOpt(1080, "1080p"), SegOpt(1440, "2K"), SegOpt(2160, "4K")), res, { res = it })
+            MiniCap("Frame rate"); Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), fps, { fps = it })
+            Spacer(Modifier.height(16.dp))
+            CompositionLocalProvider(LocalContentColor provides fg) {
+                Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(r)).background(bg)) {
+                    AnimatedContent(s, transitionSpec = { (slideInVertically(m.spatial(3)) { it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(3)) { -it } + fadeOut()) }, label = "xs") { n ->
+                        when (n) {
+                            0 -> Box(Modifier.fillMaxSize().clickable { start() }, Alignment.Center) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Ic(Icons.Rounded.Movie, size = 28.dp); Text("Export video", fontSize = 22.sp, fontWeight = FontWeight(750)) }
+                            }
+                            1 -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center) {
+                                val pr = (st as? ExportState.Run)?.p ?: 0f
+                                Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Loader(Modifier.size(48.dp)); Text((pr * 100).roundToInt().toString() + "%", Modifier.weight(1f), fontSize = 40.sp, fontWeight = FontWeight(800), letterSpacing = (-1.2).sp)
+                                    Btn("Cancel", { ExportWorker.cancel(ctx) }, kind = BK.Tonal, size = BS.Sm)
+                                }
+                                Wavy({ (st as? ExportState.Run)?.p ?: pr })
+                            }
+                            else -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center) {
+                                val dn = st as? ExportState.Done
+                                Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Ic(Icons.Rounded.CheckCircle, size = 36.dp); Text(((dn?.name ?: p.name)) + ".mp4", Modifier.weight(1f), fontWeight = FontWeight(700), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Btn("Save", { Toasts.show("Saved to Movies/DinduySplice") }, Modifier.weight(1f), icon = Icons.Rounded.Download)
+                                    Btn("Share", {
+                                        dn?.let { d ->
+                                            val i = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, Uri.parse(d.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            runCatching { ctx.startActivity(Intent.createChooser(i, "Share video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { Toasts.show("Nothing to share with") }
+                                        }
+                                    }, Modifier.weight(1f), icon = Icons.Rounded.Share, kind = BK.Tonal)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

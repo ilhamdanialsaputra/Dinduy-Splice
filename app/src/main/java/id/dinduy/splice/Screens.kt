@@ -1,0 +1,533 @@
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+
+package id.dinduy.splice
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/* ================= app state (satu sumber untuk layar utama) ================= */
+
+class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
+    var projects by mutableStateOf<List<Project>>(emptyList())
+    var assets by mutableStateOf<List<Asset>>(emptyList())
+    var settings by mutableStateOf(Settings())
+    var loaded by mutableStateOf(false)
+    var importing by mutableIntStateOf(0)
+    val homeSel = mutableStateListOf<String>(); val mediaSel = mutableStateListOf<String>()
+    var homeList by mutableStateOf(false)
+    val preview = FrameStore(scope)       // editor
+    val thumbs = ThumbStore(scope)        // kartu & tile
+    fun allAssets() = assets + SAMPLES
+
+    fun setSettings(s: Settings) { settings = s; scope.launch { repo.setSettings(s) } }
+    fun importUris(uris: List<Uri>) = uris.forEach { u ->
+        importing++
+        scope.launch {
+            try { repo.saveAsset(importUri(ctx, u)) } catch (e: Throwable) { Toasts.show(if (e is java.io.IOException) friendly(e) else "Could not read that file") } finally { importing-- }
+        }
+    }
+    fun delete(ids: List<String>) = scope.launch { repo.delete(ids) }
+    fun duplicate(ids: List<String>) = scope.launch {
+        projects.filter { it.id in ids }.forEach { p ->
+            repo.save(p.copy(id = uid("p"), name = p.name + " copy", ts = System.currentTimeMillis(), tracks = p.tracks.map { t -> t.copy(id = uid("t"), clips = t.clips.map { it.copy(id = uid("c")) }) }))
+        }
+    }
+}
+
+/** Thumbnail media untuk kartu proyek dan timeline (file kecil, di-decode di IO). */
+class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
+    val version = mutableIntStateOf(0)
+    private val cache = HashMap<String, Bitmap>(); private val pending = HashSet<String>()
+    override fun missing(l: Layer) = false
+    override fun frame(l: Layer): Bitmap? {
+        val path = l.c.m?.thumb ?: return null
+        cache[path]?.let { return it }
+        if (pending.add(path)) scope.launch(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.let { b -> withContext(Dispatchers.Main) { cache[path] = b; version.intValue++ } }
+        }
+        return null
+    }
+}
+
+/* ================= helpers UI ================= */
+
+@Composable fun statusTop() = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+@Composable fun navBottom() = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+@Composable
+fun CollapsingHeader(title: String, p: () -> Float, sel: Boolean, actions: @Composable RowScope.() -> Unit, selRow: @Composable RowScope.() -> Unit) {
+    val m = LocalMotion.current; val inset = statusTop()
+    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).layout { mea, c ->
+        val h = ((104.dp - 28.dp * p()).roundToPx() + inset.roundToPx()); val pl = mea.measure(c.copy(minHeight = h, maxHeight = h)); layout(pl.width, h) { pl.place(0, 0) }
+    }.clipToBounds()) {
+        AnimatedContent(sel, Modifier.align(Alignment.BottomStart).height(72.dp).fillMaxWidth(), label = "hdr",
+            transitionSpec = { (slideInVertically(m.spatial(2)) { if (targetState) it else -it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { if (targetState) -it else it } + fadeOut()) }) { s ->
+            Row(Modifier.fillMaxSize().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!s) {
+                    Text(title, Modifier.weight(1f).graphicsLayer { val k = 1f - .32f * p(); scaleX = k; scaleY = k; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f) },
+                        fontSize = 44.sp, fontWeight = FontWeight(800), letterSpacing = (-1.5).sp, maxLines = 1)
+                    actions()
+                } else selRow()
+            }
+        }
+    }
+}
+
+@Composable
+fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val items = listOf(Triple("Home", Icons.Rounded.Home, 0), Triple("Media", Icons.Rounded.VideoLibrary, 1), Triple("Settings", Icons.Rounded.Settings, 2))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp, 28.dp, 0.dp, 0.dp)).background(c.surfaceContainer)
+        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp + navBottom()).height(68.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        items.forEach { (label, icon, i) ->
+            val on = tab == i; val w by animateFloatAsState(if (on) 2.2f else 1f, m.spatial(2), label = "w")
+            Box(Modifier.weight(w).fillMaxHeight(), Alignment.Center) {
+                CompositionLocalProvider(LocalContentColor provides if (on) c.onPrimaryContainer else c.onSurfaceVariant) {
+                    MorphSurface({ hap.tick(); onTab(i) }, Modifier.height(56.dp), rest = 28.dp, pressed = 16.dp, scale = .94f, color = if (on) c.primaryContainer else Color.Transparent) {
+                        Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Ic(icon)
+                            AnimatedVisibility(on, enter = expandHorizontally(m.spatial(2)) + fadeIn(), exit = shrinkHorizontally(m.spatial(2)) + fadeOut()) {
+                                Text(label, Modifier.padding(start = 8.dp), fontWeight = FontWeight(700), fontSize = 15.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, modifier: Modifier = Modifier, onClick: (Rect) -> Unit) {
+    val m = LocalMotion.current; val c = MaterialTheme.colorScheme; var rect by remember { mutableStateOf(Rect.Zero) }
+    val sc by animateFloatAsState(if (visible) 1f else 0f, m.bounce(2), label = "fabs")
+    CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
+        MorphSurface({ onClick(rect) }, modifier.graphicsLayer { scaleX = sc; scaleY = sc }.onGloballyPositioned { rect = it.boundsInRoot() }.height(64.dp).defaultMinSize(minWidth = 64.dp),
+            rest = 22.dp, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
+            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ic(icon, size = 28.dp)
+                AnimatedVisibility(!minimized, enter = expandHorizontally(m.spatial(2)) + fadeIn(), exit = shrinkHorizontally(m.spatial(2)) + fadeOut()) {
+                    Text(label, Modifier.padding(start = 12.dp), fontWeight = FontWeight(700), fontSize = 17.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/* ================= main (3 tab + pager) ================= */
+
+@Composable
+fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<String>, Rect?) -> Unit) {
+    val pager = rememberPagerState { 3 }; val scope = rememberCoroutineScope(); val m = LocalMotion.current; val c = MaterialTheme.colorScheme
+    val tab = pager.targetPage; var fabMin by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(c.surface)) {
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
+            when (page) {
+                0 -> HomeTab(app, openEditor) { fabMin = it }
+                1 -> MediaTab(app)
+                else -> SettingsTab(app)
+            }
+        }
+        Fab(Icons.Rounded.Add, "New project", tab == 0 && app.homeSel.isEmpty(), fabMin, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 100.dp + navBottom())) { openNew(emptyList(), it) }
+        Fab(Icons.Rounded.Movie, "Create project", tab == 1 && app.mediaSel.isNotEmpty(), false, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 100.dp + navBottom())) { openNew(app.mediaSel.toList(), it) }
+        Box(Modifier.align(Alignment.BottomCenter)) { BottomNav(tab) { i -> scope.launch { pager.animateScrollToPage(i, animationSpec = m.spatial(3)) } } }
+    }
+}
+
+private fun collapseP(st: LazyGridState): () -> Float = { if (st.firstVisibleItemIndex > 0) 1f else (st.firstVisibleItemScrollOffset / 56f / 3f).coerceIn(0f, 1f) }
+
+@Composable
+fun TrackFab(st: LazyGridState, onMin: (Boolean) -> Unit) {
+    LaunchedEffect(st) {
+        var last = 0
+        snapshotFlow { st.firstVisibleItemIndex * 100000 + st.firstVisibleItemScrollOffset }.collectLatest { v ->
+            if (v > last + 3 && v > 70) onMin(true) else if (v < last - 3 || v < 20) onMin(false); last = v
+        }
+    }
+}
+
+/* ---------- Home ---------- */
+
+@Composable
+fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Boolean) -> Unit) {
+    val st = rememberLazyGridState(); val hap = LocalHaptics.current; val sel = app.homeSel; val list = app.homeList
+    TrackFab(st, onFabMin)
+    val ps = app.projects
+    Box(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(GridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 104.dp + statusTop() + 4.dp, bottom = 200.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (app.loaded && ps.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 80.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    ShapeIcon("cookie", MaterialTheme.colorScheme.primaryContainer, Modifier.size(96.dp))
+                    Text("No projects yet", fontWeight = FontWeight(600), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Tap New project to start cutting.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(ps, key = { it.id }) { p ->
+                ProjectCard(app, p, p.id in sel, list, Modifier.animateItem(), onLong = { sel.add(p.id); hap.heavy() }) { r ->
+                    if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) } else openEditor(p, r)
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.TopStart)) {
+            CollapsingHeader("Projects", collapseP(st), sel.isNotEmpty(),
+                actions = { IBtn(if (list) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, { app.homeList = !list; hap.tick() }, tonal = true) },
+                selRow = {
+                    IBtn(Icons.Rounded.Close, { sel.clear() })
+                    Text("${sel.size} selected", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
+                    IBtn(Icons.Rounded.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); Toasts.show("Duplicated") })
+                    IBtn(Icons.Rounded.Delete, { val n = sel.size; app.delete(sel.toList()); sel.clear(); Toasts.show(n.toString() + (if (n > 1) " projects deleted" else " project deleted")) })
+                })
+        }
+    }
+}
+
+@Composable
+fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, modifier: Modifier, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; var rect by remember { mutableStateOf<Rect?>(null) }
+    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+    val r by animateDpAsState(if (selected) 22.dp else if (pr) 14.dp else if (list) 26.dp else 28.dp, m.bounce(1), label = "r")
+    val sc by animateFloatAsState(if (selected) .97f else if (pr) .97f else 1f, m.bounce(1), label = "sc")
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) c.primaryContainer else c.surfaceContainer, tween(300), label = "bg")
+    val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
+    val shape = RoundedCornerShape(r.coerceAtLeast(0.dp))
+    val sub = "${p.canvas.rid} · ${fmtS(p.dur())} · ${rel(p.ts)}"
+    @Composable fun Thumb(mod: Modifier, rad: Dp) = Box(mod.clip(RoundedCornerShape(rad)).background(c.surfaceContainerHighest)) {
+        ProjectThumb(app, p, Modifier.fillMaxSize())
+        Box(Modifier.padding(if (list) 8.dp else 12.dp).size(if (list) 28.dp else 32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
+    }
+    Box(modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(shape).background(bg).onGloballyPositioned { rect = it.boundsInRoot() }
+        .combinedClickable(src, null, onLongClick = onLong, onClick = { onClick(rect) })) {
+        if (list) Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Thumb(Modifier.size(88.dp), 18.dp)
+            Column(Modifier.weight(1f)) { Text(p.name, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        } else Column {
+            Thumb(Modifier.fillMaxWidth().height(170.dp), 0.dp)
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
+                Text(p.name, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun ProjectThumb(app: AppState, p: Project, modifier: Modifier) {
+    val painter = remember { Painter() }; val t = min(1.2, p.dur() / 2)
+    Canvas(modifier) {
+        app.thumbs.version.intValue // subscribe
+        val pad = 12.dp.toPx(); val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
+        val k = min((size.width - pad * 2) / W, (size.height - pad * 2) / H); if (k <= 0f) return@Canvas
+        drawIntoCanvas { cv ->
+            val n = cv.nativeCanvas; n.save(); n.translate(size.width / 2 - W * k / 2, size.height / 2 - H * k / 2); n.scale(k, k)
+            painter.draw(n, p, t, app.thumbs, thumb = true); n.restore()
+        }
+    }
+}
+
+/* ---------- Media ---------- */
+
+@Composable
+fun SampleArt(hue: Int, modifier: Modifier) {
+    val cookie = remember { android.graphics.Path().also { SHAPES["cookie"]!!.build(it) }.asComposePath2() }
+    Canvas(modifier) {
+        val h = hue.toDouble(); drawRect(Color(oklch(.78, .1, h)))
+        val k = size.minDimension / 100f
+        androidx.compose.ui.graphics.drawscope.translate(size.width / 2, size.height / 2) { androidx.compose.ui.graphics.drawscope.scale(k, k, Offset.Zero) {
+            androidx.compose.ui.graphics.drawscope.scale(.95f, .95f, Offset.Zero) { drawPath(cookie, Color(oklch(.9, .08, h + 35))) }
+            drawCircle(Color(oklch(.5, .16, h - 25)), 9f, Offset(12f, -10f))
+        } }
+    }
+}
+private fun android.graphics.Path.asComposePath2() = androidx.compose.ui.graphics.asComposePath(this)
+
+fun LazyGridScope.assetItems(app: AppState, sel: MutableList<String>, onToggle: () -> Unit, launcher: () -> Unit) {
+    item(span = { GridItemSpan(maxLineSpan) }) { Text("Your media", Modifier.padding(top = 4.dp, bottom = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    item(key = "import") {
+        val c = MaterialTheme.colorScheme
+        CompositionLocalProvider(LocalContentColor provides c.onSecondaryContainer) {
+            MorphSurface(launcher, Modifier.aspectRatio(1f), rest = 26.dp, pressed = 14.dp, scale = .95f, color = c.secondaryContainer) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) { Ic(Icons.Rounded.AddPhotoAlternate, size = 32.dp); Text("Import", fontWeight = FontWeight(700), fontSize = 13.sp) }
+            }
+        }
+    }
+    items(app.importing, key = { "ld$it" }) { Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) { Loader(Modifier.size(44.dp)) } }
+    items(app.assets, key = { it.id }) { a -> AssetTile(a, a.id in sel, Modifier.animateItem()) { if (a.id in sel) sel.remove(a.id) else sel.add(a.id); onToggle() } }
+    item(span = { GridItemSpan(maxLineSpan) }) { Text("Samples", Modifier.padding(top = 22.dp, bottom = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    items(SAMPLES, key = { it.id }) { a -> AssetTile(a, a.id in sel, Modifier) { if (a.id in sel) sel.remove(a.id) else sel.add(a.id); onToggle() } }
+}
+
+@Composable
+fun AssetTile(a: Asset, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val r by animateFloatAsState(if (selected) 50f else 26f, m.bounce(2), label = "r"); val sc by animateFloatAsState(if (selected) .9f else 1f, m.bounce(2), label = "sc")
+    Box(modifier.aspectRatio(1f).graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(r.toInt().coerceIn(0, 50))).background(c.surfaceContainerHigh).combinedClickable(onClick = { hap.tick(); onClick() })) {
+        if (a.kind == "sample") SampleArt(a.hue, Modifier.fillMaxSize()) else if (a.thumb != null) AsyncImage(File(a.thumb), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Box(Modifier.fillMaxSize(), Alignment.Center) { Ic(Icons.Rounded.Movie, tint = c.onSurfaceVariant, size = 32.dp) }
+        Row(Modifier.align(Alignment.BottomEnd).padding(8.dp).graphicsLayer { translationX = if (selected) -14.dp.toPx() else 0f; translationY = if (selected) -10.dp.toPx() else 0f }.height(22.dp).clip(RoundedCornerShape(11.dp)).background(c.inverseSurface).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Ic(if (a.kind == "image") Icons.Rounded.Image else Icons.Rounded.Videocam, tint = c.inverseOnSurface, size = 12.dp)
+            Text(if (a.kind == "image") "Photo" else fmtS(a.dur), color = c.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700))
+        }
+        Text(a.name, Modifier.align(Alignment.BottomStart).padding(8.dp).widthIn(max = 80.dp).clip(RoundedCornerShape(11.dp)).background(c.surface).padding(horizontal = 8.dp, vertical = 2.dp)
+            .graphicsLayer { translationX = if (selected) 14.dp.toPx() else 0f; translationY = if (selected) -10.dp.toPx() else 0f }, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
+        Box(Modifier.align(Alignment.Center).size(32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
+    }
+}
+
+@Composable
+fun rememberPicker(app: AppState): () -> Unit {
+    val l = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { app.importUris(it) }
+    return { l.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+}
+
+@Composable
+fun MediaTab(app: AppState) {
+    val st = rememberLazyGridState(); val sel = app.mediaSel; val pick = rememberPicker(app)
+    Box(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 104.dp + statusTop() + 4.dp, bottom = 200.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { assetItems(app, sel, {}, pick) }
+        CollapsingHeader("Media", collapseP(st), sel.isNotEmpty(), actions = {}, selRow = {
+            IBtn(Icons.Rounded.Close, { sel.clear() }); Text("${sel.size} selected", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
+        })
+    }
+}
+
+/* ---------- Settings (tanpa hue / AMOLED: Material You murni) ---------- */
+
+@Composable
+fun SettingsTab(app: AppState) {
+    val s = app.settings; val sc = rememberScrollState(); val hap = LocalHaptics.current; val m = LocalMotion.current
+    var demo by remember { mutableIntStateOf(0) }
+    val dScale = remember { androidx.compose.animation.core.Animatable(1f) }; val dRot = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(demo) { if (demo > 0) { dScale.snapTo(.4f); dRot.snapTo(-120f); launch { dScale.animateTo(1f, m.bounce(3)) }; dRot.animateTo(0f, m.bounce(3)) } }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(sc).padding(top = 104.dp + statusTop(), bottom = 200.dp)) {
+            val sub = @Composable { t: String -> Text(t, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp, top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            val grp = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
+            sub("Appearance")
+            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Li(Icons.Rounded.Contrast, "Theme", "Follows your system by default", 0, below = {
+                    Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.setSettings(s.copy(theme = it)) })
+                })
+                Li(Icons.Rounded.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
+            }
+            sub("Motion")
+            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Li(Icons.Rounded.Animation, "Animation style", "Springs and morphing across the whole app", 0, below = {
+                    Seg(listOf(SegOpt("expressive", "Expressive"), SegOpt("standard", "Standard"), SegOpt("reduced", "Reduced")), s.motion, { app.setSettings(s.copy(motion = it)); demo++ })
+                })
+                Li(Icons.Rounded.TouchApp, "Try it", "Tap the shape to feel the spring", 2, onTap = { demo++ }, trail = {
+                    ShapeIcon("cookie", MaterialTheme.colorScheme.primary, Modifier.size(52.dp).graphicsLayer { scaleX = dScale.value; scaleY = dScale.value; rotationZ = dRot.value })
+                })
+            }
+            sub("Editor")
+            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Li(Icons.Rounded.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.setSettings(s.copy(snap = it)) } })
+                Li(Icons.Rounded.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.setSettings(s.copy(guides = it)) } })
+                Li(Icons.Rounded.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.setSettings(s.copy(haptics = it)) } })
+                Li(Icons.Rounded.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.setSettings(s.copy(loop = it)) } })
+                Li(Icons.Rounded.Speed, "Default frame rate", "Used for new projects", 2, below = {
+                    Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.setSettings(s.copy(fps = it)) })
+                })
+            }
+            sub("About")
+            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Li(Icons.Rounded.Info, "Dinduy Splice", "Version 0.1 prototype. Open source video editor", 0)
+                Li(Icons.Rounded.Code, "Source code", "Contribute and read the license", 1, onTap = { Toasts.show("Repository link goes here") }, trail = { Ic(Icons.AutoMirrored.Rounded.OpenInNew) })
+                Li(Icons.Rounded.DeleteSweep, "Reset demo data", "Restore sample projects", 2, onTap = { app.scope.launch { app.repo.resetDemo() }; Toasts.show("Samples restored") }, trail = { Ic(Icons.Rounded.ChevronRight) })
+            }
+        }
+        CollapsingHeader("Settings", { (sc.value / 56f / 3f).coerceIn(0f, 1f) }, false, actions = {}, selRow = {})
+    }
+}
+
+/* ================= ratio picker / new project / media picker ================= */
+
+data class RatioSel(val rid: String, val rw: Int, val rh: Int)
+
+@Composable
+fun RatioPicker(init: RatioSel, onChange: (RatioSel) -> Unit, showStage: Boolean = true) {
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    var cur by remember { mutableStateOf(init) }
+    fun set(r: RatioSel) { cur = r; onChange(if (r.rid == "custom") r.copy(rid = "${r.rw}:${r.rh}") else r) }
+    val isCustom = cur.rid == "custom" || RATIOS.none { it.id == cur.rid }
+    Column {
+        if (showStage) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(32.dp)).background(c.surfaceContainer), Alignment.Center) {
+                val k = min((maxWidth.value - 44) / cur.rw, (maxHeight.value - 44) / cur.rh)
+                val w by animateDpAsState((cur.rw * k).dp, tween(480), label = "w"); val h by animateDpAsState((cur.rh * k).dp, tween(480), label = "h")
+                val d = pxDims(cur.rw, cur.rh)
+                Box(Modifier.size(w, h).clip(RoundedCornerShape(min(44f, max(20f, min(w.value, h.value) / 4)).dp)).background(c.primaryContainer), Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (isCustom) "${cur.rw}:${cur.rh}" else cur.rid, fontSize = 34.sp, fontWeight = FontWeight(800), color = c.onPrimaryContainer, maxLines = 1)
+                        Text("${d.first} × ${d.second}", fontSize = 12.sp, fontWeight = FontWeight(650), color = c.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        val tiles = RATIOS.map { Triple(it.id, it.n, it) } + Triple("custom", "Any ratio", null)
+        tiles.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (id, sub, r) ->
+                    val on = if (id == "custom") isCustom else cur.rid == id
+                    val shape = if (on) RoundedCornerShape(34.dp, 34.dp, 12.dp, 12.dp) else RoundedCornerShape(22.dp)
+                    CompositionLocalProvider(LocalContentColor provides if (on) c.onPrimary else c.onSurface) {
+                        Column(Modifier.weight(1f).clip(shape).background(if (on) c.primary else c.surfaceContainer).combinedClickable(onClick = { hap.click(); if (r != null) set(RatioSel(r.id, r.w, r.h)) else set(RatioSel("custom", cur.rw, cur.rh)) }).padding(top = 12.dp, bottom = 10.dp, start = 8.dp, end = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.size(40.dp), Alignment.Center) {
+                                if (r != null) { val k = 32f / max(r.w, r.h); Box(Modifier.size((r.w * k).dp, (r.h * k).dp).border(2.5.dp, LocalContentColor.current, RoundedCornerShape(if (on) 12.dp else 6.dp))) } else Ic(Icons.Rounded.Tune)
+                            }
+                            Text(if (id == "custom") "Custom" else id, fontWeight = FontWeight(700), fontSize = 14.sp)
+                            Text(sub, fontSize = 11.sp, fontWeight = FontWeight(600), color = if (on) c.onPrimary else c.onSurfaceVariant, modifier = Modifier.offset(y = (-4).dp))
+                        }
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(isCustom, enter = expandVertically(m.spatial(2)) + fadeIn(), exit = shrinkVertically(m.spatial(2)) + fadeOut()) {
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Stepper(cur.rw, Modifier.weight(1f)) { set(RatioSel("custom", it, cur.rh)) }; Ic(Icons.Rounded.Close); Stepper(cur.rh, Modifier.weight(1f)) { set(RatioSel("custom", cur.rw, it)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun Stepper(v: Int, modifier: Modifier, onChange: (Int) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Row(modifier.clip(RoundedCornerShape(24.dp)).background(c.surfaceContainer).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IBtn(Icons.Rounded.Remove, { onChange((v - 1).coerceIn(1, 99)) }, size = 44.dp)
+        var txt by remember(v) { mutableStateOf(v.toString()) }
+        androidx.compose.foundation.text.BasicTextField(txt, { txt = it.filter(Char::isDigit).take(2); txt.toIntOrNull()?.let { n -> onChange(n.coerceIn(1, 99)) } }, Modifier.weight(1f),
+            textStyle = androidx.compose.ui.text.TextStyle(color = c.onSurface, fontSize = 20.sp, fontWeight = FontWeight(750), textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+            singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary))
+        IBtn(Icons.Rounded.Add, { onChange((v + 1).coerceIn(1, 99)) }, size = 44.dp)
+    }
+}
+
+@Composable
+fun Field(label: String, value: String, onChange: (String) -> Unit) {
+    val c = MaterialTheme.colorScheme; var focus by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp, 20.dp, 8.dp, 8.dp)).background(c.surfaceContainer).drawBehind2(if (focus) c.primary else c.outline).padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 8.dp)) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight(700), color = c.onSurfaceVariant)
+        androidx.compose.foundation.text.BasicTextField(value, { onChange(it.take(40)) }, Modifier.fillMaxWidth().padding(vertical = 4.dp).onFocusChanged2 { focus = it },
+            textStyle = androidx.compose.ui.text.TextStyle(color = c.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary))
+    }
+}
+private fun Modifier.drawBehind2(col: Color) = this.drawBehind { drawRect(col, Offset(0f, size.height - 2.dp.toPx()), androidx.compose.ui.geometry.Size(size.width, 2.dp.toPx())) }
+private fun Modifier.onFocusChanged2(f: (Boolean) -> Unit) = this.onFocusChanged { f(it.isFocused) }
+
+@Composable
+fun PageScaffold(title: String, onClose: () -> Unit, bottom: @Composable BoxScope.() -> Unit = {}, body: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(start = 8.dp, end = 8.dp, top = statusTop() + 8.dp, bottom = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IBtn(Icons.Rounded.Close, onClose); Text(title, Modifier.padding(start = 6.dp), fontSize = 24.sp, fontWeight = FontWeight(750), letterSpacing = (-.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 140.dp), content = body)
+        }
+        bottom()
+    }
+}
+
+@Composable
+fun NewProjectPage(app: AppState, assetIds: List<String>, onClose: () -> Unit, onStart: (Project) -> Unit) {
+    val r0 = RATIOS[0]; var sel by remember { mutableStateOf(RatioSel(r0.id, r0.w, r0.h)) }; var name by remember { mutableStateOf("Project ${app.projects.size + 1}") }; var fps by remember { mutableIntStateOf(app.settings.fps) }
+    val assets = remember(assetIds) { app.allAssets().filter { it.id in assetIds } }
+    PageScaffold("New project", onClose, bottom = {
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp + navBottom())) {
+            Btn("Start editing", {
+                var p = mkProj(name.trim().ifBlank { "Untitled" }, sel.rid, sel.rw, sel.rh, 0, fps)
+                if (assets.isNotEmpty()) { var cur = 0.0; val cl = assets.map { a -> cMedia(a, cur).also { cur += it.dur } }; p = p.copy(tracks = listOf(Track(uid("t"), cl))) }
+                onStart(p)
+            }, icon = Icons.AutoMirrored.Rounded.ArrowForward, size = BS.Xl)
+        }
+    }) {
+        RatioPicker(sel, { sel = it })
+        if (assets.isNotEmpty()) Box(Modifier.padding(top = 12.dp)) { Li(Icons.Rounded.VideoLibrary, "${assets.size} clip${if (assets.size > 1) "s" else ""} ready", "They will be placed on the timeline", 3) }
+        Cap("Details"); Field("Project name", name) { name = it }
+        Cap("Frame rate"); Seg(listOf(SegOpt(24, "24 fps"), SegOpt(30, "30 fps"), SegOpt(60, "60 fps")), fps, { fps = it })
+    }
+}
+
+@Composable
+fun MediaPickerPage(app: AppState, onClose: () -> Unit, onAdd: (List<Asset>) -> Unit) {
+    val sel = remember { mutableStateListOf<String>() }; val pick = rememberPicker(app); val m = LocalMotion.current
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(start = 8.dp, end = 8.dp, top = statusTop() + 8.dp, bottom = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IBtn(Icons.Rounded.Close, onClose); Text("Add media", Modifier.padding(start = 6.dp), fontSize = 24.sp, fontWeight = FontWeight(750), letterSpacing = (-.5).sp)
+            }
+            LazyVerticalGrid(GridCells.Fixed(3), Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 160.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { assetItems(app, sel, {}, pick) }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp + navBottom())) {
+            AnimatedVisibility(sel.isNotEmpty(), enter = scaleIn(m.bounce(2)) + fadeIn(), exit = scaleOut() + fadeOut()) {
+                Btn("Add ${sel.size} clip${if (sel.size > 1) "s" else ""}", { onAdd(app.allAssets().filter { it.id in sel }.sortedBy { sel.indexOf(it.id) }) }, icon = Icons.Rounded.Add)
+            }
+        }
+    }
+}

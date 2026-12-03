@@ -1,0 +1,5 @@
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.**
+-keep,includedescriptorclasses class id.dinduy.splice.**$$serializer { *; }
+-keepclassmembers class id.dinduy.splice.** { *** Companion; }
+-keepclasseswithmembers class id.dinduy.splice.** { kotlinx.serialization.KSerializer serializer(...); }
