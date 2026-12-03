@@ -6,8 +6,10 @@ import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -439,11 +441,11 @@ class Repo(val ctx: Context) {
     private val db = Room.databaseBuilder(ctx, Db::class.java, "ds.db").build()
     private val dao = db.dao()
 
-    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() } }
-    val assets: Flow<List<Asset>> = dao.assets().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Asset>(it.json) }.getOrNull() } }
+    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() } }.flowOn(Dispatchers.Default)
+    val assets: Flow<List<Asset>> = dao.assets().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Asset>(it.json) }.getOrNull() } }.flowOn(Dispatchers.Default)
 
     suspend fun load(id: String): Project? = dao.project(id)?.let { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() }
-    suspend fun save(p: Project) = dao.upsert(ProjectEntity(p.id, json.encodeToString(Project.serializer(), p), p.ts))
+    suspend fun save(p: Project) { val j = withContext(Dispatchers.Default) { json.encodeToString(Project.serializer(), p) }; dao.upsert(ProjectEntity(p.id, j, p.ts)) }
     suspend fun delete(ids: List<String>) = dao.deleteProjects(ids)
     suspend fun saveAsset(a: Asset) = dao.upsertAsset(AssetEntity(a.id, json.encodeToString(Asset.serializer(), a), System.currentTimeMillis()))
     suspend fun resetDemo() { dao.clearProjects(); seedProjects().forEach { save(it) } }

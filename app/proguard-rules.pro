@@ -3,3 +3,6 @@
 -keep,includedescriptorclasses class id.dinduy.splice.**$$serializer { *; }
 -keepclassmembers class id.dinduy.splice.** { *** Companion; }
 -keepclasseswithmembers class id.dinduy.splice.** { kotlinx.serialization.KSerializer serializer(...); }
+-dontwarn **
+-keep class id.dinduy.splice.ExportWorker { *; }
+-keep class id.dinduy.splice.App { *; }

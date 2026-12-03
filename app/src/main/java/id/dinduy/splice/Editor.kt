@@ -166,7 +166,9 @@ class EditorState(val app: AppState, first: Project) {
         hist.push(q); project = q; canUndo = hist.canUndo; canRedo = hist.canRedo; persist()
         t = t.coerceIn(0.0, dur())
     }
-    fun persist() { val p = project; scope.launch { runCatching { app.repo.save(p) } } }
+    private var saveJob: Job? = null
+    fun persist() { saveJob?.cancel(); saveJob = scope.launch { delay(350); val p = project; runCatching { app.repo.save(p) } } }
+    private fun persistNow() { saveJob?.cancel(); val p = project; scope.launch { runCatching { app.repo.save(p) } } }
     private fun restored(p: Project) {
         project = p; canUndo = hist.canUndo; canRedo = hist.canRedo
         val s = sel; if (s != null && project.find(s.id) == null) sel = null
@@ -200,7 +202,7 @@ class EditorState(val app: AppState, first: Project) {
             }
         }
     }
-    fun pause() { playing = false; playJob?.cancel(); audio.release() }
+    fun pause() { playing = false; playJob?.cancel(); audio.update(emptyList(), false) }
     fun toggle() { if (playing) pause() else play() }
     fun fling(v0: Double) {
         if (abs(v0) < .15) return
@@ -214,7 +216,7 @@ class EditorState(val app: AppState, first: Project) {
             }
         }
     }
-    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); audio.release(); persist() }
+    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); audio.release(); persistNow(); app.preview.releaseDecoders() }
 
     /* ---------- props / keyframes ---------- */
     fun setProp(id: String, k: String, v: Double) { project = project.mapClip(id) { setPropAt(it, k, v, t) } }
@@ -582,7 +584,7 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
 fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val (bg, fg) = when (c.type) { "text" -> cs.tertiaryContainer to cs.onTertiaryContainer; "shape" -> cs.secondaryContainer to cs.onSecondaryContainer; else -> cs.primaryContainer to cs.onPrimaryContainer }
-    val w = (c.dur * ed.pps).dp
+    val w = (c.dur * ed.pps).coerceAtMost(40000f).dp
     val ring by animateDpAsState(if (selected) 3.dp else 0.dp, m.bounce(1), label = "ring")
     val hw by animateDpAsState(if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
     val kdS by animateDpAsState(if (selected) 13.dp else 9.dp, m.bounce(1), label = "kd")
@@ -600,7 +602,8 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
                 val ih = size.height; val isz = painter.intrinsicSize
                 val tw = (if (isz.isSpecified && isz.height > 0f) ih * isz.width / isz.height else ih).coerceAtLeast(8f)
                 var x = 0f
-                while (x < size.width) { translate(x, 0f) { with(painter) { draw(Size(tw, ih)) } }; x += tw }
+                var guard = 0
+                while (x < size.width && guard++ < 600) { translate(x, 0f) { with(painter) { draw(Size(tw, ih)) } }; x += tw }
             }
         }
         if (bad) Box(Modifier.fillMaxSize().background(cs.errorContainer.copy(alpha = .75f)))

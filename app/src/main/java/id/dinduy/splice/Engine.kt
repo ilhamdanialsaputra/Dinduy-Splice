@@ -19,6 +19,7 @@ import android.util.LruCache
 import android.view.Surface
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.app.NotificationCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.ExoPlayer
@@ -65,8 +66,8 @@ fun renderFrame(p: Project, t: Double): List<Layer> {
             if (!(t >= v0 && t < v1)) return@forEachIndexed
             val tl = (t - c.start).coerceIn(0.0, c.dur); val pr = propsAt(c, tl)
             var dx = 0.0; var dy = 0.0; var dr = 0.0; var sm = 1.0; var clip: TrClip? = null
-            for ((fx, role) in listOf(fi to "in", fo to "out")) if (fx != null) {
-                val r = trFx(fx.first, fx.second, role, cw); dx += r.dx; dy += r.dy; dr += r.dr; sm *= r.sm; if (r.clip != null) clip = r.clip
+            for (k in 0..1) { val fx = if (k == 0) fi else fo
+                if (fx != null) { val r = trFx(fx.first, fx.second, if (k == 0) "in" else "out", cw); dx += r.dx; dy += r.dy; dr += r.dr; sm *= r.sm; if (r.clip != null) clip = r.clip }
             }
             val src = c.m?.let { min(it.srcDur, c.inn + tl * c.speed) } ?: 0.0
             out.add(Layer(c, pr.x, pr.y, pr.s, pr.r, pr.o, dx, dy, dr, sm, clip, (n - ti) * 10 + (if (fi != null) 2 else if (fo != null) 0 else 1), tl, src,
@@ -96,65 +97,259 @@ private fun decodeImage(path: String, longSide: Int): Bitmap {
     }
 }
 
+/* ---------- decoder sekuensial (MediaCodec -> YUV -> Bitmap kecil) ---------- */
+
+/**
+ * Decoder video berurutan. Tidak seperti MediaMetadataRetriever (yang decode ulang dari keyframe
+ * untuk SETIAP frame), decoder ini maju terus ke depan, jadi playback & export berjalan di
+ * kecepatan decoder hardware. Konversi YUV->ARGB langsung di-downscale (sampling) dan diputar
+ * sesuai metadata rotasi. Tidak thread-safe: pakai dari satu thread saja.
+ */
+class SeqDecoder(path: String, private val longSide: Int, private val recycle: Boolean = false) : Closeable {
+    private class Fr(val pts: Long, val bmp: Bitmap?)
+    private val ext = MediaExtractor()
+    private var codec: MediaCodec? = null
+    private val info = MediaCodec.BufferInfo()
+    private var rot = 0
+    private var fdUs = 33_333L
+    private var durUs = 0L
+    private var inEos = false; private var outEos = false; private var started = false
+    private var cur: Fr? = null; private var ahead: Fr? = null; private var lastOut: Bitmap? = null
+    private var outW = 2; private var outH = 2
+    var lastUsed = 0L
+
+    init {
+        try {
+            ext.setDataSource(path)
+            var ti = -1; var fmt: MediaFormat? = null
+            for (i in 0 until ext.trackCount) { val f = ext.getTrackFormat(i); if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("video/")) { ti = i; fmt = f; break } }
+            if (ti < 0 || fmt == null) throw IOException("no video track")
+            ext.selectTrack(ti)
+            val w = fmt.getInteger(MediaFormat.KEY_WIDTH); val h = fmt.getInteger(MediaFormat.KEY_HEIGHT)
+            rot = if (fmt.containsKey(MediaFormat.KEY_ROTATION)) ((fmt.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360 else 0
+            if (fmt.containsKey(MediaFormat.KEY_DURATION)) durUs = fmt.getLong(MediaFormat.KEY_DURATION)
+            val fr = runCatching { fmt.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrNull() ?: runCatching { fmt.getFloat(MediaFormat.KEY_FRAME_RATE).toInt() }.getOrNull()
+            if (fr != null && fr in 1..240) fdUs = 1_000_000L / fr
+            val dw = if (rot == 90 || rot == 270) h else w; val dh = if (rot == 90 || rot == 270) w else h
+            val k = min(1.0, longSide.toDouble() / max(dw, dh)); outW = max(2, (dw * k).roundToInt()); outH = max(2, (dh * k).roundToInt())
+            val c = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+            codec = c
+            fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            c.configure(fmt, null, null, 0); c.start()
+        } catch (e: Throwable) { close(); throw e }
+    }
+
+    /** posisi frame terakhir yang sudah didecode (us), atau -1. */
+    private fun pos(): Long = ahead?.pts ?: cur?.pts ?: -1L
+    fun near(t: Long): Boolean { val p = pos(); return p >= 0 && t >= p - fdUs && t - p <= 1_500_000L }
+
+    private fun drop(b: Bitmap?) { if (recycle && b != null && b !== cur?.bmp && b !== ahead?.bmp && b !== lastOut && !b.isRecycled) b.recycle() }
+
+    private fun seek(t: Long) {
+        ext.seekTo(max(0L, t), MediaExtractor.SEEK_TO_PREVIOUS_SYNC); codec!!.flush()
+        inEos = false; outEos = false; started = true
+        val a = cur; val b = ahead; cur = null; ahead = null; drop(a?.bmp); drop(b?.bmp)
+    }
+
+    /** Frame yang menutupi waktu [target0] (us pada timeline sumber). */
+    fun frameAt(target0: Long): Bitmap? {
+        val tg = max(0L, if (durUs > 0) min(target0, durUs - 1) else target0)
+        val c = cur; val a = ahead; val p = pos()
+        if (!started) seek(tg)
+        else if (c != null && tg < c.pts - fdUs / 2) seek(tg)
+        else if (c == null && a != null && tg < a.pts - 2 * fdUs) seek(tg)
+        else if (p >= 0 && tg - p > 1_500_000L) seek(tg)
+        while (true) {
+            val nx = ahead ?: pull(tg) ?: break
+            if (nx.pts <= tg + fdUs / 2) { val old = cur; cur = nx; ahead = null; drop(old?.bmp) } else { ahead = nx; break }
+        }
+        val r = cur?.bmp ?: ahead?.bmp ?: lastOut
+        if (r != null && r !== lastOut) { val old = lastOut; lastOut = r; drop(old) }
+        return r
+    }
+
+    private fun pull(tg: Long): Fr? {
+        if (outEos) return null
+        val c = codec!!; var spins = 0
+        while (true) {
+            if (!inEos) {
+                val ii = c.dequeueInputBuffer(0)
+                if (ii >= 0) {
+                    val b = c.getInputBuffer(ii)!!; val n = ext.readSampleData(b, 0)
+                    if (n < 0) { c.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inEos = true }
+                    else { c.queueInputBuffer(ii, 0, n, ext.sampleTime, 0); ext.advance() }
+                }
+            }
+            val oi = c.dequeueOutputBuffer(info, 4000)
+            if (oi >= 0) {
+                val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                var f: Fr? = null
+                if (info.size > 0) {
+                    val pts = info.presentationTimeUs
+                    if (pts >= tg - 3 * fdUs) {
+                        val img = try { c.getOutputImage(oi) } catch (e: Throwable) { null }
+                        if (img == null) { c.releaseOutputBuffer(oi, false); throw IllegalStateException("no image") }
+                        try { f = Fr(pts, convert(img)) } finally { img.close() }
+                    } else f = Fr(pts, null)
+                }
+                c.releaseOutputBuffer(oi, false)
+                if (eos) outEos = true
+                if (f != null) return f
+                if (eos) return null
+                spins = 0
+            } else if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (++spins > 600) throw IOException("decoder stalled")
+            }
+        }
+    }
+
+    private fun clamp(v: Int) = if (v < 0) 0 else if (v > 255) 255 else v
+
+    private fun convert(img: Image): Bitmap {
+        if (img.format != ImageFormat.YUV_420_888) throw IllegalStateException("unsupported format ${img.format}")
+        val crop = img.cropRect; val cl = crop.left; val ct = crop.top
+        val cw = if (crop.width() > 0) crop.width() else img.width; val ch = if (crop.height() > 0) crop.height() else img.height
+        val ow = outW; val oh = outH
+        val yP = img.planes[0]; val uP = img.planes[1]; val vP = img.planes[2]
+        val yb = yP.buffer; val ub = uP.buffer; val vb = vP.buffer
+        val yrs = yP.rowStride; val yps = yP.pixelStride; val urs = uP.rowStride; val ups = uP.pixelStride; val vrs = vP.rowStride; val vps = vP.pixelStride
+        val rw = if (rot == 90 || rot == 270) ch else cw; val rh = if (rot == 90 || rot == 270) cw else ch
+        val xs = IntArray(ow) { (it.toLong() * rw / ow).toInt() }; val ys = IntArray(oh) { (it.toLong() * rh / oh).toInt() }
+        val hd = max(cw, ch) >= 1280
+        val kr = if (hd) 1836 else 1634; val kgu = if (hd) 218 else 400; val kgv = if (hd) 546 else 832; val kb = if (hd) 2163 else 2066
+        val out = IntArray(ow * oh); var o = 0
+        for (oy in 0 until oh) {
+            val dy = ys[oy]
+            for (ox in 0 until ow) {
+                val dx = xs[ox]
+                val sx: Int; val sy: Int
+                when (rot) { 90 -> { sx = dy; sy = rw - 1 - dx }; 180 -> { sx = cw - 1 - dx; sy = ch - 1 - dy }; 270 -> { sx = rh - 1 - dy; sy = dx }; else -> { sx = dx; sy = dy } }
+                val px = cl + sx; val py = ct + sy
+                val yy = (yb.get(py * yrs + px * yps).toInt() and 0xFF) - 16
+                val cx = px shr 1; val cy = py shr 1
+                val u = (ub.get(cy * urs + cx * ups).toInt() and 0xFF) - 128; val v = (vb.get(cy * vrs + cx * vps).toInt() and 0xFF) - 128
+                val yc = 1192 * (if (yy < 0) 0 else yy)
+                out[o++] = (0xFF shl 24) or (clamp((yc + kr * v) shr 10) shl 16) or (clamp((yc - kgu * u - kgv * v) shr 10) shl 8) or clamp((yc + kb * u) shr 10)
+            }
+        }
+        return Bitmap.createBitmap(out, ow, oh, Bitmap.Config.ARGB_8888)
+    }
+
+    override fun close() { runCatching { codec?.stop() }; runCatching { codec?.release() }; codec = null; runCatching { ext.release() } }
+}
+
+/** Beberapa decoder per file (maks 2) & total dibatasi; dipilih yang posisinya paling dekat. Hanya satu thread. */
+class DecoderPool(private val longSide: Int, private val recycle: Boolean = false, private val maxTotal: Int = 4) : Closeable {
+    private val byPath = HashMap<String, MutableList<SeqDecoder>>(); private var tick = 0L
+    fun frame(path: String, us: Long): Bitmap? {
+        val list = byPath.getOrPut(path) { ArrayList() }
+        var d = list.firstOrNull { it.near(us) }
+        if (d == null) {
+            if (list.size < 2) { evictIfFull(); d = SeqDecoder(path, longSide, recycle).also { list.add(it) } }
+            else d = list.minByOrNull { it.lastUsed }!!
+        }
+        d.lastUsed = ++tick
+        return d.frameAt(us)
+    }
+    private fun evictIfFull() {
+        while (byPath.values.sumOf { it.size } >= maxTotal) {
+            var bp: String? = null; var bd: SeqDecoder? = null
+            for ((p, l) in byPath) for (d in l) if (bd == null || d.lastUsed < bd.lastUsed) { bd = d; bp = p }
+            if (bd == null || bp == null) return
+            bd.close(); byPath[bp]!!.remove(bd)
+        }
+    }
+    fun drop(path: String) { byPath.remove(path)?.forEach { it.close() } }
+    override fun close() { byPath.values.forEach { l -> l.forEach { it.close() } }; byPath.clear() }
+}
+
+private class Req(val path: String, val m: MediaRef, val q: Int)
+
 /** Preview: decode di thread terpisah, cache LRU, tidak pernah memblok UI. */
-class FrameStore(private val scope: CoroutineScope, private val longSide: Int = 720) : FrameProvider, Closeable {
+class FrameStore(private val scope: CoroutineScope, private val longSide: Int = 640) : FrameProvider, Closeable {
     val version = mutableIntStateOf(0)
-    private val cache = object : LruCache<String, Bitmap>(96 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    private val cache = object : LruCache<String, Bitmap>(80 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
     private val last = ConcurrentHashMap<String, Bitmap>()
     private val missingSet = ConcurrentHashMap.newKeySet<String>()
-    private val inflight = ConcurrentHashMap.newKeySet<String>()
-    private val wanted = ConcurrentHashMap<String, Int>()
-    private val exec = Executors.newSingleThreadExecutor { Thread(it, "frame-decode").apply { priority = Thread.NORM_PRIORITY - 1 } }
+    private val seqBad = ConcurrentHashMap.newKeySet<String>()
+    private val reqs = ConcurrentHashMap<String, Req>()
+    private val running = ConcurrentHashMap.newKeySet<String>()
+    private val exec = Executors.newSingleThreadExecutor { Thread(it, "frame-decode").apply { priority = Thread.NORM_PRIORITY } }
     private val dec = exec.asCoroutineDispatcher()
     private val rets = HashMap<String, MediaMetadataRetriever>() // hanya diakses dari thread dec
+    private val pool = DecoderPool(longSide)                      // hanya diakses dari thread dec
 
     fun mark(path: String, ok: Boolean) { if (ok) missingSet.remove(path) else missingSet.add(path) }
     override fun missing(l: Layer) = l.c.m?.path?.let { missingSet.contains(it) } ?: (l.c.m?.kind != "sample")
 
     override fun frame(l: Layer): Bitmap? {
         val m = l.c.m ?: return null; val path = m.path ?: return null
+        if (path in missingSet) return null
         if (m.kind == "image") {
             cache.get(path)?.let { return it }
-            request(path, path, m, 0, true); return null
+            schedule("img:$path", Req(path, m, 0)); return null
         }
         if (m.kind != "video") return null
-        val q = (l.srcT * 30).roundToInt(); wanted[path] = q
-        val key = "$path@$q"; cache.get(key)?.let { return it }
-        request(key, path, m, q, false)
-        return last[path]
+        val q = (l.srcT * 30).roundToInt(); val id = l.c.id
+        cache.get("$path@$q")?.let { last[id] = it; return it }
+        schedule(id, Req(path, m, q))
+        return last[id]
     }
 
     /** Dipanggil saat play: minta frame sedikit ke depan supaya sudah siap. */
     fun warm(p: Project, t: Double) { for (l in renderFrame(p, t)) frame(l) }
 
-    private fun request(key: String, path: String, m: MediaRef, q: Int, image: Boolean) {
-        if (missingSet.contains(path) || !inflight.add(key)) return
+    private fun schedule(id: String, r: Req) { reqs[id] = r; if (running.add(id)) launchWorker(id) }
+
+    private fun launchWorker(id: String) {
         scope.launch(dec) {
+            var r: Req? = null
             try {
-                if (!image && abs((wanted[path] ?: q) - q) > 45) return@launch // sudah jauh tertinggal
-                val bmp = if (image) decodeImage(path, longSide) else decodeFrame(path, q / 30.0, m)
-                if (bmp != null) { cache.put(key, bmp); last[path] = bmp; version.intValue++ } else missingSet.add(path)
-            } catch (e: Throwable) { missingSet.add(path); version.intValue++ } finally { inflight.remove(key) }
+                while (true) {
+                    r = reqs[id] ?: break
+                    val rr = r
+                    if (id.startsWith("img:")) {
+                        if (cache.get(rr.path) == null) { val b = decodeImage(rr.path, longSide); cache.put(rr.path, b); version.intValue++ }
+                    } else if (cache.get("${rr.path}@${rr.q}") == null) {
+                        val b = decodeVideo(rr)
+                        if (b != null) { cache.put("${rr.path}@${rr.q}", b); last[id] = b; version.intValue++ }
+                    }
+                    if (reqs[id] === rr) break
+                }
+            } catch (e: Throwable) { r?.let { missingSet.add(it.path) }; version.intValue++ }
+            finally { running.remove(id); val n = reqs[id]; if (n != null && n !== r && running.add(id)) launchWorker(id) }
         }
     }
 
-    private fun decodeFrame(path: String, t: Double, m: MediaRef): Bitmap? {
+    private fun decodeVideo(r: Req): Bitmap? {
+        val us = r.q * 1_000_000L / 30
+        if (r.path !in seqBad) {
+            try { return pool.frame(r.path, us) } catch (e: Throwable) { seqBad.add(r.path); pool.drop(r.path) }
+        }
+        return retrieverFrame(r.path, us / 1e6, r.m)
+    }
+
+    private fun retrieverFrame(path: String, t: Double, m: MediaRef): Bitmap? {
         val r = rets.getOrPut(path) { MediaMetadataRetriever().apply { setDataSource(path) } }
         val us = (t * 1e6).toLong(); val (w, h) = scaledDims(m.w, m.h, longSide)
         return if (w > 0) r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, w, h) else r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST)
     }
 
+    /** Lepas codec hardware saat editor ditutup. */
+    fun releaseDecoders() { reqs.clear(); last.clear(); scope.launch(dec) { runCatching { pool.close() }; rets.values.forEach { runCatching { it.release() } }; rets.clear(); cache.evictAll() } }
+
     override fun close() {
-        scope.launch(dec) { rets.values.forEach { runCatching { it.release() } }; rets.clear() }.invokeOnCompletion { exec.shutdown() }
+        exec.execute { runCatching { pool.close() }; rets.values.forEach { runCatching { it.release() } }; rets.clear() }; exec.shutdown()
     }
 }
 
-/** Export: sinkron, kualitas penuh, frame per frame. */
+/** Export: sinkron, kualitas penuh, frame per frame, decoder sekuensial (jauh lebih cepat dari retriever). */
 class ExportFrames(private val longSide: Int) : FrameProvider, Closeable {
+    private val pool = DecoderPool(longSide, recycle = true, maxTotal = 6)
     private val rets = HashMap<String, MediaMetadataRetriever>()
     private val imgs = HashMap<String, Bitmap>()
     private val lastKey = HashMap<String, Long>(); private val lastBmp = HashMap<String, Bitmap?>()
-    private val bad = HashSet<String>()
+    private val seqBad = HashSet<String>(); private val bad = HashSet<String>()
     override fun missing(l: Layer) = l.c.m?.path?.let { it in bad } ?: false
     override fun frame(l: Layer): Bitmap? {
         val m = l.c.m ?: return null; val path = m.path ?: return null; if (path in bad) return null
@@ -162,11 +357,15 @@ class ExportFrames(private val longSide: Int) : FrameProvider, Closeable {
             when (m.kind) {
                 "image" -> imgs.getOrPut(path) { decodeImage(path, longSide) }
                 "video" -> {
+                    val us = (l.srcT * 1e6).toLong()
+                    if (path !in seqBad) {
+                        try { return pool.frame(path, us) } catch (e: Throwable) { seqBad.add(path); pool.drop(path) }
+                    }
                     val q = (l.srcT * 60).roundToLong()
                     if (lastKey[path] == q) lastBmp[path] else {
                         val r = rets.getOrPut(path) { MediaMetadataRetriever().apply { setDataSource(path) } }
-                        val (w, h) = scaledDims(m.w, m.h, longSide); val us = (q / 60.0 * 1e6).toLong()
-                        val b = if (w > 0) r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, w, h) else r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST)
+                        val (w, h) = scaledDims(m.w, m.h, longSide); val u2 = (q / 60.0 * 1e6).toLong()
+                        val b = if (w > 0) r.getScaledFrameAtTime(u2, MediaMetadataRetriever.OPTION_CLOSEST, w, h) else r.getFrameAtTime(u2, MediaMetadataRetriever.OPTION_CLOSEST)
                         lastKey[path] = q; lastBmp[path] = b; b
                     }
                 }
@@ -174,7 +373,7 @@ class ExportFrames(private val longSide: Int) : FrameProvider, Closeable {
             }
         } catch (e: Throwable) { bad.add(path); null }
     }
-    override fun close() { rets.values.forEach { runCatching { it.release() } }; rets.clear(); imgs.clear() }
+    override fun close() { runCatching { pool.close() }; rets.values.forEach { runCatching { it.release() } }; rets.clear(); imgs.clear() }
 }
 
 /* ================= painter (satu-satunya kode gambar layer) ================= */
@@ -187,9 +386,13 @@ class Painter {
     private val tmp = Path(); private val rect = RectF(); private val dst = RectF()
     private fun pathOf(k: String) = paths.getOrPut(k) { Path().also { SHAPES[k]!!.build(it) } }
 
+    private val faces = HashMap<String, Typeface>()
     private fun typeface(font: String, weight: Double): Typeface {
-        val base = when (font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
-        return Typeface.create(base, weight.toInt().coerceIn(1, 1000), false)
+        val w = weight.toInt().coerceIn(1, 1000)
+        return faces.getOrPut("$font/$w") {
+            val base = when (font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
+            Typeface.create(base, w, false)
+        }
     }
 
     fun boxOf(l: Layer, W: Float, H: Float): Pair<Float, Float> = when (l.c.type) {
@@ -204,7 +407,7 @@ class Painter {
     fun draw(cv: android.graphics.Canvas, p: Project, t: Double, fp: FrameProvider, thumb: Boolean = false, layers: List<Layer> = renderFrame(p, t)) {
         val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
         cv.save(); cv.clipRect(0f, 0f, W, H); cv.drawColor(p.canvas.bg)
-        for (l in layers.sortedBy { it.z }) drawLayer(cv, l, W, H, fp, thumb)
+        for (l in (if (layers.size > 1) layers.sortedBy { it.z } else layers)) drawLayer(cv, l, W, H, fp, thumb)
         cv.restore()
     }
 
@@ -335,11 +538,16 @@ fun verifyMedia(p: Project): Set<String> {
 class AudioSync(private val ctx: Context) {
     private val players = HashMap<String, ExoPlayer>()
     fun update(layers: List<Layer>, playing: Boolean) {
-        if (!playing) { release(); return }
-        val active = layers.filter { (it.c.m?.kind == "video" || it.c.m?.kind == "audio") && it.c.m?.path != null && File(it.c.m.path).exists() }.associateBy { it.c.id }
+        if (!playing) { players.values.forEach { runCatching { it.pause() } }; return }
+        val active = layers.filter { l -> val m = l.c.m; m != null && (m.kind == "video" || m.kind == "audio") && m.path != null && File(m.path).exists() }.associateBy { it.c.id }
         players.keys.filter { it !in active }.forEach { players.remove(it)?.release() }
         for ((id, l) in active) {
-            val pl = players.getOrPut(id) { ExoPlayer.Builder(ctx).build().apply { setMediaItem(MediaItem.fromUri(Uri.fromFile(File(l.c.m!!.path!!)))); prepare() } }
+            val pl = players.getOrPut(id) {
+                ExoPlayer.Builder(ctx).build().apply {
+                    trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+                    setMediaItem(MediaItem.fromUri(Uri.fromFile(File(l.c.m!!.path!!)))); prepare()
+                }
+            }
             pl.playbackParameters = PlaybackParameters(l.c.speed.toFloat().coerceIn(.25f, 4f))
             val want = (l.srcT * 1000).toLong()
             if (abs(pl.currentPosition - want) > 350) pl.seekTo(want)

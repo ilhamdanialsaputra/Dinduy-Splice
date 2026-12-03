@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -162,10 +163,10 @@ fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
 
 @Composable
 fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, modifier: Modifier = Modifier, onClick: (Rect) -> Unit) {
-    val m = LocalMotion.current; val c = MaterialTheme.colorScheme; var rect by remember { mutableStateOf(Rect.Zero) }
+    val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val sc by animateFloatAsState(if (visible) 1f else 0f, m.bounce(2), label = "fabs")
     CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
-        MorphSurface({ onClick(rect) }, modifier.graphicsLayer { scaleX = sc; scaleY = sc }.onGloballyPositioned { rect = it.boundsInRoot() }.height(64.dp).defaultMinSize(minWidth = 64.dp),
+        MorphSurface({ onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero) }, modifier.graphicsLayer { scaleX = sc; scaleY = sc }.onGloballyPositioned { holder[0] = it }.height(64.dp).defaultMinSize(minWidth = 64.dp),
             rest = 22.dp, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Ic(icon, size = 28.dp)
@@ -184,7 +185,7 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
     val pager = rememberPagerState { 3 }; val scope = rememberCoroutineScope(); val m = LocalMotion.current; val c = MaterialTheme.colorScheme
     val tab = pager.targetPage; var fabMin by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(c.surface)) {
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
             when (page) {
                 0 -> HomeTab(app, openEditor) { fabMin = it }
                 1 -> MediaTab(app)
@@ -248,7 +249,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Bool
 
 @Composable
 fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, modifier: Modifier, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
-    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; var rect by remember { mutableStateOf<Rect?>(null) }
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
     val r by animateDpAsState(if (selected) 22.dp else if (pr) 14.dp else if (list) 26.dp else 28.dp, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected) .97f else if (pr) .97f else 1f, m.bounce(1), label = "sc")
@@ -260,8 +261,8 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, mod
         ProjectThumb(app, p, Modifier.fillMaxSize())
         Box(Modifier.padding(if (list) 8.dp else 12.dp).size(if (list) 28.dp else 32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
     }
-    Box(modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(shape).background(bg).onGloballyPositioned { rect = it.boundsInRoot() }
-        .combinedClickable(src, null, onLongClick = onLong, onClick = { onClick(rect) })) {
+    Box(modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(shape).background(bg).onGloballyPositioned { holder[0] = it }
+        .combinedClickable(src, null, onLongClick = onLong, onClick = { onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot()) })) {
         if (list) Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Thumb(Modifier.size(88.dp), 18.dp)
             Column(Modifier.weight(1f)) { Text(p.name, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }

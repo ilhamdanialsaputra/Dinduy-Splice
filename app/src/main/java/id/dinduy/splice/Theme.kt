@@ -56,7 +56,7 @@ class Haptics(private val view: View?) {
 
 val LocalMotion = staticCompositionLocalOf { Motion("expressive") }
 val LocalHaptics = staticCompositionLocalOf { Haptics(null) }
-val LocalSettings = staticCompositionLocalOf { Settings() }
+val LocalSettings = compositionLocalOf { Settings() }
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun appFont(ctx: Context): FontFamily {
@@ -80,7 +80,7 @@ private fun Typography.withFont(f: FontFamily) = Typography(
 fun DinduyTheme(s: Settings, content: @Composable () -> Unit) {
     val ctx = LocalContext.current; val view = LocalView.current
     val dark = when (s.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    val cs = if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+    val cs = remember(dark, ctx) { if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx) }
     val font = remember { appFont(ctx) }
     val typo = remember(font) { Typography().withFont(font) }
     val motion = remember(s.motion) { Motion(s.motion) }

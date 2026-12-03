@@ -11,7 +11,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.sp
+import java.io.File
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -46,6 +54,7 @@ private fun Root() {
     val pages = remember { mutableStateListOf<Page>() }
     var restoreId by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<EditorState?>(null) }
+    var crash by remember { mutableStateOf(runCatching { File(ctx.filesDir, "crash.txt").takeIf { it.exists() }?.readText() }.getOrNull()) }
 
     LaunchedEffect(Unit) {
         launch { repo.seedOnce() }
@@ -73,7 +82,7 @@ private fun Root() {
             catch (e: CancellationException) { back.animateTo(0f); throw e }
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim)) {
-            Box(Modifier.fillMaxSize().graphicsLayer { scaleX = under; scaleY = under; clip = true; shape = RoundedCornerShape(((1f - under) / .08f * 32f).dp); }) {
+            Box(Modifier.fillMaxSize().graphicsLayer { scaleX = under; scaleY = under; val rr = ((1f - under) / .08f * 32f).coerceAtLeast(0f); clip = rr > .5f; shape = RoundedCornerShape(rr.dp) }) {
                 MainScreen(app, { p, r -> open(Page.Edit(p, r)) }, { ids, r -> open(Page.New(ids, r)) })
             }
             pages.toList().forEachIndexed { idx, page ->
@@ -99,6 +108,11 @@ private fun Root() {
                 }
             }
             ToastOverlay()
+            crash?.let { txt ->
+                AlertDialog(onDismissRequest = {}, title = { Text("Crash terakhir") },
+                    text = { Box(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(txt.take(6000), fontSize = 10.sp) } },
+                    confirmButton = { TextButton({ runCatching { File(ctx.filesDir, "crash.txt").delete() }; crash = null }) { Text("Tutup") } })
+            }
         }
     }
 }
@@ -121,6 +135,6 @@ private fun PageLayer(page: Page, backP: Float, onGone: () -> Unit, content: @Co
         } else {
             translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
         }
-        clip = true; shape = RoundedCornerShape((((1f - q) * 28f + backP * 28f)).dp)
+        clip = true; shape = RoundedCornerShape(((1f - q) * 28f + backP * 28f).coerceAtLeast(0f).dp)
     }) { content() }
 }
