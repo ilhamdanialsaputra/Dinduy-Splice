@@ -743,7 +743,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val sw = LocalConfiguration.current.screenWidthDp.dp
     val s = if (ed.menu) 1 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else 0
-    val tw = when (s) { 1 -> 244.dp; 2 -> min(sw - 32.dp, 392.dp); 3 -> min(sw - 32.dp, 300.dp); else -> 150.dp }
+    val tw = when (s) { 1 -> 244.dp; 2 -> minOf(sw - 32.dp, 392.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
     val th = if (s == 1) 262.dp else 64.dp
     val rad = if (s == 1) 30.dp else 32.dp
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
