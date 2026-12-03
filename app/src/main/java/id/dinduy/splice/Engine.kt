@@ -79,7 +79,8 @@ fun renderFrame(p: Project, t: Double): List<Layer> {
 
 /* ================= frame providers ================= */
 
-interface FrameProvider { fun frame(l: Layer): Bitmap?; fun missing(l: Layer): Boolean }
+interface FrameProvider { fun frame(l: Layer): Bitmap?
+fun missing(l: Layer): Boolean }
 object NoFrames : FrameProvider { override fun frame(l: Layer): Bitmap? = null; override fun missing(l: Layer) = false }
 
 private fun scaledDims(w: Int, h: Int, longSide: Int): Pair<Int, Int> {
