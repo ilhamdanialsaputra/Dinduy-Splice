@@ -82,7 +82,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     val thumbs = ThumbStore(scope)        // kartu & tile
     fun allAssets() = assets + SAMPLES
 
-    fun setSettings(s: Settings) { settings = s; scope.launch { repo.setSettings(s) } }
+    fun updateSettings(s: Settings) { settings = s; scope.launch { repo.setSettings(s) } }
     fun importUris(uris: List<Uri>) = uris.forEach { u ->
         importing++
         scope.launch {
@@ -373,14 +373,14 @@ fun SettingsTab(app: AppState) {
             sub("Appearance")
             Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Li(Icons.Rounded.Contrast, "Theme", "Follows your system by default", 0, below = {
-                    Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.setSettings(s.copy(theme = it)) })
+                    Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
                 })
                 Li(Icons.Rounded.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
             }
             sub("Motion")
             Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Li(Icons.Rounded.Animation, "Animation style", "Springs and morphing across the whole app", 0, below = {
-                    Seg(listOf(SegOpt("expressive", "Expressive"), SegOpt("standard", "Standard"), SegOpt("reduced", "Reduced")), s.motion, { app.setSettings(s.copy(motion = it)); demo++ })
+                    Seg(listOf(SegOpt("expressive", "Expressive"), SegOpt("standard", "Standard"), SegOpt("reduced", "Reduced")), s.motion, { app.updateSettings(s.copy(motion = it)); demo++ })
                 })
                 Li(Icons.Rounded.TouchApp, "Try it", "Tap the shape to feel the spring", 2, onTap = { demo++ }, trail = {
                     ShapeIcon("cookie", MaterialTheme.colorScheme.primary, Modifier.size(52.dp).graphicsLayer { scaleX = dScale.value; scaleY = dScale.value; rotationZ = dRot.value })
@@ -388,12 +388,12 @@ fun SettingsTab(app: AppState) {
             }
             sub("Editor")
             Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Li(Icons.Rounded.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.setSettings(s.copy(snap = it)) } })
-                Li(Icons.Rounded.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.setSettings(s.copy(guides = it)) } })
-                Li(Icons.Rounded.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.setSettings(s.copy(haptics = it)) } })
-                Li(Icons.Rounded.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.setSettings(s.copy(loop = it)) } })
+                Li(Icons.Rounded.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.updateSettings(s.copy(snap = it)) } })
+                Li(Icons.Rounded.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.updateSettings(s.copy(guides = it)) } })
+                Li(Icons.Rounded.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.updateSettings(s.copy(haptics = it)) } })
+                Li(Icons.Rounded.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.updateSettings(s.copy(loop = it)) } })
                 Li(Icons.Rounded.Speed, "Default frame rate", "Used for new projects", 2, below = {
-                    Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.setSettings(s.copy(fps = it)) })
+                    Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.updateSettings(s.copy(fps = it)) })
                 })
             }
             sub("About")
