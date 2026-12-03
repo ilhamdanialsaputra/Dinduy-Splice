@@ -220,7 +220,7 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
 
 fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false) {
     if (ed.playing) ed.pause()
-    ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.setT(c.start + min(.5, c.dur / 2)) }
+    ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
     ed.openPanel(PanelSpec(.72f) { InspectorPanel(ed, id, tab, focus) })
 }
 
@@ -365,7 +365,7 @@ private fun StylePane(ed: EditorState, id: String, focus: Boolean) {
                     val f = ed.project.find(id); val next = f?.let { ed.project.tracks[it.ti].clips.getOrNull(it.ci + 1) }
                     val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
                     val sp = (v * 100).roundToInt() / 100.0
-                    ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.setT(ed.t)
+                    ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
                 }, Modifier.height(38.dp), step = .05, onEnd = { ed.commit() })
             }
             MiniCap("Framing")
@@ -427,7 +427,7 @@ fun KeyScrub(ed: EditorState, id: String) {
                     break
                 }
                 val dx = ch.position.x - x0; if (abs(dx) > 8 * dn) moved = true
-                if (moved) ed.setT(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur))
+                if (moved) ed.seekTo(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur))
                 ch.consume()
             }
         }
@@ -564,7 +564,7 @@ private fun sameE(p: Ease, q: Ease) = p.t == q.t && (p.t != "bezier" || p.p.zip(
 
 fun openCurve(ed: EditorState, id: String, k: String, i: Int) {
     if (ed.playing) ed.pause(); val t0 = ed.t
-    ed.panelSub(onClose = { ed.commit(); ed.setT(t0) }) { CurvePage(ed, id, k, i) }
+    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }) { CurvePage(ed, id, k, i) }
 }
 
 @Composable
@@ -590,7 +590,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
         while (true) {
             val now = androidx.compose.runtime.withFrameNanos { it }; ph += (now - last) / 1e9; last = now
             val u = ((ph % (len + .5)) / len).coerceIn(0.0, 1.0)
-            ed.setT(ed.clipOf(id)!!.start + a.t + u * (b.t - a.t)); ballU = u.toFloat()
+            ed.seekTo(ed.clipOf(id)!!.start + a.t + u * (b.t - a.t)); ballU = u.toFloat()
         }
     }
     val X0 = 30f; val X1 = 290f; val Y0 = 270f; val Y1 = 90f
@@ -678,7 +678,7 @@ fun openTransition(ed: EditorState, id: String) {
     if (ed.playing) ed.pause(); val t0 = ed.t
     val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
     if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
-    ed.openPanel(PanelSpec(.58f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.setT(t0) }) { TransitionPanel(ed, id, prev.name, maxD) })
+    ed.openPanel(PanelSpec(.58f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0) }) { TransitionPanel(ed, id, prev.name, maxD) })
 }
 
 @Composable
@@ -692,7 +692,7 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
             val now = androidx.compose.runtime.withFrameNanos { it }; ph += (now - last) / 1e9; last = now
             val cl = ed.clipOf(id) ?: break; val d = cl.trans?.dur ?: .6
             val s0 = max(0.0, cl.start - d / 2 - .6); val s1 = cl.start + d / 2 + .6; val len = s1 - s0 + .4
-            ed.setT(min(s1, s0 + ph % len))
+            ed.seekTo(min(s1, s0 + ph % len))
         }
     }
     Column(Modifier.fillMaxSize()) {
