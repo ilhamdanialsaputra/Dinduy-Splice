@@ -1,76 +1,14 @@
-name: Build Dinduy Splice
-
-on:
-  push:
-    branches: [main, master]
-    paths-ignore: ['**.md']
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
+name: Build
+on: [push, workflow_dispatch]
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      # Runner ubuntu-latest sudah membawa Android SDK (ANDROID_HOME).
-      # Action setup-android dibuang karena gagal: "Failed to find package 'tools'".
-      - name: Pasang platform SDK
-        run: |
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          [ -x "$SDKM" ] || SDKM=$(command -v sdkmanager)
-          yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" "platforms;android-36" "build-tools;35.0.0"
-
-      # Icon otomatis: taruh icon/foreground.png di repo, sisanya diurus di sini.
-      - name: Proses icon
-        run: |
-          if [ -f icon/foreground.png ]; then
-            command -v convert >/dev/null || command -v magick >/dev/null || sudo apt-get install -y imagemagick
-            IM=$(command -v magick || command -v convert)
-            mkdir -p app/src/main/res/drawable-nodpi
-            $IM icon/foreground.png -resize 432x432 -background none -gravity center -extent 432x432 \
-              app/src/main/res/drawable-nodpi/ic_launcher_foreground.png
-            rm -f app/src/main/res/drawable/ic_launcher_foreground.xml
-            echo "Icon dipasang dari icon/foreground.png"
-          else
-            echo "icon/foreground.png tidak ada, pakai placeholder"
-          fi
-
+        with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.11.1
-
-      - name: Build APK
-        run: |
-          set -o pipefail
-          gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
-
-      - name: Upload APK (artifact)
-        uses: actions/upload-artifact@v4
-        with:
-          name: dinduy-splice-apk
-          path: app/build/outputs/apk/release/*.apk
-
-      - name: Upload log kalau gagal
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: build.log
-
-      # APK langsung bisa diunduh dari tab Releases di HP
-      - name: Rilis APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest-apk --cleanup-tag -y || true
-          gh release create latest-apk app/build/outputs/apk/release/*.apk \
-            --title "Dinduy Splice (build terbaru)" --notes "Build otomatis dari commit ${GITHUB_SHA::7}" --prerelease
+        with: { gradle-version: 8.9 }
+      - run: gradle assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with: { name: DinduySplice-debug, path: app/build/outputs/apk/debug/*.apk }
