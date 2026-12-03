@@ -418,7 +418,7 @@ class History(first: Project) {
 @Entity(tableName = "projects") data class ProjectEntity(@PrimaryKey val id: String, val json: String, val ts: Long)
 @Entity(tableName = "assets") data class AssetEntity(@PrimaryKey val id: String, val json: String, val ts: Long)
 
-@Dao interface Dao {
+@androidx.room.Dao interface AppDao {
     @Query("SELECT * FROM projects ORDER BY ts DESC") fun projects(): Flow<List<ProjectEntity>>
     @Query("SELECT * FROM projects WHERE id = :id") suspend fun project(id: String): ProjectEntity?
     @Upsert suspend fun upsert(e: ProjectEntity)
@@ -430,7 +430,7 @@ class History(first: Project) {
 }
 
 @Database(entities = [ProjectEntity::class, AssetEntity::class], version = 1, exportSchema = false)
-abstract class Db : RoomDatabase() { abstract fun dao(): Dao }
+abstract class Db : RoomDatabase() { abstract fun dao(): AppDao }
 
 val Context.dataStore by preferencesDataStore("settings")
 
