@@ -177,12 +177,12 @@ class EditorState(val app: AppState, first: Project) {
     fun live(p: Project) { project = p }
 
     /* ---------- time / playback ---------- */
-    fun setT(v: Double) { t = v.coerceIn(0.0, dur()) }
+    fun seekTo(v: Double) { t = v.coerceIn(0.0, dur()) }
     fun touchStart() { animJob?.cancel(); flingJob?.cancel(); if (playing) pause() }
     fun animT(target: Double) {
         animJob?.cancel(); if (playing) pause()
         val to = target.coerceIn(0.0, dur()).toFloat()
-        animJob = scope.launch { Animatable(t.toFloat()).animateTo(to, spring(.876f, 220f)) { setT(value.toDouble()) } }
+        animJob = scope.launch { Animatable(t.toFloat()).animateTo(to, spring(.876f, 220f)) { seekTo(value.toDouble()) } }
     }
     fun play() {
         if (dur() <= 0.0) return
@@ -194,8 +194,8 @@ class EditorState(val app: AppState, first: Project) {
                 val now = androidx.compose.runtime.withFrameNanos { it }
                 val dt = min(.1, (now - last) / 1e9); last = now
                 var nt = t + dt; val d = dur()
-                if (nt >= d) { if (st.loop && d > 0) nt = 0.0 else { setT(d); pause(); break } }
-                setT(nt); app.preview.warm(project, nt + .1)
+                if (nt >= d) { if (st.loop && d > 0) nt = 0.0 else { seekTo(d); pause(); break } }
+                seekTo(nt); app.preview.warm(project, nt + .1)
                 if (n++ % 8 == 0) audio.update(renderFrame(project, nt), true)
             }
         }
@@ -209,7 +209,7 @@ class EditorState(val app: AppState, first: Project) {
             var v = v0; var last = androidx.compose.runtime.withFrameNanos { it }
             while (true) {
                 val now = androidx.compose.runtime.withFrameNanos { it }; val dt = min(.05, (now - last) / 1e9); last = now
-                setT(t + v * dt); v *= exp(-dt * 4.2)
+                seekTo(t + v * dt); v *= exp(-dt * 4.2)
                 if (abs(v) < .05 || (t <= 0 && v < 0) || (t >= dur() && v > 0)) break
             }
         }
@@ -338,7 +338,7 @@ class EditorState(val app: AppState, first: Project) {
         if (dClip == null) return
         val edge = 48f * curD; var dir = 0f
         if (curX < edge) dir = -(edge - curX) / edge else if (curX > curW - edge) dir = (curX - (curW - edge)) / edge
-        if (dir != 0f) { setT(t + dir * (420.0 / pps) / 60); dragMove(curX, curY, curW, curD) }
+        if (dir != 0f) { seekTo(t + dir * (420.0 / pps) / 60); dragMove(curX, curY, curW, curD) }
     }
     fun dragAbort() { dClip = null; drag = null; snapLine = null }
     fun dragEnd() {
@@ -726,7 +726,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 mode = if (selClip) { ed.dragStart(hit.clip!!.id, x0, y0, w, dn); "drag" } else if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
             }
             when (mode) {
-                "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.setT(t0 - dx / (ed.pps * dn)) }
+                "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.seekTo(t0 - dx / (ed.pps * dn)) }
                 "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
                 "drag" -> ed.dragMove(px, py, w, dn)
                 "trim" -> ed.trimMove(dx, dn)
