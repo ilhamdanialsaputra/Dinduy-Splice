@@ -58,6 +58,7 @@ val LocalMotion = staticCompositionLocalOf { Motion("expressive") }
 val LocalHaptics = staticCompositionLocalOf { Haptics(null) }
 val LocalSettings = staticCompositionLocalOf { Settings() }
 
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun appFont(ctx: Context): FontFamily {
     val id = ctx.resources.getIdentifier("google_sans_flex", "font", ctx.packageName).takeIf { it != 0 }
         ?: ctx.resources.getIdentifier("outfit", "font", ctx.packageName).takeIf { it != 0 } ?: return FontFamily.Default
