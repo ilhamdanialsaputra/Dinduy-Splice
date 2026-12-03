@@ -449,7 +449,8 @@ fun KeyScrub(ed: EditorState, id: String) {
             }
             val bh = size.height
             drawRect(tert, Offset(half - 2.dp.toPx(), 20.dp.toPx()), Size(4.dp.toPx(), bh - 20.dp.toPx()))
-            withTransform({ translate(half, bh - 12.dp.toPx()); rotate(45f, Offset.Zero) }) { drawRoundRect(tert, Offset(-5.dp.toPx(), -5.dp.toPx()), Size(10.dp.toPx(), 10.dp.toPx()), CornerRadius(3.dp.toPx())) }
+            val cy0 = bh - 12.dp.toPx()
+            withTransform({ translate(half, cy0); rotate(45f, Offset.Zero) }) { drawRoundRect(tert, Offset(-5.dp.toPx(), -5.dp.toPx()), Size(10.dp.toPx(), 10.dp.toPx()), CornerRadius(3.dp.toPx())) }
             for (g in kGroups(c, cur, w, span, density)) {
                 val cy = bh - 12.dp.toPx()
                 withTransform({ translate(g.x, cy); rotate(45f, Offset.Zero) }) {
@@ -542,7 +543,8 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
                 val q = if (burstOn) b else 1f - b
                 for (i in 0 until 8) {
                     val a = i / 8f * (PI * 2).toFloat(); val dst = 40.dp.toPx() * q
-                    withTransform({ translate(26.dp.toPx() + cos(a) * dst, size.height / 2 + sin(a) * dst); rotate(180f * q, Offset.Zero) }) {
+                    val bx = 26.dp.toPx()
+                    withTransform({ translate(bx + cos(a) * dst, size.height / 2 + sin(a) * dst); rotate(180f * q, Offset.Zero) }) {
                         val sz = 10.dp.toPx() * (1.2f * (1f - q)); drawRoundRect(cs.tertiary.copy(alpha = (1f - q * .4f)), Offset(-sz / 2, -sz / 2), Size(sz, sz), CornerRadius(3.dp.toPx()))
                     }
                 }
