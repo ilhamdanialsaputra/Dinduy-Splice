@@ -6,3 +6,5 @@
 -dontwarn **
 -keep class id.dinduy.splice.ExportWorker { *; }
 -keep class id.dinduy.splice.App { *; }
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable
