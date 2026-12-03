@@ -111,6 +111,13 @@ private fun Root() {
             crash?.let { txt ->
                 AlertDialog(onDismissRequest = {}, title = { Text("Crash terakhir") },
                     text = { Box(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(txt.take(6000), fontSize = 10.sp) } },
+                    dismissButton = { TextButton({
+                        runCatching {
+                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", txt))
+                            android.widget.Toast.makeText(ctx, "Tersalin", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("Salin") } },
                     confirmButton = { TextButton({ runCatching { File(ctx.filesDir, "crash.txt").delete() }; crash = null }) { Text("Tutup") } })
             }
         }
