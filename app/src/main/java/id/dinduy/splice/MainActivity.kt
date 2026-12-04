@@ -120,7 +120,7 @@ private fun Root() {
                 key(page) {
                     val isTop = idx == pages.lastIndex
                     PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e -> ThumbSpec(e.project, app.thumbs, e.shared, { MorphHub.cards[e.project.id]?.thumb?.invoke() }) { e.stage } }, onGone = {
-                        pages.remove(page); if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
+                        pages.remove(page); MorphHub.fabOpen = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
@@ -218,6 +218,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
         onGone()
     }
 
+    DisposableEffect(morph) { MorphHub.sharedMorph = morph && edit != null; onDispose { MorphHub.sharedMorph = false } }
     val surface = MaterialTheme.colorScheme.surface
     val fallback = MaterialTheme.colorScheme.surfaceContainer
     // isi editor mengikuti pusat wadah + skala seragam (dx, dy, s)
@@ -242,7 +243,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
         }.drawBehind { drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else surface) }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
-                alpha = if (morph) ((rb.main.value - .3f) / .45f).coerceIn(0f, 1f) else enter.value
+                alpha = if (morph) sstep(.18f, .8f, rb.main.value) else enter.value
             }.drawWithContent {
                 val (dx, dy, s) = xf(size.width, size.height)
                 if (dx == 0f && dy == 0f && s == 1f) drawContent()
@@ -257,7 +258,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
             val painter = remember { Painter() }
             Canvas(Modifier.fillMaxSize()) {
                 val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
-                val a = if (q < .6f) 1f else (1f - (q - .6f) / .3f).coerceIn(0f, 1f); if (a <= .01f) return@Canvas
+                val a = 1f - sstep(.85f, 1f, q); if (a <= .01f) return@Canvas
                 val from = thumb.card() ?: thumb.shared ?: return@Canvas
                 val (dx, dy, s) = xf(size.width, size.height); val cx = size.width / 2f; val cy = size.height / 2f
                 val to = thumb.to()?.let { t0 ->
@@ -268,7 +269,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
                 val pr = thumb.project; val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
                 drawIntoCanvas { cv ->
                     val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); n.clipRect(l, t, r, b); n.translate(l, t); n.scale(k, k)
-                    painter.draw(n, pr, min(1.2, pr.dur() / 2), thumb.frames, thumb = true); n.restore()
+                    painter.draw(n, pr, 0.0, thumb.frames); n.restore()
                 }
             }
         }
