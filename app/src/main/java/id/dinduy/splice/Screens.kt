@@ -83,6 +83,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     var homeList by mutableStateOf(false)
     val preview = FrameStore(scope)       // editor
     val thumbs = ThumbStore(scope)        // kartu & tile
+    val stageFrames = FallbackFrames(preview, thumbs) // stage editor DAN preview yang terbang: gambar identik
     fun allAssets() = assets + SAMPLES
 
     fun updateSettings(s: Settings) { settings = s; scope.launch { repo.setSettings(s) } }
@@ -111,14 +112,14 @@ object MorphHub {
     var radius: Float = 0f; fun takeRadius(): Float = radius.also { radius = 0f }
     var ghost: (@Composable () -> Unit)? = null; fun takeGhost(): (@Composable () -> Unit)? = ghost.also { ghost = null }
     var list: Boolean = false; fun takeList(): Boolean = list.also { list = false }
+    var badge: (@Composable () -> Unit)? = null; fun takeBadge(): (@Composable () -> Unit)? = badge.also { badge = null }
+    var badgeRect: Rect? = null; fun takeBadgeRect(): Rect? = badgeRect.also { badgeRect = null }
     val rubber = Rubber()
     /** progres utama (0 = di sumber, 1 = layar penuh); dipakai FAB & kartu tetangga */
     val openP get() = rubber.main
     var openId by mutableStateOf<String?>(null)
     /** FAB sedang jadi sumber morph: FAB asli disembunyikan, wadah morph yang menggambarnya (tidak ada lapisan ganda) */
     var fabOpen by mutableStateOf(false)
-    /** preview editor sedang terbang dari/ke kartu: stage editor disembunyikan sampai tiba */
-    var sharedMorph by mutableStateOf(false)
     var openRect: Rect? = null
     var winW = 0f; var winH = 0f
     val live = HashMap<String, Rect>()
@@ -136,6 +137,8 @@ class CardInfo {
     var ghost: @Composable () -> Unit = {}
     var thumb: () -> Rect? = { null }
     var list: Boolean = false
+    var badge: (@Composable () -> Unit)? = null
+    var badgeRect: () -> Rect? = { null }
 }
 
 /**
@@ -382,7 +385,7 @@ private fun thumbRect(lc: LayoutCoordinates?, p: Project, pad: Float): Rect? {
 @Composable
 fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, selecting: Boolean, modifier: Modifier, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val dn = LocalDensity.current.density
-    val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val badgeH = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
     val rest = if (kind == CardKind.Hero) 36f else 32f
     val r by animateFloatAsState(if (selected) 22f else if (pr) 16f else rest, m.bounce(1), label = "r")
@@ -401,7 +404,11 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     // info terkini untuk morph balik (mis. project baru yang ditutup dari editor)
     val info = remember { CardInfo() }
     info.color = { bg }; info.radius = { r * dn }; info.list = kind == CardKind.Row
-    info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, Modifier) {} }
+    // badge durasi digambar di LAPISAN ATAS preview yang terbang (bukan di dalam ghost), supaya urutan lapisannya sama dengan saat diam
+    val badgeC: @Composable () -> Unit = { ChipPill(fmtS(p.dur()), Modifier, c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface) }
+    info.badge = if (kind == CardKind.Row) null else badgeC
+    info.badgeRect = { badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot() }
+    info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, Modifier, Modifier, false) {} }
     info.thumb = { thumbRect(thumbH[0], p, 12f * dn) }
     androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } }
     Box(modifier.graphicsLayer {
@@ -427,10 +434,11 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
             if (selecting) onClick(null) else {
                 MorphHub.rect = thumbRect(thumbH[0], p, 12f * dn)
                 MorphHub.color = bg; MorphHub.radius = r * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
+                MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
                 onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
             }
         })) {
-        CardBody(kind, p, CardTone(bg, on), chk, Modifier.onGloballyPositioned { thumbH[0] = it }) { ProjectThumb(app, p, Modifier.fillMaxSize()) }
+        CardBody(kind, p, CardTone(bg, on), chk, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) { ProjectThumb(app, p, Modifier.fillMaxSize()) }
     }
 }
 
@@ -440,15 +448,15 @@ private fun ChipPill(text: String, modifier: Modifier, bg: Color, fg: Color) =
 
 /** Isi kartu. Dipakai kartu asli dan "ghost" morph (tata letak identik, thumbnail diganti kosong). */
 @Composable
-fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Modifier, thumb: @Composable BoxScope.() -> Unit) {
+fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, thumb: @Composable BoxScope.() -> Unit) {
     val c = MaterialTheme.colorScheme
     val subC = tone.on.copy(alpha = .72f)
     val wellC = androidx.compose.ui.graphics.lerp(tone.bg, c.surface, .55f)
     @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean) =
         Box(mod.then(wellMod).clip(RoundedCornerShape(rad)).background(wellC)) {
             thumb()
-            if (chips) {
-                ChipPill(fmtS(p.dur()), Modifier.align(Alignment.BottomEnd).padding(8.dp), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
+            if (chips && showBadge) {
+                ChipPill(fmtS(p.dur()), Modifier.align(Alignment.BottomEnd).padding(8.dp).then(badgeMod), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
             }
             Box(Modifier.padding(10.dp).size(badge).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
         }
