@@ -756,7 +756,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
     val bg by androidx.compose.animation.animateColorAsState(if (s >= 2) cs.surfaceContainerHigh else cs.primaryContainer, tween(300), label = "bg")
     val fg = if (s >= 2) cs.onSurface else cs.onPrimaryContainer
-    Box(Modifier.fillMaxWidth().height(88.dp + navBottom()), Alignment.BottomCenter) {
+    Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(64.dp) + 24.dp + navBottom()), Alignment.BottomCenter) {
         Box(Modifier.padding(bottom = 14.dp + navBottom()).size(w, h).clip(RoundedCornerShape(rad)).background(bg), Alignment.BottomCenter) {
             CompositionLocalProvider(LocalContentColor provides fg) {
                 AnimatedContent(if (s >= 2) s else 1, transitionSpec = { (slideInVertically(m.spatial(2)) { it / 2 } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { -it / 2 } + fadeOut()) }, label = "dk") { g ->
