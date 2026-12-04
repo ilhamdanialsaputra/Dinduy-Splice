@@ -2,6 +2,21 @@
 
 package id.dinduy.splice
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -220,7 +235,7 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
 fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false) {
     if (ed.playing) ed.pause()
     ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
-    ed.openPanel(PanelSpec(.46f) { InspectorPanel(ed, id, tab, focus) })
+    ed.openPanel(PanelSpec(.56f) { InspectorPanel(ed, id, tab, focus) })
 }
 
 private fun segAt(c: Clip, k: String, tl: Double): Int {
@@ -270,8 +285,8 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
                 val f = targetState > initialState
                 (slideInHorizontally(m.spatial(2)) { if (f) it else -it } + fadeIn()) togetherWith (slideOutHorizontally(m.spatial(2)) { if (f) -it else it } + fadeOut()) using SizeTransform(clip = true)
             }, label = "pane") { n ->
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 24.dp + navBottom())) {
-                    if (n == 0) PROPS.forEach { PropRow(ed, id, it) } else StylePane(ed, id, focus)
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp + navBottom())) {
+                    if (n == 0) TransformDeck(ed, id) else StylePane(ed, id, focus)
                 }
             }
         }
@@ -303,6 +318,116 @@ fun PropRow(ed: EditorState, id: String, def: PropDef) {
     }
 }
 
+/* ---------- kontrol mobile-native: chip + dial besar (tanpa daftar slider yang harus di-scroll) ---------- */
+
+class DeckItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val content: @Composable () -> Unit)
+
+@Composable
+fun Deck(items: List<DeckItem>, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    var sel by remember { mutableIntStateOf(0) }; val cur = sel.coerceIn(0, items.lastIndex)
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items.forEachIndexed { n, it ->
+                val on = n == cur
+                val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHighest, tween(220), label = "dc")
+                val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, tween(220), label = "df")
+                val r by animateDpAsState(if (on) 16.dp else 22.dp, m.bounce(1), label = "dr")
+                Row(Modifier.height(44.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable { hap.tick(); sel = n }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Ic(it.icon, tint = fg, size = 20.dp)
+                    Text(it.label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
+                    if (it.mark) Box(Modifier.size(7.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(2.dp)).background(if (on) cs.onPrimary else cs.tertiary))
+                }
+            }
+        }
+        AnimatedContent(cur, transitionSpec = {
+            val f = targetState > initialState
+            (slideInHorizontally(m.spatial(2)) { if (f) it / 3 else -it / 3 } + fadeIn()) togetherWith (slideOutHorizontally(m.spatial(2)) { if (f) -it / 3 else it / 3 } + fadeOut()) using SizeTransform(clip = false)
+        }, label = "deck") { n -> Box(Modifier.padding(horizontal = 10.dp)) { items.getOrNull(n)?.content?.invoke() } }
+    }
+}
+
+@Composable
+private fun DeckCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp), content = content)
+}
+
+/** Dial besar: geser di mana saja untuk mengubah nilai (ada fling & haptik per tick), plus reset dan tombol ± untuk presisi. */
+@Composable
+fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min: Double, max: Double, step: Double, def: Double?, onChange: (Double) -> Unit, onEnd: () -> Unit, extra: @Composable () -> Unit = {}) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val dn = LocalDensity.current.density
+    val perTick = (Math.ceil((max - min) / 120.0 / step) * step).coerceAtLeast(step)
+    val ppu = (9f * dn) / perTick.toFloat()
+    val acc = remember { doubleArrayOf(value) }; val latest = rememberUpdatedState(value)
+    fun snap(v: Double): Double { val r = Math.round(v / step) * step; return (Math.round(r * 1e6) / 1e6).coerceIn(min, max) }
+    fun move(dxPx: Float) {
+        val before = Math.floor(acc[0] / perTick); acc[0] = (acc[0] + dxPx / ppu).coerceIn(min, max)
+        if (Math.floor(acc[0] / perTick) != before) hap.tick(); onChange(snap(acc[0]))
+    }
+    val dragState = rememberDraggableState { move(it) }
+    val primary = cs.primary; val tertiary = cs.tertiary; val tickC = cs.onSurfaceVariant; val trackC = cs.surfaceContainerHighest
+    DeckCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Ic(icon, size = 20.dp, tint = cs.onSurfaceVariant)
+            Column(Modifier.weight(1f).padding(start = 2.dp)) {
+                Text(title, fontSize = 12.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
+                Text(text, fontSize = 30.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1)
+            }
+            extra()
+            HeadBtn(Icons.Rounded.Refresh, { if (def != null) { onChange(def); onEnd() } }, enabled = def != null && abs(value - def) > 1e-9, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(44.dp, 44.dp))
+            HeadBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, enabled = value > min + 1e-9, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(44.dp, 44.dp))
+            HeadBtn(Icons.Rounded.Add, { onChange(snap(value + step)); onEnd() }, enabled = value < max - 1e-9, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(44.dp, 44.dp))
+        }
+        Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(68.dp).clip(RoundedCornerShape(22.dp)).background(trackC)
+            .draggable(dragState, Orientation.Horizontal, onDragStarted = { acc[0] = latest.value }, onDragStopped = { vel ->
+                try {
+                    if (abs(vel) > 250f) { var last = 0f; androidx.compose.animation.core.Animatable(0f).animateDecay(vel, exponentialDecay(1.3f)) { val d = this.value - last; last = this.value; move(d) } }
+                } finally { onEnd() }
+            })) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width; val h = size.height; val cx = w / 2f; val base = h - 12.dp.toPx(); val half = cx / ppu
+                var i = Math.floor((value - half) / perTick).toInt() - 1; val iEnd = Math.ceil((value + half) / perTick).toInt() + 1
+                while (i <= iEnd) {
+                    val tv = i * perTick
+                    if (tv >= min - 1e-9 && tv <= max + 1e-9) {
+                        val x = cx - ((tv - value) * ppu).toFloat(); val major = i % 5 == 0; val isDef = def != null && abs(tv - def) < perTick / 2
+                        val len = (if (isDef) 36 else if (major) 26 else 15).dp.toPx()
+                        drawLine(if (isDef) tertiary else tickC.copy(alpha = if (major) .7f else .35f), Offset(x, base - len), Offset(x, base), if (major || isDef) 2.dp.toPx() else 1.5.dp.toPx(), StrokeCap.Round)
+                    }
+                    i++
+                }
+                val fw = 56.dp.toPx()
+                drawRect(Brush.horizontalGradient(listOf(trackC, Color.Transparent), 0f, fw), Offset.Zero, Size(fw, h))
+                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, trackC), w - fw, w), Offset(w - fw, 0f), Size(fw, h))
+                drawRoundRect(primary, Offset(cx - 2.dp.toPx(), 8.dp.toPx()), Size(4.dp.toPx(), h - 16.dp.toPx()), CornerRadius(2.dp.toPx()))
+            }
+        }
+    }
+}
+
+private val PDEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0)
+private val SHORT = mapOf("x" to "X", "y" to "Y", "s" to "Scale", "r" to "Rotate", "o" to "Opacity")
+
+@Composable
+private fun PropDial(ed: EditorState, id: String, def: PropDef) {
+    val c = ed.clipOf(id) ?: return
+    val tl = (ed.t - c.start).coerceIn(0.0, c.dur); val v = valOf(c, def.k, tl); val seg = segAt(c, def.k, ed.t - c.start)
+    DialPanel(def.l, def.icon, def.f(v), v, def.min, def.max, def.step, PDEF[def.k], { ed.setProp(id, def.k, it) }, { ed.commit() }) {
+        if (seg >= 0) HeadBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, def.k, seg) }, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(44.dp, 44.dp))
+    }
+}
+
+private fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): DeckItem {
+    val a = c?.kf?.get(d.k) ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
+    return DeckItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving) { PropDial(ed, id, d) }
+}
+
+@Composable
+private fun TransformDeck(ed: EditorState, id: String) {
+    val c = ed.clipOf(id)
+    Deck(PROPS.map { propItem(ed, id, it, c) })
+}
+
 @Composable
 private fun StylePane(ed: EditorState, id: String, focus: Boolean) {
     val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
@@ -313,62 +438,70 @@ private fun StylePane(ed: EditorState, id: String, focus: Boolean) {
             val fr = remember { FocusRequester() }
             LaunchedEffect(tf.text) { if (tf.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.text)) }; delay(600); ed.commit() } }
             LaunchedEffect(Unit) { if (focus) { delay(500); runCatching { fr.requestFocus() } } }
-            BasicTextField(tf, { tf = it }, Modifier.fillMaxWidth().focusRequester(fr).clip(RoundedCornerShape(18.dp, 18.dp, 8.dp, 8.dp)).background(cs.surfaceContainer).padding(horizontal = 14.dp, vertical = 10.dp).heightIn(min = 64.dp),
-                textStyle = TextStyle(color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary))
-            MiniCap("Size & weight"); PropRow(ed, id, XPD["ts"]!!); PropRow(ed, id, XPD["tw"]!!)
-            MiniCap("Font"); Seg(listOf(SegOpt("sans", "Sans"), SegOpt("serif", "Serif"), SegOpt("mono", "Mono")), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, height = 40.dp)
-            MiniCap("Color"); SwatchRow(t.color, { col -> if (col != null) { ed.modify(id) { it.copy(tx = it.tx!!.copy(color = col)) }; ed.commit() } })
-            SwitchRow("Pill background", t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
+            Deck(listOf(
+                DeckItem("text", "Text", Icons.Rounded.TextFields) {
+                    BasicTextField(tf, { tf = it }, Modifier.fillMaxWidth().focusRequester(fr).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 110.dp),
+                        textStyle = TextStyle(color = cs.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary))
+                },
+                propItem(ed, id, XPD["ts"]!!, c), propItem(ed, id, XPD["tw"]!!, c),
+                DeckItem("font", "Font", Icons.Rounded.Title) {
+                    DeckCard { Seg(listOf(SegOpt("sans", "Sans"), SegOpt("serif", "Serif"), SegOpt("mono", "Mono")), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, height = 52.dp) }
+                },
+                DeckItem("color", "Color", Icons.Rounded.Palette) {
+                    DeckCard { SwatchRow(t.color, { col -> if (col != null) { ed.modify(id) { it.copy(tx = it.tx!!.copy(color = col)) }; ed.commit() } }) }
+                },
+                DeckItem("bg", "Pill", Icons.Rounded.Category) {
+                    SwitchRow("Pill background", t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
+                },
+            ))
         }
         "shape" -> {
             val sh = c.sh!!
-            MiniCap("Shape")
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val cell = (maxWidth - 6.dp * 5) / 6
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SHAPES.keys.toList().chunked(6).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { k ->
+            Deck(listOf(
+                DeckItem("shape", "Shape", Icons.Rounded.Category) {
+                    DeckCard {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SHAPES.keys.toList().forEach { k ->
                                 val on = sh.shape == k; val m = LocalMotion.current
-                                val r by animateDpAsState(if (on) cell / 2 else 14.dp, m.bounce(1), label = "shr")
-                                Box(Modifier.size(cell).clip(RoundedCornerShape(r)).background(if (on) cs.primary else cs.surfaceContainer)
+                                val r by animateDpAsState(if (on) 28.dp else 16.dp, m.bounce(1), label = "shr")
+                                Box(Modifier.size(56.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(if (on) cs.primary else cs.surfaceContainerHighest)
                                     .clickable { hap.click(); ed.modify(id) { it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k)) }; ed.commit() }, Alignment.Center) {
-                                    ShapeIcon(k, if (on) cs.onPrimary else cs.onSurfaceVariant, Modifier.size(cell * .6f))
+                                    ShapeIcon(k, if (on) cs.onPrimary else cs.onSurfaceVariant, Modifier.size(34.dp))
                                 }
                             }
                         }
                     }
-                }
-            }
-            MiniCap("Fill"); SwatchRow(sh.fill, { col -> if (col != null) { ed.modify(id) { it.copy(sh = it.sh!!.copy(fill = col)) }; ed.commit() } })
-            MiniCap("Outline"); SwatchRow(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, none = true)
-            Spacer(Modifier.height(6.dp)); PropRow(ed, id, XPD["sw"]!!); PropRow(ed, id, XPD["ss"]!!)
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer).padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
-                Text("Stretch", fontSize = 13.sp, fontWeight = FontWeight(700))
-                DSlider(sh.asp, .2, 3.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, Modifier.height(38.dp), step = .05, onEnd = { ed.commit() })
-            }
+                },
+                DeckItem("fill", "Fill", Icons.Rounded.Palette) {
+                    DeckCard { SwatchRow(sh.fill, { col -> if (col != null) { ed.modify(id) { it.copy(sh = it.sh!!.copy(fill = col)) }; ed.commit() } }) }
+                },
+                DeckItem("stroke", "Outline", Icons.Rounded.Tune) {
+                    DeckCard { SwatchRow(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, none = true) }
+                },
+                propItem(ed, id, XPD["sw"]!!, c), propItem(ed, id, XPD["ss"]!!, c),
+                DeckItem("asp", "Stretch", Icons.Rounded.OpenInFull) {
+                    DialPanel("Stretch", Icons.Rounded.OpenInFull, String.format("%.2f", sh.asp), sh.asp, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() })
+                },
+            ))
         }
         else -> {
-            MiniCap("Playback")
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer).padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(Icons.Rounded.Speed, size = 18.dp, tint = cs.onSurfaceVariant); Spacer(Modifier.width(6.dp)); Text("Speed", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight(700))
-                    Text("${c.speed}x", Modifier.clip(RoundedCornerShape(9.dp)).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.sp, fontWeight = FontWeight(750))
-                }
-                DSlider(c.speed, .25, 4.0, { v ->
+            val items = mutableListOf<DeckItem>()
+            items += DeckItem("speed", "Speed", Icons.Rounded.Speed) {
+                DialPanel("Speed", Icons.Rounded.Speed, "${c.speed}x", c.speed, .25, 4.0, .05, 1.0, { v ->
                     val f = ed.project.find(id); val next = f?.let { ed.project.tracks[it.ti].clips.getOrNull(it.ci + 1) }
                     val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
                     val sp = (v * 100).roundToInt() / 100.0
                     ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
-                }, Modifier.height(38.dp), step = .05, onEnd = { ed.commit() })
+                }, { ed.commit() })
             }
-            MiniCap("Framing")
-            Seg(listOf(SegOpt("cover", "Fill", Icons.Rounded.FitScreen), SegOpt("contain", "Fit", Icons.Rounded.CropFree)), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, height = 40.dp)
-            if (c.m?.kind == "sample") {
-                MiniCap("Tone")
+            items += DeckItem("fit", "Framing", Icons.Rounded.FitScreen) {
+                DeckCard { Seg(listOf(SegOpt("cover", "Fill", Icons.Rounded.FitScreen), SegOpt("contain", "Fit", Icons.Rounded.CropFree)), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, height = 52.dp) }
+            }
+            if (c.m?.kind == "sample") items += DeckItem("tone", "Tone", Icons.Rounded.Palette) {
                 val hues = listOf(55, 205, 140, 335, 285, 28, 100, 235); val cols = hues.map { oklch(.7, .14, it.toDouble()) }
-                SwatchRow(oklch(.7, .14, c.m.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, list = cols)
+                DeckCard { SwatchRow(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, list = cols) }
             }
+            Deck(items)
         }
     }
 }
