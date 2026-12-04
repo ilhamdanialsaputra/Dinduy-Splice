@@ -12,11 +12,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
