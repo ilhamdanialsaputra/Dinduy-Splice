@@ -100,7 +100,20 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
 
 /** Thumbnail media untuk kartu proyek dan timeline (file kecil, di-decode di IO). */
 /** Jembatan sederhana: kartu mengisi rect kanvas thumbnail-nya sebelum membuka editor, supaya preview bisa morph. */
-object MorphHub { var rect: Rect? = null; fun take(): Rect? = rect.also { rect = null } }
+object MorphHub {
+    var rect: Rect? = null; fun take(): Rect? = rect.also { rect = null }
+    var color: Color? = null; fun takeColor(): Color? = color.also { color = null }
+    var radius: Float = 0f; fun takeRadius(): Float = radius.also { radius = 0f }
+    var ghost: (@Composable () -> Unit)? = null; fun takeGhost(): (@Composable () -> Unit)? = ghost.also { ghost = null }
+}
+
+/** Isi sumber (kartu / FAB) yang tetap di posisi layar aslinya, lalu memudar sambil sedikit membesar saat wadah morph meluas. */
+@Composable
+fun MorphGhost(o: Rect, p: () -> Float, content: @Composable () -> Unit) {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(o.left.toInt(), o.top.toInt()) }.size(with(d) { o.width.toDp() }, with(d) { o.height.toDp() })
+        .graphicsLayer { val q = p(); alpha = (1f - q / .28f).coerceIn(0f, 1f); val k = 1f + .1f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k }) { content() }
+}
 
 class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
     val version = mutableIntStateOf(0)
@@ -166,15 +179,30 @@ fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
 
 @Composable
 fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, modifier: Modifier = Modifier, onClick: (Rect) -> Unit) {
-    val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val dn = androidx.compose.ui.platform.LocalDensity.current.density; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val sc by animateFloatAsState(if (visible) 1f else 0f, m.bounce(2), label = "fabs")
+    val rad by animateDpAsState(if (minimized) 32.dp else 22.dp, m.bounce(2), label = "fabr")
     CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
-        MorphSurface({ onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero) }, modifier.graphicsLayer { scaleX = sc; scaleY = sc }.onGloballyPositioned { holder[0] = it }.height(64.dp).defaultMinSize(minWidth = 64.dp),
-            rest = 22.dp, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
-            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Ic(icon, size = 28.dp)
-                AnimatedVisibility(!minimized, enter = expandHorizontally(m.spatial(2)) + fadeIn(), exit = shrinkHorizontally(m.spatial(2)) + fadeOut()) {
-                    Text(label, Modifier.padding(start = 12.dp), fontWeight = FontWeight(700), fontSize = 17.sp, maxLines = 1)
+        MorphSurface({
+            val r = holder[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero
+            MorphHub.color = c.primaryContainer; MorphHub.radius = rad.value * dn
+            MorphHub.ghost = {
+                CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
+                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Ic(icon, size = 28.dp)
+                            if (!minimized) Text(label, Modifier.padding(start = 12.dp), fontWeight = FontWeight(700), fontSize = 17.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            onClick(r)
+        }, modifier.graphicsLayer { scaleX = sc; scaleY = sc; translationY = (1f - sc) * 28.dp.toPx() }.onGloballyPositioned { holder[0] = it }.height(64.dp).defaultMinSize(minWidth = 64.dp),
+            rest = rad, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
+            Row(Modifier.animateContentSize(m.spatial(2)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                AnimatedContent(icon, transitionSpec = { scaleIn(m.bounce(2), .2f) togetherWith scaleOut(m.spatial(2), .2f) }, label = "fabi") { ic -> Ic(ic, size = 28.dp) }
+                if (!minimized) AnimatedContent(label, transitionSpec = { slideInVertically(m.bounce(2)) { it } togetherWith slideOutVertically(m.spatial(2)) { -it } }, label = "fabl") { tx ->
+                    Text(tx, Modifier.padding(start = 12.dp), fontWeight = FontWeight(700), fontSize = 17.sp, maxLines = 1)
                 }
             }
         }
@@ -195,8 +223,11 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
                 else -> SettingsTab(app)
             }
         }
-        Fab(Icons.Rounded.Add, "New project", tab == 0 && app.homeSel.isEmpty(), fabMin, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 100.dp + navBottom())) { openNew(emptyList(), it) }
-        Fab(Icons.Rounded.Movie, "Create project", tab == 1 && app.mediaSel.isNotEmpty(), false, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 100.dp + navBottom())) { openNew(app.mediaSel.toList(), it) }
+        val fabNew = tab == 0 && app.homeSel.isEmpty(); val fabMedia = tab == 1 && app.mediaSel.isNotEmpty()
+        val lastMedia = remember { BooleanArray(1) }; if (fabNew || fabMedia) lastMedia[0] = fabMedia
+        val media = lastMedia[0]
+        Fab(if (media) Icons.Rounded.Movie else Icons.Rounded.Add, if (media) "Create project" else "New project", fabNew || fabMedia, if (media) false else fabMin,
+            Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 100.dp + navBottom())) { r -> if (media) openNew(app.mediaSel.toList(), r) else openNew(emptyList(), r) }
         Box(Modifier.align(Alignment.BottomCenter)) { BottomNav(tab) { i -> scope.launch { pager.animateScrollToPage(i, animationSpec = m.spatial(3)) } } }
     }
 }
@@ -269,6 +300,19 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, mod
             MorphHub.rect = thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()?.let { b ->
                 val pad = 12f * dn; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = min((b.width - pad * 2) / W, (b.height - pad * 2) / H)
                 if (k > 0f) Rect(b.center.x - W * k / 2, b.center.y - H * k / 2, b.center.x + W * k / 2, b.center.y + H * k / 2) else null
+            }
+            MorphHub.color = bg; MorphHub.radius = r.value * dn
+            MorphHub.ghost = {
+                if (list) Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(88.dp).clip(RoundedCornerShape(18.dp)).background(c.surfaceContainerHighest))
+                    Column(Modifier.weight(1f)) { Text(p.name, color = c.onSurface, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                } else Column {
+                    Box(Modifier.fillMaxWidth().height(170.dp).background(c.surfaceContainerHighest))
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
+                        Text(p.name, color = c.onSurface, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
             }
             onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
         })) {
