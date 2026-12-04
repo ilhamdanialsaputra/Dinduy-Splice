@@ -841,60 +841,114 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 val cw = pr.canvas.w * g.k; val chh = pr.canvas.h * g.k
                 onStage(androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2))
             })
-            AnimatedVisibility(ed.panel == null, enter = expandVertically(m.spatial(2)) + fadeIn(), exit = shrinkVertically(m.spatial(2)) + fadeOut()) {
-                Column {
-                    Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
-                        TimeText(ed, Modifier.align(Alignment.CenterStart))
-                        Box(Modifier.align(Alignment.Center)) { PlayButton(ed.playing) { hap.click(); ed.toggle() } }
-                        Row(Modifier.align(Alignment.CenterEnd)) { IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo); IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo) }
+            val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
+            var mounted by remember { mutableStateOf<PanelSpec?>(null) }
+            LaunchedEffect(ed.panel) {
+                val pn = ed.panel
+                if (pn != null) { mounted = pn; reveal.animateTo(1f, m.bounce(3)) }
+                else { reveal.animateTo(0f, m.spatial(2)); mounted = null }
+            }
+            val spec = ed.panel ?: mounted
+            val normal = if (spec != null) min(H.value * spec.frac, H.value - topH.value - 130f) else 0f
+            val full = H.value - topH.value - 88f
+            val live = ed.panelDragDp ?: if (ed.panelBig) full else normal
+            val keep = remember { FloatArray(1) }
+            if (ed.panel != null) keep[0] = live
+            val animH by animateDpAsState((if (ed.panel != null) live else keep[0]).dp, if (ed.panelDragDp != null) tween(0) else m.bounce(2), label = "ph")
+            val idleOn by remember { derivedStateOf { ed.panel == null || reveal.value < .5f } }
+            SheetRegion(reveal, { animH.value }, idleOn, spec != null,
+                idle = {
+                    Column {
+                        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
+                            TimeText(ed, Modifier.align(Alignment.CenterStart))
+                            Box(Modifier.align(Alignment.Center)) { PlayButton(ed.playing) { hap.click(); ed.toggle() } }
+                            Row(Modifier.align(Alignment.CenterEnd)) { IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo); IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo) }
+                        }
+                        Timeline(ed, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp))
+                        Dock(ed, onPickMedia)
                     }
-                    Timeline(ed, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp))
-                    Dock(ed, onPickMedia)
-                }
-            }
-            var shown by remember { mutableStateOf<PanelSpec?>(null) }
-            LaunchedEffect(ed.panel) { val p = ed.panel; if (p != null) shown = p }
-            AnimatedVisibility(ed.panel != null, enter = expandVertically(m.spatial(2), Alignment.Top) + slideInVertically(m.spatial(2)) { it / 4 } + fadeIn(), exit = shrinkVertically(m.spatial(2), Alignment.Top) + slideOutVertically(m.spatial(2)) { it / 4 } + fadeOut()) {
-                val spec = ed.panel ?: shown
-                if (spec != null) PanelHost(ed, spec, H, topH)
-            }
+                },
+                sheet = { if (spec != null) PanelHost(ed, spec, reveal, { animH }, normal, full) })
         }
     }
 }
 
+/** Wadah bawah: tinggi morph dari kontrol idle (timeline + dock) ke sheet, dengan satu progress `reveal` (bouncy). Idle memudar, sheet muncul di atasnya. */
 @Composable
-private fun PanelHost(ed: EditorState, spec: PanelSpec, H: Dp, topH: Dp) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current; val d = LocalDensity.current.density
-    val normal = min(H.value * spec.frac, H.value - topH.value - 130f); val full = H.value - topH.value - 88f
-    val target = ed.panelDragDp ?: if (ed.panelBig) full else normal
-    val animH by animateDpAsState(target.dp, if (ed.panelDragDp != null) tween(0) else m.spatial(2), label = "ph")
+private fun SheetRegion(
+    reveal: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, sheetDp: () -> Float, idleOn: Boolean, sheetOn: Boolean,
+    idle: @Composable () -> Unit, sheet: @Composable () -> Unit,
+) {
+    val held = remember { IntArray(1) }
+    androidx.compose.ui.layout.Layout(content = {
+        if (idleOn) Box(Modifier.graphicsLayer {
+            val r = reveal.value.coerceIn(0f, 1f); val sc = 1f - .05f * r
+            alpha = (1f - r * 2.2f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
+        }) { idle() }
+        if (sheetOn) Box { sheet() }
+    }, modifier = Modifier.clipToBounds()) { ms, c ->
+        val w = c.maxWidth; var i = 0
+        val ip = if (idleOn) ms[i++].measure(androidx.compose.ui.unit.Constraints(w, w, 0, c.maxHeight)) else null
+        if (ip != null) held[0] = ip.height
+        val r = reveal.value.coerceAtLeast(0f)
+        val sheetPx = sheetDp() * density
+        val h = (if (sheetOn) held[0] + (sheetPx - held[0]) * r else held[0].toFloat()).roundToInt().coerceIn(0, c.maxHeight)
+        val sp = if (sheetOn) ms[i].measure(androidx.compose.ui.unit.Constraints.fixed(w, h)) else null
+        layout(w, h) { ip?.place(0, 0); sp?.place(0, 0) }
+    }
+}
+
+@Composable
+private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, animH: () -> Dp, normal: Float, full: Float) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     var dragH by remember { mutableFloatStateOf(0f) }; var moved by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().height(animH).clip(RoundedCornerShape(28.dp, 28.dp, 0.dp, 0.dp)).background(cs.surfaceContainerLow)) {
-        Box(Modifier.fillMaxWidth().height(22.dp).pointerInput(ed, normal, full) {
-            awaitEachGesture {
-                val dn = awaitFirstDown(requireUnconsumed = false); val startH = if (ed.panelBig) full else normal; val y0 = dn.position.y; moved = false; dragH = startH; hap.tick()
-                while (true) {
-                    val ev = awaitPointerEvent(); val ch = ev.changes.first()
-                    if (!ch.pressed) {
-                        if (!moved) { ed.panelBig = !ed.panelBig; ed.panelDragDp = null } else if (dragH < normal * .8f) ed.closePanel() else { ed.panelBig = dragH > (normal + full) / 2; ed.panelDragDp = null }
-                        hap.tick(); break
+    val dragging = ed.panelDragDp != null
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        val r = reveal.value.coerceIn(0f, 1f); val rr = (28f + 16f * (1f - r)) * density
+        shape = RoundedCornerShape(rr, rr, 0f, 0f); clip = true; alpha = (r * 2.4f).coerceIn(0f, 1f)
+    }.background(cs.surfaceContainerLow).pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures { } }) {
+        Column(Modifier.fillMaxWidth().layout { mea, c ->
+            val hp = (animH().value * density).roundToInt().coerceAtLeast(1)
+            val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, hp))
+            layout(c.maxWidth, c.maxHeight) { pl.place(0, 0) }
+        }) {
+            Box(Modifier.fillMaxWidth().height(22.dp).pointerInput(ed, normal, full) {
+                awaitEachGesture {
+                    val dn = awaitFirstDown(requireUnconsumed = false); val startH = if (ed.panelBig) full else normal; val y0 = dn.position.y; moved = false; dragH = startH; hap.tick()
+                    while (true) {
+                        val ev = awaitPointerEvent(); val ch = ev.changes.first()
+                        if (!ch.pressed) {
+                            if (!moved) { ed.panelBig = !ed.panelBig; ed.panelDragDp = null } else if (dragH < normal * .8f) ed.closePanel() else { ed.panelBig = dragH > (normal + full) / 2; ed.panelDragDp = null }
+                            hap.tick(); break
+                        }
+                        val dy = (y0 - ch.position.y) / density; if (abs(dy) > 6) moved = true
+                        dragH = (startH + dy).coerceIn(normal * .5f, full); if (moved) ed.panelDragDp = dragH; ch.consume()
                     }
-                    val dy = (y0 - ch.position.y) / density; if (abs(dy) > 6) moved = true
-                    dragH = (startH + dy).coerceIn(normal * .5f, full); if (moved) ed.panelDragDp = dragH; ch.consume()
                 }
+            }, Alignment.Center) {
+                val gw by animateDpAsState(if (dragging) 84.dp else 48.dp, m.bounce(1), label = "gw")
+                val gh by animateDpAsState(if (dragging) 8.dp else 6.dp, m.bounce(1), label = "gh")
+                Box(Modifier.size(gw, gh).clip(RoundedCornerShape(4.dp)).background(if (dragging) cs.primary else cs.outline))
             }
-        }, Alignment.Center) {
-            val gw by animateDpAsState(if (ed.panelDragDp != null) 84.dp else 48.dp, m.bounce(1), label = "gw")
-            Box(Modifier.size(gw, 6.dp).clip(RoundedCornerShape(3.dp)).background(if (ed.panelDragDp != null) cs.primary else cs.outline))
-        }
-        val appear = remember { Animatable(0f) }
-        LaunchedEffect(Unit) { appear.animateTo(1f, m.spatial(2)) }
-        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = appear.value.coerceIn(0f, 1f); translationY = (1f - appear.value) * 40.dp.toPx() }) {
-            AnimatedContent(ed.subs.size, transitionSpec = {
-                val fwd = targetState > initialState
-                (slideInVertically(m.spatial(2)) { 0 } + androidx.compose.animation.slideInHorizontally(m.spatial(2)) { if (fwd) it / 8 else -it / 8 } + fadeIn()) togetherWith
-                    (androidx.compose.animation.slideOutHorizontally(m.spatial(2)) { if (fwd) -it / 8 else it / 8 } + fadeOut())
-            }, label = "sub") { n -> if (n == 0) spec.content() else ed.subs.getOrNull(n - 1)?.content?.invoke() }
+            Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
+                val r = reveal.value
+                alpha = ((r - .28f) / .5f).coerceIn(0f, 1f); translationY = (1f - r) * 28.dp.toPx()
+                val sc = .96f + .04f * r; scaleX = sc; scaleY = sc
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
+            }) {
+                val tOrg = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
+                AnimatedContent(spec to ed.subs.size, transitionSpec = {
+                    if (targetState.first !== initialState.first) {
+                        (fadeIn(tween(200, 110)) + androidx.compose.animation.scaleIn(m.spatial(2), .94f, tOrg) + slideInVertically(m.spatial(2)) { it / 14 }) togetherWith
+                            (fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(180), .98f, tOrg))
+                    } else {
+                        val fwd = targetState.second > initialState.second
+                        (androidx.compose.animation.slideInHorizontally(m.bounce(2)) { if (fwd) it / 5 else -it / 5 } + fadeIn(tween(220, 60))) togetherWith
+                            (androidx.compose.animation.slideOutHorizontally(m.spatial(2)) { if (fwd) -it / 5 else it / 5 } + fadeOut(tween(110)))
+                    }
+                }, label = "sub") { st -> if (st.second == 0) st.first.content() else ed.subs.getOrNull(st.second - 1)?.content?.invoke() }
+            }
         }
     }
 }
