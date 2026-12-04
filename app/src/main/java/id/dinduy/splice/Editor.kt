@@ -407,12 +407,12 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val aw by animateFloatAsState(cv.w.toFloat(), tween(480, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "aw")
     val ah by animateFloatAsState(cv.h.toFloat(), tween(480, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "ah")
     val primary = c.primary; val tertiary = c.tertiary; val onPrimary = c.onPrimary
-    val stageFrames = remember(app) { FallbackFrames(app.preview, app.thumbs) }
+    val stageFrames = app.stageFrames
     Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer)) {
         Canvas(Modifier.fillMaxSize().stageInput(ed)) {
             app.preview.version.intValue; app.thumbs.version.intValue // subscribe: frame baru siap -> gambar ulang
             // saat preview terbang dari/ke kartu, stage disembunyikan dan baru muncul begitu tiba (gambar yang sama => tanpa lompatan)
-            val rv = if (MorphHub.sharedMorph) sstep(.85f, 1f, MorphHub.rubber.main.value) else 1f
+            val rv = if (MorphHub.openId != null) sstep(.98f, .998f, MorphHub.rubber.main.value) else 1f
             val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val t = ed.t
             val g = stageGeo(p, size.width, size.height, 18.dp.toPx()); val k = g.k
             val layers = renderFrame(p, t)
