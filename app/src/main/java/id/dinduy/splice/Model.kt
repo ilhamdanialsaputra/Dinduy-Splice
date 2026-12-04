@@ -201,17 +201,27 @@ fun upsertKf(c: Clip, k: String, t: Double, v: Double): Clip {
     return c.copy(kf = c.kf + (k to a))
 }
 
+/** Keyframe HANYA dibuat lewat tombol Keyframe di inspektur: pasang satu key di waktu ini untuk semua properti (tanpa key tersembunyi di detik 0). */
 fun keyAll(c0: Clip, tl2: Double): Clip {
     var c = c0; val t = r3(tl2.coerceIn(0.0, c.dur))
-    if (keyedProps(c).none { !c.kf[it].isNullOrEmpty() })
-        keyedProps(c).forEach { k -> c = c.copy(kf = c.kf + (k to listOf(Kf(0.0, valOf(c0, k, 0.0))))) }
     keyedProps(c).forEach { k -> c = upsertKf(c, k, t, valOf(c, k, t)) }
     return c
 }
 
+/**
+ * Ubah nilai properti TANPA menambah keyframe baru:
+ *  - properti belum punya keyframe  -> ubah nilai dasar (base)
+ *  - playhead tepat di sebuah key   -> ubah nilai key itu saja
+ *  - playhead di antara key         -> geser seluruh animasi properti itu sebesar selisihnya (bentuk animasi tetap)
+ */
 fun setPropAt(c: Clip, k: String, v: Double, tNow: Double): Clip {
     val tl2 = (tNow - c.start).coerceIn(0.0, c.dur)
-    return upsertKf(keyAll(c, tl2), k, tl2, v)
+    val a = c.kf[k]
+    if (a.isNullOrEmpty()) return setBase(c, k, v)
+    val i = a.indexOfFirst { abs(it.t - tl2) < .04 }
+    if (i >= 0) return c.copy(kf = c.kf + (k to a.mapIndexed { j, q -> if (j == i) q.copy(v = v) else q }))
+    val d = v - evalProp(c, k, tl2)
+    return c.copy(kf = c.kf + (k to a.map { it.copy(v = it.v + d) }))
 }
 
 fun kfNear(c: Clip, k: String, tl: Double) = (c.kf[k] ?: emptyList()).indexOfFirst { abs(it.t - tl) < .04 }

@@ -13,6 +13,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -171,8 +173,17 @@ fun DSlider(
             if (!enabled) return@pointerInput
             fun at(x: Float): Double { var v = min + (x / w).coerceIn(0f, 1f) * (max - min); if (step > 0) v = (v / step).roundToInt() * step; return v.coerceIn(min, max) }
             awaitEachGesture {
-                val d = awaitFirstDown(); down = true; onC(at(d.position.x)); d.consume()
-                do { val ev = awaitPointerEvent(); val ch = ev.changes.first(); if (ch.pressed) { onC(at(ch.position.x)); ch.consume() } } while (ch.pressed)
+                // Slider hanya "mengklaim" gestur kalau jarinya benar-benar bergeser HORIZONTAL. Geseran vertikal dibiarkan ke sheet (scroll),
+                // jadi sheet tidak lagi macet saat jari mendarat di atas slider.
+                val d = awaitFirstDown(requireUnconsumed = false); down = true
+                val drag = awaitHorizontalTouchSlopOrCancellation(d.id) { ch, _ -> ch.consume() }
+                if (drag != null) {
+                    onC(at(drag.position.x))
+                    horizontalDrag(drag.id) { ch -> onC(at(ch.position.x)); ch.consume() }
+                } else {
+                    val up = currentEvent.changes.firstOrNull { it.id == d.id }
+                    if (up != null && !up.pressed && !up.isConsumed) onC(at(d.position.x)) // tap biasa
+                }
                 down = false; onE()
             }
         }) {

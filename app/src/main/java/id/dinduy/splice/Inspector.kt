@@ -131,10 +131,10 @@ import kotlin.math.*
 class PropDef(val k: String, val l: String, val min: Double, val max: Double, val step: Double, val icon: ImageVector, val f: (Double) -> String)
 
 val PROPS = listOf(
-    PropDef("x", "Position X", -700.0, 700.0, 1.0, Icons.Rounded.SwapHoriz) { it.roundToInt().toString() },
-    PropDef("y", "Position Y", -1000.0, 1000.0, 1.0, Icons.Rounded.SwapVert) { it.roundToInt().toString() },
-    PropDef("s", "Scale", .05, 4.0, .01, Icons.Rounded.OpenInFull) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("r", "Rotation", -360.0, 360.0, 1.0, Icons.Rounded.RotateRight) { it.roundToInt().toString() + "°" },
+    PropDef("x", "Left – right", -700.0, 700.0, 1.0, Icons.Rounded.SwapHoriz) { it.roundToInt().toString() },
+    PropDef("y", "Up – down", -1000.0, 1000.0, 1.0, Icons.Rounded.SwapVert) { it.roundToInt().toString() },
+    PropDef("s", "Size", .05, 4.0, .01, Icons.Rounded.OpenInFull) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("r", "Rotate", -360.0, 360.0, 1.0, Icons.Rounded.RotateRight) { it.roundToInt().toString() + "°" },
     PropDef("o", "Opacity", 0.0, 1.0, .01, Icons.Rounded.Opacity) { (it * 100).roundToInt().toString() + "%" },
 )
 val XPD: Map<String, PropDef> = listOf(
@@ -228,10 +228,10 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
 
 /* ================= inspector ================= */
 
-fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false) {
+fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false, fromDock: Boolean = true) {
     if (ed.playing) ed.pause()
     ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
-    ed.openPanel(PanelSpec(.62f) { InspectorPanel(ed, id, tab, focus) })
+    ed.openPanel(PanelSpec(.62f, fromDock = fromDock) { InspectorPanel(ed, id, tab, focus) })
 }
 
 private fun segAt(c: Clip, k: String, tl: Double): Int {
@@ -248,41 +248,40 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
     var tab by remember { mutableIntStateOf(startTab) }
     val typeIcon = when (c0.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Ic(typeIcon, Modifier.padding(start = 4.dp), tint = cs.primary, size = 26.dp)
-            Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                Text(c0.name, fontSize = 22.sp, fontWeight = FontWeight(850), letterSpacing = (-.44).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // header: ikon di "bercak" bentuk lembut + nama + status, tombol undo/redo/selesai
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.size(46.dp).clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 8.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(typeIcon, tint = cs.onPrimaryContainer, size = 24.dp) }
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text(c0.name, fontSize = 21.sp, fontWeight = FontWeight(800), letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 KfStatus(ed, id)
             }
-            HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 8.dp, 8.dp, 20.dp))
-            HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(8.dp))
+            HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(22.dp, 8.dp, 8.dp, 22.dp))
+            HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(8.dp, 22.dp, 22.dp, 8.dp))
             DoneBtn(ed)
         }
-        Column(Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.primaryContainer).padding(8.dp)) {
+        // kartu animasi: garis waktu klip + kontrol keyframe
+        Column(Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(cs.primaryContainer).padding(8.dp)) {
             KeyScrub(ed, id); KeyBar(ed, id)
         }
-        // tabs
-        val tabs = listOf(Icons.Rounded.OpenWith to "Transform", when (c0.type) { "text" -> Icons.Rounded.TextFields to "Text"; "shape" -> Icons.Rounded.Palette to "Shape"; else -> Icons.Rounded.Speed to "Clip" })
-        BoxWithConstraints(Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp).fillMaxWidth()) {
-            val half = maxWidth / 2; val indW = half * .5f
-            val ix by animateDpAsState(half * tab + (half - indW) / 2, m.bounce(2), label = "ind")
-            Column {
-                Row {
-                    tabs.forEachIndexed { i, (ic, label) ->
-                        val fg by animateColorAsState(if (tab == i) cs.primary else cs.onSurfaceVariant, tween(250), label = "tf")
-                        Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).clickable { hap.tick(); tab = i }, Arrangement.Center, Alignment.CenterVertically) {
-                            Ic(ic, tint = fg, size = 19.dp); Spacer(Modifier.width(6.dp)); Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750))
-                        }
+        // tab: pil geser dengan indikator yang memantul
+        val tabs = listOf(Icons.Rounded.OpenWith to "Arrange", when (c0.type) { "text" -> Icons.Rounded.TextFields to "Text"; "shape" -> Icons.Rounded.Palette to "Shape"; else -> Icons.Rounded.Speed to "Clip" })
+        BoxWithConstraints(Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh).padding(4.dp)) {
+            val half = maxWidth / 2
+            val ix by animateDpAsState(half * tab, androidx.compose.animation.core.spring(.62f, 420f), label = "ind")
+            Box(Modifier.offset(x = ix).width(half).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(cs.primary))
+            Row {
+                tabs.forEachIndexed { i, (ic, label) ->
+                    val fg by animateColorAsState(if (tab == i) cs.onPrimary else cs.onSurfaceVariant, tween(250), label = "tf")
+                    Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(22.dp)).clickable { hap.tick(); tab = i }, Arrangement.Center, Alignment.CenterVertically) {
+                        Ic(ic, tint = fg, size = 20.dp); Spacer(Modifier.width(8.dp)); Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750))
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(cs.outlineVariant.copy(alpha = .6f)))
             }
-            Box(Modifier.align(Alignment.BottomStart).offset(x = ix).width(indW).height(3.dp).clip(RoundedCornerShape(3.dp, 3.dp, 0.dp, 0.dp)).background(cs.primary))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(tab, transitionSpec = {
                 val f = targetState > initialState
-                (slideInHorizontally(m.spatial(2)) { if (f) it else -it } + fadeIn()) togetherWith (slideOutHorizontally(m.spatial(2)) { if (f) -it else it } + fadeOut()) using SizeTransform(clip = true)
+                (slideInHorizontally(m.spatial(2)) { if (f) it / 3 else -it / 3 } + fadeIn(tween(240, 60))) togetherWith (slideOutHorizontally(m.spatial(2)) { if (f) -it / 4 else it / 4 } + fadeOut(tween(140))) using SizeTransform(clip = true)
             }, label = "pane") { n ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp + navBottom())) {
                     if (n == 0) TransformDeck(ed, id) else StylePane(ed, id, focus)
@@ -296,7 +295,7 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
 fun KfStatus(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     val times = ed.allKf(c); val at = times.any { abs(it - ed.t) < .04 }; val idx = times.count { it <= ed.t + .04 }
-    StatusLine(fmt(ed.t) + " · " + (if (times.isEmpty()) "no keys" else if (at) "key $idx/${times.size}" else "${times.size} keys"), times.isNotEmpty(), at)
+    StatusLine(if (times.isEmpty()) "No keyframes yet" else if (at) "On keyframe $idx of ${times.size}" else if (times.size == 1) "1 keyframe" else "${times.size} keyframes", times.isNotEmpty(), at)
 }
 
 @Composable
@@ -348,7 +347,7 @@ fun Deck(items: List<DeckItem>, modifier: Modifier = Modifier) {
 
 @Composable
 private fun DeckCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp), content = content)
 }
 
 /** Dial besar: geser di mana saja untuk mengubah nilai (ada fling & haptik per tick), plus reset dan tombol ± untuk presisi. */
@@ -373,11 +372,11 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
                 Text(text, fontSize = 30.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1)
             }
             extra()
-            HeadBtn(Icons.Rounded.Refresh, { if (def != null) { onChange(def); onEnd() } }, enabled = def != null && abs(value - def) > 1e-9, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(44.dp, 44.dp))
-            HeadBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, enabled = value > min + 1e-9, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(44.dp, 44.dp))
-            HeadBtn(Icons.Rounded.Add, { onChange(snap(value + step)); onEnd() }, enabled = value < max - 1e-9, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(44.dp, 44.dp))
+            IBtn(Icons.Rounded.Refresh, { if (def != null) { onChange(def); onEnd() } }, tonal = true, enabled = def != null && abs(value - def) > 1e-9, size = 44.dp)
         }
-        Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(68.dp).clip(RoundedCornerShape(22.dp)).background(trackC)
+        Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, tonal = true, enabled = value > min + 1e-9, size = 52.dp)
+            Box(Modifier.weight(1f).height(68.dp).clip(RoundedCornerShape(26.dp)).background(trackC)
             .draggable(dragState, Orientation.Horizontal, onDragStarted = { acc[0] = latest.value }, onDragStopped = { vel ->
                 try {
                     if (abs(vel) > 250f) { var last = 0f; androidx.compose.animation.core.Animatable(0f).animateDecay(vel, exponentialDecay(1.3f)) { val d = this.value - last; last = this.value; move(d) } }
@@ -390,22 +389,24 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
                     val tv = i * perTick
                     if (tv >= min - 1e-9 && tv <= max + 1e-9) {
                         val x = cx - ((tv - value) * ppu).toFloat(); val major = i % 5 == 0; val isDef = def != null && abs(tv - def) < perTick / 2
-                        val len = (if (isDef) 36 else if (major) 26 else 15).dp.toPx()
-                        drawLine(if (isDef) tertiary else tickC.copy(alpha = if (major) .7f else .35f), Offset(x, base - len), Offset(x, base), if (major || isDef) 2.dp.toPx() else 1.5.dp.toPx(), StrokeCap.Round)
+                        val rad = (if (isDef) 6 else if (major) 3.5f else 2.2f).dp.toPx()
+                        drawCircle(if (isDef) tertiary else tickC.copy(alpha = if (major) .6f else .3f), rad, Offset(x, h / 2f))
                     }
                     i++
                 }
                 val fw = 56.dp.toPx()
                 drawRect(Brush.horizontalGradient(listOf(trackC, Color.Transparent), 0f, fw), Offset.Zero, Size(fw, h))
                 drawRect(Brush.horizontalGradient(listOf(Color.Transparent, trackC), w - fw, w), Offset(w - fw, 0f), Size(fw, h))
-                drawRoundRect(primary, Offset(cx - 2.dp.toPx(), 8.dp.toPx()), Size(4.dp.toPx(), h - 16.dp.toPx()), CornerRadius(2.dp.toPx()))
+                drawRoundRect(primary, Offset(cx - 3.dp.toPx(), 10.dp.toPx()), Size(6.dp.toPx(), h - 20.dp.toPx()), CornerRadius(3.dp.toPx()))
             }
+            }
+            IBtn(Icons.Rounded.Add, { onChange(snap(value + step)); onEnd() }, tonal = true, enabled = value < max - 1e-9, size = 52.dp)
         }
     }
 }
 
 private val PDEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0)
-private val SHORT = mapOf("x" to "X", "y" to "Y", "s" to "Scale", "r" to "Rotate", "o" to "Opacity")
+private val SHORT = mapOf("x" to "Left–right", "y" to "Up–down", "s" to "Size", "r" to "Rotate", "o" to "Opacity")
 
 @Composable
 private fun PropDial(ed: EditorState, id: String, def: PropDef) {
@@ -526,7 +527,7 @@ fun KeyScrub(ed: EditorState, id: String) {
     val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight(700)) }
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
     val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant
-    Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(20.dp, 20.dp, 8.dp, 8.dp)).background(cs.surface).pointerInput(id) {
+    Box(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp, 26.dp, 10.dp, 10.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false); ed.touchStart()
             val c0 = ed.clipOf(id) ?: return@awaitEachGesture
@@ -552,9 +553,11 @@ fun KeyScrub(ed: EditorState, id: String) {
                     }
                     break
                 }
-                val dx = ch.position.x - x0; if (abs(dx) > 8 * dn) moved = true
-                if (moved) ed.seekTo(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur))
-                ch.consume()
+                val dx = ch.position.x - x0; val dy = ch.position.y - down.position.y
+                // geseran vertikal = milik scroll sheet; jangan ditelan
+                if (!moved && abs(dy) > 10 * dn && abs(dy) > abs(dx)) break
+                if (abs(dx) > 8 * dn) moved = true
+                if (moved) { ed.seekTo(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur)); ch.consume() }
             }
         }
     }) {
@@ -567,21 +570,21 @@ fun KeyScrub(ed: EditorState, id: String) {
                 val t = i * stp
                 if (t >= 0 && t <= c.dur + 1e-6) {
                     val x = half + ((t - cur) * p).toFloat()
-                    drawLine(onV.copy(alpha = .55f), Offset(x, 0f), Offset(x, 5.dp.toPx()), 1.dp.toPx())
+                    drawCircle(onV.copy(alpha = .45f), 1.8.dp.toPx(), Offset(x, 6.dp.toPx()))
                     val lbl = String.format(if (stp < 1) "%.1fs" else "%.0fs", t); val r = tm.measure(lbl, style)
-                    drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 7.dp.toPx()), style)
+                    drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 10.dp.toPx()), style)
                 }
                 i++
             }
             val bh = size.height
-            drawRect(tert, Offset(half - 2.dp.toPx(), 20.dp.toPx()), Size(4.dp.toPx(), bh - 20.dp.toPx()))
-            val cy0 = bh - 12.dp.toPx()
-            withTransform({ translate(half, cy0); rotate(45f, Offset.Zero) }) { drawRoundRect(tert, Offset(-5.dp.toPx(), -5.dp.toPx()), Size(10.dp.toPx(), 10.dp.toPx()), CornerRadius(3.dp.toPx())) }
+            drawRoundRect(tert, Offset(half - 2.dp.toPx(), 26.dp.toPx()), Size(4.dp.toPx(), bh - 30.dp.toPx()), CornerRadius(2.dp.toPx()))
+            val cy0 = bh - 14.dp.toPx()
+            drawCircle(tert, 6.dp.toPx(), Offset(half, cy0))
             for (g in kGroups(c, cur, w, span, density)) {
-                val cy = bh - 12.dp.toPx()
+                val cy = bh - 14.dp.toPx()
                 withTransform({ translate(g.x, cy); rotate(45f, Offset.Zero) }) {
-                    drawRoundRect(surf, Offset(-8.dp.toPx(), -8.dp.toPx()), Size(16.dp.toPx(), 16.dp.toPx()), CornerRadius(4.dp.toPx()))
-                    drawRoundRect(tert, Offset(-6.dp.toPx(), -6.dp.toPx()), Size(12.dp.toPx(), 12.dp.toPx()), CornerRadius(3.dp.toPx()))
+                    drawRoundRect(surf, Offset(-9.dp.toPx(), -9.dp.toPx()), Size(18.dp.toPx(), 18.dp.toPx()), CornerRadius(6.dp.toPx()))
+                    drawRoundRect(tert, Offset(-7.dp.toPx(), -7.dp.toPx()), Size(14.dp.toPx(), 14.dp.toPx()), CornerRadius(5.dp.toPx()))
                 }
                 if (g.ts.size > 1) {
                     val lbl = g.ts.size.toString(); val r = tm.measure(lbl, bStyle); val bw = max(18.dp.toPx(), r.size.width + 10.dp.toPx())
@@ -804,7 +807,7 @@ fun openTransition(ed: EditorState, id: String) {
     if (ed.playing) ed.pause(); val t0 = ed.t
     val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
     if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
-    ed.openPanel(PanelSpec(.5f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0) }) { TransitionPanel(ed, id, prev.name, maxD) })
+    ed.openPanel(PanelSpec(.5f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0) }, fromDock = true) { TransitionPanel(ed, id, prev.name, maxD) })
 }
 
 @Composable
