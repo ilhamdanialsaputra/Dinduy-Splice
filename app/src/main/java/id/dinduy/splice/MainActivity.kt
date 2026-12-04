@@ -87,11 +87,21 @@ private fun Root() {
     DisposableEffect(Unit) { onDispose { app.preview.close() } }
 
     fun close(p: Page) { p.closing = true }
-    fun open(p: Page) { pages.add(p); if (p is Page.Edit) restoreId = p.project.id }
+    fun open(p: Page) {
+        if (p is Page.Edit) {
+            restoreId = p.project.id; val oo = p.origin
+            if (oo != null && oo.width > 0f) { MorphHub.openId = p.project.id; MorphHub.openRect = oo } else { MorphHub.openId = null; MorphHub.openRect = null }
+        }
+        pages.add(p)
+    }
+    SideEffect { MorphHub.pagesOpen = pages.size }
+    LaunchedEffect(pages.isEmpty()) { if (pages.isEmpty()) MorphHub.openP.snapTo(0f) }
 
     DinduyTheme(app.settings) {
         val m = LocalMotion.current
-        val under by animateFloatAsState(if (pages.isNotEmpty()) .92f else 1f, m.spatial(3), label = "under")
+        // morph dari kartu / FAB: layar bawah TIDAK ikut mengecil (kartu lain yang memberi ruang, FAB digambar wadah); halaman biasa tetap mengecilkan layar bawah
+        val topMorph = pages.lastOrNull()?.let { (it.origin?.width ?: 0f) > 0f } == true
+        val under by animateFloatAsState(if (pages.isEmpty() || topMorph) 1f else .92f, m.spatial(3), label = "under")
         val back = remember { Animatable(0f) }
         PredictiveBackHandler(pages.isNotEmpty()) { flow ->
             try { flow.collect { back.snapTo(it.progress) }; pages.lastOrNull()?.let { close(it) }; back.snapTo(0f) }
@@ -105,12 +115,14 @@ private fun Root() {
                 key(page) {
                     val isTop = idx == pages.lastIndex
                     PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e -> e.shared?.let { sh -> ThumbSpec(e.project, app.thumbs, sh) { e.stage } } }, onGone = {
-                        pages.remove(page); if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
+                        pages.remove(page); if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
+                        if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
                             is Page.New -> NewProjectPage(app, page.assetIds, { close(page) }) { np ->
                                 scope.launch { repo.save(np) }; app.mediaSel.clear()
                                 val i = pages.indexOf(page); if (i >= 0) pages.removeAt(i)
+                                scope.launch { MorphHub.openP.snapTo(0f) }
                                 open(Page.Edit(np, null))
                             }
                             is Page.Edit -> {
@@ -155,17 +167,24 @@ class ThumbSpec(val project: Project, val frames: FrameProvider, val from: Rect,
 @Composable
 private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () -> Unit, content: @Composable () -> Unit) {
     val m = LocalMotion.current; val dn = LocalDensity.current.density
-    val p = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { p.animateTo(1f, m.spatial(3)) }
-    LaunchedEffect(page.closing) { if (page.closing) { p.animateTo(0f, m.spatial(3)); onGone() } }
-    val surface = MaterialTheme.colorScheme.surface
     val o = page.origin; val morph = o != null && o.width > 0f
+    // morph memakai progres bersama (MorphHub.openP) supaya kartu lain & FAB bergerak serempak dengan wadah
+    val local = remember { Animatable(0f) }
+    val p = if (morph) MorphHub.openP else local
+    val openSpec: androidx.compose.animation.core.AnimationSpec<Float> = if (!morph) m.spatial(3) else if (m.reduced) m.eff(2) else androidx.compose.animation.core.spring<Float>(.88f, 460f)
+    val closeSpec: androidx.compose.animation.core.AnimationSpec<Float> = if (!morph) m.spatial(3) else if (m.reduced) m.eff(2) else androidx.compose.animation.core.spring<Float>(.92f, 520f)
+    LaunchedEffect(Unit) { if (morph) p.snapTo(0f); p.animateTo(1f, openSpec) }
+    LaunchedEffect(page.closing) { if (page.closing) { p.animateTo(0f, closeSpec); onGone() } }
+    val surface = MaterialTheme.colorScheme.surface
     val fromC = page.fromColor ?: MaterialTheme.colorScheme.surfaceContainer; val fr = if (page.fromRadius > 0f) page.fromRadius else 28f * dn
+    // sumber terkini: saat menutup, wadah menguncup ke posisi kartu SEKARANG (bukan posisi saat dibuka)
+    val liveO: () -> Rect? = { (page as? Page.Edit)?.let { e -> MorphHub.live[e.project.id]?.takeIf { it.width > 1f && it.height > 1f } } ?: o }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val q = p.value; val W = size.width; val H = size.height; val bs = 1f - .1f * backP
-            if (morph && o != null) {
-                shape = MorphShape(o.left * (1f - q), o.top * (1f - q), o.right * (1f - q) + W * q, o.bottom * (1f - q) + H * q, (fr * (1f - q) + backP * 28f * dn))
+            val oo = liveO()
+            if (morph && oo != null) {
+                shape = MorphShape(oo.left * (1f - q), oo.top * (1f - q), oo.right * (1f - q) + W * q, oo.bottom * (1f - q) + H * q, (fr * (1f - q) + backP * 28f * dn))
                 clip = true; scaleX = bs; scaleY = bs
             } else {
                 translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
@@ -175,15 +194,17 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 alpha = if (morph) ((p.value - .3f) / .5f).coerceIn(0f, 1f) else 1f
-                val k = if (morph) .92f + .08f * p.value.coerceIn(0f, 1.2f) else 1f; scaleX = k; scaleY = k
+                if (morph) translationY = (1f - p.value.coerceIn(0f, 1f)) * 24f * dn
             }) { content() }
             val gh = page.ghost
-            if (morph && o != null && gh != null) MorphGhost(o, { p.value }, gh)
+            if (morph && o != null && gh != null) MorphGhost(o, liveO, { p.value }, gh)
         }
         if (thumb != null) {
             val painter = remember { Painter() }
             Canvas(Modifier.fillMaxSize()) {
-                val q = p.value.coerceIn(0f, 1f); val from = thumb.from; val to = thumb.to() ?: from
+                val q = p.value.coerceIn(0f, 1f); val f0 = thumb.from; val lo = liveO()
+                val from = if (lo != null && o != null) Rect(lo.left + (f0.left - o.left), lo.top + (f0.top - o.top), lo.left + (f0.left - o.left) + f0.width, lo.top + (f0.top - o.top) + f0.height) else f0
+                val to = thumb.to() ?: from
                 val a = if (q < .6f) 1f else (1f - (q - .6f) / .3f).coerceIn(0f, 1f); if (a <= .01f) return@Canvas
                 val l = from.left + (to.left - from.left) * q; val t = from.top + (to.top - from.top) * q
                 val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
