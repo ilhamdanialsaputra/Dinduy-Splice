@@ -78,6 +78,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -112,7 +115,7 @@ data class ClipSel(override val id: String) : Sel
 data class JoinSel(override val id: String) : Sel
 
 class DragUi(val id: String, val ox: Float, val oy: Float, val slot: Place?)
-class PanelSpec(val frac: Float = .72f, val onClose: () -> Unit = {}, val content: @Composable () -> Unit)
+class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val content: @Composable () -> Unit)
 class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val content: @Composable () -> Unit)
 
 enum class HitKind { None, Ruler, Join, Handle, Kd, Clip }
@@ -138,6 +141,7 @@ class EditorState(val app: AppState, first: Project) {
     var panel by mutableStateOf<PanelSpec?>(null)
     val subs = mutableStateListOf<SubSpec>()
     var panelBig by mutableStateOf(false)
+    var tlWpx by mutableIntStateOf(1080)
     var panelDragDp by mutableStateOf<Float?>(null)
 
     val painter = Painter()
@@ -180,6 +184,7 @@ class EditorState(val app: AppState, first: Project) {
 
     /* ---------- time / playback ---------- */
     fun seekTo(v: Double) { t = v.coerceIn(0.0, dur()) }
+    fun seekFrame(v: Double) { val f = project.fps.coerceAtLeast(1); t = (Math.round(v.coerceIn(0.0, dur()) * f) / f.toDouble()).coerceIn(0.0, dur()) }
     fun touchStart() { animJob?.cancel(); flingJob?.cancel(); if (playing) pause() }
     fun animT(target: Double) {
         animJob?.cancel(); if (playing) pause()
@@ -234,10 +239,9 @@ class EditorState(val app: AppState, first: Project) {
     fun addText() { val c = cText("Your text", t, 3.0); addClip(c, "overlay"); openInspector(this, c.id, tab = 1, focus = true) }
     fun addShape() { val c = cShape("cookie", t, 3.0).let { it.copy(sh = it.sh!!.copy(fill = PAL[(Math.random() * 8).toInt()])) }; addClip(c, "overlay") }
     fun addAssets(list: List<Asset>) {
-        var cursor = t; var last: Clip? = null; var p = project
-        list.forEach { a -> val c = cMedia(a, cursor); p = placeNew(p, c, "main"); val placed = p.find(c.id)!!.c; cursor = placed.start + placed.dur; last = placed }
-        project = p; commit(); last?.let { sel = ClipSel(it.id) }
-        Toasts.show(if (list.size > 1) "${list.size} clips added" else "Clip added"); hap.confirm(); checkMissing()
+        val (np, lastId) = insertAtPlayhead(project, list, t)
+        project = np; commit(); lastId?.let { sel = ClipSel(it) }
+        Toasts.show(if (list.size > 1) "${list.size} clips inserted" else "Inserted at playhead"); hap.confirm(); checkMissing()
     }
     fun split() {
         val r = splitClip(project, t, (sel as? ClipSel)?.id)
@@ -528,8 +532,8 @@ fun Modifier.stageInput(ed: EditorState): Modifier = pointerInput(ed) {
 fun TimeText(ed: EditorState, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(fmt(ed.t), fontSize = 16.sp, fontWeight = FontWeight(750), letterSpacing = .16.sp)
-        Text(" / " + fmt(ed.project.dur()), fontSize = 16.sp, fontWeight = FontWeight(500), color = c.onSurfaceVariant)
+        Text(fmtTc(ed.t, ed.project.fps), fontSize = 15.sp, fontWeight = FontWeight(750), letterSpacing = .1.sp)
+        Text(" / " + fmtTc(ed.project.dur(), ed.project.fps), fontSize = 13.sp, fontWeight = FontWeight(500), color = c.onSurfaceVariant)
     }
 }
 
@@ -558,23 +562,24 @@ fun PlayButton(on: Boolean, onClick: () -> Unit) {
     }
 }
 
-private fun fmtLabel(t: Double, step: Double): String = if (step < 1) String.format("%.${if (step < .1) 2 else 1}f", t) + "s" else (t / 60).toInt().toString() + ":" + pad2((t % 60).roundToInt())
+private fun fmtLabel(t: Double, fps: Int): String = fmtTc(t, fps).let { if (it.startsWith("00:")) it.substring(3) else it }
 
 @Composable
 fun Ruler(ed: EditorState, modifier: Modifier) {
     val c = MaterialTheme.colorScheme.onSurfaceVariant; val tm = rememberTextMeasurer()
     val style = remember(c) { TextStyle(color = c, fontSize = 10.sp, fontWeight = FontWeight(600)) }
     Canvas(modifier) {
-        val w = size.width; val phX = w / 2; val ppsPx = ed.pps * density; val t = ed.t
-        val steps = doubleArrayOf(.05, .1, .2, .5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0)
-        val step = steps.firstOrNull { it * ed.pps >= 60 } ?: 300.0; val minor = step / 5
+        val w = size.width; val phX = w / 2; val ppsPx = ed.pps * density; val t = ed.t; val fps = ed.project.fps.coerceAtLeast(1); val fr = 1.0 / fps
+        // (langkah mayor, jumlah subdivisi) -> semua tick selalu jatuh tepat di batas frame
+        val steps = listOf(5 * fr to 5, 10 * fr to 5, 15 * fr to 3, 30 * fr to 6, 1.0 to 5, 2.0 to 4, 5.0 to 5, 10.0 to 5, 15.0 to 3, 30.0 to 6, 60.0 to 6, 120.0 to 4, 300.0 to 5)
+        val (step, n) = steps.firstOrNull { it.first * ed.pps >= 72 } ?: steps.last(); val minor = step / n
         val t0 = t - phX / ppsPx; val t1 = t + (w - phX) / ppsPx
         var i = ceil(max(0.0, t0) / minor - 1e-6).toInt()
         val sw = 1.5.dp.toPx()
         while (i * minor <= t1) {
-            val tt = i * minor; val x = (phX + (tt - t) * ppsPx).roundToInt() + .5f; val major = i % 5 == 0
+            val tt = i * minor; val x = (phX + (tt - t) * ppsPx).roundToInt() + .5f; val major = i % n == 0
             drawLine(c, Offset(x, (if (major) 15 else 21).dp.toPx()), Offset(x, 26.dp.toPx()), sw)
-            if (major) drawTextSafe(tm, fmtLabel(tt, step), Offset(x + 4.dp.toPx(), 4.dp.toPx()), style)
+            if (major) drawTextSafe(tm, fmtLabel(tt, fps), Offset(x + 4.dp.toPx(), 4.dp.toPx()), style)
             i++
         }
     }
@@ -584,7 +589,9 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
 fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val (bg, fg) = when (c.type) { "text" -> cs.tertiaryContainer to cs.onTertiaryContainer; "shape" -> cs.secondaryContainer to cs.onSecondaryContainer; else -> cs.primaryContainer to cs.onPrimaryContainer }
-    val w = (c.dur * ed.pps).coerceAtMost(240_000.0 / LocalDensity.current.density).dp
+    val dn = LocalDensity.current.density
+    val leftPx = (c.start * ed.pps * dn).roundToInt(); val wPx = (((c.start + c.dur) * ed.pps * dn).roundToInt() - leftPx).coerceIn(2, 250_000)
+    val w = (wPx / dn).dp
     val ring by animateDpAsState(if (selected) 3.dp else 0.dp, m.bounce(1), label = "ring")
     val hw by animateDpAsState(if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
     val kdS by animateDpAsState(if (selected) 13.dp else 9.dp, m.bounce(1), label = "kd")
@@ -601,15 +608,20 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
             Canvas(Modifier.fillMaxSize()) {
                 val ih = size.height; val isz = painter.intrinsicSize
                 val tw = (if (isz.isSpecified && isz.height > 0f) ih * isz.width / isz.height else ih).coerceAtLeast(8f)
-                var x = 0f
-                var guard = 0
-                while (x < size.width && guard++ < 2000) { translate(x, 0f) { with(painter) { draw(Size(tw, ih)) } }; x += tw }
+                // hanya gambar petak yang terlihat di layar (kunci supaya zoom-in tetap ringan)
+                val viewL = ed.t * ed.pps * dn - ed.tlWpx / 2f - leftPx; val viewR = viewL + ed.tlWpx
+                var i = max(0, (viewL / tw).toInt() - 1); val last = min(((size.width / tw).toInt() + 1), (viewR / tw).toInt() + 1)
+                while (i <= last) { translate(i * tw, 0f) { with(painter) { draw(Size(tw, ih)) } }; i++ }
             }
         }
         if (bad) Box(Modifier.fillMaxSize().background(cs.errorContainer.copy(alpha = .75f)))
         val icon = when (c.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> if (mr?.kind == "image") Icons.Rounded.Image else Icons.Rounded.Movie }
         val label = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; else -> c.name + (if (c.speed != 1.0) " · ${c.speed}x" else "") }
-        if (w >= 60.dp) Row(Modifier.padding(start = 6.dp, top = 6.dp).height(20.dp).widthIn(max = (w - 12.dp).coerceAtLeast(0.dp)).clip(RoundedCornerShape(10.dp)).background(cs.inverseSurface).padding(horizontal = 8.dp),
+        if (w >= 60.dp) Row(Modifier.layout { mea, cs0 ->
+                val pl = mea.measure(cs0.copy(maxWidth = (wPx - 12 * dn).roundToInt().coerceAtLeast(0)))
+                val sticky = (ed.t * ed.pps * dn - ed.tlWpx / 2f - leftPx).toInt().coerceIn(0, max(0, (wPx - pl.width - 12 * dn).toInt()))
+                layout(pl.width, pl.height) { pl.place(sticky + 6.dp.roundToPx(), 6.dp.roundToPx()) }
+            }.height(20.dp).clip(RoundedCornerShape(10.dp)).background(cs.inverseSurface).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Ic(if (bad) Icons.Rounded.Warning else icon, tint = cs.inverseOnSurface, size = 13.dp)
             Text(if (bad) "Missing · $label" else label, Modifier.weight(1f, fill = false), color = cs.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip)
@@ -638,7 +650,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     LaunchedEffect(dragId) { if (dragId != null) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.dragAuto() } }
     val primary = cs.primary; val tertiary = cs.tertiary
     val playScale by animateFloatAsState(if (ed.playing) 1f else 0f, m.bounce(2), label = "pl")
-    Box(modifier.clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerLow).onSizeChanged { ed.tlHpx = it.height }.timelineInput(ed)) {
+    Box(modifier.clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerLow).onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width / 2f - (ed.t * ed.pps * density).toFloat() }) {
             val p = ed.project; val sel = ed.sel
             p.tracks.forEachIndexed { ti, tr ->
@@ -712,7 +724,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 if (mode != "pinch") { if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
                 run {
                     val longest = ed.project.tracks.maxOfOrNull { tr -> tr.clips.maxOfOrNull { it.dur } ?: 0.0 }?.coerceAtLeast(1.0) ?: 1.0
-                    val cap = (200_000f / dn / longest.toFloat()).coerceIn(14f, 700f)
+                    val cap = (200_000f / dn / longest.toFloat()).coerceIn(14f, 2400f)
                     ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, cap)
                 }; ev.changes.forEach { it.consume() }; continue
             }
@@ -733,7 +745,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 mode = if (selClip) { ed.dragStart(hit.clip!!.id, x0, y0, w, dn); "drag" } else if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
             }
             when (mode) {
-                "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.seekTo(t0 - dx / (ed.pps * dn)) }
+                "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.seekFrame(t0 - dx / (ed.pps * dn)) }
                 "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
                 "drag" -> ed.dragMove(px, py, w, dn)
                 "trim" -> ed.trimMove(dx, dn)
@@ -814,16 +826,20 @@ private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 /* ================= halaman editor ================= */
 
 @Composable
-fun EditorScreen(ed: EditorState, onBack: () -> Unit, onPickMedia: () -> Unit) {
+fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose.ui.geometry.Rect) -> Unit = {}, onPickMedia: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     SideEffect { ed.hap = hap }
     BackHandler(enabled = ed.panel != null || ed.menu) { ed.back() }
-    val sh = LocalConfiguration.current.screenHeightDp
+    val sh = LocalConfiguration.current.screenHeightDp; val dnS = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize().background(cs.surface)) {
         val H = maxHeight; val topH = statusTop() + 62.dp
         Column(Modifier.fillMaxSize()) {
             EditorTop(ed, onBack)
-            StageView(ed, Modifier.weight(1f).heightIn(min = 120.dp).fillMaxWidth().padding(horizontal = 8.dp))
+            StageView(ed, Modifier.weight(1f).heightIn(min = 120.dp).fillMaxWidth().padding(horizontal = 8.dp).onGloballyPositioned { lc ->
+                val b = lc.boundsInRoot(); val pr = ed.project; val g = stageGeo(pr, b.width, b.height, 18f * dnS)
+                val cw = pr.canvas.w * g.k; val chh = pr.canvas.h * g.k
+                onStage(androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2))
+            })
             AnimatedVisibility(ed.panel == null, enter = expandVertically(m.spatial(2)) + fadeIn(), exit = shrinkVertically(m.spatial(2)) + fadeOut()) {
                 Column {
                     Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
@@ -837,7 +853,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onPickMedia: () -> Unit) {
             }
             var shown by remember { mutableStateOf<PanelSpec?>(null) }
             LaunchedEffect(ed.panel) { val p = ed.panel; if (p != null) shown = p }
-            AnimatedVisibility(ed.panel != null, enter = expandVertically(m.spatial(2), Alignment.Top) + fadeIn(), exit = shrinkVertically(m.spatial(2), Alignment.Top) + fadeOut()) {
+            AnimatedVisibility(ed.panel != null, enter = expandVertically(m.spatial(2), Alignment.Top) + slideInVertically(m.spatial(2)) { it / 4 } + fadeIn(), exit = shrinkVertically(m.spatial(2), Alignment.Top) + slideOutVertically(m.spatial(2)) { it / 4 } + fadeOut()) {
                 val spec = ed.panel ?: shown
                 if (spec != null) PanelHost(ed, spec, H, topH)
             }
@@ -870,7 +886,9 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, H: Dp, topH: Dp) {
             val gw by animateDpAsState(if (ed.panelDragDp != null) 84.dp else 48.dp, m.bounce(1), label = "gw")
             Box(Modifier.size(gw, 6.dp).clip(RoundedCornerShape(3.dp)).background(if (ed.panelDragDp != null) cs.primary else cs.outline))
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        val appear = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { appear.animateTo(1f, m.spatial(2)) }
+        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = appear.value.coerceIn(0f, 1f); translationY = (1f - appear.value) * 40.dp.toPx() }) {
             AnimatedContent(ed.subs.size, transitionSpec = {
                 val fwd = targetState > initialState
                 (slideInVertically(m.spatial(2)) { 0 } + androidx.compose.animation.slideInHorizontally(m.spatial(2)) { if (fwd) it / 8 else -it / 8 } + fadeIn()) togetherWith
