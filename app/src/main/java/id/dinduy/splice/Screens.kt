@@ -99,6 +99,9 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
 }
 
 /** Thumbnail media untuk kartu proyek dan timeline (file kecil, di-decode di IO). */
+/** Jembatan sederhana: kartu mengisi rect kanvas thumbnail-nya sebelum membuka editor, supaya preview bisa morph. */
+object MorphHub { var rect: Rect? = null; fun take(): Rect? = rect.also { rect = null } }
+
 class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
     val version = mutableIntStateOf(0)
     private val cache = HashMap<String, Bitmap>(); private val pending = HashSet<String>()
@@ -249,7 +252,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Bool
 
 @Composable
 fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, modifier: Modifier, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
-    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val dn = androidx.compose.ui.platform.LocalDensity.current.density
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
     val r by animateDpAsState(if (selected) 22.dp else if (pr) 14.dp else if (list) 26.dp else 28.dp, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected) .97f else if (pr) .97f else 1f, m.bounce(1), label = "sc")
@@ -257,12 +260,18 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, mod
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
     val shape = RoundedCornerShape(r.coerceAtLeast(0.dp))
     val sub = "${p.canvas.rid} · ${fmtS(p.dur())} · ${rel(p.ts)}"
-    @Composable fun Thumb(mod: Modifier, rad: Dp) = Box(mod.clip(RoundedCornerShape(rad)).background(c.surfaceContainerHighest)) {
+    @Composable fun Thumb(mod: Modifier, rad: Dp) = Box(mod.clip(RoundedCornerShape(rad)).background(c.surfaceContainerHighest).onGloballyPositioned { thumbH[0] = it }) {
         ProjectThumb(app, p, Modifier.fillMaxSize())
         Box(Modifier.padding(if (list) 8.dp else 12.dp).size(if (list) 28.dp else 32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
     }
     Box(modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(shape).background(bg).onGloballyPositioned { holder[0] = it }
-        .combinedClickable(src, null, onLongClick = onLong, onClick = { onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot()) })) {
+        .combinedClickable(src, null, onLongClick = onLong, onClick = {
+            MorphHub.rect = thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()?.let { b ->
+                val pad = 12f * dn; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = min((b.width - pad * 2) / W, (b.height - pad * 2) / H)
+                if (k > 0f) Rect(b.center.x - W * k / 2, b.center.y - H * k / 2, b.center.x + W * k / 2, b.center.y + H * k / 2) else null
+            }
+            onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
+        })) {
         if (list) Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Thumb(Modifier.size(88.dp), 18.dp)
             Column(Modifier.weight(1f)) { Text(p.name, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
