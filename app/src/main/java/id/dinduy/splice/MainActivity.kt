@@ -23,12 +23,23 @@ import java.io.File
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -36,7 +47,7 @@ import kotlinx.coroutines.launch
 sealed class Page(val origin: Rect?) {
     var closing by mutableStateOf(false)
     class New(val assetIds: List<String>, origin: Rect?) : Page(origin)
-    class Edit(val project: Project, origin: Rect?) : Page(origin)
+    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take()) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
 }
 
@@ -89,7 +100,7 @@ private fun Root() {
             pages.toList().forEachIndexed { idx, page ->
                 key(page) {
                     val isTop = idx == pages.lastIndex
-                    PageLayer(page, if (isTop) back.value else 0f, onGone = {
+                    PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e -> e.shared?.let { sh -> ThumbSpec(e.project, app.thumbs, sh) { e.stage } } }, onGone = {
                         pages.remove(page); if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
@@ -101,7 +112,7 @@ private fun Root() {
                             is Page.Edit -> {
                                 val ed = remember(page) { EditorState(app, page.project) }
                                 DisposableEffect(ed) { editor = ed; onDispose { ed.dispose() } }
-                                EditorScreen(ed, { close(page) }) { open(Page.Pick(null)) }
+                                EditorScreen(ed, { close(page) }, { page.stage = it }) { open(Page.Pick(null)) }
                             }
                             is Page.Pick -> MediaPickerPage(app, { close(page) }) { list -> editor?.addAssets(list); close(page) }
                         }
@@ -125,24 +136,53 @@ private fun Root() {
     }
 }
 
-/** Transisi halaman: container-transform dari origin (atau slide+fade), plus progres predictive back. */
+class MorphShape(val l: Float, val t: Float, val r: Float, val b: Float, val rad: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rounded(RoundRect(l, t, r, b, CornerRadius(rad.coerceAtLeast(0f))))
+}
+
+class ThumbSpec(val project: Project, val frames: FrameProvider, val from: Rect, val to: () -> Rect?)
+
+/**
+ * Container transform sungguhan: wadah membesar dari rect kartu ke layar penuh (isi TIDAK di-scale/gepeng,
+ * hanya di-mask), kartu memudar lewat latar yang menutup, lalu isi editor fade-in. Thumbnail preview
+ * berpindah sebagai shared element dari kartu ke posisi kanvas di editor (dan sebaliknya saat ditutup).
+ */
 @Composable
-private fun PageLayer(page: Page, backP: Float, onGone: () -> Unit, content: @Composable () -> Unit) {
-    val m = LocalMotion.current;
+private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () -> Unit, content: @Composable () -> Unit) {
+    val m = LocalMotion.current; val dn = LocalDensity.current.density
     val p = remember { Animatable(0f) }
     LaunchedEffect(Unit) { p.animateTo(1f, m.spatial(3)) }
     LaunchedEffect(page.closing) { if (page.closing) { p.animateTo(0f, m.spatial(3)); onGone() } }
-    Box(Modifier.fillMaxSize().graphicsLayer {
-        val q = p.value; val o = page.origin; val W = size.width; val H = size.height
-        val bs = 1f - .1f * backP
-        if (o != null && o.width > 0f) {
-            val sx = o.width / W; val sy = o.height / H
-            scaleX = (sx + (1f - sx) * q) * bs; scaleY = (sy + (1f - sy) * q) * bs
-            translationX = (o.center.x - W / 2) * (1f - q); translationY = (o.center.y - H / 2) * (1f - q)
-            alpha = (q * 4f).coerceIn(0f, 1f)
-        } else {
-            translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
+    val surface = MaterialTheme.colorScheme.surface
+    val o = page.origin; val morph = o != null && o.width > 0f
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            val q = p.value; val W = size.width; val H = size.height; val bs = 1f - .1f * backP
+            if (morph && o != null) {
+                shape = MorphShape(o.left * (1f - q), o.top * (1f - q), o.right * (1f - q) + W * q, o.bottom * (1f - q) + H * q, (28f * dn * (1f - q) + backP * 28f * dn))
+                clip = true; scaleX = bs; scaleY = bs
+            } else {
+                translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
+                clip = true; shape = RoundedCornerShape(((1f - q) * 28f + backP * 28f).coerceAtLeast(0f).dp)
+            }
+        }.drawBehind { drawRect(surface, alpha = if (morph) (p.value * 3f).coerceIn(0f, 1f) else 1f) }
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (morph) ((p.value - .3f) / .5f).coerceIn(0f, 1f) else 1f }) { content() }
         }
-        clip = true; shape = RoundedCornerShape(((1f - q) * 28f + backP * 28f).coerceAtLeast(0f).dp)
-    }.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) { content() }
+        if (thumb != null) {
+            val painter = remember { Painter() }
+            Canvas(Modifier.fillMaxSize()) {
+                val q = p.value.coerceIn(0f, 1f); val from = thumb.from; val to = thumb.to() ?: from
+                val a = if (q < .6f) 1f else (1f - (q - .6f) / .3f).coerceIn(0f, 1f); if (a <= .01f) return@Canvas
+                val l = from.left + (to.left - from.left) * q; val t = from.top + (to.top - from.top) * q
+                val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
+                val pr = thumb.project; val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
+                drawIntoCanvas { cv ->
+                    val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); n.clipRect(l, t, r, b); n.translate(l, t); n.scale(k, k)
+                    painter.draw(n, pr, min(1.2, pr.dur() / 2), thumb.frames, thumb = true); n.restore()
+                }
+            }
+        }
+    }
 }
