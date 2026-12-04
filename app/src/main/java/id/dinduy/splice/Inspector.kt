@@ -231,7 +231,7 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
 fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false) {
     if (ed.playing) ed.pause()
     ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
-    ed.openPanel(PanelSpec(.56f) { InspectorPanel(ed, id, tab, focus) })
+    ed.openPanel(PanelSpec(.62f) { InspectorPanel(ed, id, tab, focus) })
 }
 
 private fun segAt(c: Clip, k: String, tl: Double): Int {
@@ -263,18 +263,21 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
         }
         // tabs
         val tabs = listOf(Icons.Rounded.OpenWith to "Transform", when (c0.type) { "text" -> Icons.Rounded.TextFields to "Text"; "shape" -> Icons.Rounded.Palette to "Shape"; else -> Icons.Rounded.Speed to "Clip" })
-        BoxWithConstraints(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHighest).padding(4.dp)) {
-            val half = (maxWidth) / 2
-            val ix by animateDpAsState(half * tab, m.bounce(2), label = "ind")
-            Box(Modifier.offset(x = ix).width(half).height(36.dp).clip(RoundedCornerShape(18.dp)).background(cs.primary))
-            Row {
-                tabs.forEachIndexed { i, (ic, label) ->
-                    val fg by animateColorAsState(if (tab == i) cs.onPrimary else cs.onSurfaceVariant, tween(250), label = "tf")
-                    Row(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(18.dp)).clickable { hap.tick(); tab = i }, Arrangement.Center, Alignment.CenterVertically) {
-                        Ic(ic, tint = fg, size = 19.dp); Spacer(Modifier.width(6.dp)); Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750))
+        BoxWithConstraints(Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp).fillMaxWidth()) {
+            val half = maxWidth / 2; val indW = half * .5f
+            val ix by animateDpAsState(half * tab + (half - indW) / 2, m.bounce(2), label = "ind")
+            Column {
+                Row {
+                    tabs.forEachIndexed { i, (ic, label) ->
+                        val fg by animateColorAsState(if (tab == i) cs.primary else cs.onSurfaceVariant, tween(250), label = "tf")
+                        Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).clickable { hap.tick(); tab = i }, Arrangement.Center, Alignment.CenterVertically) {
+                            Ic(ic, tint = fg, size = 19.dp); Spacer(Modifier.width(6.dp)); Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750))
+                        }
                     }
                 }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(cs.outlineVariant.copy(alpha = .6f)))
             }
+            Box(Modifier.align(Alignment.BottomStart).offset(x = ix).width(indW).height(3.dp).clip(RoundedCornerShape(3.dp, 3.dp, 0.dp, 0.dp)).background(cs.primary))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(tab, transitionSpec = {
