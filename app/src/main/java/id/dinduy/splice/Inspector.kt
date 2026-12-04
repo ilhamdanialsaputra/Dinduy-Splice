@@ -389,7 +389,7 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
                     val tv = i * perTick
                     if (tv >= min - 1e-9 && tv <= max + 1e-9) {
                         val x = cx - ((tv - value) * ppu).toFloat(); val major = i % 5 == 0; val isDef = def != null && abs(tv - def) < perTick / 2
-                        val rad = (if (isDef) 6 else if (major) 3.5f else 2.2f).dp.toPx()
+                        val rad = (if (isDef) 6f else if (major) 3.5f else 2.2f).dp.toPx()
                         drawCircle(if (isDef) tertiary else tickC.copy(alpha = if (major) .6f else .3f), rad, Offset(x, h / 2f))
                     }
                     i++
