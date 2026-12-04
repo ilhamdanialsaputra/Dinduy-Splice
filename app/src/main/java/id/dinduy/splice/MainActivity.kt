@@ -36,6 +36,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -50,8 +57,10 @@ sealed class Page(val origin: Rect?) {
     val fromColor: androidx.compose.ui.graphics.Color? = MorphHub.takeColor()
     val fromRadius: Float = MorphHub.takeRadius()
     val ghost: (@Composable () -> Unit)? = MorphHub.takeGhost()
+    val list: Boolean = MorphHub.takeList()
     class New(val assetIds: List<String>, origin: Rect?) : Page(origin)
-    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take()) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
+    /** instant = langsung penuh tanpa animasi masuk (project baru: halaman "New project" sudah menutupi layar). */
+    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
 }
 
@@ -95,26 +104,22 @@ private fun Root() {
         pages.add(p)
     }
     SideEffect { MorphHub.pagesOpen = pages.size }
-    LaunchedEffect(pages.isEmpty()) { if (pages.isEmpty()) MorphHub.openP.snapTo(0f) }
+    LaunchedEffect(pages.isEmpty()) { if (pages.isEmpty()) MorphHub.reset() }
 
     DinduyTheme(app.settings) {
-        val m = LocalMotion.current
-        // morph dari kartu / FAB: layar bawah TIDAK ikut mengecil (kartu lain yang memberi ruang, FAB digambar wadah); halaman biasa tetap mengecilkan layar bawah
-        val topMorph = pages.lastOrNull()?.let { (it.origin?.width ?: 0f) > 0f } == true
-        val under by animateFloatAsState(if (pages.isEmpty() || topMorph) 1f else .92f, m.spatial(3), label = "under")
         val back = remember { Animatable(0f) }
         PredictiveBackHandler(pages.isNotEmpty()) { flow ->
             try { flow.collect { back.snapTo(it.progress) }; pages.lastOrNull()?.let { close(it) }; back.snapTo(0f) }
             catch (e: CancellationException) { back.animateTo(0f); throw e }
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim)) {
-            Box(Modifier.fillMaxSize().graphicsLayer { scaleX = under; scaleY = under; val rr = ((1f - under) / .08f * 32f).coerceAtLeast(0f); clip = rr > .5f; shape = RoundedCornerShape(rr.dp) }) {
+            Box(Modifier.fillMaxSize()) {
                 MainScreen(app, { p, r -> open(Page.Edit(p, r)) }, { ids, r -> open(Page.New(ids, r)) })
             }
             pages.toList().forEachIndexed { idx, page ->
                 key(page) {
                     val isTop = idx == pages.lastIndex
-                    PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e -> e.shared?.let { sh -> ThumbSpec(e.project, app.thumbs, sh) { e.stage } } }, onGone = {
+                    PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e -> ThumbSpec(e.project, app.thumbs, e.shared, { MorphHub.cards[e.project.id]?.thumb?.invoke() }) { e.stage } }, onGone = {
                         pages.remove(page); if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
@@ -122,8 +127,8 @@ private fun Root() {
                             is Page.New -> NewProjectPage(app, page.assetIds, { close(page) }) { np ->
                                 scope.launch { repo.save(np) }; app.mediaSel.clear()
                                 val i = pages.indexOf(page); if (i >= 0) pages.removeAt(i)
-                                scope.launch { MorphHub.openP.snapTo(0f) }
-                                open(Page.Edit(np, null))
+                                scope.launch { MorphHub.reset() }
+                                open(Page.Edit(np, null, null, true))
                             }
                             is Page.Edit -> {
                                 val ed = remember(page) { EditorState(app, page.project) }
@@ -152,60 +157,112 @@ private fun Root() {
     }
 }
 
-class MorphShape(val l: Float, val t: Float, val r: Float, val b: Float, val rad: Float) : Shape {
+/** Wadah morph dengan radius tiap sudut sendiri: sudut ikut melar/tertinggal bersama dua sisi yang membentuknya. */
+class RubberShape(val rc: Rect, val tl: Float, val tr: Float, val br: Float, val bl: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
-        Outline.Rounded(RoundRect(l, t, r, b, CornerRadius(rad.coerceAtLeast(0f))))
+        Outline.Rounded(RoundRect(rc.left, rc.top, rc.right, rc.bottom, CornerRadius(tl.coerceAtLeast(0f)), CornerRadius(tr.coerceAtLeast(0f)), CornerRadius(br.coerceAtLeast(0f)), CornerRadius(bl.coerceAtLeast(0f))))
 }
 
-class ThumbSpec(val project: Project, val frames: FrameProvider, val from: Rect, val to: () -> Rect?)
+/** Radius sudut: bulat selama wadah masih melar, baru lurus saat hampir penuh; di bawah 0 (overshoot menutup) justru membulat lebih besar. */
+private fun cornerR(fr: Float, q: Float): Float =
+    if (q <= 0f) fr * (1f - q * 1.6f) else { val x = (q / .85f).coerceIn(0f, 1f); fr * (1f - x * x * (3f - 2f * x)) }
+
+class ThumbSpec(val project: Project, val frames: FrameProvider, val shared: Rect?, val card: () -> Rect?, val to: () -> Rect?)
 
 /**
- * Container transform sungguhan: wadah membesar dari rect kartu ke layar penuh (isi TIDAK di-scale/gepeng,
- * hanya di-mask), kartu memudar lewat latar yang menutup, lalu isi editor fade-in. Thumbnail preview
- * berpindah sebagai shared element dari kartu ke posisi kanvas di editor (dan sebaliknya saat ditutup).
+ * Container transform karet: wadah tumbuh dari rect kartu/FAB ke layar penuh (atau sebaliknya). Tiap sisi punya pegas
+ * sendiri ([Rubber]) sehingga bentuknya melar dan memantul, sudutnya ikut bulat/melar. Isi sumber (ghost) menempel di
+ * pusat wadah lalu memudar; isi editor ikut pusat wadah sambil tumbuh (skala seragam, tidak gepeng) dan memudar masuk.
+ * Halaman yang dibuka tanpa kartu (project baru) tetap morph balik ke kartunya saat ditutup.
  */
 @Composable
 private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () -> Unit, content: @Composable () -> Unit) {
-    val m = LocalMotion.current; val dn = LocalDensity.current.density
-    val o = page.origin; val morph = o != null && o.width > 0f
-    // morph memakai progres bersama (MorphHub.openP) supaya kartu lain & FAB bergerak serempak dengan wadah
-    val local = remember { Animatable(0f) }
-    val p = if (morph) MorphHub.openP else local
-    val openSpec: androidx.compose.animation.core.AnimationSpec<Float> = if (!morph) m.spatial(3) else if (m.reduced) m.eff(2) else androidx.compose.animation.core.spring<Float>(.88f, 460f)
-    val closeSpec: androidx.compose.animation.core.AnimationSpec<Float> = if (!morph) m.spatial(3) else if (m.reduced) m.eff(2) else androidx.compose.animation.core.spring<Float>(.92f, 520f)
-    LaunchedEffect(Unit) { if (morph) p.snapTo(0f); p.animateTo(1f, openSpec) }
-    LaunchedEffect(page.closing) { if (page.closing) { p.animateTo(0f, closeSpec); onGone() } }
+    val m = LocalMotion.current; val dn = LocalDensity.current.density; val rb = MorphHub.rubber
+    val edit = page as? Page.Edit
+    val openMorph = page.origin?.let { it.width > 0f } == true
+    var morph by remember { mutableStateOf(openMorph) }
+    var src by remember { mutableStateOf(page.origin) }
+    var fromC by remember { mutableStateOf(page.fromColor) }
+    var fromR by remember { mutableFloatStateOf(page.fromRadius) }
+    var ghost by remember { mutableStateOf(page.ghost) }
+    var isList by remember { mutableStateOf(page.list) }
+    val instant = edit?.instant == true
+    val local = remember { Animatable(if (instant) 1f else 0f) }
+    val enter = remember { Animatable(if (instant) 0f else 1f) }
+    val win = remember { mutableStateOf(IntSize.Zero) }
+    // sumber terkini: wadah selalu menuju/menguncup ke posisi kartu SEKARANG
+    val liveO: () -> Rect? = { edit?.let { e -> MorphHub.live[e.project.id]?.takeIf { it.width > 1f && it.height > 1f } } ?: src }
+
+    LaunchedEffect(Unit) {
+        if (openMorph) {
+            val s = snapshotFlow { win.value }.first { it.width > 0 }
+            rb.snap(0f); rb.run(1f, page.origin!!, s.width.toFloat(), s.height.toFloat(), isList)
+        } else if (instant) enter.animateTo(1f, m.eff(2))
+        else local.animateTo(1f, m.spatial(3))
+    }
+    LaunchedEffect(page.closing) {
+        if (!page.closing) return@LaunchedEffect
+        if (!morph && edit != null) {
+            val id = edit.project.id; val lr = MorphHub.live[id]; val ci = MorphHub.cards[id]
+            if (lr != null && ci != null && lr.width > 1f && lr.height > 1f) {
+                // dibuka tanpa kartu (project baru): morph balik ke kartunya di home, bukan zoom-out
+                morph = true; src = lr; fromC = ci.color(); fromR = ci.radius(); ghost = ci.ghost; isList = ci.list
+                MorphHub.openId = id; MorphHub.openRect = lr
+                rb.snap(1f)
+            }
+        }
+        if (morph) {
+            val s = snapshotFlow { win.value }.first { it.width > 0 }
+            rb.run(0f, liveO() ?: src ?: Rect(0f, 0f, 1f, 1f), s.width.toFloat(), s.height.toFloat(), isList)
+        } else local.animateTo(0f, m.spatial(3))
+        onGone()
+    }
+
     val surface = MaterialTheme.colorScheme.surface
-    val fromC = page.fromColor ?: MaterialTheme.colorScheme.surfaceContainer; val fr = if (page.fromRadius > 0f) page.fromRadius else 28f * dn
-    // sumber terkini: saat menutup, wadah menguncup ke posisi kartu SEKARANG (bukan posisi saat dibuka)
-    val liveO: () -> Rect? = { (page as? Page.Edit)?.let { e -> MorphHub.live[e.project.id]?.takeIf { it.width > 1f && it.height > 1f } } ?: o }
-    Box(Modifier.fillMaxSize()) {
+    val fallback = MaterialTheme.colorScheme.surfaceContainer
+    // isi editor mengikuti pusat wadah + skala seragam (dx, dy, s)
+    val xf: (Float, Float) -> Triple<Float, Float, Float> = { W, H ->
+        val oo = liveO()
+        if (morph && oo != null) { val cr = rb.rect(oo, W, H); Triple(cr.center.x - W / 2f, cr.center.y - H / 2f, .84f + .16f * rb.main.value) } else Triple(0f, 0f, 1f)
+    }
+    Box(Modifier.fillMaxSize().onSizeChanged { win.value = it; MorphHub.winW = it.width.toFloat(); MorphHub.winH = it.height.toFloat() }) {
         Box(Modifier.fillMaxSize().graphicsLayer {
-            val q = p.value; val W = size.width; val H = size.height; val bs = 1f - .1f * backP
+            val W = size.width; val H = size.height; val bs = 1f - .1f * backP
             val oo = liveO()
             if (morph && oo != null) {
-                shape = MorphShape(oo.left * (1f - q), oo.top * (1f - q), oo.right * (1f - q) + W * q, oo.bottom * (1f - q) + H * q, (fr * (1f - q) + backP * 28f * dn))
+                val cr = rb.rect(oo, W, H); val fr = if (fromR > 0f) fromR else 28f * dn; val bk = backP * 28f * dn
+                shape = RubberShape(cr, cornerR(fr, (rb.l.value + rb.t.value) / 2f) + bk, cornerR(fr, (rb.r.value + rb.t.value) / 2f) + bk,
+                    cornerR(fr, (rb.r.value + rb.b.value) / 2f) + bk, cornerR(fr, (rb.l.value + rb.b.value) / 2f) + bk)
                 clip = true; scaleX = bs; scaleY = bs
             } else {
+                val q = local.value
                 translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
                 clip = true; shape = RoundedCornerShape(((1f - q) * 28f + backP * 28f).coerceAtLeast(0f).dp)
             }
-        }.drawBehind { drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC, surface, (p.value * 2.2f).coerceIn(0f, 1f)) else surface) }
+        }.drawBehind { drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else surface) }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
-                alpha = if (morph) ((p.value - .3f) / .5f).coerceIn(0f, 1f) else 1f
-                if (morph) translationY = (1f - p.value.coerceIn(0f, 1f)) * 24f * dn
+                alpha = if (morph) ((rb.main.value - .3f) / .45f).coerceIn(0f, 1f) else enter.value
+            }.drawWithContent {
+                val (dx, dy, s) = xf(size.width, size.height)
+                if (dx == 0f && dy == 0f && s == 1f) drawContent()
+                else translate(dx, dy) { scale(s, s, Offset(size.width / 2f, size.height / 2f)) { this@drawWithContent.drawContent() } }
             }) { content() }
-            val gh = page.ghost
-            if (morph && o != null && gh != null) MorphGhost(o, liveO, { p.value }, gh)
+            val gh = ghost; val sr = src
+            if (morph && gh != null && sr != null) MorphGhost(sr, {
+                val w = win.value; liveO()?.let { rb.rect(it, w.width.toFloat(), w.height.toFloat()).center } ?: sr.center
+            }, { rb.main.value }, gh)
         }
         if (thumb != null) {
             val painter = remember { Painter() }
             Canvas(Modifier.fillMaxSize()) {
-                val q = p.value.coerceIn(0f, 1f); val f0 = thumb.from; val lo = liveO()
-                val from = if (lo != null && o != null) Rect(lo.left + (f0.left - o.left), lo.top + (f0.top - o.top), lo.left + (f0.left - o.left) + f0.width, lo.top + (f0.top - o.top) + f0.height) else f0
-                val to = thumb.to() ?: from
+                val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
                 val a = if (q < .6f) 1f else (1f - (q - .6f) / .3f).coerceIn(0f, 1f); if (a <= .01f) return@Canvas
+                val from = thumb.card() ?: thumb.shared ?: return@Canvas
+                val (dx, dy, s) = xf(size.width, size.height); val cx = size.width / 2f; val cy = size.height / 2f
+                val to = thumb.to()?.let { t0 ->
+                    Rect(cx + (t0.left - cx) * s + dx, cy + (t0.top - cy) * s + dy, cx + (t0.right - cx) * s + dx, cy + (t0.bottom - cy) * s + dy)
+                } ?: from
                 val l = from.left + (to.left - from.left) * q; val t = from.top + (to.top - from.top) * q
                 val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
                 val pr = thumb.project; val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
