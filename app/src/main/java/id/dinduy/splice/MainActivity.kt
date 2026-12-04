@@ -47,6 +47,9 @@ import kotlinx.coroutines.launch
 /** Navigasi = daftar halaman sederhana (tanpa library). Satu Activity. */
 sealed class Page(val origin: Rect?) {
     var closing by mutableStateOf(false)
+    val fromColor: androidx.compose.ui.graphics.Color? = MorphHub.takeColor()
+    val fromRadius: Float = MorphHub.takeRadius()
+    val ghost: (@Composable () -> Unit)? = MorphHub.takeGhost()
     class New(val assetIds: List<String>, origin: Rect?) : Page(origin)
     class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take()) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
@@ -157,19 +160,25 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
     LaunchedEffect(page.closing) { if (page.closing) { p.animateTo(0f, m.spatial(3)); onGone() } }
     val surface = MaterialTheme.colorScheme.surface
     val o = page.origin; val morph = o != null && o.width > 0f
+    val fromC = page.fromColor ?: MaterialTheme.colorScheme.surfaceContainer; val fr = if (page.fromRadius > 0f) page.fromRadius else 28f * dn
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val q = p.value; val W = size.width; val H = size.height; val bs = 1f - .1f * backP
             if (morph && o != null) {
-                shape = MorphShape(o.left * (1f - q), o.top * (1f - q), o.right * (1f - q) + W * q, o.bottom * (1f - q) + H * q, (28f * dn * (1f - q) + backP * 28f * dn))
+                shape = MorphShape(o.left * (1f - q), o.top * (1f - q), o.right * (1f - q) + W * q, o.bottom * (1f - q) + H * q, (fr * (1f - q) + backP * 28f * dn))
                 clip = true; scaleX = bs; scaleY = bs
             } else {
                 translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
                 clip = true; shape = RoundedCornerShape(((1f - q) * 28f + backP * 28f).coerceAtLeast(0f).dp)
             }
-        }.drawBehind { drawRect(surface, alpha = if (morph) (p.value * 3f).coerceIn(0f, 1f) else 1f) }
+        }.drawBehind { drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC, surface, (p.value * 2.2f).coerceIn(0f, 1f)) else surface) }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (morph) ((p.value - .3f) / .5f).coerceIn(0f, 1f) else 1f }) { content() }
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (morph) ((p.value - .3f) / .5f).coerceIn(0f, 1f) else 1f
+                val k = if (morph) .92f + .08f * p.value.coerceIn(0f, 1.2f) else 1f; scaleX = k; scaleY = k
+            }) { content() }
+            val gh = page.ghost
+            if (morph && o != null && gh != null) MorphGhost(o, { p.value }, gh)
         }
         if (thumb != null) {
             val painter = remember { Painter() }
