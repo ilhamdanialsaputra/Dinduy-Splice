@@ -114,14 +114,20 @@ object MorphHub {
     val rubber = Rubber()
     /** progres utama (0 = di sumber, 1 = layar penuh); dipakai FAB & kartu tetangga */
     val openP get() = rubber.main
-    var openId: String? = null
+    var openId by mutableStateOf<String?>(null)
+    /** FAB sedang jadi sumber morph: FAB asli disembunyikan, wadah morph yang menggambarnya (tidak ada lapisan ganda) */
+    var fabOpen by mutableStateOf(false)
+    /** preview editor sedang terbang dari/ke kartu: stage editor disembunyikan sampai tiba */
+    var sharedMorph by mutableStateOf(false)
     var openRect: Rect? = null
     var winW = 0f; var winH = 0f
     val live = HashMap<String, Rect>()
     val cards = HashMap<String, CardInfo>()
     var pagesOpen by mutableIntStateOf(0)
-    suspend fun reset() = rubber.snap(0f)
+    suspend fun reset() { fabOpen = false; rubber.snap(0f) }
 }
+
+fun sstep(a: Float, b: Float, x: Float): Float { val t = ((x - a) / (b - a)).coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
 
 /** Info terkini sebuah kartu: dipakai halaman yang ditutup untuk morph kembali ke kartunya (mis. project yang baru dibuat). */
 class CardInfo {
@@ -151,18 +157,19 @@ class Rubber {
         return Rect(L, T, max(R, L + 1f), max(B, T + 1f))
     }
 
-    private fun sp(z: Float, k: Float) = androidx.compose.animation.core.spring<Float>(z, k)
+    // visibilityThreshold kecil: pegas berhenti tanpa "loncat" terakhir (itu yang bikin animasi terasa terpotong)
+    private fun sp(z: Float, k: Float) = androidx.compose.animation.core.spring<Float>(z, k, .002f)
 
     suspend fun run(to: Float, o: Rect, W: Float, H: Float, list: Boolean) {
         val open = to > .5f
         val farL = o.left >= W - o.right; val farT = o.top >= H - o.bottom
-        // sisi yang menempuh jarak jauh = berat & lembek (melar, tertinggal, overshoot lebih besar)
-        fun x(far: Boolean) = if (open) { if (far) sp(if (list) .58f else .66f, 230f) else sp(if (list) .5f else .76f, 400f) }
-            else { if (far) sp(.6f, 250f) else sp(.7f, 360f) }
-        fun y(far: Boolean) = if (open) { if (far) sp(.64f, if (list) 200f else 225f) else sp(.8f, 420f) }
-            else { if (far) sp(.58f, 240f) else sp(.72f, 350f) }
+        // sisi yang menempuh jarak jauh = berat & lembek: tertinggal, lalu tiba dengan kecepatan menurun halus (tidak menabrak tepi layar)
+        fun x(far: Boolean) = if (open) { if (far) sp(.95f, if (list) 200f else 215f) else sp(if (list) .62f else .8f, 380f) }
+            else { if (far) sp(.72f, 280f) else sp(.8f, 360f) }
+        fun y(far: Boolean) = if (open) { if (far) sp(.92f, if (list) 190f else 205f) else sp(.82f, 400f) }
+            else { if (far) sp(.7f, 270f) else sp(.8f, 350f) }
         kotlinx.coroutines.coroutineScope {
-            launch { main.animateTo(to, if (open) sp(.8f, 300f) else sp(.76f, 320f)) }
+            launch { main.animateTo(to, if (open) sp(.76f, 250f) else sp(.8f, 300f)) }
             launch { l.animateTo(to, x(farL)) }; launch { r.animateTo(to, x(!farL)) }
             launch { t.animateTo(to, y(farT)) }; launch { b.animateTo(to, y(!farT)) }
         }
@@ -176,8 +183,14 @@ fun MorphGhost(src: Rect, center: () -> Offset, p: () -> Float, content: @Compos
     Box(Modifier.size(with(d) { src.width.toDp() }, with(d) { src.height.toDp() })
         .graphicsLayer {
             val c = center(); translationX = c.x - src.width / 2f; translationY = c.y - src.height / 2f
-            val q = p(); alpha = (1f - q / .28f).coerceIn(0f, 1f); val k = 1f + .1f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k
+            val q = p(); alpha = 1f - sstep(.02f, .4f, q); val k = 1f + .08f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k
         }) { content() }
+}
+
+/** Editor: sebelum frame hasil decode siap, tampilkan thumbnail (gambar yang sama dengan kartu) supaya preview tidak kosong / loncat. */
+class FallbackFrames(private val a: FrameProvider, private val b: FrameProvider) : FrameProvider {
+    override fun frame(l: Layer): Bitmap? = a.frame(l) ?: if (a.missing(l)) null else b.frame(l)
+    override fun missing(l: Layer) = a.missing(l)
 }
 
 class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
@@ -250,7 +263,7 @@ fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, 
     CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
         MorphSurface({
             val r = holder[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero
-            MorphHub.color = c.primaryContainer; MorphHub.radius = rad.value * dn
+            MorphHub.color = c.primaryContainer; MorphHub.radius = rad.value * dn; MorphHub.fabOpen = true
             MorphHub.ghost = {
                 CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
                     Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -264,9 +277,8 @@ fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, 
             onClick(r)
         }, modifier.graphicsLayer {
                 scaleX = sc; scaleY = sc; translationY = (1f - sc) * 28.dp.toPx()
-                // wadah morph menggambar tombol ini sendiri; tombol asli memudar halus mengikuti progres buka (smoothstep), bukan animasi sendiri
-                val kp = if (MorphHub.pagesOpen > 0) (1f - MorphHub.openP.value.coerceIn(0f, 1f) / .5f).coerceIn(0f, 1f) else 1f
-                alpha = kp * kp * (3f - 2f * kp)
+                // wadah morph menggambar tombol ini sendiri; tombol asli langsung disembunyikan supaya tidak ada dua lapisan bertumpuk
+                alpha = if (MorphHub.fabOpen) 0f else 1f
             }.onGloballyPositioned { holder[0] = it }.height(64.dp).defaultMinSize(minWidth = 64.dp),
             rest = rad, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
             Row(Modifier.animateContentSize(m.spatial(2)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -396,7 +408,8 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         scaleX = sc; scaleY = sc
         // project lain membuka: kartu ini didorong oleh sisi wadah karet yang melebar (ikut melar & memantul), sedikit mengecil dan memudar
         val oid = MorphHub.openId
-        if (oid != null && oid != p.id) {
+        if (oid == p.id) alpha = 0f   // kartu ini sumber morph: wadah yang menggambarnya, jangan dobel
+        else if (oid != null) {
             val pp = MorphHub.openP.value.coerceIn(0f, 1f); val me = myRect[0]; val orc = MorphHub.openRect
             if (me != null && orc != null && MorphHub.winW > 0f) {
                 val cr = MorphHub.rubber.rect(orc, MorphHub.winW, MorphHub.winH); val gap = 10f * dn; val eps = 4f * dn
@@ -435,7 +448,6 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Mo
         Box(mod.then(wellMod).clip(RoundedCornerShape(rad)).background(wellC)) {
             thumb()
             if (chips) {
-                ChipPill(p.canvas.rid, Modifier.align(Alignment.BottomStart).padding(8.dp), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
                 ChipPill(fmtS(p.dur()), Modifier.align(Alignment.BottomEnd).padding(8.dp), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
             }
             Box(Modifier.padding(10.dp).size(badge).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
@@ -464,7 +476,6 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Mo
             Column(Modifier.weight(1f)) {
                 Text(p.name, color = tone.on, fontWeight = FontWeight(750), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.padding(top = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ChipPill(p.canvas.rid, Modifier, tone.on.copy(alpha = .12f), tone.on)
                     ChipPill(fmtS(p.dur()), Modifier, tone.on.copy(alpha = .12f), tone.on)
                 }
                 Text(rel(p.ts), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
@@ -476,14 +487,14 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Mo
 
 @Composable
 fun ProjectThumb(app: AppState, p: Project, modifier: Modifier) {
-    val painter = remember { Painter() }; val t = min(1.2, p.dur() / 2)
+    val painter = remember { Painter() }
     Canvas(modifier) {
         app.thumbs.version.intValue // subscribe
         val pad = 12.dp.toPx(); val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
         val k = min((size.width - pad * 2) / W, (size.height - pad * 2) / H); if (k <= 0f) return@Canvas
         drawIntoCanvas { cv ->
             val n = cv.nativeCanvas; n.save(); n.translate(size.width / 2 - W * k / 2, size.height / 2 - H * k / 2); n.scale(k, k)
-            painter.draw(n, p, t, app.thumbs, thumb = true); n.restore()
+            painter.draw(n, p, 0.0, app.thumbs); n.restore()
         }
     }
 }
