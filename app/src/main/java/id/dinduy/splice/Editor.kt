@@ -602,7 +602,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
     val kdS by animateDpAsState(if (selected) 13.dp else 9.dp, m.bounce(1), label = "kd")
     val shape = RoundedCornerShape(14.dp)
     val kfs = remember(c.kf) { kfTimes(c) }
-    Box(Modifier.offset { IntOffset(winOff, 0) }.width(w).height(CH).graphicsLayer {
+    Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(winOff, 0) }.width(w).height(CH).graphicsLayer {
         val dg = ed.drag
         if (dg != null && dg.id == c.id) { translationX = dg.ox; translationY = dg.oy; scaleX = 1.05f; scaleY = 1.05f }
     }.clip(shape).background(bg)) {
@@ -679,7 +679,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
             if (dg?.slot != null) {
                 val sl = dg.slot; val dur = p.find(dg.id)?.c?.dur ?: 1.0; val n = p.tracks.size
                 val topDp = if (sl.newRow != null) (if (sl.newRow == "top") RT.value - 8 else RT.value + n * RH.value - 6) else RT.value + sl.ti * RH.value
-                Box(Modifier.offset { IntOffset((sl.start * ed.pps * density).roundToInt(), (topDp * density - ed.sy).roundToInt()) }.width((dur * ed.pps).coerceAtMost(240_000.0 / d).dp).height(if (sl.newRow != null) 6.dp else CH)
+                Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset((sl.start * ed.pps * density).roundToInt(), (topDp * density - ed.sy).roundToInt()) }.width((dur * ed.pps).coerceAtMost(240_000.0 / d).dp).height(if (sl.newRow != null) 6.dp else CH)
                     .drawBehind {
                         if (sl.newRow != null) drawRoundRect(tertiary, cornerRadius = CornerRadius(3.dp.toPx()))
                         else drawRoundRect(tertiary, cornerRadius = CornerRadius(14.dp.toPx()), style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 9.dp.toPx()))))
