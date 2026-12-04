@@ -584,7 +584,7 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
 fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val (bg, fg) = when (c.type) { "text" -> cs.tertiaryContainer to cs.onTertiaryContainer; "shape" -> cs.secondaryContainer to cs.onSecondaryContainer; else -> cs.primaryContainer to cs.onPrimaryContainer }
-    val w = (c.dur * ed.pps).coerceAtMost(40000.0).dp
+    val w = (c.dur * ed.pps).coerceAtMost(240_000.0 / LocalDensity.current.density).dp
     val ring by animateDpAsState(if (selected) 3.dp else 0.dp, m.bounce(1), label = "ring")
     val hw by animateDpAsState(if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
     val kdS by animateDpAsState(if (selected) 13.dp else 9.dp, m.bounce(1), label = "kd")
@@ -603,7 +603,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
                 val tw = (if (isz.isSpecified && isz.height > 0f) ih * isz.width / isz.height else ih).coerceAtLeast(8f)
                 var x = 0f
                 var guard = 0
-                while (x < size.width && guard++ < 600) { translate(x, 0f) { with(painter) { draw(Size(tw, ih)) } }; x += tw }
+                while (x < size.width && guard++ < 2000) { translate(x, 0f) { with(painter) { draw(Size(tw, ih)) } }; x += tw }
             }
         }
         if (bad) Box(Modifier.fillMaxSize().background(cs.errorContainer.copy(alpha = .75f)))
@@ -710,7 +710,11 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
             if (pressed.size >= 2) {
                 val dd = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
                 if (mode != "pinch") { if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
-                ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 700f); ev.changes.forEach { it.consume() }; continue
+                run {
+                    val longest = ed.project.tracks.maxOfOrNull { tr -> tr.clips.maxOfOrNull { it.dur } ?: 0.0 }?.coerceAtLeast(1.0) ?: 1.0
+                    val cap = (200_000f / dn / longest.toFloat()).coerceIn(14f, 700f)
+                    ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, cap)
+                }; ev.changes.forEach { it.consume() }; continue
             }
             if (mode == "pinch") { if (pressed.isEmpty()) break else continue }
             val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
