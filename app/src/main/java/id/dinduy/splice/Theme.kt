@@ -83,7 +83,7 @@ fun DinduyTheme(s: Settings, content: @Composable () -> Unit) {
     val cs = remember(dark, ctx) { if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx) }
     val font = remember { appFont(ctx) }
     val typo = remember(font) { Typography().withFont(font) }
-    val motion = remember(s.motion) { Motion(s.motion) }
+    val motion = remember { Motion("expressive") }
     val hap = remember(view) { Haptics(view) }.also { it.enabled = s.haptics }
     CompositionLocalProvider(LocalMotion provides motion, LocalHaptics provides hap, LocalSettings provides s) {
         MaterialTheme(colorScheme = cs, typography = typo) { CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSurface) { content() } }
