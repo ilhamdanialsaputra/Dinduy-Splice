@@ -23,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -907,7 +908,7 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
     Box(Modifier.fillMaxSize().graphicsLayer {
         val r = reveal.value.coerceIn(0f, 1f); val rr = (28f + 16f * (1f - r)) * density
         shape = RoundedCornerShape(rr, rr, 0f, 0f); clip = true; alpha = (r * 2.4f).coerceIn(0f, 1f)
-    }.background(cs.surfaceContainerLow).pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures { } }) {
+    }.background(cs.surfaceContainerLow).pointerInput(Unit) { detectTapGestures { } }) {
         Column(Modifier.fillMaxWidth().layout { mea, c ->
             val hp = (animH().value * density).roundToInt().coerceAtLeast(1)
             val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, hp))
