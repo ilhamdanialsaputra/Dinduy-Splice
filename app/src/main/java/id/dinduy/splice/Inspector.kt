@@ -443,7 +443,7 @@ fun KeyScrub(ed: EditorState, id: String) {
                     val x = half + ((t - cur) * p).toFloat()
                     drawLine(onV.copy(alpha = .55f), Offset(x, 0f), Offset(x, 5.dp.toPx()), 1.dp.toPx())
                     val lbl = String.format(if (stp < 1) "%.1fs" else "%.0fs", t); val r = tm.measure(lbl, style)
-                    drawText(tm, lbl, Offset(x - r.size.width / 2f, 7.dp.toPx()), style)
+                    drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 7.dp.toPx()), style)
                 }
                 i++
             }
@@ -460,7 +460,7 @@ fun KeyScrub(ed: EditorState, id: String) {
                 if (g.ts.size > 1) {
                     val lbl = g.ts.size.toString(); val r = tm.measure(lbl, bStyle); val bw = max(18.dp.toPx(), r.size.width + 10.dp.toPx())
                     drawRoundRect(prim, Offset(g.x + 6.dp.toPx(), cy - 22.dp.toPx()), Size(bw, 18.dp.toPx()), CornerRadius(9.dp.toPx()))
-                    drawText(tm, lbl, Offset(g.x + 6.dp.toPx() + (bw - r.size.width) / 2, cy - 22.dp.toPx() + (18.dp.toPx() - r.size.height) / 2), bStyle)
+                    drawTextSafe(tm, lbl, Offset(g.x + 6.dp.toPx() + (bw - r.size.width) / 2, cy - 22.dp.toPx() + (18.dp.toPx() - r.size.height) / 2), bStyle)
                 }
             }
         }
@@ -645,7 +645,7 @@ fun vy(py: Float) = (py - oy) / sc
                     drawCircle(cs.primary, 7f, Offset(gx(ballU.toDouble()), gy(evalEase(e, ballU.toDouble()))))
                 } }
                 // etiket (di luar transform supaya tajam)
-                fun put(t: String, vx: Float, vy: Float, end: Boolean) { val r = tm.measure(t, ts); val x = ox + vx * sc - (if (end) r.size.width else 0); drawText(tm, t, Offset(x, oy + vy * sc - r.size.height / 2f), ts) }
+                fun put(t: String, vx: Float, vy: Float, end: Boolean) { val r = tm.measure(t, ts); val x = ox + vx * sc - (if (end) r.size.width else 0); drawTextSafe(tm, t, Offset(x, oy + vy * sc - r.size.height / 2f), ts) }
                 put("0", X0 - 8, Y0, true); put("1", X0 - 8, Y1, true); put(String.format("%.1fs", a.t), X0, Y0 + 22, false); put(String.format("%.1fs", b.t), X1, Y0 + 22, true)
             }
         }
