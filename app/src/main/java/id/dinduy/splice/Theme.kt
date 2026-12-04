@@ -86,7 +86,7 @@ fun DinduyTheme(s: Settings, content: @Composable () -> Unit) {
     val motion = remember(s.motion) { Motion(s.motion) }
     val hap = remember(view) { Haptics(view) }.also { it.enabled = s.haptics }
     CompositionLocalProvider(LocalMotion provides motion, LocalHaptics provides hap, LocalSettings provides s) {
-        MaterialTheme(colorScheme = cs, typography = typo, content = content)
+        MaterialTheme(colorScheme = cs, typography = typo) { CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSurface) { content() } }
     }
 }
 
