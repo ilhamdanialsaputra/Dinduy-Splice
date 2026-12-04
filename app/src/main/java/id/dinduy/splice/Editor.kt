@@ -574,7 +574,7 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
         while (i * minor <= t1) {
             val tt = i * minor; val x = (phX + (tt - t) * ppsPx).roundToInt() + .5f; val major = i % 5 == 0
             drawLine(c, Offset(x, (if (major) 15 else 21).dp.toPx()), Offset(x, 26.dp.toPx()), sw)
-            if (major) drawText(tm, fmtLabel(tt, step), Offset(x + 4.dp.toPx(), 4.dp.toPx()), style)
+            if (major) drawTextSafe(tm, fmtLabel(tt, step), Offset(x + 4.dp.toPx(), 4.dp.toPx()), style)
             i++
         }
     }
@@ -890,4 +890,11 @@ private fun EditorTop(ed: EditorState, onBack: () -> Unit) {
         Chip(ed.project.canvas.rid, { openCanvasPanel(ed) }, icon = Icons.Rounded.AspectRatio)
         Btn("Export", { openExportPanel(ed) }, size = BS.Sm)
     }
+}
+
+
+/** drawText bawaan menghitung maxWidth dari sisa kanvas -> negatif (crash) kalau teks di luar tepi kanan. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTextSafe(tm: androidx.compose.ui.text.TextMeasurer, text: String, topLeft: androidx.compose.ui.geometry.Offset, style: androidx.compose.ui.text.TextStyle) {
+    val r = tm.measure(text, style, softWrap = false)
+    drawText(r, topLeft = topLeft)
 }
