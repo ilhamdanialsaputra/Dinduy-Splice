@@ -176,7 +176,6 @@ fun PanelPageHead(ed: EditorState, title: String, sub: String, onCancel: (() -> 
             Text(title, fontSize = 22.sp, fontWeight = FontWeight(850), letterSpacing = (-.44).sp, maxLines = 1)
             if (sub.isNotEmpty()) StatusLine(sub, true, false)
         }
-        SizeBtn(ed)
         if (onCancel != null) HeadBtn(Icons.Rounded.Close, onCancel)
         DoneBtn(ed)
     }
@@ -221,7 +220,7 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
 fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false) {
     if (ed.playing) ed.pause()
     ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
-    ed.openPanel(PanelSpec(.72f) { InspectorPanel(ed, id, tab, focus) })
+    ed.openPanel(PanelSpec(.46f) { InspectorPanel(ed, id, tab, focus) })
 }
 
 private fun segAt(c: Clip, k: String, tl: Double): Int {
@@ -237,21 +236,16 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     var tab by remember { mutableIntStateOf(startTab) }
     val typeIcon = when (c0.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
-    val rot = remember { Animatable(-200f) }; val sc = remember { Animatable(.3f) }
-    LaunchedEffect(Unit) { delay(100); launch { sc.animateTo(1f, m.bounce(3)) }; rot.animateTo(0f, m.bounce(3)) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.size(48.dp), Alignment.Center) {
-                ShapeIcon("cookie", cs.primary, Modifier.fillMaxSize().graphicsLayer { rotationZ = rot.value; scaleX = sc.value; scaleY = sc.value })
-                Ic(typeIcon, tint = cs.onPrimary, size = 24.dp)
-            }
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Ic(typeIcon, Modifier.padding(start = 4.dp), tint = cs.primary, size = 26.dp)
             Column(Modifier.weight(1f).padding(start = 6.dp)) {
                 Text(c0.name, fontSize = 22.sp, fontWeight = FontWeight(850), letterSpacing = (-.44).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 KfStatus(ed, id)
             }
             HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 8.dp, 8.dp, 20.dp))
             HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(8.dp))
-            SizeBtn(ed); DoneBtn(ed)
+            DoneBtn(ed)
         }
         Column(Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.primaryContainer).padding(8.dp)) {
             KeyScrub(ed, id); KeyBar(ed, id)
@@ -678,7 +672,7 @@ fun openTransition(ed: EditorState, id: String) {
     if (ed.playing) ed.pause(); val t0 = ed.t
     val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
     if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
-    ed.openPanel(PanelSpec(.58f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0) }) { TransitionPanel(ed, id, prev.name, maxD) })
+    ed.openPanel(PanelSpec(.5f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0) }) { TransitionPanel(ed, id, prev.name, maxD) })
 }
 
 @Composable
@@ -734,7 +728,7 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
 
 fun openCanvasPanel(ed: EditorState) {
     val orig = ed.project.canvas
-    ed.openPanel(PanelSpec(.62f, onClose = { ed.commit() }) { CanvasPanel(ed, orig) })
+    ed.openPanel(PanelSpec(.54f, onClose = { ed.commit() }) { CanvasPanel(ed, orig) })
 }
 
 @Composable
@@ -756,7 +750,7 @@ fun CanvasPanel(ed: EditorState, orig: CanvasSpec) {
 
 fun openExportPanel(ed: EditorState) {
     if (ExportBus.state.value !is ExportState.Run) ExportBus.state.value = ExportState.Idle
-    ed.openPanel(PanelSpec(.7f) { ExportPanel(ed) })
+    ed.openPanel(PanelSpec(.6f) { ExportPanel(ed) })
 }
 
 @Composable
