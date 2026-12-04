@@ -843,11 +843,12 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 onStage(androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2))
             })
             val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
+            val ready = remember { BooleanArray(1) }
             var mounted by remember { mutableStateOf<PanelSpec?>(null) }
             LaunchedEffect(ed.panel) {
                 val pn = ed.panel
                 if (pn != null) { mounted = pn; reveal.animateTo(1f, m.bounce(3)) }
-                else { reveal.animateTo(0f, m.spatial(2)); mounted = null }
+                else { reveal.animateTo(0f, m.spatial(2)); mounted = null; ready[0] = false }
             }
             val spec = ed.panel ?: mounted
             val normal = if (spec != null) min(H.value * spec.frac, H.value - topH.value - 130f) else 0f
@@ -855,9 +856,16 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             val live = ed.panelDragDp ?: if (ed.panelBig) full else normal
             val keep = remember { FloatArray(1) }
             if (ed.panel != null) keep[0] = live
-            val animH by animateDpAsState((if (ed.panel != null) live else keep[0]).dp, if (ed.panelDragDp != null) tween(0) else m.bounce(2), label = "ph")
+            // tinggi sheet: saat PERTAMA terbuka langsung dipasang di tinggi tujuan (tanpa spring sendiri, karena `reveal` sudah membal);
+            // spring tinggi hanya dipakai untuk pindah sheet / normal<->full saat sheet sudah terbuka
+            val hA = remember { Animatable(0f) }
+            val tgt = if (ed.panel != null) live else keep[0]
+            LaunchedEffect(tgt, ed.panelDragDp != null, ed.panel != null) {
+                if (ed.panel == null) return@LaunchedEffect
+                if (!ready[0] || ed.panelDragDp != null) { hA.snapTo(tgt); ready[0] = true } else hA.animateTo(tgt, m.bounce(2))
+            }
             val idleOn by remember { derivedStateOf { ed.panel == null || reveal.value < .5f } }
-            SheetRegion(reveal, { animH.value }, idleOn, spec != null,
+            SheetRegion(reveal, { hA.value }, idleOn, spec != null,
                 idle = {
                     Column {
                         Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
@@ -869,7 +877,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                         Dock(ed, onPickMedia)
                     }
                 },
-                sheet = { if (spec != null) PanelHost(ed, spec, reveal, { animH }, normal, full) })
+                sheet = { if (spec != null) PanelHost(ed, spec, reveal, { hA.value.dp }, normal, full) })
         }
     }
 }
