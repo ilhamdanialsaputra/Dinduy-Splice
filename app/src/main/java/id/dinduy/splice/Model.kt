@@ -348,6 +348,33 @@ fun splitClip(p: Project, t: Double, selId: String?): Pair<Project, String>? {
     return p.copy(tracks = tr) to nid
 }
 
+/** Sisipkan media tepat di playhead: klip di bawah playhead dibelah dua, media masuk di tengah, sisanya bergeser (ripple). */
+fun insertAtPlayhead(p: Project, list: List<Asset>, t0: Double): Pair<Project, String?> {
+    if (list.isEmpty()) return p to null
+    val t = r3(max(0.0, t0)); val clips = list.map { cMedia(it, 0.0) }; val total = clips.sumOf { it.dur }
+    var pr = p; var ti = -1
+    for (i in p.tracks.indices.reversed()) {
+        val c = p.tracks[i].clips.firstOrNull { it.type == "media" && t > it.start + .1 && t < it.start + it.dur - .1 } ?: continue
+        val r = splitClip(pr, t, c.id); if (r != null) { pr = r.first; ti = i }; break
+    }
+    if (ti < 0) ti = p.tracks.indices.lastOrNull { i -> p.tracks[i].clips.any { it.type == "media" } } ?: -1
+    if (ti < 0) {
+        var cur = t; var q = p; var lastId: String? = null
+        clips.forEach { c -> val cc = c.copy(start = r3(cur)); q = placeNew(q, cc, "main"); val pl = q.find(cc.id)!!.c; cur = pl.start + pl.dur; lastId = cc.id }
+        return q to lastId
+    }
+    val tr = pr.tracks[ti]
+    val shift = tr.clips.any { it.start + it.dur > t + .001 && it.start < t + total - .001 }
+    val moved = tr.clips.map { if (shift && it.start >= t - .001) it.copy(start = r3(it.start + total)) else it }
+    var cursor = t; val placed = clips.map { c -> c.copy(start = r3(cursor)).also { cursor += c.dur } }
+    return sortNorm(pr.copy(tracks = pr.tracks.mapIndexed { i, k -> if (i == ti) k.copy(clips = moved + placed) else k })) to placed.last().id
+}
+
+fun fmtTc(t0: Double, fps: Int): String {
+    val f = fps.coerceAtLeast(1); val n = Math.round(max(0.0, t0) * f).toInt(); val s = n / f
+    return pad2(s / 60) + ":" + pad2(s % 60) + ":" + pad2(n % f)
+}
+
 fun dupClip(p: Project, id: String): Pair<Project, String>? {
     val f = p.find(id) ?: return null; val nid = uid("c"); val end = f.c.start + f.c.dur
     val c = f.c.copy(id = nid, trans = null, start = end)
