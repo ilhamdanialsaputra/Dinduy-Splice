@@ -590,14 +590,19 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val (bg, fg) = when (c.type) { "text" -> cs.tertiaryContainer to cs.onTertiaryContainer; "shape" -> cs.secondaryContainer to cs.onSecondaryContainer; else -> cs.primaryContainer to cs.onPrimaryContainer }
     val dn = LocalDensity.current.density
-    val leftPx = (c.start * ed.pps * dn).roundToInt(); val wPx = (((c.start + c.dur) * ed.pps * dn).roundToInt() - leftPx).coerceIn(2, 250_000)
+    val leftPx = (c.start * ed.pps * dn).roundToInt(); val fullPx = ((c.start + c.dur) * ed.pps * dn).roundToInt() - leftPx
+    // Klip selalu memanjang linear sesuai zoom. Kalau lebarnya melewati batas layout Compose, hanya jendela di sekitar layar yang dibuat.
+    val CHK = 50_000; val huge = fullPx > 200_000
+    val win by remember(fullPx, leftPx, dn) { derivedStateOf { if (!huge) 0 else Math.floor((ed.t * ed.pps * dn - ed.tlWpx / 2.0 - leftPx) / CHK).toInt().coerceIn(0, fullPx / CHK) } }
+    val winOff = if (!huge) 0 else max(0, (win - 1) * CHK)
+    val wPx = (if (!huge) fullPx else min(fullPx, (win + 2) * CHK) - winOff).coerceAtLeast(2)
     val w = (wPx / dn).dp
     val ring by animateDpAsState(if (selected) 3.dp else 0.dp, m.bounce(1), label = "ring")
     val hw by animateDpAsState(if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
     val kdS by animateDpAsState(if (selected) 13.dp else 9.dp, m.bounce(1), label = "kd")
     val shape = RoundedCornerShape(14.dp)
     val kfs = remember(c.kf) { kfTimes(c) }
-    Box(Modifier.width(w).height(CH).graphicsLayer {
+    Box(Modifier.offset { IntOffset(winOff, 0) }.width(w).height(CH).graphicsLayer {
         val dg = ed.drag
         if (dg != null && dg.id == c.id) { translationX = dg.ox; translationY = dg.oy; scaleX = 1.05f; scaleY = 1.05f }
     }.clip(shape).background(bg)) {
@@ -609,7 +614,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
                 val ih = size.height; val isz = painter.intrinsicSize
                 val tw = (if (isz.isSpecified && isz.height > 0f) ih * isz.width / isz.height else ih).coerceAtLeast(8f)
                 // hanya gambar petak yang terlihat di layar (kunci supaya zoom-in tetap ringan)
-                val viewL = ed.t * ed.pps * dn - ed.tlWpx / 2f - leftPx; val viewR = viewL + ed.tlWpx
+                val viewL = ed.t * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff; val viewR = viewL + ed.tlWpx
                 var i = max(0, (viewL / tw).toInt() - 1); val last = min(((size.width / tw).toInt() + 1), (viewR / tw).toInt() + 1)
                 while (i <= last) { translate(i * tw, 0f) { with(painter) { draw(Size(tw, ih)) } }; i++ }
             }
@@ -619,7 +624,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
         val label = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; else -> c.name + (if (c.speed != 1.0) " · ${c.speed}x" else "") }
         if (w >= 60.dp) Row(Modifier.layout { mea, cs0 ->
                 val pl = mea.measure(cs0.copy(maxWidth = (wPx - 12 * dn).roundToInt().coerceAtLeast(0)))
-                val sticky = (ed.t * ed.pps * dn - ed.tlWpx / 2f - leftPx).toInt().coerceIn(0, max(0, (wPx - pl.width - 12 * dn).toInt()))
+                val sticky = (ed.t * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff).toInt().coerceIn(0, max(0, (wPx - pl.width - 12 * dn).toInt()))
                 layout(pl.width, pl.height) { pl.place(sticky + 6.dp.roundToPx(), 6.dp.roundToPx()) }
             }.height(20.dp).clip(RoundedCornerShape(10.dp)).background(cs.inverseSurface).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -631,13 +636,13 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
             val sz = kdS.toPx()
             for (kt in kfs) {
                 if (kt < 0 || kt > c.dur) continue
-                val x = (kt / c.dur).toFloat() * size.width; val y = size.height - (if (selected) 4 else 5).dp.toPx() - sz / 2
+                val x = (kt / c.dur).toFloat() * fullPx - winOff; if (x < -30f || x > size.width + 30f) continue; val y = size.height - (if (selected) 4 else 5).dp.toPx() - sz / 2
                 withTransform({ translate(x, y); rotate(45f, Offset.Zero) }) { drawRoundRect(kc, Offset(-sz / 2, -sz / 2), Size(sz, sz), CornerRadius(2.5.dp.toPx())) }
             }
         }
         if (hw > 0.5.dp) {
-            Box(Modifier.align(Alignment.CenterStart).width(hw).fillMaxHeight().clip(RoundedCornerShape(14.dp, 0.dp, 0.dp, 14.dp)).background(cs.primary), Alignment.Center) { Box(Modifier.size(3.dp, 16.dp).clip(RoundedCornerShape(2.dp)).background(cs.onPrimary)) }
-            Box(Modifier.align(Alignment.CenterEnd).width(hw).fillMaxHeight().clip(RoundedCornerShape(0.dp, 14.dp, 14.dp, 0.dp)).background(cs.primary), Alignment.Center) { Box(Modifier.size(3.dp, 16.dp).clip(RoundedCornerShape(2.dp)).background(cs.onPrimary)) }
+            if (winOff == 0) Box(Modifier.align(Alignment.CenterStart).width(hw).fillMaxHeight().clip(RoundedCornerShape(14.dp, 0.dp, 0.dp, 14.dp)).background(cs.primary), Alignment.Center) { Box(Modifier.size(3.dp, 16.dp).clip(RoundedCornerShape(2.dp)).background(cs.onPrimary)) }
+            if (winOff + wPx >= fullPx) Box(Modifier.align(Alignment.CenterEnd).width(hw).fillMaxHeight().clip(RoundedCornerShape(0.dp, 14.dp, 14.dp, 0.dp)).background(cs.primary), Alignment.Center) { Box(Modifier.size(3.dp, 16.dp).clip(RoundedCornerShape(2.dp)).background(cs.onPrimary)) }
         }
         if (ring > 0.dp) Box(Modifier.fillMaxSize().border(ring, cs.primary, shape))
     }
@@ -674,7 +679,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
             if (dg?.slot != null) {
                 val sl = dg.slot; val dur = p.find(dg.id)?.c?.dur ?: 1.0; val n = p.tracks.size
                 val topDp = if (sl.newRow != null) (if (sl.newRow == "top") RT.value - 8 else RT.value + n * RH.value - 6) else RT.value + sl.ti * RH.value
-                Box(Modifier.offset { IntOffset((sl.start * ed.pps * density).roundToInt(), (topDp * density - ed.sy).roundToInt()) }.width((dur * ed.pps).dp).height(if (sl.newRow != null) 6.dp else CH)
+                Box(Modifier.offset { IntOffset((sl.start * ed.pps * density).roundToInt(), (topDp * density - ed.sy).roundToInt()) }.width((dur * ed.pps).coerceAtMost(240_000.0 / d).dp).height(if (sl.newRow != null) 6.dp else CH)
                     .drawBehind {
                         if (sl.newRow != null) drawRoundRect(tertiary, cornerRadius = CornerRadius(3.dp.toPx()))
                         else drawRoundRect(tertiary, cornerRadius = CornerRadius(14.dp.toPx()), style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 9.dp.toPx()))))
@@ -722,11 +727,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
             if (pressed.size >= 2) {
                 val dd = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
                 if (mode != "pinch") { if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
-                run {
-                    val longest = ed.project.tracks.maxOfOrNull { tr -> tr.clips.maxOfOrNull { it.dur } ?: 0.0 }?.coerceAtLeast(1.0) ?: 1.0
-                    val cap = (200_000f / dn / longest.toFloat()).coerceIn(14f, 2400f)
-                    ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, cap)
-                }; ev.changes.forEach { it.consume() }; continue
+                ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 2400f); ev.changes.forEach { it.consume() }; continue
             }
             if (mode == "pinch") { if (pressed.isEmpty()) break else continue }
             val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
