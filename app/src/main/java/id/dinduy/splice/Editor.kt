@@ -407,16 +407,20 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val aw by animateFloatAsState(cv.w.toFloat(), tween(480, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "aw")
     val ah by animateFloatAsState(cv.h.toFloat(), tween(480, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "ah")
     val primary = c.primary; val tertiary = c.tertiary; val onPrimary = c.onPrimary
+    val stageFrames = remember(app) { FallbackFrames(app.preview, app.thumbs) }
     Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer)) {
         Canvas(Modifier.fillMaxSize().stageInput(ed)) {
-            app.preview.version.intValue // subscribe: frame baru siap -> gambar ulang
+            app.preview.version.intValue; app.thumbs.version.intValue // subscribe: frame baru siap -> gambar ulang
+            // saat preview terbang dari/ke kartu, stage disembunyikan dan baru muncul begitu tiba (gambar yang sama => tanpa lompatan)
+            val rv = if (MorphHub.sharedMorph) sstep(.85f, 1f, MorphHub.rubber.main.value) else 1f
             val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val t = ed.t
             val g = stageGeo(p, size.width, size.height, 18.dp.toPx()); val k = g.k
             val layers = renderFrame(p, t)
-            drawIntoCanvas { cvs ->
-                val n = cvs.nativeCanvas; n.save(); n.translate(g.cx, g.cy); n.scale(k, k)
+            if (rv > .01f) drawIntoCanvas { cvs ->
+                val n = cvs.nativeCanvas; if (rv < .999f) n.saveLayerAlpha(0f, 0f, size.width, size.height, (rv * 255).toInt()) else n.save()
+                n.save(); n.translate(g.cx, g.cy); n.scale(k, k)
                 n.clipRect(-aw / 2, -ah / 2, aw / 2, ah / 2); n.translate(-W / 2, -H / 2)
-                painter.draw(n, p, t, app.preview, layers = layers); n.restore()
+                painter.draw(n, p, t, stageFrames, layers = layers); n.restore(); n.restore()
             }
             if (LocalSettingsGuides(app)) {
                 val gw = 2.dp.toPx()
