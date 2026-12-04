@@ -58,6 +58,8 @@ sealed class Page(val origin: Rect?) {
     val fromRadius: Float = MorphHub.takeRadius()
     val ghost: (@Composable () -> Unit)? = MorphHub.takeGhost()
     val list: Boolean = MorphHub.takeList()
+    val badge: (@Composable () -> Unit)? = MorphHub.takeBadge()
+    val badgeRect: Rect? = MorphHub.takeBadgeRect()
     class New(val assetIds: List<String>, origin: Rect?) : Page(origin)
     /** instant = langsung penuh tanpa animasi masuk (project baru: halaman "New project" sudah menutupi layar). */
     class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
@@ -119,7 +121,7 @@ private fun Root() {
             pages.toList().forEachIndexed { idx, page ->
                 key(page) {
                     val isTop = idx == pages.lastIndex
-                    PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e -> ThumbSpec(e.project, app.thumbs, e.shared, { MorphHub.cards[e.project.id]?.thumb?.invoke() }) { e.stage } }, onGone = {
+                    PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e -> ThumbSpec(e.project, app.stageFrames, e.shared, { MorphHub.cards[e.project.id]?.thumb?.invoke() }) { e.stage } }, onGone = {
                         pages.remove(page); MorphHub.fabOpen = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
@@ -186,6 +188,8 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
     var fromR by remember { mutableFloatStateOf(page.fromRadius) }
     var ghost by remember { mutableStateOf(page.ghost) }
     var isList by remember { mutableStateOf(page.list) }
+    var badge by remember { mutableStateOf(page.badge) }
+    var badgeSrc by remember { mutableStateOf(page.badgeRect) }
     val instant = edit?.instant == true
     val local = remember { Animatable(if (instant) 1f else 0f) }
     val enter = remember { Animatable(if (instant) 0f else 1f) }
@@ -206,7 +210,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
             val id = edit.project.id; val lr = MorphHub.live[id]; val ci = MorphHub.cards[id]
             if (lr != null && ci != null && lr.width > 1f && lr.height > 1f) {
                 // dibuka tanpa kartu (project baru): morph balik ke kartunya di home, bukan zoom-out
-                morph = true; src = lr; fromC = ci.color(); fromR = ci.radius(); ghost = ci.ghost; isList = ci.list
+                morph = true; src = lr; fromC = ci.color(); fromR = ci.radius(); ghost = ci.ghost; isList = ci.list; badge = ci.badge; badgeSrc = ci.badgeRect()
                 MorphHub.openId = id; MorphHub.openRect = lr
                 rb.snap(1f)
             }
@@ -218,7 +222,6 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
         onGone()
     }
 
-    DisposableEffect(morph) { MorphHub.sharedMorph = morph && edit != null; onDispose { MorphHub.sharedMorph = false } }
     val surface = MaterialTheme.colorScheme.surface
     val fallback = MaterialTheme.colorScheme.surfaceContainer
     // isi editor mengikuti pusat wadah + skala seragam (dx, dy, s)
@@ -258,7 +261,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
             val painter = remember { Painter() }
             Canvas(Modifier.fillMaxSize()) {
                 val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
-                val a = 1f - sstep(.85f, 1f, q); if (a <= .01f) return@Canvas
+                val a = 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
                 val from = thumb.card() ?: thumb.shared ?: return@Canvas
                 val (dx, dy, s) = xf(size.width, size.height); val cx = size.width / 2f; val cy = size.height / 2f
                 val to = thumb.to()?.let { t0 ->
@@ -272,6 +275,18 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
                     painter.draw(n, pr, 0.0, thumb.frames); n.restore()
                 }
             }
+        }
+        // badge durasi: lapisan paling atas (di atas preview yang terbang), menempel di kartu yang tumbuh lalu memudar bersama ghost
+        val bd = badge; val bs0 = badgeSrc; val sr2 = src
+        if (morph && bd != null && bs0 != null && sr2 != null) {
+            val d = LocalDensity.current
+            Box(Modifier.size(with(d) { bs0.width.toDp() }, with(d) { bs0.height.toDp() }).graphicsLayer {
+                val w = win.value; val c = liveO()?.let { rb.rect(it, w.width.toFloat(), w.height.toFloat()).center } ?: sr2.center
+                val q = rb.main.value; val k = 1f + .08f * q.coerceIn(0f, 1f)
+                val rx = bs0.center.x - sr2.center.x; val ry = bs0.center.y - sr2.center.y
+                translationX = c.x + rx * k - bs0.width / 2f; translationY = c.y + ry * k - bs0.height / 2f
+                alpha = 1f - sstep(.02f, .4f, q); scaleX = k; scaleY = k
+            }) { bd() }
         }
     }
 }
