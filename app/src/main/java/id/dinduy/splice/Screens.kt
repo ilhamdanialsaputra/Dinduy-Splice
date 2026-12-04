@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -52,6 +53,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,27 +101,81 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
 }
 
 /** Thumbnail media untuk kartu proyek dan timeline (file kecil, di-decode di IO). */
-/** Jembatan sederhana: kartu mengisi rect kanvas thumbnail-nya sebelum membuka editor, supaya preview bisa morph. */
+/**
+ * Jembatan antara kartu / FAB dan halaman yang tumbuh dari mereka.
+ * Satu penggerak [Rubber] dipakai bersama: wadah morph, kartu tetangga yang terdorong, dan FAB.
+ */
 object MorphHub {
     var rect: Rect? = null; fun take(): Rect? = rect.also { rect = null }
     var color: Color? = null; fun takeColor(): Color? = color.also { color = null }
     var radius: Float = 0f; fun takeRadius(): Float = radius.also { radius = 0f }
     var ghost: (@Composable () -> Unit)? = null; fun takeGhost(): (@Composable () -> Unit)? = ghost.also { ghost = null }
-    /** Satu progres bersama untuk wadah morph, kartu yang memberi ruang, dan FAB (seperti openP). */
-    val openP = androidx.compose.animation.core.Animatable(0f)
+    var list: Boolean = false; fun takeList(): Boolean = list.also { list = false }
+    val rubber = Rubber()
+    /** progres utama (0 = di sumber, 1 = layar penuh); dipakai FAB & kartu tetangga */
+    val openP get() = rubber.main
     var openId: String? = null
     var openRect: Rect? = null
+    var winW = 0f; var winH = 0f
     val live = HashMap<String, Rect>()
+    val cards = HashMap<String, CardInfo>()
     var pagesOpen by mutableIntStateOf(0)
+    suspend fun reset() = rubber.snap(0f)
 }
 
-/** Isi sumber (kartu / FAB) digambar wadah morph di posisi sumbernya yang terkini, lalu memudar sambil sedikit membesar. */
+/** Info terkini sebuah kartu: dipakai halaman yang ditutup untuk morph kembali ke kartunya (mis. project yang baru dibuat). */
+class CardInfo {
+    var color: () -> Color = { Color.Unspecified }
+    var radius: () -> Float = { 0f }
+    var ghost: @Composable () -> Unit = {}
+    var thumb: () -> Rect? = { null }
+    var list: Boolean = false
+}
+
+/**
+ * Penggerak morph "karet". Tiap sisi wadah (kiri, atas, kanan, bawah) punya pegas sendiri dengan massa & redaman
+ * berbeda: sisi yang menempuh jarak lebih jauh lebih berat dan lembek, jadi bentuknya melar, tertinggal, lalu
+ * menyentak balik, bukan sekadar persegi yang membesar serempak. Setiap sisi menyimpan kecepatannya sendiri,
+ * jadi menutup di tengah animasi membuka tetap mulus (momentum tidak hilang).
+ */
+class Rubber {
+    val main = Animatable(0f)
+    val l = Animatable(0f); val t = Animatable(0f); val r = Animatable(0f); val b = Animatable(0f)
+
+    suspend fun snap(v: Float) { main.snapTo(v); l.snapTo(v); t.snapTo(v); r.snapTo(v); b.snapTo(v) }
+
+    /** Rect wadah saat ini: dari rect sumber [o] (0) ke layar penuh (1). Nilai di luar 0..1 = overshoot karet. */
+    fun rect(o: Rect, W: Float, H: Float): Rect {
+        val L = o.left * (1f - l.value); val T = o.top * (1f - t.value)
+        val R = o.right + (W - o.right) * r.value; val B = o.bottom + (H - o.bottom) * b.value
+        return Rect(L, T, max(R, L + 1f), max(B, T + 1f))
+    }
+
+    private fun sp(z: Float, k: Float) = androidx.compose.animation.core.spring<Float>(z, k)
+
+    suspend fun run(to: Float, o: Rect, W: Float, H: Float, list: Boolean) {
+        val open = to > .5f
+        val farL = o.left >= W - o.right; val farT = o.top >= H - o.bottom
+        // sisi yang menempuh jarak jauh = berat & lembek (melar, tertinggal, overshoot lebih besar)
+        fun x(far: Boolean) = if (open) { if (far) sp(if (list) .58f else .66f, 230f) else sp(if (list) .5f else .76f, 400f) }
+            else { if (far) sp(.6f, 250f) else sp(.7f, 360f) }
+        fun y(far: Boolean) = if (open) { if (far) sp(.64f, if (list) 200f else 225f) else sp(.8f, 420f) }
+            else { if (far) sp(.58f, 240f) else sp(.72f, 350f) }
+        kotlinx.coroutines.coroutineScope {
+            launch { main.animateTo(to, if (open) sp(.8f, 300f) else sp(.76f, 320f)) }
+            launch { l.animateTo(to, x(farL)) }; launch { r.animateTo(to, x(!farL)) }
+            launch { t.animateTo(to, y(farT)) }; launch { b.animateTo(to, y(!farT)) }
+        }
+    }
+}
+
+/** Isi sumber (kartu / FAB) menempel di pusat wadah yang tumbuh, lalu memudar sambil sedikit membesar. */
 @Composable
-fun MorphGhost(o: Rect, live: () -> Rect?, p: () -> Float, content: @Composable () -> Unit) {
-    val d = androidx.compose.ui.platform.LocalDensity.current
-    Box(Modifier.size(with(d) { o.width.toDp() }, with(d) { o.height.toDp() })
+fun MorphGhost(src: Rect, center: () -> Offset, p: () -> Float, content: @Composable () -> Unit) {
+    val d = LocalDensity.current
+    Box(Modifier.size(with(d) { src.width.toDp() }, with(d) { src.height.toDp() })
         .graphicsLayer {
-            val lr = live() ?: o; translationX = lr.left; translationY = lr.top
+            val c = center(); translationX = c.x - src.width / 2f; translationY = c.y - src.height / 2f
             val q = p(); alpha = (1f - q / .28f).coerceIn(0f, 1f); val k = 1f + .1f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k
         }) { content() }
 }
@@ -260,27 +316,37 @@ fun TrackFab(st: LazyGridState, onMin: (Boolean) -> Unit) {
 
 /* ---------- Home ---------- */
 
+enum class CardKind { Hero, Grid, Row }
+class CardTone(val bg: Color, val on: Color)
+
 @Composable
 fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Boolean) -> Unit) {
     val st = rememberLazyGridState(); val hap = LocalHaptics.current; val sel = app.homeSel; val list = app.homeList
     TrackFab(st, onFabMin)
     val ps = app.projects
+    @Composable fun PCard(p: Project, kind: CardKind, mod: Modifier) =
+        ProjectCard(app, p, p.id in sel, kind, sel.isNotEmpty(), mod, onLong = { sel.add(p.id); hap.heavy() }) { r ->
+            if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) } else openEditor(p, r)
+        }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(GridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 104.dp + statusTop() + 4.dp, bottom = 200.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (app.loaded && ps.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 80.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ShapeIcon("cookie", MaterialTheme.colorScheme.primaryContainer, Modifier.size(96.dp))
-                    Text("No projects yet", fontWeight = FontWeight(600), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.fillMaxWidth().padding(vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShapeIcon("cookie", MaterialTheme.colorScheme.primaryContainer, Modifier.size(120.dp))
+                    Text("No projects yet", fontWeight = FontWeight(750), fontSize = 22.sp, modifier = Modifier.padding(top = 10.dp))
                     Text("Tap New project to start cutting.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            items(ps, key = { it.id }) { p ->
-                ProjectCard(app, p, p.id in sel, list, Modifier.animateItem(), onLong = { sel.add(p.id); hap.heavy() }) { r ->
-                    if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) } else openEditor(p, r)
+            if (!list && ps.isNotEmpty()) {
+                val first = ps.first()
+                item(key = first.id, span = { GridItemSpan(maxLineSpan) }) { PCard(first, CardKind.Hero, Modifier.animateItem()) }
+                if (ps.size > 1) item(key = "earlier", span = { GridItemSpan(maxLineSpan) }) {
+                    Text("Earlier", Modifier.padding(start = 8.dp, top = 12.dp), fontSize = 14.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
+                items(ps.drop(1), key = { it.id }) { p -> PCard(p, CardKind.Grid, Modifier.animateItem()) }
+            } else items(ps, key = { it.id }) { p -> PCard(p, CardKind.Row, Modifier.animateItem()) }
         }
         Box(Modifier.align(Alignment.TopStart)) {
             CollapsingHeader("Projects", collapseP(st), sel.isNotEmpty(),
@@ -295,36 +361,49 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Bool
     }
 }
 
+private fun thumbRect(lc: LayoutCoordinates?, p: Project, pad: Float): Rect? {
+    val b = lc?.takeIf { it.isAttached }?.boundsInRoot() ?: return null
+    val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = min((b.width - pad * 2) / W, (b.height - pad * 2) / H)
+    return if (k > 0f) Rect(b.center.x - W * k / 2, b.center.y - H * k / 2, b.center.x + W * k / 2, b.center.y + H * k / 2) else null
+}
+
 @Composable
-fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, modifier: Modifier, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
-    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val dn = androidx.compose.ui.platform.LocalDensity.current.density
+fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, selecting: Boolean, modifier: Modifier, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val dn = LocalDensity.current.density
+    val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val r by animateDpAsState(if (selected) 22.dp else if (pr) 14.dp else if (list) 26.dp else 28.dp, m.bounce(1), label = "r")
-    val sc by animateFloatAsState(if (selected) .97f else if (pr) .97f else 1f, m.bounce(1), label = "sc")
-    val bg by androidx.compose.animation.animateColorAsState(if (selected) c.primaryContainer else c.surfaceContainer, tween(300), label = "bg")
+    val rest = if (kind == CardKind.Hero) 36f else 32f
+    val r by animateFloatAsState(if (selected) 22f else if (pr) 16f else rest, m.bounce(1), label = "r")
+    val sc by animateFloatAsState(if (selected || pr) .97f else 1f, m.bounce(1), label = "sc")
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
-    val shape = RoundedCornerShape(r.coerceAtLeast(0.dp))
-    val cfg = androidx.compose.ui.platform.LocalConfiguration.current; val screenW = cfg.screenWidthDp * dn; val screenH = cfg.screenHeightDp * dn
-    val myRect = remember { arrayOfNulls<Rect>(1) }
-    androidx.compose.runtime.DisposableEffect(p.id) { onDispose { MorphHub.live.remove(p.id) } }
-    val sub = "${p.canvas.rid} · ${fmtS(p.dur())} · ${rel(p.ts)}"
-    @Composable fun Thumb(mod: Modifier, rad: Dp) = Box(mod.clip(RoundedCornerShape(rad)).background(c.surfaceContainerHighest).onGloballyPositioned { thumbH[0] = it }) {
-        ProjectThumb(app, p, Modifier.fillMaxSize())
-        Box(Modifier.padding(if (list) 8.dp else 12.dp).size(if (list) 28.dp else 32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
+    val tone0 = when {
+        kind == CardKind.Hero -> CardTone(c.primaryContainer, c.onPrimaryContainer)
+        (p.id.hashCode() and 0x7fffffff) % 3 == 0 -> CardTone(c.secondaryContainer, c.onSecondaryContainer)
+        (p.id.hashCode() and 0x7fffffff) % 3 == 1 -> CardTone(c.tertiaryContainer, c.onTertiaryContainer)
+        else -> CardTone(c.surfaceContainerHigh, c.onSurface)
     }
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) c.primary else tone0.bg, tween(300), label = "bg")
+    val on by androidx.compose.animation.animateColorAsState(if (selected) c.onPrimary else tone0.on, tween(300), label = "on")
+    val shape = RoundedCornerShape(r.coerceAtLeast(0f).dp)
+    val myRect = remember { arrayOfNulls<Rect>(1) }
+    // info terkini untuk morph balik (mis. project baru yang ditutup dari editor)
+    val info = remember { CardInfo() }
+    info.color = { bg }; info.radius = { r * dn }; info.list = kind == CardKind.Row
+    info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, Modifier) {} }
+    info.thumb = { thumbRect(thumbH[0], p, 12f * dn) }
+    androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } }
     Box(modifier.graphicsLayer {
         scaleX = sc; scaleY = sc
-        // catatan/project lain membuka: kartu ini terdorong menjauh dari tepi kartu yang melebar, sedikit mengecil dan memudar (progres bersama)
+        // project lain membuka: kartu ini didorong oleh sisi wadah karet yang melebar (ikut melar & memantul), sedikit mengecil dan memudar
         val oid = MorphHub.openId
         if (oid != null && oid != p.id) {
             val pp = MorphHub.openP.value.coerceIn(0f, 1f); val me = myRect[0]; val orc = MorphHub.openRect
-            if (pp > .001f && me != null && orc != null) {
-                val eps = 4f * dn
+            if (me != null && orc != null && MorphHub.winW > 0f) {
+                val cr = MorphHub.rubber.rect(orc, MorphHub.winW, MorphHub.winH); val gap = 10f * dn; val eps = 4f * dn
                 val above = me.bottom <= orc.top + eps; val below = me.top >= orc.bottom - eps
-                val wave = min(kotlin.math.abs(me.center.y - orc.center.y) / max(orc.height, 1f), 5f) * 10f * dn
-                if (!above && !below) translationX = if (me.center.x < orc.center.x) -(me.right + 8f * dn) * pp else (screenW - me.left + 8f * dn) * pp
-                else translationY = if (above) -(max(orc.top, 0f) + wave) * pp else (max(screenH - orc.bottom, 0f) + wave) * pp
-                val k = 1f - .05f * pp; scaleX = sc * k; scaleY = sc * k; alpha = 1f - .6f * pp
+                if (!above && !below) translationX = if (me.center.x < orc.center.x) min(0f, cr.left - gap - me.right) else max(0f, cr.right + gap - me.left)
+                else if (above) translationY = min(0f, cr.top - gap - me.bottom) else translationY = max(0f, cr.bottom + gap - me.top)
+                val k = 1f - .05f * pp; scaleX = sc * k; scaleY = sc * k; alpha = 1f - .55f * pp
             }
         }
     }.clip(shape).background(bg).onGloballyPositioned {
@@ -332,34 +411,65 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, mod
             if (MorphHub.openP.value <= .001f && it.isAttached) { val b = it.boundsInRoot(); if (b.width > 1f && b.height > 1f) { myRect[0] = b; MorphHub.live[p.id] = b } }
         }
         .combinedClickable(src, null, onLongClick = onLong, onClick = {
-            MorphHub.rect = thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()?.let { b ->
-                val pad = 12f * dn; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = min((b.width - pad * 2) / W, (b.height - pad * 2) / H)
-                if (k > 0f) Rect(b.center.x - W * k / 2, b.center.y - H * k / 2, b.center.x + W * k / 2, b.center.y + H * k / 2) else null
+            if (selecting) onClick(null) else {
+                MorphHub.rect = thumbRect(thumbH[0], p, 12f * dn)
+                MorphHub.color = bg; MorphHub.radius = r * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
+                onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
             }
-            MorphHub.color = bg; MorphHub.radius = r.value * dn
-            MorphHub.ghost = {
-                if (list) Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(88.dp).clip(RoundedCornerShape(18.dp)).background(c.surfaceContainerHighest))
-                    Column(Modifier.weight(1f)) { Text(p.name, color = c.onSurface, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                } else Column {
-                    Box(Modifier.fillMaxWidth().height(170.dp).background(c.surfaceContainerHighest))
-                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
-                        Text(p.name, color = c.onSurface, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                    }
-                }
-            }
-            onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
         })) {
-        if (list) Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(Modifier.size(88.dp), 18.dp)
-            Column(Modifier.weight(1f)) { Text(p.name, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        } else Column {
-            Thumb(Modifier.fillMaxWidth().height(170.dp), 0.dp)
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
-                Text(p.name, fontWeight = FontWeight(700), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(sub, fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        CardBody(kind, p, CardTone(bg, on), chk, Modifier.onGloballyPositioned { thumbH[0] = it }) { ProjectThumb(app, p, Modifier.fillMaxSize()) }
+    }
+}
+
+@Composable
+private fun ChipPill(text: String, modifier: Modifier, bg: Color, fg: Color) =
+    Text(text, modifier.clip(RoundedCornerShape(12.dp)).background(bg).padding(horizontal = 9.dp, vertical = 3.dp), color = fg, fontSize = 11.5.sp, fontWeight = FontWeight(700), maxLines = 1)
+
+/** Isi kartu. Dipakai kartu asli dan "ghost" morph (tata letak identik, thumbnail diganti kosong). */
+@Composable
+fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Modifier, thumb: @Composable BoxScope.() -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val subC = tone.on.copy(alpha = .72f)
+    val wellC = androidx.compose.ui.graphics.lerp(tone.bg, c.surface, .55f)
+    @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean) =
+        Box(mod.then(wellMod).clip(RoundedCornerShape(rad)).background(wellC)) {
+            thumb()
+            if (chips) {
+                ChipPill(p.canvas.rid, Modifier.align(Alignment.BottomStart).padding(8.dp), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
+                ChipPill(fmtS(p.dur()), Modifier.align(Alignment.BottomEnd).padding(8.dp), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
             }
+            Box(Modifier.padding(10.dp).size(badge).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
+        }
+    when (kind) {
+        CardKind.Hero -> Column(Modifier.padding(10.dp)) {
+            Well(Modifier.fillMaxWidth().aspectRatio(1.6f), 26.dp, 36.dp, true)
+            Row(Modifier.padding(start = 10.dp, end = 2.dp, top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("CONTINUE EDITING", color = subC, fontSize = 11.sp, fontWeight = FontWeight(750), letterSpacing = .8.sp)
+                    Text(p.name, Modifier.padding(top = 2.dp), color = tone.on, fontSize = 24.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(rel(p.ts), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550))
+                }
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(tone.on), Alignment.Center) { Ic(Icons.AutoMirrored.Rounded.ArrowForward, tint = tone.bg, size = 26.dp) }
+            }
+        }
+        CardKind.Grid -> Column(Modifier.padding(8.dp)) {
+            Well(Modifier.fillMaxWidth().aspectRatio(1f), 24.dp, 30.dp, true)
+            Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp)) {
+                Text(p.name, color = tone.on, fontWeight = FontWeight(750), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(rel(p.ts), Modifier.padding(top = 1.dp), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
+            }
+        }
+        CardKind.Row -> Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Well(Modifier.size(96.dp), 24.dp, 28.dp, false)
+            Column(Modifier.weight(1f)) {
+                Text(p.name, color = tone.on, fontWeight = FontWeight(750), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.padding(top = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChipPill(p.canvas.rid, Modifier, tone.on.copy(alpha = .12f), tone.on)
+                    ChipPill(fmtS(p.dur()), Modifier, tone.on.copy(alpha = .12f), tone.on)
+                }
+                Text(rel(p.ts), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
+            }
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(tone.on.copy(alpha = .12f)), Alignment.Center) { Ic(Icons.AutoMirrored.Rounded.ArrowForward, tint = tone.on, size = 22.dp) }
         }
     }
 }
@@ -452,9 +562,6 @@ fun MediaTab(app: AppState) {
 @Composable
 fun SettingsTab(app: AppState) {
     val s = app.settings; val sc = rememberScrollState(); val hap = LocalHaptics.current; val m = LocalMotion.current
-    var demo by remember { mutableIntStateOf(0) }
-    val dScale = remember { androidx.compose.animation.core.Animatable(1f) }; val dRot = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(demo) { if (demo > 0) { dScale.snapTo(.4f); dRot.snapTo(-120f); launch { dScale.animateTo(1f, m.bounce(3)) }; dRot.animateTo(0f, m.bounce(3)) } }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(sc).padding(top = 104.dp + statusTop(), bottom = 200.dp)) {
             val sub = @Composable { t: String -> Text(t, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp, top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -465,12 +572,6 @@ fun SettingsTab(app: AppState) {
                     Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
                 })
                 Li(Icons.Rounded.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
-            }
-            sub("Motion")
-            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Li(Icons.Rounded.TouchApp, "Try it", "Tap the shape to feel the spring", 3, onTap = { demo++ }, trail = {
-                    ShapeIcon("cookie", MaterialTheme.colorScheme.primary, Modifier.size(52.dp).graphicsLayer { scaleX = dScale.value; scaleY = dScale.value; rotationZ = dRot.value })
-                })
             }
             sub("Editor")
             Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
