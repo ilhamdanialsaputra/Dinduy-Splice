@@ -468,10 +468,7 @@ fun SettingsTab(app: AppState) {
             }
             sub("Motion")
             Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Li(Icons.Rounded.Animation, "Animation style", "Springs and morphing across the whole app", 0, below = {
-                    Seg(listOf(SegOpt("expressive", "Expressive"), SegOpt("standard", "Standard"), SegOpt("reduced", "Reduced")), s.motion, { app.updateSettings(s.copy(motion = it)); demo++ })
-                })
-                Li(Icons.Rounded.TouchApp, "Try it", "Tap the shape to feel the spring", 2, onTap = { demo++ }, trail = {
+                Li(Icons.Rounded.TouchApp, "Try it", "Tap the shape to feel the spring", 3, onTap = { demo++ }, trail = {
                     ShapeIcon("cookie", MaterialTheme.colorScheme.primary, Modifier.size(52.dp).graphicsLayer { scaleX = dScale.value; scaleY = dScale.value; rotationZ = dRot.value })
                 })
             }
