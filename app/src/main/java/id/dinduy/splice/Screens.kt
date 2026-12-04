@@ -105,14 +105,23 @@ object MorphHub {
     var color: Color? = null; fun takeColor(): Color? = color.also { color = null }
     var radius: Float = 0f; fun takeRadius(): Float = radius.also { radius = 0f }
     var ghost: (@Composable () -> Unit)? = null; fun takeGhost(): (@Composable () -> Unit)? = ghost.also { ghost = null }
+    /** Satu progres bersama untuk wadah morph, kartu yang memberi ruang, dan FAB (seperti openP). */
+    val openP = androidx.compose.animation.core.Animatable(0f)
+    var openId: String? = null
+    var openRect: Rect? = null
+    val live = HashMap<String, Rect>()
+    var pagesOpen by mutableIntStateOf(0)
 }
 
-/** Isi sumber (kartu / FAB) yang tetap di posisi layar aslinya, lalu memudar sambil sedikit membesar saat wadah morph meluas. */
+/** Isi sumber (kartu / FAB) digambar wadah morph di posisi sumbernya yang terkini, lalu memudar sambil sedikit membesar. */
 @Composable
-fun MorphGhost(o: Rect, p: () -> Float, content: @Composable () -> Unit) {
+fun MorphGhost(o: Rect, live: () -> Rect?, p: () -> Float, content: @Composable () -> Unit) {
     val d = androidx.compose.ui.platform.LocalDensity.current
-    Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(o.left.toInt(), o.top.toInt()) }.size(with(d) { o.width.toDp() }, with(d) { o.height.toDp() })
-        .graphicsLayer { val q = p(); alpha = (1f - q / .28f).coerceIn(0f, 1f); val k = 1f + .1f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k }) { content() }
+    Box(Modifier.size(with(d) { o.width.toDp() }, with(d) { o.height.toDp() })
+        .graphicsLayer {
+            val lr = live() ?: o; translationX = lr.left; translationY = lr.top
+            val q = p(); alpha = (1f - q / .28f).coerceIn(0f, 1f); val k = 1f + .1f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k
+        }) { content() }
 }
 
 class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
@@ -197,7 +206,12 @@ fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, 
                 }
             }
             onClick(r)
-        }, modifier.graphicsLayer { scaleX = sc; scaleY = sc; translationY = (1f - sc) * 28.dp.toPx() }.onGloballyPositioned { holder[0] = it }.height(64.dp).defaultMinSize(minWidth = 64.dp),
+        }, modifier.graphicsLayer {
+                scaleX = sc; scaleY = sc; translationY = (1f - sc) * 28.dp.toPx()
+                // wadah morph menggambar tombol ini sendiri; tombol asli memudar halus mengikuti progres buka (smoothstep), bukan animasi sendiri
+                val kp = if (MorphHub.pagesOpen > 0) (1f - MorphHub.openP.value.coerceIn(0f, 1f) / .5f).coerceIn(0f, 1f) else 1f
+                alpha = kp * kp * (3f - 2f * kp)
+            }.onGloballyPositioned { holder[0] = it }.height(64.dp).defaultMinSize(minWidth = 64.dp),
             rest = rad, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
             Row(Modifier.animateContentSize(m.spatial(2)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(icon, transitionSpec = { scaleIn(m.bounce(2), .2f) togetherWith scaleOut(m.spatial(2), .2f) }, label = "fabi") { ic -> Ic(ic, size = 28.dp) }
@@ -290,12 +304,33 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, list: Boolean, mod
     val bg by androidx.compose.animation.animateColorAsState(if (selected) c.primaryContainer else c.surfaceContainer, tween(300), label = "bg")
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
     val shape = RoundedCornerShape(r.coerceAtLeast(0.dp))
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current; val screenW = cfg.screenWidthDp * dn; val screenH = cfg.screenHeightDp * dn
+    val myRect = remember { arrayOfNulls<Rect>(1) }
+    androidx.compose.runtime.DisposableEffect(p.id) { onDispose { MorphHub.live.remove(p.id) } }
     val sub = "${p.canvas.rid} · ${fmtS(p.dur())} · ${rel(p.ts)}"
     @Composable fun Thumb(mod: Modifier, rad: Dp) = Box(mod.clip(RoundedCornerShape(rad)).background(c.surfaceContainerHighest).onGloballyPositioned { thumbH[0] = it }) {
         ProjectThumb(app, p, Modifier.fillMaxSize())
         Box(Modifier.padding(if (list) 8.dp else 12.dp).size(if (list) 28.dp else 32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
     }
-    Box(modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(shape).background(bg).onGloballyPositioned { holder[0] = it }
+    Box(modifier.graphicsLayer {
+        scaleX = sc; scaleY = sc
+        // catatan/project lain membuka: kartu ini terdorong menjauh dari tepi kartu yang melebar, sedikit mengecil dan memudar (progres bersama)
+        val oid = MorphHub.openId
+        if (oid != null && oid != p.id) {
+            val pp = MorphHub.openP.value.coerceIn(0f, 1f); val me = myRect[0]; val orc = MorphHub.openRect
+            if (pp > .001f && me != null && orc != null) {
+                val eps = 4f * dn
+                val above = me.bottom <= orc.top + eps; val below = me.top >= orc.bottom - eps
+                val wave = min(kotlin.math.abs(me.center.y - orc.center.y) / max(orc.height, 1f), 5f) * 10f * dn
+                if (!above && !below) translationX = if (me.center.x < orc.center.x) -(me.right + 8f * dn) * pp else (screenW - me.left + 8f * dn) * pp
+                else translationY = if (above) -(max(orc.top, 0f) + wave) * pp else (max(screenH - orc.bottom, 0f) + wave) * pp
+                val k = 1f - .05f * pp; scaleX = sc * k; scaleY = sc * k; alpha = 1f - .6f * pp
+            }
+        }
+    }.clip(shape).background(bg).onGloballyPositioned {
+            holder[0] = it
+            if (MorphHub.openP.value <= .001f && it.isAttached) { val b = it.boundsInRoot(); if (b.width > 1f && b.height > 1f) { myRect[0] = b; MorphHub.live[p.id] = b } }
+        }
         .combinedClickable(src, null, onLongClick = onLong, onClick = {
             MorphHub.rect = thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()?.let { b ->
                 val pad = 12f * dn; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = min((b.width - pad * 2) / W, (b.height - pad * 2) / H)
