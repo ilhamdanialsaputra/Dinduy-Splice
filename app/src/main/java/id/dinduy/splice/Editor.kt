@@ -435,6 +435,8 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val stageFrames = app.stageFrames
     val dn = LocalDensity.current.density
     var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    // tinggi terbesar yang pernah dipakai stage: TextureView/GL SELALU diukur sebesar ini, jadi tidak di-resize tiap frame saat sheet beranimasi
+    val fullH = remember { mutableIntStateOf(0) }
     LaunchedEffect(ed) {
         launch { snapshotFlow { ed.project }.collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
@@ -458,13 +460,18 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         lc?.addObserver(obs)
         onDispose { lc?.removeObserver(obs) }
     }
-    Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer).onSizeChanged { box = it }) {
+    Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer).onSizeChanged { box = it; if (it.height > fullH.intValue) fullH.intValue = it.height }) {
+        Box(Modifier.fillMaxWidth().layout { mea, cc ->
+            val h = max(cc.maxHeight, fullH.intValue)
+            val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed(cc.maxWidth, h))
+            layout(cc.maxWidth, cc.maxHeight) { pl.place(0, 0) }
+        }) {
         // GL stage; saat preview terbang dari/ke kartu, disembunyikan dan baru muncul begitu tiba
         if (!ed.glFailed) androidx.compose.ui.viewinterop.AndroidView(
             factory = { cx -> android.view.TextureView(cx).apply { isOpaque = false; surfaceTextureListener = ed.engine.listener } },
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = MorphHub.stageAlpha() },
         )
-        Canvas(Modifier.fillMaxSize().stageInput(ed)) {
+        Canvas(Modifier.fillMaxSize().stageInput(ed) { box }) {
             if (ed.glFailed) { app.preview.version.intValue; app.thumbs.version.intValue } // fallback CPU: frame baru siap -> gambar ulang
             // saat preview terbang dari/ke kartu, stage disembunyikan dan baru muncul begitu tiba (gambar yang sama => tanpa lompatan)
             val rv = MorphHub.stageAlpha()
@@ -472,7 +479,8 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val sid = (ed.sel as? ClipSel)?.id
             val needScene = ed.glFailed || sid != null
             val t = if (needScene) ed.t else 0.0
-            val g = stageGeo(p, size.width, size.height, 18.dp.toPx()); val k = g.k
+            val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
+            val g = stageGeo(p, vw0, vh0, 18.dp.toPx()); val k = g.k
             val layers: List<Layer> = if (needScene) renderFrame(p, t) else emptyList()
             if (ed.glFailed && rv > .01f) drawIntoCanvas { cvs ->
                 val n = cvs.nativeCanvas; if (rv < .999f) n.saveLayerAlpha(0f, 0f, size.width, size.height, (rv * 255).toInt()) else n.save()
@@ -498,6 +506,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 }
             }
         }
+        }
         val empty = ed.project.tracks.isEmpty(); val es by animateFloatAsState(if (empty) 1f else 0f, LocalMotion.current.bounce(2), label = "empty")
         Column(Modifier.align(Alignment.Center).graphicsLayer { scaleX = es; scaleY = es }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Ic(Icons.Rounded.Movie, tint = c.onSurfaceVariant, size = 40.dp); Text("Your canvas is empty", color = c.onSurfaceVariant, fontWeight = FontWeight(650), fontSize = 15.sp)
@@ -517,11 +526,11 @@ private fun findComponentActivity(c: android.content.Context): androidx.activity
     }
 }
 
-fun Modifier.stageInput(ed: EditorState): Modifier = pointerInput(ed) {
+fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.IntSize): Modifier = pointerInput(ed) {
     var lastTapId: String? = null; var lastTapMs = 0L
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val dn = density; val g = stageGeo(ed.project, size.width.toFloat(), size.height.toFloat(), 18f * dn); val k = g.k
+        val dn = density; val vs = vis().let { if (it.width > 0 && it.height > 0) it else size }; val g = stageGeo(ed.project, vs.width.toFloat(), vs.height.toFloat(), 18f * dn); val k = g.k
         val x0 = down.position.x; val y0 = down.position.y; val slop = 4f * dn
         val st = ed.app.settings
         val sc0 = ed.selClip
@@ -939,8 +948,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             LaunchedEffect(ed.panel) {
                 val pn = ed.panel
                 // dari capsule clip: ngembang membal (setara/lebih dari capsule +Add); sheet lain: lebih halus
-                if (pn != null) { mounted = pn; reveal.animateTo(1f, if (pn.fromDock) androidx.compose.animation.core.spring(.6f, 360f) else androidx.compose.animation.core.spring(.74f, 380f)) }
-                else { reveal.animateTo(0f, androidx.compose.animation.core.spring(.86f, 520f)); mounted = null; ready[0] = false }
+                if (pn != null) { mounted = pn; reveal.animateTo(1f, androidx.compose.animation.core.spring(if (pn.fromDock) .86f else .92f, 420f, .0005f)) }
+                else { reveal.animateTo(0f, androidx.compose.animation.core.spring(1f, 520f, .0005f)); mounted = null; ready[0] = false }
             }
             val spec = ed.panel ?: mounted
             val normal = if (spec != null) min(H.value * spec.frac, H.value - topH.value - 130f) else 0f
@@ -954,7 +963,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             val tgt = if (ed.panel != null) live else keep[0]
             LaunchedEffect(tgt, ed.panelDragDp != null, ed.panel != null) {
                 if (ed.panel == null) return@LaunchedEffect
-                if (!ready[0] || ed.panelDragDp != null) { hA.snapTo(tgt); ready[0] = true } else hA.animateTo(tgt, m.bounce(2))
+                if (!ready[0] || ed.panelDragDp != null) { hA.snapTo(tgt); ready[0] = true } else hA.animateTo(tgt, androidx.compose.animation.core.spring(1f, 450f, .05f))
             }
             val idleOn by remember { derivedStateOf { ed.panel == null || reveal.value < .5f } }
             SheetRegion(reveal, { hA.value }, idleOn, spec != null, spec?.fromDock == true,
@@ -1057,14 +1066,15 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
             }) {
                 val tOrg = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
+                val ease = CubicBezierEasing(.2f, 0f, 0f, 1f)
                 AnimatedContent(spec to ed.subs.size, transitionSpec = {
                     if (targetState.first !== initialState.first) {
-                        (fadeIn(tween(200, 110)) + androidx.compose.animation.scaleIn(m.spatial(2), .94f, tOrg) + slideInVertically(m.spatial(2)) { it / 14 }) togetherWith
-                            (fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(180), .98f, tOrg))
+                        (fadeIn(tween(220, 90)) + androidx.compose.animation.scaleIn(tween(320, easing = ease), .95f, tOrg) + slideInVertically(tween(320, easing = ease)) { it / 16 }) togetherWith
+                            (fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(200, easing = ease), .98f, tOrg))
                     } else {
                         val fwd = targetState.second > initialState.second
-                        (androidx.compose.animation.slideInHorizontally(m.spatial(2)) { if (fwd) it / 6 else -it / 6 } + fadeIn(tween(240, 70))) togetherWith
-                            (androidx.compose.animation.slideOutHorizontally(m.spatial(2)) { if (fwd) -it / 5 else it / 5 } + fadeOut(tween(110)))
+                        (androidx.compose.animation.slideInHorizontally(tween(300, easing = ease)) { if (fwd) it / 6 else -it / 6 } + fadeIn(tween(240, 60))) togetherWith
+                            (androidx.compose.animation.slideOutHorizontally(tween(260, easing = ease)) { if (fwd) -it / 6 else it / 6 } + fadeOut(tween(110)))
                     }
                 }, label = "sub") { st -> if (st.second == 0) st.first.content() else ed.subs.getOrNull(st.second - 1)?.content?.invoke() }
             }

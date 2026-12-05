@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.graphics.Brush
 import android.Manifest
 import android.content.Intent
@@ -128,6 +130,8 @@ import kotlin.math.*
  * panel Transition / Canvas / Export. Semua tampil di panel bawah EditorState.
  * ===================================================================================== */
 
+private val SmoothEase = androidx.compose.animation.core.CubicBezierEasing(.2f, 0f, 0f, 1f)
+
 class PropDef(val k: String, val l: String, val min: Double, val max: Double, val step: Double, val icon: ImageVector, val f: (Double) -> String)
 
 val PROPS = listOf(
@@ -242,17 +246,20 @@ private fun segAt(c: Clip, k: String, tl: Double): Int {
 
 @Composable
 fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
-    val c0 = ed.clipOf(id)
-    if (c0 == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
+    // hanya baca type & nama (derived): geseran slider/dial tidak lagi me-recompose seluruh sheet
+    val ctype by remember(id) { derivedStateOf { ed.clipOf(id)?.type } }
+    val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
+    val type = ctype
+    if (type == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     var tab by remember { mutableIntStateOf(startTab) }
-    val typeIcon = when (c0.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
+    val typeIcon = when (type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
     Column(Modifier.fillMaxSize()) {
         // header: ikon di "bercak" bentuk lembut + nama + status, tombol undo/redo/selesai
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(Modifier.size(46.dp).clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 8.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(typeIcon, tint = cs.onPrimaryContainer, size = 24.dp) }
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text(c0.name, fontSize = 21.sp, fontWeight = FontWeight(800), letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(cname, fontSize = 21.sp, fontWeight = FontWeight(800), letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 KfStatus(ed, id)
             }
             HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(22.dp, 8.dp, 8.dp, 22.dp))
@@ -263,28 +270,34 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
         Column(Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(cs.primaryContainer).padding(8.dp)) {
             KeyScrub(ed, id); KeyBar(ed, id)
         }
-        // tab: pil geser dengan indikator yang memantul
-        val tabs = listOf(Icons.Rounded.OpenWith to "Arrange", when (c0.type) { "text" -> Icons.Rounded.TextFields to "Text"; "shape" -> Icons.Rounded.Palette to "Shape"; else -> Icons.Rounded.Speed to "Clip" })
-        BoxWithConstraints(Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh).padding(4.dp)) {
-            val half = maxWidth / 2
-            val ix by animateDpAsState(half * tab, androidx.compose.animation.core.spring(.62f, 420f), label = "ind")
-            Box(Modifier.offset(x = ix).width(half).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(cs.primary))
-            Row {
-                tabs.forEachIndexed { i, (ic, label) ->
-                    val fg by animateColorAsState(if (tab == i) cs.onPrimary else cs.onSurfaceVariant, tween(250), label = "tf")
-                    Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(22.dp)).clickable { hap.tick(); tab = i }, Arrangement.Center, Alignment.CenterVertically) {
-                        Ic(ic, tint = fg, size = 20.dp); Spacer(Modifier.width(8.dp)); Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750))
-                    }
-                }
-            }
-        }
+        // tab: kapsul kecil (Arrange / Clip) dengan indikator yang meluncur halus
+        val tabs = listOf(Icons.Rounded.OpenWith to "Arrange", when (type) { "text" -> Icons.Rounded.TextFields to "Text"; "shape" -> Icons.Rounded.Palette to "Shape"; else -> Icons.Rounded.Speed to "Clip" })
+        InspectorTabs(tabs, tab) { hap.tick(); tab = it }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(tab, transitionSpec = {
                 val f = targetState > initialState
-                (slideInHorizontally(m.spatial(2)) { if (f) it / 3 else -it / 3 } + fadeIn(tween(240, 60))) togetherWith (slideOutHorizontally(m.spatial(2)) { if (f) -it / 4 else it / 4 } + fadeOut(tween(140))) using SizeTransform(clip = true)
+                (slideInHorizontally(tween(300, easing = SmoothEase)) { if (f) it / 5 else -it / 5 } + fadeIn(tween(220, 40))) togetherWith (slideOutHorizontally(tween(260, easing = SmoothEase)) { if (f) -it / 6 else it / 6 } + fadeOut(tween(120))) using SizeTransform(clip = true) { _, _ -> tween(300, easing = SmoothEase) }
             }, label = "pane") { n ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp + navBottom())) {
                     if (n == 0) TransformDeck(ed, id) else StylePane(ed, id, focus)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InspectorTabs(tabs: List<Pair<ImageVector, String>>, sel: Int, onSel: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val tw = 92.dp
+    val ix by animateDpAsState(tw * sel, tween(260, easing = SmoothEase), label = "tabx")
+    Box(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 4.dp).height(36.dp).width(tw * tabs.size + 6.dp).clip(CircleShape).background(cs.surfaceContainerHigh).padding(3.dp)) {
+        Box(Modifier.offset(x = ix).width(tw).fillMaxHeight().clip(CircleShape).background(cs.primary))
+        Row {
+            tabs.forEachIndexed { i, (ic, label) ->
+                val fg by animateColorAsState(if (sel == i) cs.onPrimary else cs.onSurfaceVariant, tween(200), label = "tabf")
+                Row(Modifier.width(tw).fillMaxHeight().clip(CircleShape).clickable { onSel(i) }, Arrangement.Center, Alignment.CenterVertically) {
+                    Ic(ic, tint = fg, size = 16.dp); Spacer(Modifier.width(6.dp)); Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight(700), maxLines = 1)
                 }
             }
         }
@@ -325,14 +338,14 @@ fun Deck(items: List<DeckItem>, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     var sel by remember { mutableIntStateOf(0) }; val cur = sel.coerceIn(0, items.lastIndex)
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items.forEachIndexed { n, it ->
                 val on = n == cur
                 val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHighest, tween(220), label = "dc")
                 val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, tween(220), label = "df")
-                val r by animateDpAsState(if (on) 16.dp else 22.dp, m.bounce(1), label = "dr")
-                Row(Modifier.height(44.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable { hap.tick(); sel = n }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Ic(it.icon, tint = fg, size = 20.dp)
+                val r by animateDpAsState(if (on) 14.dp else 20.dp, tween(220, easing = SmoothEase), label = "dr")
+                Row(Modifier.height(40.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable { hap.tick(); sel = n }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Ic(it.icon, tint = fg, size = 18.dp)
                     Text(it.label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
                     if (it.mark) Box(Modifier.size(7.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(2.dp)).background(if (on) cs.onPrimary else cs.tertiary))
                 }
@@ -340,7 +353,7 @@ fun Deck(items: List<DeckItem>, modifier: Modifier = Modifier) {
         }
         AnimatedContent(cur, transitionSpec = {
             val f = targetState > initialState
-            (slideInHorizontally(m.spatial(2)) { if (f) it / 3 else -it / 3 } + fadeIn()) togetherWith (slideOutHorizontally(m.spatial(2)) { if (f) -it / 3 else it / 3 } + fadeOut()) using SizeTransform(clip = false)
+            (slideInHorizontally(tween(300, easing = SmoothEase)) { if (f) it / 5 else -it / 5 } + fadeIn(tween(220, 40))) togetherWith (slideOutHorizontally(tween(240, easing = SmoothEase)) { if (f) -it / 5 else it / 5 } + fadeOut(tween(120))) using SizeTransform(clip = false) { _, _ -> tween(280, easing = SmoothEase) }
         }, label = "deck") { n -> Box(Modifier.padding(horizontal = 10.dp)) { items.getOrNull(n)?.content?.invoke() } }
     }
 }
@@ -357,12 +370,13 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
     val perTick = (Math.ceil((max - min) / 120.0 / step) * step).coerceAtLeast(step)
     val ppu = (9f * dn) / perTick.toFloat()
     val acc = remember { doubleArrayOf(value) }; val latest = rememberUpdatedState(value)
+    val scope = rememberCoroutineScope(); val fling = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }; val endS = rememberUpdatedState(onEnd)
     fun snap(v: Double): Double { val r = Math.round(v / step) * step; return (Math.round(r * 1e6) / 1e6).coerceIn(min, max) }
     fun move(dxPx: Float) {
         val before = Math.floor(acc[0] / perTick); acc[0] = (acc[0] + dxPx / ppu).coerceIn(min, max)
         if (Math.floor(acc[0] / perTick) != before) hap.tick(); onChange(snap(acc[0]))
     }
-    val dragState = rememberDraggableState { move(it) }
+    val mv = rememberUpdatedState<(Float) -> Unit>({ move(it) })
     val primary = cs.primary; val tertiary = cs.tertiary; val tickC = cs.onSurfaceVariant; val trackC = cs.surfaceContainerHighest
     DeckCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -377,11 +391,35 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
         Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, tonal = true, enabled = value > min + 1e-9, size = 52.dp)
             Box(Modifier.weight(1f).height(68.dp).clip(RoundedCornerShape(26.dp)).background(trackC)
-            .draggable(dragState, Orientation.Horizontal, onDragStarted = { acc[0] = latest.value }, onDragStopped = { vel ->
-                try {
-                    if (abs(vel) > 250f) { var last = 0f; androidx.compose.animation.core.Animatable(0f).animateDecay(vel, exponentialDecay(1.3f)) { val d = this.value - last; last = this.value; move(d) } }
-                } finally { onEnd() }
-            })) {
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    // klaim cepat begitu geseran dominan horizontal, supaya scroll vertikal sheet tidak merebut jari
+                    val d = awaitFirstDown(requireUnconsumed = false)
+                    fling[0]?.cancel(); acc[0] = latest.value
+                    val vt = VelocityTracker(); vt.addPointerInputChange(d)
+                    val slop = viewConfiguration.touchSlop
+                    var claimed = false; var cancelled = false; var lastX = d.position.x
+                    while (true) {
+                        val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
+                        if (!ch.pressed) break
+                        vt.addPointerInputChange(ch)
+                        val dx = ch.position.x - d.position.x; val dy = ch.position.y - d.position.y
+                        if (!claimed && !cancelled) {
+                            if (abs(dx) > slop * .5f && abs(dx) >= abs(dy) * .8f) { claimed = true; lastX = d.position.x }
+                            else if (abs(dy) > slop * 1.5f && abs(dy) > abs(dx) * 1.5f) cancelled = true
+                        }
+                        if (cancelled) break
+                        if (claimed) { mv.value(ch.position.x - lastX); lastX = ch.position.x; ch.consume() }
+                    }
+                    if (claimed) {
+                        val vel = vt.calculateVelocity().x
+                        if (abs(vel) > 250f) fling[0] = scope.launch {
+                            try { var last = 0f; androidx.compose.animation.core.Animatable(0f).animateDecay(vel, exponentialDecay(1.3f)) { val dd = this.value - last; last = this.value; mv.value(dd) } }
+                            finally { endS.value() }
+                        } else endS.value()
+                    }
+                }
+            }) {
             Canvas(Modifier.fillMaxSize()) {
                 val w = size.width; val h = size.height; val cx = w / 2f; val base = h - 12.dp.toPx(); val half = cx / ppu
                 var i = Math.floor((value - half) / perTick).toInt() - 1; val iEnd = Math.ceil((value + half) / perTick).toInt() + 1

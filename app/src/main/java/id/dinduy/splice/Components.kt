@@ -163,28 +163,37 @@ fun DSlider(
 ) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current
     var down by remember { mutableStateOf(false) }; var w by remember { mutableFloatStateOf(1f) }
+    // nilai lokal selama jari menyentuh: knob langsung mengikuti jari, tidak menunggu model -> recompose
+    var local by remember { mutableStateOf<Double?>(null) }
     val onC by rememberUpdatedState(onChange); val onE by rememberUpdatedState(onEnd)
-    val hw by animateDpAsState(if (down) 3.dp else (if (tall) 5.dp else 6.dp), m.bounce(1), label = "hw")
-    val th by animateDpAsState(if (tall) (if (down) 36.dp else 28.dp) else 16.dp, m.bounce(2), label = "th")
+    val hw by animateDpAsState(if (down) 3.dp else (if (tall) 5.dp else 6.dp), tween(140), label = "hw")
+    val th by animateDpAsState(if (tall) (if (down) 36.dp else 28.dp) else 16.dp, tween(160), label = "th")
     val track = if (tall) c.surfaceContainerHighest else c.primaryContainer; val fill = c.primary
-    val p = ((value - min) / (max - min).coerceAtLeast(1e-9)).toFloat().coerceIn(0f, 1f)
+    val shown = local ?: value
+    val p = ((shown - min) / (max - min).coerceAtLeast(1e-9)).toFloat().coerceIn(0f, 1f)
     Canvas(modifier.fillMaxWidth().height(44.dp).graphicsLayer { alpha = if (enabled) 1f else .5f }.onSizeChanged { w = it.width.toFloat().coerceAtLeast(1f) }
         .pointerInput(min, max, step, enabled) {
             if (!enabled) return@pointerInput
             fun at(x: Float): Double { var v = min + (x / w).coerceIn(0f, 1f) * (max - min); if (step > 0) v = (v / step).roundToInt() * step; return v.coerceIn(min, max) }
             awaitEachGesture {
-                // Slider hanya "mengklaim" gestur kalau jarinya benar-benar bergeser HORIZONTAL. Geseran vertikal dibiarkan ke sheet (scroll),
-                // jadi sheet tidak lagi macet saat jari mendarat di atas slider.
+                // Slider langsung "mengklaim" gestur begitu geserannya dominan horizontal (ambang setengah slop), jadi scroll vertikal sheet
+                // tidak sempat merebut jari dan membuat slider terasa mati. Geseran jelas vertikal tetap dilepas ke sheet.
                 val d = awaitFirstDown(requireUnconsumed = false); down = true
-                val drag = awaitHorizontalTouchSlopOrCancellation(d.id) { ch, _ -> ch.consume() }
-                if (drag != null) {
-                    onC(at(drag.position.x))
-                    horizontalDrag(drag.id) { ch -> onC(at(ch.position.x)); ch.consume() }
-                } else {
-                    val up = currentEvent.changes.firstOrNull { it.id == d.id }
-                    if (up != null && !up.pressed && !up.isConsumed) onC(at(d.position.x)) // tap biasa
+                val slop = viewConfiguration.touchSlop
+                var claimed = false; var cancelled = false; var lastV = Double.NaN
+                fun push(x: Float) { val v = at(x); local = v; if (v != lastV) { lastV = v; onC(v) } }
+                while (true) {
+                    val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
+                    if (!ch.pressed) { if (!claimed && !cancelled) push(ch.position.x); break } // tap biasa
+                    val dx = ch.position.x - d.position.x; val dy = ch.position.y - d.position.y
+                    if (!claimed && !cancelled) {
+                        if (kotlin.math.abs(dx) > slop * .5f && kotlin.math.abs(dx) >= kotlin.math.abs(dy) * .8f) claimed = true
+                        else if (kotlin.math.abs(dy) > slop * 1.5f && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.5f) cancelled = true
+                    }
+                    if (cancelled) break
+                    if (claimed) { push(ch.position.x); ch.consume() }
                 }
-                down = false; onE()
+                local = null; down = false; if (!cancelled) onE()
             }
         }) {
         val thp = th.toPx(); val top = (size.height - thp) / 2; val r = (if (tall) 12.dp else 8.dp).toPx(); val x = p * size.width; val gap = 6.dp.toPx()
