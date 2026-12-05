@@ -247,6 +247,27 @@ fun keyHere(c0: Clip, tNow: Double): Clip {
 
 fun kfTimes(c: Clip): List<Double> = c.kf.values.flatten().map { r3(it.t) }.distinct().sorted()
 
+/**
+ * Batas geser aman untuk sekelompok key (waktu `ts`): tetap di dalam klip dan TIDAK melewati / menimpa key lain
+ * (jarak minimal .05 dtk), jadi urutan key di semua properti selalu terjaga.
+ */
+fun clampKfDelta(c: Clip, ts: List<Double>, d: Double): Double {
+    if (ts.isEmpty()) return 0.0
+    val a = ts.min(); val z = ts.max()
+    val others = kfTimes(c).filter { o -> ts.none { abs(it - o) < .0015 } }
+    val prev = others.lastOrNull { it < a - .0015 }; val next = others.firstOrNull { it > z + .0015 }
+    val lo = (prev?.let { it + .05 } ?: 0.0) - a; val hi = (next?.let { it - .05 } ?: c.dur) - z
+    return if (lo > hi) 0.0 else d.coerceIn(lo, hi)
+}
+
+/** Geser semua key yang waktunya ada di `ts` (di semua properti) sebesar `d` detik. Nilai & easing key ikut pindah apa adanya. */
+fun moveKfGroup(c: Clip, ts: List<Double>, d: Double): Clip {
+    if (abs(d) < 1e-6 || ts.isEmpty()) return c
+    return c.copy(kf = c.kf.mapValues { (_, list) ->
+        list.map { k -> if (ts.any { abs(it - k.t) < .0015 }) k.copy(t = r3(k.t + d)) else k }.sortedBy { it.t }
+    })
+}
+
 /* ================= transitions ================= */
 
 sealed interface TrClip

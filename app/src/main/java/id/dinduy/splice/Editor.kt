@@ -13,6 +13,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -49,6 +52,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Title
@@ -62,16 +67,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -89,6 +98,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -97,6 +108,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.rememberAsyncImagePainter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -119,6 +131,10 @@ data class ClipSel(override val id: String) : Sel
 data class JoinSel(override val id: String) : Sel
 
 class DragUi(val id: String, val ox: Float, val oy: Float, val slot: Place?)
+/** sisa jarak (px) klip yang baru dilepas ke posisi akhirnya: ClipView meluncur menutup selisih ini dengan spring */
+class SettleUi(val id: String, val dx: Float, val dy: Float)
+/** drag titik keyframe yang sedang berlangsung: `ts` = waktu-waktu awal (lokal klip), `delta` = geseran sekarang (dtk) */
+class KdUi(val id: String, val ts: List<Double>, val delta: Double)
 class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val content: @Composable () -> Unit)
 class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val content: @Composable () -> Unit)
 
@@ -140,6 +156,13 @@ class EditorState(val app: AppState, first: Project) {
     var missing by mutableStateOf<Set<String>>(emptySet())
     var snapLine by mutableStateOf<Double?>(null)
     var drag by mutableStateOf<DragUi?>(null)
+    var settle by mutableStateOf<SettleUi?>(null)
+    /** kecepatan horizontal drag klip (px/event, diperhalus) -> klip miring sedikit mengikuti arah gerak */
+    var dragVel by mutableFloatStateOf(0f)
+    var scrubbing by mutableStateOf(false)
+    /** id klip yang sedang di-trim (untuk gagang + label durasi) */
+    var trimming by mutableStateOf<String?>(null)
+    var kd by mutableStateOf<KdUi?>(null)
     var guideV by mutableStateOf(false); var guideH by mutableStateOf(false)
     var tlHpx by mutableIntStateOf(0)
     var hap: Haptics = Haptics(null)
@@ -352,15 +375,17 @@ class EditorState(val app: AppState, first: Project) {
 
     /* ---------- clip drag (long press) ---------- */
     private var dClip: Clip? = null; private var dTi0 = 0; private var dStart0 = 0.0; private var dGrab = 0.0; private var dPy0 = 0f
-    private var dPlace: Place? = null; private var curX = 0f; private var curY = 0f; private var curW = 1f; private var curD = 1f
+    private var dLastX = 0f; private var dPlace: Place? = null; private var curX = 0f; private var curY = 0f; private var curW = 1f; private var curD = 1f
     fun dragStart(id: String, px: Float, py: Float, w: Float, d: Float) {
         if (lockId != null && lockId != id) return
         val f = project.find(id) ?: return; sel = ClipSel(id); hap.heavy()
         dClip = f.c; dTi0 = f.ti; dStart0 = f.c.start; dGrab = t + (px - w / 2) / (pps * d) - f.c.start; dPy0 = py; dPlace = null
+        dLastX = px; dragVel = 0f; settle = null
         dragMove(px, py, w, d)
     }
     fun dragMove(px: Float, py: Float, w: Float, d: Float) {
         val c = dClip ?: return; curX = px; curY = py; curW = w; curD = d
+        dragVel = .6f * dragVel + .4f * (px - dLastX); dLastX = px
         val ts = max(0.0, t + (px - w / 2) / (pps * d) - dGrab); val sn = snapTime(ts, c); val tsn = max(0.0, sn.first); showSnap(sn.second)
         val n = project.tracks.size; val ry = py / d - RT.value + sy / d
         var newRow: String? = null; var ri = floor(ry / RH.value).toInt()
@@ -372,22 +397,68 @@ class EditorState(val app: AppState, first: Project) {
     }
     fun dragAuto() {
         if (dClip == null) return
+        dragVel *= .86f
         val edge = 48f * curD; var dir = 0f
         if (curX < edge) dir = -(edge - curX) / edge else if (curX > curW - edge) dir = (curX - (curW - edge)) / edge
         if (dir != 0f) { seekTo(t + dir * (420.0 / pps) / 60); dragMove(curX, curY, curW, curD) }
     }
     fun dragAbort() { dClip = null; drag = null; snapLine = null }
     fun dragEnd() {
-        val c = dClip ?: return; val pl = dPlace ?: Place(ti = dTi0, start = dStart0)
+        val c = dClip ?: return; val pl = dPlace ?: Place(ti = dTi0, start = dStart0); val dg = drag
         dClip = null; drag = null; snapLine = null
         project = dropClip(project, c.id, dTi0, pl); commit(); hap.confirm()
+        // klip tidak "lompat" ke slot: ia meluncur dari posisi jari ke posisi akhir dengan spring (lihat ClipView)
+        val nf = project.find(c.id)
+        if (dg != null && nf != null) {
+            val d = curD
+            settle = SettleUi(c.id, (dStart0 * pps * d + dg.ox - nf.c.start * pps * d).toFloat(), (dTi0 - nf.ti) * RH.value * d + dg.oy)
+        }
     }
+
+    /* ---------- drag titik keyframe (dari timeline utama maupun strip keyframe di inspektur) ---------- */
+    private var kdBase: Clip? = null; private var kdGrab = 0.0; private var kdFromTl = false
+    private var kdX = 0f; private var kdW = 1f; private var kdD = 1f
+    /** Mulai drag. Dari timeline: isi px/w/d (posisi jari, lebar timeline, density). Dari inspektur: biarkan default. */
+    fun kfBegin(id: String, ts: List<Double>, px: Float = 0f, w: Float = 0f, d: Float = 1f) {
+        if (lockId != null && lockId != id) return
+        val c = clipOf(id) ?: return; if (ts.isEmpty()) return
+        sel = ClipSel(id); kdBase = c; kd = KdUi(id, ts, 0.0); hap.heavy()
+        kdFromTl = w > 1f; kdX = px; kdW = w.coerceAtLeast(1f); kdD = d
+        kdGrab = if (kdFromTl) t + (px - w / 2) / (pps * d) - c.start - ts.first() else 0.0
+    }
+    /** drag dari timeline: posisi absolut jari -> waktu key (ikut auto-scroll di tepi) */
+    fun kfMoveTo(px: Float, w: Float, d: Float) {
+        val b = kdBase ?: return; val u = kd ?: return; kdX = px; kdW = w; kdD = d
+        val local = t + (px - w / 2) / (pps * d) - b.start - kdGrab
+        kfDrag(local - u.ts.first(), 10.0 / pps)
+    }
+    fun kfAuto() {
+        if (kd == null || !kdFromTl) return
+        val edge = 48f * kdD; var dir = 0f
+        if (kdX < edge) dir = -(edge - kdX) / edge else if (kdX > kdW - edge) dir = (kdX - (kdW - edge)) / edge
+        if (dir != 0f) { seekTo(t + dir * (420.0 / pps) / 60); kfMoveTo(kdX, kdW, kdD) }
+    }
+    /** `raw` = geseran yang diminta (dtk), `th` = ambang magnet (dtk). Magnet ke playhead / awal / akhir klip, lalu ke grid frame. */
+    fun kfDrag(raw: Double, th: Double) {
+        val b = kdBase ?: return; val u = kd ?: return; val ts = u.ts
+        var delta = clampKfDelta(b, ts, raw); var line: Double? = null
+        if (st.snap) {
+            val pts = doubleArrayOf(t - b.start, 0.0, b.dur); var bd = th
+            for (k in ts) for (p in pts) { val dd = abs(k + delta - p); if (dd < bd) { bd = dd; delta = p - k; line = b.start + p } }
+        }
+        if (line == null) { val f = project.fps.coerceAtLeast(1).toDouble(); val k0 = ts.first(); delta = Math.round((k0 + delta) * f) / f - k0 }
+        delta = clampKfDelta(b, ts, delta)
+        project = project.mapClip(b.id) { moveKfGroup(b, ts, delta) }
+        kd = KdUi(b.id, ts, delta); showSnap(line)
+    }
+    fun kfEnd() { if (kd == null) return; kd = null; kdBase = null; snapLine = null; commit(); hap.confirm() }
+    fun kfAbort() { val b = kdBase; kd = null; kdBase = null; snapLine = null; if (b != null) project = project.mapClip(b.id) { b } }
 
     /* ---------- trim ---------- */
     private var tId = ""; private var tSide = 'r'; private var tStart = 0.0; private var tDur = 0.0; private var tIn = 0.0
     private var tPrev: Clip? = null; private var tNext: Clip? = null
     fun trimInit(id: String, side: Char) {
-        val f = project.find(id) ?: return; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn
+        val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn
         val tr = project.tracks[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); hap.tick()
     }
     fun trimMove(dxPx: Float, d: Float) {
@@ -406,7 +477,7 @@ class EditorState(val app: AppState, first: Project) {
             modify(tId) { it.copy(start = r3(ns), dur = r3(endF - ns), inn = if (it.type == "media") max(0.0, tIn + (ns - tStart) * it.speed) else it.inn) }
         }
     }
-    fun trimEnd() { snapLine = null; commit() }
+    fun trimEnd() { snapLine = null; trimming = null; commit() }
 
     /* ---------- stage ---------- */
     fun pick(px: Float, py: Float, g: StageGeo, only: String? = null): Layer? {
@@ -694,10 +765,23 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
     }
 }
 
+/** Pita transisi di dalam kotak klip: pekat di titik sambung, memudar ke ujung, bergaris miring, ditutup "kait" di ujung jendela transisi. */
+private fun DrawScope.drawTransBand(x0: Float, x1: Float, joinLeft: Boolean, tint: Color, on: Color) {
+    val h = size.height
+    clipRect(x0, 0f, x1, h) {
+        val a = Offset(if (joinLeft) x0 else x1, 0f); val b = Offset(if (joinLeft) x1 else x0, 0f)
+        drawRect(Brush.linearGradient(listOf(tint.copy(alpha = .70f), tint.copy(alpha = .16f)), start = a, end = b))
+        val gap = 9.dp.toPx(); val sw = 2.dp.toPx(); var x = x0 - h
+        while (x < x1) { drawLine(on.copy(alpha = .20f), Offset(x, h), Offset(x + h, 0f), sw); x += gap }
+        val capW = 3.dp.toPx(); val capX = if (joinLeft) x1 - capW - 1.dp.toPx() else x0 + 1.dp.toPx()
+        drawRoundRect(tint, Offset(capX, h * .18f), Size(capW, h * .64f), CornerRadius(capW / 2))
+    }
+}
+
 @Composable
-fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
+fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Double = 0.0, outD: Double = 0.0) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    val (bg, fg) = when (c.type) { "text" -> cs.tertiaryContainer to cs.onTertiaryContainer; "shape" -> cs.secondaryContainer to cs.onSecondaryContainer; else -> cs.primaryContainer to cs.onPrimaryContainer }
+    val bg = when (c.type) { "text" -> cs.tertiaryContainer; "shape" -> cs.secondaryContainer; else -> cs.primaryContainer }
     val dn = LocalDensity.current.density
     val leftPx = (c.start * ed.pps * dn).roundToInt(); val fullPx = ((c.start + c.dur) * ed.pps * dn).roundToInt() - leftPx
     // Klip selalu memanjang linear sesuai zoom. Kalau lebarnya melewati batas layout Compose, hanya jendela di sekitar layar yang dibuat.
@@ -706,15 +790,59 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
     val winOff = if (!huge) 0 else max(0, (win - 1) * CHK)
     val wPx = (if (!huge) fullPx else min(fullPx, (win + 2) * CHK) - winOff).coerceAtLeast(2)
     val w = (wPx / dn).dp
+
+    // ---- status interaksi (derivedStateOf: hanya recompose saat nilainya berubah, bukan tiap gerakan jari) ----
+    val dragging by remember(c.id) { derivedStateOf { ed.drag?.id == c.id } }
+    val trimmingMe by remember(c.id) { derivedStateOf { ed.trimming == c.id } }
+    val kdMine by remember(c.id) { derivedStateOf { ed.kd?.id == c.id } }
+
+    // ---- gerak: semuanya pegas, tidak ada yang patah ----
     val ring by animateDpAsState(if (selected) 3.dp else 0.dp, m.bounce(1), label = "ring")
-    val hw by animateDpAsState(if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
-    val kdS by animateDpAsState(if (selected) 13.dp else 9.dp, m.bounce(1), label = "kd")
-    val shape = RoundedCornerShape(14.dp)
+    val hw by animateDpAsState(if (trimmingMe) 30.dp else if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
+    val gripH by animateDpAsState(if (trimmingMe) 26.dp else 16.dp, m.bounce(1), label = "gh")
+    val gripW by animateDpAsState(if (trimmingMe) 5.dp else 3.dp, m.bounce(1), label = "gw")
+    val kdS by animateDpAsState(if (selected) 7.5.dp else 5.5.dp, m.bounce(1), label = "kd")
+    // radius ikut "morph": diam 16, terpilih 12 (lebih tegas), diangkat 24 (membulat seperti kapsul)
+    val rad by animateDpAsState(if (dragging) 24.dp else if (selected) 12.dp else 16.dp, m.bounce(1), label = "rad")
+    val lift by animateFloatAsState(if (dragging) 1f else 0f, m.bounce(2), label = "lift")
+    val kLift by animateFloatAsState(if (kdMine) 1f else 0f, m.bounce(2), label = "klift")
+    val tInA by animateFloatAsState(inD.toFloat() / 2f, m.bounce(1), label = "tin")
+    val tOutA by animateFloatAsState(outD.toFloat() / 2f, m.bounce(1), label = "tout")
+    val pop = remember { Animatable(.88f) }
+    LaunchedEffect(Unit) { pop.animateTo(1f, m.bounce<Float>(2)) }
+    val clipShape = RoundedCornerShape(rad.coerceAtLeast(0.dp))
+
+    // meluncur ke posisi akhir setelah dilepas (lihat EditorState.dragEnd): klip tidak lompat, ia "mendarat"
+    val ox = remember { Animatable(0f) }; val oy = remember { Animatable(0f) }
+    var applied by remember { mutableStateOf<SettleUi?>(null) }
+    LaunchedEffect(ed.settle) {
+        val s = ed.settle
+        if (s != null && s.id == c.id) {
+            ox.snapTo(s.dx); oy.snapTo(s.dy); applied = s
+            launch { ox.animateTo(0f, spring<Float>(.62f, 300f)) }
+            oy.animateTo(0f, spring<Float>(.62f, 300f))
+            if (ed.settle === s) ed.settle = null
+        }
+    }
+    // miring sesuai arah geser saat diangkat, lalu goyang kembali tegak saat dilepas
+    val tilt = remember { Animatable(0f) }; var wasDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(dragging) {
+        if (dragging) wasDragging = true
+        else if (wasDragging) { wasDragging = false; tilt.snapTo((ed.dragVel * .22f).coerceIn(-5f, 5f)); ed.dragVel = 0f; tilt.animateTo(0f, spring<Float>(.35f, 280f)) }
+    }
     val kfs = remember(c.kf) { kfTimes(c) }
     Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(winOff, 0) }.width(w).height(CH).graphicsLayer {
-        val dg = ed.drag
-        if (dg != null && dg.id == c.id) { translationX = dg.ox; translationY = dg.oy; scaleX = 1.05f; scaleY = 1.05f }
-    }.clip(shape).background(bg)) {
+        val dg = ed.drag; val s = ed.settle; val mine = dg != null && dg.id == c.id
+        var tx = 0f; var ty = 0f
+        if (mine) { tx = dg!!.ox; ty = dg.oy }
+        else if (s != null && s.id == c.id) { if (applied === s) { tx = ox.value; ty = oy.value } else { tx = s.dx; ty = s.dy } }
+        translationX = tx; translationY = ty
+        val sc = (1f + .06f * lift) * pop.value; scaleX = sc; scaleY = sc
+        rotationZ = if (mine) (ed.dragVel * .22f).coerceIn(-5f, 5f) else tilt.value
+        shadowElevation = (if (selected) 3.dp.toPx() else 0f) + 18.dp.toPx() * lift
+        this.shape = clipShape; clip = false
+        alpha = ((pop.value - .88f) / .06f).coerceIn(0f, 1f)
+    }.clip(clipShape).background(bg)) {
         val mr = c.m
         if (mr != null && mr.kind == "sample") Box(Modifier.fillMaxSize().background(Color(oklch(.8, .09, mr.hue.toDouble()))))
         else if (mr != null && mr.thumb != null) {
@@ -729,8 +857,21 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
             }
         }
         if (bad) Box(Modifier.fillMaxSize().background(cs.errorContainer.copy(alpha = .75f)))
+
+        // ---- indikator transisi: dari mana sampai mana efeknya berlaku (pita di awal klip ini + pita di akhir klip sebelumnya) ----
+        if (tInA > .004f || tOutA > .004f) {
+            val tTint = cs.tertiary; val tOn = cs.onTertiary
+            Canvas(Modifier.fillMaxSize()) {
+                val pp = ed.pps * dn
+                val bl = (tInA * pp).coerceIn(0f, fullPx / 2f); val br = (tOutA * pp).coerceIn(0f, fullPx / 2f)
+                if (bl > 1f && winOff == 0) drawTransBand(0f, bl, true, tTint, tOn)
+                if (br > 1f && winOff + wPx >= fullPx) drawTransBand(size.width - br, size.width, false, tTint, tOn)
+            }
+        }
+
         val icon = when (c.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> if (mr?.kind == "image") Icons.Rounded.Image else Icons.Rounded.Movie }
-        val label = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; else -> c.name + (if (c.speed != 1.0) " · ${c.speed}x" else "") }
+        val label0 = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; else -> c.name + (if (c.speed != 1.0) " · ${c.speed}x" else "") }
+        val label = if (trimmingMe) label0 + " · " + fmtKfTime(c.dur) else label0
         if (w >= 60.dp) Row(Modifier.layout { mea, cs0 ->
                 val pl = mea.measure(cs0.copy(maxWidth = (wPx - 12 * dn).roundToInt().coerceAtLeast(0)))
                 val sticky = (ed.t * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff).toInt().coerceIn(0, max(0, (wPx - pl.width - 12 * dn).toInt()))
@@ -740,82 +881,159 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean) {
             Ic(if (bad) Icons.Rounded.Warning else icon, tint = cs.inverseOnSurface, size = 13.dp)
             Text(if (bad) "Missing · $label" else label, Modifier.weight(1f, fill = false), color = cs.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip)
         }
-        val kc = if (selected) cs.tertiary else cs.primary
+
+        // ---- titik keyframe: permata yang morph jadi cookie saat playhead lewat, terangkat + berhalo saat di-drag ----
+        val kc = if (selected) cs.tertiary else cs.primary; val kRing = cs.surface; val kCore = cs.surface
         Canvas(Modifier.fillMaxSize()) {
-            val sz = kdS.toPx()
+            val r = kdS.toPx(); val cy = size.height - 14.dp.toPx(); val reach = 22.dp.toPx()
+            val phx = (ed.t * ed.pps * dn - leftPx - winOff).toFloat(); val u = ed.kd
+            val xs = ArrayList<Float>(kfs.size)
+            for (kt in kfs) { if (kt < 0 || kt > c.dur) continue; val x = (kt / c.dur).toFloat() * fullPx - winOff; if (x < -30f || x > size.width + 30f) continue; xs.add(x) }
+            // garis penghubung antar-key: memperlihatkan rentang animasi
+            for (i in 0 until xs.size - 1) drawLine(kc.copy(alpha = .45f), Offset(xs[i], cy), Offset(xs[i + 1], cy), 2.5.dp.toPx(), StrokeCap.Round)
             for (kt in kfs) {
                 if (kt < 0 || kt > c.dur) continue
-                val x = (kt / c.dur).toFloat() * fullPx - winOff; if (x < -30f || x > size.width + 30f) continue; val y = size.height - (if (selected) 4 else 5).dp.toPx() - sz / 2
-                withTransform({ translate(x, y); rotate(45f, Offset.Zero) }) { drawRoundRect(kc, Offset(-sz / 2, -sz / 2), Size(sz, sz), CornerRadius(2.5.dp.toPx())) }
+                val x = (kt / c.dur).toFloat() * fullPx - winOff; if (x < -30f || x > size.width + 30f) continue
+                val isDrag = u != null && u.id == c.id && u.ts.any { abs(it + u.delta - kt) < .0015 }
+                val morph = if (isDrag) 1f else kfProximity(x, phx, reach)
+                drawKfMarker(Offset(x, cy), r, morph, if (isDrag) kLift else 0f, if (isDrag) cs.tertiary else kc, kRing, kCore)
             }
         }
         if (hw > 0.5.dp) {
-            if (winOff == 0) Box(Modifier.align(Alignment.CenterStart).width(hw).fillMaxHeight().clip(RoundedCornerShape(14.dp, 0.dp, 0.dp, 14.dp)).background(cs.primary), Alignment.Center) { Box(Modifier.size(3.dp, 16.dp).clip(RoundedCornerShape(2.dp)).background(cs.onPrimary)) }
-            if (winOff + wPx >= fullPx) Box(Modifier.align(Alignment.CenterEnd).width(hw).fillMaxHeight().clip(RoundedCornerShape(0.dp, 14.dp, 14.dp, 0.dp)).background(cs.primary), Alignment.Center) { Box(Modifier.size(3.dp, 16.dp).clip(RoundedCornerShape(2.dp)).background(cs.onPrimary)) }
+            val gripC = if (trimmingMe) cs.tertiary else cs.primary; val gripOn = if (trimmingMe) cs.onTertiary else cs.onPrimary
+            if (winOff == 0) Box(Modifier.align(Alignment.CenterStart).width(hw).fillMaxHeight().clip(RoundedCornerShape(rad, 0.dp, 0.dp, rad)).background(gripC), Alignment.Center) { Box(Modifier.size(gripW, gripH).clip(RoundedCornerShape(3.dp)).background(gripOn)) }
+            if (winOff + wPx >= fullPx) Box(Modifier.align(Alignment.CenterEnd).width(hw).fillMaxHeight().clip(RoundedCornerShape(0.dp, rad, rad, 0.dp)).background(gripC), Alignment.Center) { Box(Modifier.size(gripW, gripH).clip(RoundedCornerShape(3.dp)).background(gripOn)) }
         }
-        if (ring > 0.dp) Box(Modifier.fillMaxSize().border(ring, cs.primary, shape))
+        if (ring > 0.dp) Box(Modifier.fillMaxSize().border(ring, cs.primary, clipShape))
     }
 }
+
+private class CRef(val ti: Int, val ci: Int, val tr: Track, val c: Clip)
+
+/** Satu klip di timeline: posisi (waktu & baris) beranimasi pegas, kecuali saat di-trim / baru dilepas dari drag. */
+@Composable
+private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boolean) {
+    val c = r.c; val ti = r.ti
+    val xs = remember { Animatable(c.start.toFloat()) }; val rs = remember { Animatable(ti.toFloat()) }
+    val snapNow = ed.trimming == c.id || ed.settle?.id == c.id
+    LaunchedEffect(c.start, ti) {
+        if (snapNow) { xs.snapTo(c.start.toFloat()); rs.snapTo(ti.toFloat()) }
+        else {
+            launch { xs.animateTo(c.start.toFloat(), spring<Float>(.82f, 420f)) }
+            rs.animateTo(ti.toFloat(), spring<Float>(.82f, 420f))
+        }
+    }
+    val raised by remember(c.id) { derivedStateOf { ed.drag?.id == c.id || ed.settle?.id == c.id } }
+    val prev = r.tr.clips.getOrNull(r.ci - 1); val next = r.tr.clips.getOrNull(r.ci + 1)
+    val ct = c.trans; val nt = next?.trans
+    val inD = if (prev != null && ct != null && ct.type != "none" && adj(prev, c)) ct.dur else 0.0
+    val outD = if (next != null && nt != null && nt.type != "none" && adj(c, next)) nt.dur else 0.0
+    Box(Modifier.zIndex(if (raised) 1f else 0f).offset { IntOffset((xs.value * ed.pps * density).roundToInt(), ((RT.value + rs.value * RH.value) * density - ed.sy).roundToInt()) }) {
+        ClipView(ed, c, selected, c.id in ed.missing, inD, outD)
+    }
+    if (prev != null && adj(prev, c)) JoinChip(ed, c, selJoin, { xs.value }, { rs.value })
+}
+
+@Composable
+private fun Lane(ed: EditorState, ti: Int, hot: Boolean, wDp: Dp) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
+    val a by animateFloatAsState(if (hot) 1f else 0f, m.bounce(1), label = "lane")
+    val col = androidx.compose.ui.graphics.lerp(cs.surfaceContainer.copy(alpha = .6f), cs.tertiaryContainer.copy(alpha = .75f), a.coerceIn(0f, 1f))
+    Box(Modifier.offset { IntOffset(8.dp.roundToPx(), ((RT.value + ti * RH.value) * density - ed.sy).roundToInt()) }
+        .size((wDp - 16.dp).coerceAtLeast(0.dp), CH).clip(RoundedCornerShape(18.dp)).background(col))
+}
+
+@Composable
+private fun DropSlot(ed: EditorState, sl: Place, dur: Double, n: Int, color: Color) {
+    val m = LocalMotion.current; val d = LocalDensity.current.density
+    val bar = sl.newRow != null
+    val topDp = if (bar) (if (sl.newRow == "top") RT.value - 8 else RT.value + n * RH.value - 6) else RT.value + sl.ti * RH.value
+    val x by animateFloatAsState(sl.start.toFloat(), spring(.8f, 700f), label = "sx")
+    val y by animateFloatAsState(topDp, spring(.75f, 600f), label = "sy")
+    val hA by animateDpAsState(if (bar) 6.dp else CH, m.bounce(1), label = "sh")
+    Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset((x * ed.pps * density).roundToInt(), (y * density - ed.sy).roundToInt()) }
+        .width((dur * ed.pps).coerceAtMost(240_000.0 / d).dp).height(hA)
+        .drawBehind {
+            if (bar) drawRoundRect(color, cornerRadius = CornerRadius(3.dp.toPx()))
+            else drawRoundRect(color, cornerRadius = CornerRadius(18.dp.toPx()), style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 9.dp.toPx()))))
+        })
+}
+
+/** Waktu di dalam kepala playhead: hanya komposisi ini yang berulang tiap frame saat scrub. */
+@Composable
+private fun HeadTime(ed: EditorState, a: Float) {
+    val cs = MaterialTheme.colorScheme
+    Text(fmtLabel(ed.t, ed.project.fps), Modifier.graphicsLayer { alpha = a }, color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800),
+        style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
+}
+
+private class TipHold { var text = ""; var abs = 0.0; var row = 0 }
 
 @Composable
 fun Timeline(ed: EditorState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val d = LocalDensity.current.density
     val dragId by remember { derivedStateOf { ed.drag?.id } }
     LaunchedEffect(dragId) { if (dragId != null) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.dragAuto() } }
+    val kdOn by remember { derivedStateOf { ed.kd != null } }
+    LaunchedEffect(kdOn) { if (kdOn) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.kfAuto() } }
     val primary = cs.primary; val tertiary = cs.tertiary
     val playScale by animateFloatAsState(if (ed.playing) 1f else 0f, m.bounce(2), label = "pl")
+    val scrubA by animateFloatAsState(if (ed.scrubbing) 1f else 0f, m.bounce(2), label = "scrub")
+    val hotTi by remember { derivedStateOf { ed.drag?.slot?.let { if (it.newRow == null) it.ti else -1 } ?: -1 } }
+    val hold = remember { TipHold() }
+    val kdv = ed.kd
+    if (kdv != null) ed.project.find(kdv.id)?.let { f -> hold.text = fmtKfTime(kdv.ts.first() + kdv.delta); hold.abs = f.c.start + kdv.ts.first() + kdv.delta; hold.row = f.ti }
     Box(modifier.clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerLow).onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
+        // jalur (lane) tiap baris: struktur terbaca jelas, dan jalur tujuan menyala saat klip diseret ke atasnya
+        val wDp = (ed.tlWpx / d).dp
+        ed.project.tracks.forEachIndexed { ti, _ -> key(ti) { Lane(ed, ti, hotTi == ti, wDp) } }
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width / 2f - (ed.t * ed.pps * density).toFloat() }) {
             val p = ed.project; val sel = ed.sel
-            p.tracks.forEachIndexed { ti, tr ->
-                tr.clips.forEachIndexed { ci, c ->
-                    if (c.id == dragId) return@forEachIndexed
-                    key(c.id) {
-                        Box(Modifier.offset { IntOffset((c.start * ed.pps * density).roundToInt(), ((RT.value + ti * RH.value) * density - ed.sy).roundToInt()) }) {
-                            ClipView(ed, c, sel is ClipSel && sel.id == c.id, c.id in ed.missing)
-                        }
-                        val prev = tr.clips.getOrNull(ci - 1)
-                        if (prev != null && adj(prev, c)) JoinChip(ed, c, ti, sel is JoinSel && sel.id == c.id)
-                    }
-                }
-            }
-            val dc = dragId?.let { id -> p.find(id) }
-            if (dc != null) key(dc.c.id) {
-                Box(Modifier.offset { IntOffset((dc.c.start * ed.pps * density).roundToInt(), ((RT.value + dc.ti * RH.value) * density - ed.sy).roundToInt()) }) { ClipView(ed, dc.c, true, dc.c.id in ed.missing) }
-            }
-            // slot indikator drop
+            // satu daftar datar + key(id): klip yang pindah baris tetap membawa state animasinya (tidak "lahir ulang")
+            val refs = ArrayList<CRef>(); p.tracks.forEachIndexed { ti, tr -> tr.clips.forEachIndexed { ci, c -> refs.add(CRef(ti, ci, tr, c)) } }
+            refs.forEach { r -> key(r.c.id) { ClipSlot(ed, r, sel is ClipSel && sel.id == r.c.id, sel is JoinSel && sel.id == r.c.id) } }
+            // slot drop: meluncur pegas antar-baris/antar-posisi
             val dg = ed.drag
-            if (dg?.slot != null) {
-                val sl = dg.slot; val dur = p.find(dg.id)?.c?.dur ?: 1.0; val n = p.tracks.size
-                val topDp = if (sl.newRow != null) (if (sl.newRow == "top") RT.value - 8 else RT.value + n * RH.value - 6) else RT.value + sl.ti * RH.value
-                Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset((sl.start * ed.pps * density).roundToInt(), (topDp * density - ed.sy).roundToInt()) }.width((dur * ed.pps).coerceAtMost(240_000.0 / d).dp).height(if (sl.newRow != null) 6.dp else CH)
-                    .drawBehind {
-                        if (sl.newRow != null) drawRoundRect(tertiary, cornerRadius = CornerRadius(3.dp.toPx()))
-                        else drawRoundRect(tertiary, cornerRadius = CornerRadius(14.dp.toPx()), style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 9.dp.toPx()))))
-                    })
-            }
+            if (dg?.slot != null) DropSlot(ed, dg.slot, p.find(dg.id)?.c?.dur ?: 1.0, p.tracks.size, tertiary)
             val sn = ed.snapLine
-            if (sn != null) Box(Modifier.offset { IntOffset((sn * ed.pps * density).roundToInt() - 1.dp.roundToPx(), 0) }.width(2.dp).fillMaxHeight().background(tertiary))
+            if (sn != null) Box(Modifier.offset { IntOffset((sn * ed.pps * density).roundToInt() - 1.dp.roundToPx(), 0) }.width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(tertiary))
         }
         if (ed.project.tracks.isEmpty()) Column(Modifier.align(Alignment.Center).padding(top = 30.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Ic(Icons.Rounded.AddCircle, tint = cs.onSurfaceVariant); Text("Tap Add to place your first layer", color = cs.onSurfaceVariant, fontWeight = FontWeight(650), fontSize = 14.sp)
         }
         Ruler(ed, Modifier.fillMaxWidth().height(30.dp).background(cs.surfaceContainerLow))
-        // playhead
+        // playhead: batang + kepala. Saat scrub kepala melebar jadi pil berisi waktu; saat play ia menyempit & memanjang.
         Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(primary))
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { scaleX = 1f - .3f * playScale; scaleY = 1f + .15f * playScale }.size(18.dp).clip(RoundedCornerShape((9 - 4 * playScale).dp)).background(primary))
+        val headW = (18f + 42f * scrubA).dp; val headH = (18f + 6f * scrubA).dp; val headR = (9f - 4f * playScale * (1f - scrubA) + 3f * scrubA).dp
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; scaleX = 1f - .3f * playScale * k; scaleY = 1f + .15f * playScale * k }
+            .size(headW, headH).clip(RoundedCornerShape(headR.coerceAtLeast(0.dp))).background(primary), Alignment.Center) {
+            if (scrubA > .25f) HeadTime(ed, ((scrubA - .25f) / .5f).coerceIn(0f, 1f))
+        }
+        // gelembung waktu saat titik keyframe di-drag
+        Box(Modifier.offset { IntOffset((ed.tlWpx / 2f + ((hold.abs - ed.t) * ed.pps * density).toFloat() - 36.dp.toPx()).roundToInt(), max(2.dp.toPx(), (RT.value + hold.row * RH.value - 30f) * density - ed.sy).roundToInt()) }.width(72.dp), Alignment.TopCenter) {
+            KfTip(hold.text, kdv != null)
+        }
     }
 }
 
 @Composable
-private fun JoinChip(ed: EditorState, c: Clip, ti: Int, selected: Boolean) {
+private fun JoinChip(ed: EditorState, c: Clip, selected: Boolean, x: () -> Float, row: () -> Float) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    val has = c.trans != null && c.trans.type != "none"
-    val r by animateDpAsState(if (selected) 8.dp else 13.dp, m.bounce(1), label = "r"); val sc by animateFloatAsState(if (selected) 1.25f else 1f, m.bounce(1), label = "s")
-    val bg = if (selected) cs.tertiary else if (has) cs.primary else cs.surfaceContainerHighest
-    val fg = if (selected) cs.surface else if (has) cs.onPrimary else cs.onSurfaceVariant
-    Box(Modifier.offset { IntOffset((c.start * ed.pps * density).roundToInt() - 13.dp.roundToPx(), ((RT.value + ti * RH.value + 13) * density - ed.sy).roundToInt()) }
-        .graphicsLayer { scaleX = sc; scaleY = sc }.size(26.dp).clip(RoundedCornerShape(r)).background(bg), Alignment.Center) { Ic(if (has) Icons.Rounded.Animation else Icons.Rounded.Add, tint = fg, size = 16.dp) }
+    val tr = c.trans; val has = tr != null && tr.type != "none"
+    // tanpa transisi: kotak "+" kecil. Ada transisi: lingkaran. Terpilih: melebar jadi pil berisi nama + durasi.
+    val wdt by animateDpAsState(if (selected && has) 104.dp else 26.dp, m.bounce(2), label = "jw")
+    val r by animateDpAsState(if (selected) 13.dp else if (has) 13.dp else 9.dp, m.bounce(1), label = "r")
+    val sc by animateFloatAsState(if (selected) 1.12f else 1f, m.bounce(1), label = "s")
+    val bg by animateColorAsState(if (selected) cs.tertiary else if (has) cs.primary else cs.surfaceContainerHighest, tween(220), label = "jbg")
+    val fg = if (selected) cs.onTertiary else if (has) cs.onPrimary else cs.onSurfaceVariant
+    val name = TRANS.firstOrNull { it.first == tr?.type }?.second ?: ""
+    Box(Modifier.zIndex(.5f).offset { IntOffset((x() * ed.pps * density).roundToInt() - (wdt.toPx() / 2f).roundToInt(), ((RT.value + row() * RH.value + 13) * density - ed.sy).roundToInt()) }
+        .graphicsLayer { scaleX = sc; scaleY = sc }.size(wdt, 26.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg), Alignment.Center) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Ic(if (has) Icons.Rounded.Animation else Icons.Rounded.Add, tint = fg, size = 16.dp)
+            if (wdt > 60.dp && tr != null) Text("$name · ${String.format(java.util.Locale.US, "%.1f", tr.dur)}s", color = fg, fontSize = 11.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
+        }
+    }
 }
 
 fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
@@ -828,39 +1046,54 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
         if (mode == "trim") ed.trimInit(hit.clip!!.id, hit.side)
         val t0 = ed.t; val sy0 = ed.sy; val canLong = hit.kind == HitKind.Clip
         var lastX = x0; var lastMs = down.uptimeMillis; var vel = 0f; var pinchD0 = 1f; var pps0 = ed.pps
-        while (true) {
-            val rem = 280L - (SystemClock.uptimeMillis() - down.uptimeMillis)
-            val ev = if (mode == "down" && canLong) { if (rem <= 0L) null else withTimeoutOrNull(rem) { awaitPointerEvent() } } else awaitPointerEvent()
-            if (ev == null) { ed.dragStart(hit.clip!!.id, x0, y0, w, dn); mode = "drag"; continue }
-            val pressed = ev.changes.filter { it.pressed }
-            if (pressed.size >= 2) {
-                val dd = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
-                if (mode != "pinch") { if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
-                ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 2400f); ev.changes.forEach { it.consume() }; continue
-            }
-            if (mode == "pinch") { if (pressed.isEmpty()) break else continue }
-            val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
-            val px = ch.position.x; val py = ch.position.y; val dx = px - x0; val dy = py - y0
-            if (!ch.pressed) {
-                when (mode) {
-                    "down" -> ed.tap(hit, x0, w, dn)
-                    "scrub" -> ed.fling(-vel / (ed.pps * dn).toDouble())
-                    "drag" -> ed.dragEnd()
-                    "trim" -> ed.trimEnd()
+        try {
+            while (true) {
+                val rem = 280L - (SystemClock.uptimeMillis() - down.uptimeMillis)
+                val ev = if (mode == "down" && canLong) { if (rem <= 0L) null else withTimeoutOrNull(rem) { awaitPointerEvent() } } else awaitPointerEvent()
+                if (ev == null) { ed.dragStart(hit.clip!!.id, x0, y0, w, dn); mode = "drag"; continue }
+                val pressed = ev.changes.filter { it.pressed }
+                if (pressed.size >= 2) {
+                    val dd = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
+                    if (mode != "pinch") { if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); if (mode == "kd") ed.kfEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
+                    ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 2400f); ev.changes.forEach { it.consume() }; continue
                 }
-                break
+                if (mode == "pinch") { if (pressed.isEmpty()) break else continue }
+                val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
+                val px = ch.position.x; val py = ch.position.y; val dx = px - x0; val dy = py - y0
+                if (!ch.pressed) {
+                    when (mode) {
+                        "down" -> ed.tap(hit, x0, w, dn)
+                        "scrub" -> ed.fling(-vel / (ed.pps * dn).toDouble())
+                        "drag" -> ed.dragEnd()
+                        "trim" -> ed.trimEnd()
+                        "kd" -> ed.kfEnd()
+                    }
+                    break
+                }
+                if (mode == "down" && hypot(dx, dy) > slop) {
+                    // titik keyframe: geser horizontal langsung memindahkan key (tanpa long-press)
+                    if (hit.kind == HitKind.Kd && abs(dx) >= abs(dy)) {
+                        ed.kfBegin(hit.clip!!.id, listOf(hit.kfT), x0, w, dn)
+                        if (ed.kd != null) mode = "kd"
+                    }
+                    if (mode == "down") {
+                        val selClip = hit.kind == HitKind.Clip && (ed.sel as? ClipSel)?.id == hit.clip?.id
+                        mode = if (selClip) { ed.dragStart(hit.clip!!.id, x0, y0, w, dn); "drag" } else if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
+                    }
+                    if (mode == "scrub") ed.scrubbing = true
+                }
+                when (mode) {
+                    "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.seekFrame(t0 - dx / (ed.pps * dn)) }
+                    "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
+                    "drag" -> ed.dragMove(px, py, w, dn)
+                    "trim" -> ed.trimMove(dx, dn)
+                    "kd" -> ed.kfMoveTo(px, w, dn)
+                }
+                if (mode != "down") ch.consume()
             }
-            if (mode == "down" && hypot(dx, dy) > slop) {
-                val selClip = hit.kind == HitKind.Clip && (ed.sel as? ClipSel)?.id == hit.clip?.id
-                mode = if (selClip) { ed.dragStart(hit.clip!!.id, x0, y0, w, dn); "drag" } else if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
-            }
-            when (mode) {
-                "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.seekFrame(t0 - dx / (ed.pps * dn)) }
-                "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
-                "drag" -> ed.dragMove(px, py, w, dn)
-                "trim" -> ed.trimMove(dx, dn)
-            }
-            if (mode != "down") ch.consume()
+        } finally {
+            ed.scrubbing = false
+            if (ed.kd != null) ed.kfEnd()
         }
     }
 }
@@ -1100,17 +1333,73 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
 
 @Composable
 private fun EditorTop(ed: EditorState, onBack: () -> Unit) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val focus = LocalFocusManager.current
-    var name by remember(ed.project.name) { mutableStateOf(ed.project.name) }; var foc by remember { mutableStateOf(false) }
-    val r by animateDpAsState(if (foc) 18.dp else 12.dp, m.bounce(1), label = "nr")
-    val bg by androidx.compose.animation.animateColorAsState(if (foc) cs.surfaceContainerHighest else Color.Transparent, tween(200), label = "nb")
+    val m = LocalMotion.current
+    var editing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = statusTop() + 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         IBtn(Icons.AutoMirrored.Rounded.ArrowBack, onBack)
-        BasicTextField(name, { name = it.take(40) }, Modifier.weight(1f).clip(RoundedCornerShape(r)).background(bg).padding(horizontal = 10.dp, vertical = 9.dp).onFocusChanged { if (foc && !it.isFocused) ed.rename(name); foc = it.isFocused },
-            textStyle = TextStyle(color = cs.onSurface, fontSize = 17.sp, fontWeight = FontWeight(750)), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
-        Chip(ed.project.canvas.rid, { openCanvasPanel(ed) }, icon = Icons.Rounded.AspectRatio)
-        Btn("Export", { openExportPanel(ed) }, size = BS.Sm)
+        ProjectName(ed, Modifier.weight(1f)) { editing = it }
+        // saat mengetik nama, kontrol di kanan menyingkir (menyusut membal) supaya field punya ruang lega
+        AnimatedVisibility(!editing, enter = fadeIn(tween(180, 60)) + expandHorizontally(m.spatial(2)), exit = fadeOut(tween(90)) + shrinkHorizontally(m.spatial(2))) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Chip(ed.project.canvas.rid, { openCanvasPanel(ed) }, icon = Icons.Rounded.AspectRatio)
+                Btn("Export", { openExportPanel(ed) }, size = BS.Sm)
+            }
+        }
+    }
+}
+
+/**
+ * Nama project. Diam: pil bertepi jelas + ikon pensil (jelas bisa diketuk). Diketuk: morph jadi field dengan
+ * semua teks terpilih (ketik langsung = ganti nama), tombol hapus, penghitung karakter, dan tombol centang.
+ * Selesai: centang / Done di keyboard / ketuk di luar = simpan. Back = batal. Nama kosong = nama lama dipertahankan.
+ */
+@Composable
+private fun ProjectName(ed: EditorState, modifier: Modifier, onEditing: (Boolean) -> Unit) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current; val focus = LocalFocusManager.current
+    val name = ed.project.name; val max = 40
+    var editing by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    var tf by remember { mutableStateOf(TextFieldValue(name)) }
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(editing) { onEditing(editing); if (editing) { delay(60); runCatching { fr.requestFocus() } } }
+    fun finish(save: Boolean) {
+        if (!editing) return
+        editing = false; focused = false
+        if (save) { val n = tf.text.trim(); if (n.isNotEmpty() && n != name) { ed.rename(n); hap.confirm(); Toasts.show("Renamed") } } else tf = TextFieldValue(name)
+        focus.clearFocus()
+    }
+    BackHandler(enabled = editing) { finish(false) }
+    val bdW by animateDpAsState(if (editing) 2.dp else 0.dp, m.bounce(1), label = "nbd")
+    Box(modifier.animateContentSize(m.spatial<androidx.compose.ui.unit.IntSize>(2))) {
+        AnimatedContent(editing, transitionSpec = {
+            (fadeIn(tween(160, 70)) + androidx.compose.animation.scaleIn(m.bounce(2), .94f)) togetherWith fadeOut(tween(90))
+        }, label = "nm") { e ->
+            if (!e) MorphSurface(
+                { tf = TextFieldValue(name, TextRange(0, name.length)); editing = true; hap.tick() },
+                Modifier.fillMaxWidth().height(44.dp), rest = 22.dp, pressed = 14.dp, scale = .97f, color = cs.surfaceContainer, align = Alignment.CenterStart,
+            ) {
+                Row(Modifier.padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(name, Modifier.weight(1f, fill = false), color = cs.onSurface, fontSize = 17.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Ic(Icons.Rounded.Edit, tint = cs.onSurfaceVariant, size = 16.dp)
+                }
+            } else Row(
+                Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHighest).border(bdW, cs.primary, RoundedCornerShape(20.dp)).padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BasicTextField(tf, { tf = it.copy(text = it.text.replace("\n", " ").take(max)) },
+                    Modifier.weight(1f).focusRequester(fr).onFocusChanged { if (it.isFocused) focused = true else if (focused) finish(true) },
+                    textStyle = TextStyle(color = cs.onSurface, fontSize = 17.sp, fontWeight = FontWeight(750)), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { finish(true) }),
+                    decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (tf.text.isEmpty()) Text("Project name", color = cs.onSurfaceVariant.copy(alpha = .6f), fontSize = 17.sp, fontWeight = FontWeight(650)); inner() } })
+                if (tf.text.isNotEmpty()) MorphSurface({ tf = TextFieldValue(""); hap.tick() }, Modifier.size(30.dp), rest = 15.dp, pressed = 9.dp, scale = .88f, color = cs.surfaceContainerHigh) {
+                    Ic(Icons.Rounded.Close, tint = cs.onSurfaceVariant, size = 18.dp)
+                }
+                Text("${tf.text.length}/$max", color = if (tf.text.length >= max - 2) cs.error else cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(700), style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
+                MorphSurface({ finish(true) }, Modifier.size(38.dp), rest = 19.dp, pressed = 11.dp, scale = .9f, color = cs.primary) {
+                    Ic(Icons.Rounded.Check, tint = cs.onPrimary, size = 22.dp)
+                }
+            }
+        }
     }
 }
 

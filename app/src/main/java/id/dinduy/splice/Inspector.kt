@@ -549,44 +549,60 @@ private fun kGroups(c: Clip, cur: Double, w: Float, span: Float, dn: Float): Lis
 
 @Composable
 fun KeyScrub(ed: EditorState, id: String) {
-    val cs = MaterialTheme.colorScheme; val tm = rememberTextMeasurer()
+    val cs = MaterialTheme.colorScheme; val tm = rememberTextMeasurer(); val m = LocalMotion.current
     val dur0 = ed.clipOf(id)?.dur ?: 1.0
     var span by remember(id) { mutableFloatStateOf(min(dur0, 4.0).toFloat().coerceAtLeast(.2f)) }
     val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight(700)) }
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
+    val tipStyle = remember(cs.onTertiary) { TextStyle(color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
     val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant
-    Box(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(21.dp, 21.dp, 8.dp, 8.dp)).background(cs.surface).pointerInput(id) {
+    val kLift by animateFloatAsState(if (ed.kd?.id == id) 1f else 0f, m.bounce(2), label = "kslift")
+    Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(21.dp, 21.dp, 8.dp, 8.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false); ed.touchStart()
             val c0 = ed.clipOf(id) ?: return@awaitEachGesture
             val w = size.width.toFloat(); val dn = density; val x0 = down.position.x; val t0 = (ed.t - c0.start).coerceIn(0.0, c0.dur); val s0 = span
-            var pinch = false; var d0 = 1f; var moved = false
-            while (true) {
-                val ev = awaitPointerEvent(); val pr = ev.changes.filter { it.pressed }
-                if (pr.size >= 2) {
-                    val dd = abs(pr[0].position.x - pr[1].position.x).coerceAtLeast(1f)
-                    if (!pinch) { pinch = true; d0 = dd }
-                    span = (s0 * d0 / dd).coerceIn(.2f, max(.2f, c0.dur.toFloat())); ev.changes.forEach { it.consume() }; continue
-                }
-                if (pinch) { if (pr.isEmpty()) break else continue }
-                val ch = ev.changes.first()
-                if (!ch.pressed) {
-                    if (!moved && ch.position.y > size.height - 26 * dn) {
-                        val cur = (ed.t - c0.start).coerceIn(0.0, c0.dur)
-                        kGroups(c0, cur, w, span, dn).firstOrNull { abs(it.x - ch.position.x) <= 20 * dn }?.let { g ->
-                            val a = g.ts.first(); val z = g.ts.last()
-                            if (g.ts.size > 1) span = ((z - a) * 1.8).toFloat().coerceIn(.3f, max(.3f, c0.dur.toFloat()))
-                            ed.animT(c0.start + (a + z) / 2)
-                        }
+            var pinch = false; var d0 = 1f; var moved = false; var kmode = false
+            // menyentuh sebuah titik keyframe (di baris bawah strip) = bisa di-drag; di tempat lain = scrub playhead
+            val grp = if (down.position.y > size.height - 34 * dn) kGroups(c0, t0, w, span, dn).firstOrNull { abs(it.x - x0) <= 22 * dn } else null
+            try {
+                while (true) {
+                    val ev = awaitPointerEvent(); val pr = ev.changes.filter { it.pressed }
+                    if (pr.size >= 2) {
+                        if (kmode) { ed.kfEnd(); kmode = false }
+                        val dd = abs(pr[0].position.x - pr[1].position.x).coerceAtLeast(1f)
+                        if (!pinch) { pinch = true; d0 = dd }
+                        span = (s0 * d0 / dd).coerceIn(.2f, max(.2f, c0.dur.toFloat())); ev.changes.forEach { it.consume() }; continue
                     }
-                    break
+                    if (pinch) { if (pr.isEmpty()) break else continue }
+                    val ch = ev.changes.first()
+                    if (!ch.pressed) {
+                        if (kmode) { ed.kfEnd(); break }
+                        if (!moved && ch.position.y > size.height - 26 * dn) {
+                            val cur = (ed.t - c0.start).coerceIn(0.0, c0.dur)
+                            kGroups(c0, cur, w, span, dn).firstOrNull { abs(it.x - ch.position.x) <= 20 * dn }?.let { g ->
+                                val a = g.ts.first(); val z = g.ts.last()
+                                if (g.ts.size > 1) span = ((z - a) * 1.8).toFloat().coerceIn(.3f, max(.3f, c0.dur.toFloat()))
+                                ed.animT(c0.start + (a + z) / 2)
+                            }
+                        }
+                        break
+                    }
+                    val dx = ch.position.x - x0; val dy = ch.position.y - down.position.y
+                    if (grp != null) {
+                        if (!kmode) {
+                            if (abs(dx) > 8 * dn) { ed.kfBegin(id, grp.ts.toList()); kmode = ed.kd != null; moved = true }
+                            else if (abs(dy) > 10 * dn && abs(dy) > abs(dx)) break   // geseran vertikal = milik scroll sheet
+                        }
+                        if (kmode) { ed.kfDrag((dx * span / w).toDouble(), (10f * dn * span / w).toDouble()); ch.consume() }
+                        continue
+                    }
+                    // geseran vertikal = milik scroll sheet; jangan ditelan
+                    if (!moved && abs(dy) > 10 * dn && abs(dy) > abs(dx)) break
+                    if (abs(dx) > 8 * dn) moved = true
+                    if (moved) { ed.seekTo(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur)); ch.consume() }
                 }
-                val dx = ch.position.x - x0; val dy = ch.position.y - down.position.y
-                // geseran vertikal = milik scroll sheet; jangan ditelan
-                if (!moved && abs(dy) > 10 * dn && abs(dy) > abs(dx)) break
-                if (abs(dx) > 8 * dn) moved = true
-                if (moved) { ed.seekTo(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur)); ch.consume() }
-            }
+            } finally { if (ed.kd != null) ed.kfEnd() }
         }
     }) {
         Canvas(Modifier.fillMaxSize()) {
@@ -606,18 +622,23 @@ fun KeyScrub(ed: EditorState, id: String) {
             }
             val bh = size.height
             drawRoundRect(tert, Offset(half - 2.dp.toPx(), 24.dp.toPx()), Size(4.dp.toPx(), bh - 28.dp.toPx()), CornerRadius(2.dp.toPx()))
-            val cy0 = bh - 13.dp.toPx()
-            drawCircle(tert, 6.dp.toPx(), Offset(half, cy0))
-            for (g in kGroups(c, cur, w, span, density)) {
-                val cy = bh - 13.dp.toPx()
-                withTransform({ translate(g.x, cy); rotate(45f, Offset.Zero) }) {
-                    drawRoundRect(surf, Offset(-7.5.dp.toPx(), -7.5.dp.toPx()), Size(15.dp.toPx(), 15.dp.toPx()), CornerRadius(5.dp.toPx()))
-                    drawRoundRect(tert, Offset(-5.5.dp.toPx(), -5.5.dp.toPx()), Size(11.dp.toPx(), 11.dp.toPx()), CornerRadius(4.dp.toPx()))
-                }
+            val cy = bh - 15.dp.toPx(); val reach = 26.dp.toPx(); val u = ed.kd
+            val gs = kGroups(c, cur, w, span, density)
+            for (k in 0 until gs.size - 1) drawLine(tert.copy(alpha = .35f), Offset(gs[k].x, cy), Offset(gs[k + 1].x, cy), 2.5.dp.toPx(), StrokeCap.Round)
+            for (g in gs) {
+                val isDrag = u != null && u.id == id && g.ts.any { gt -> u.ts.any { abs(it + u.delta - gt) < .0015 } }
+                val morph = if (isDrag) 1f else kfProximity(g.x, half, reach)
+                drawKfMarker(Offset(g.x, cy), 6.5.dp.toPx(), morph, if (isDrag) kLift else 0f, tert, surf, surf)
                 if (g.ts.size > 1) {
                     val lbl = g.ts.size.toString(); val r = tm.measure(lbl, bStyle); val bw = max(18.dp.toPx(), r.size.width + 10.dp.toPx())
-                    drawRoundRect(prim, Offset(g.x + 6.dp.toPx(), cy - 20.dp.toPx()), Size(bw, 16.dp.toPx()), CornerRadius(9.dp.toPx()))
-                    drawTextSafe(tm, lbl, Offset(g.x + 6.dp.toPx() + (bw - r.size.width) / 2, cy - 20.dp.toPx() + (16.dp.toPx() - r.size.height) / 2), bStyle)
+                    drawRoundRect(prim, Offset(g.x + 8.dp.toPx(), cy - 22.dp.toPx()), Size(bw, 16.dp.toPx()), CornerRadius(9.dp.toPx()))
+                    drawTextSafe(tm, lbl, Offset(g.x + 8.dp.toPx() + (bw - r.size.width) / 2, cy - 22.dp.toPx() + (16.dp.toPx() - r.size.height) / 2), bStyle)
+                }
+                if (isDrag && kLift > .02f) {
+                    val lbl = fmtKfTime(g.ts.first()); val r = tm.measure(lbl, tipStyle); val bw = r.size.width + 16.dp.toPx(); val bhh = 20.dp.toPx()
+                    val bx = (g.x - bw / 2).coerceIn(2.dp.toPx(), max(2.dp.toPx(), w - bw - 2.dp.toPx()))
+                    drawRoundRect(tert, Offset(bx, 2.dp.toPx()), Size(bw, bhh), CornerRadius(10.dp.toPx()))
+                    drawTextSafe(tm, lbl, Offset(bx + 8.dp.toPx(), 2.dp.toPx() + (bhh - r.size.height) / 2), tipStyle)
                 }
             }
         }
