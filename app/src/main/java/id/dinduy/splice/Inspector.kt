@@ -22,6 +22,9 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -181,7 +184,7 @@ fun HeadBtn(icon: ImageVector, onClick: () -> Unit, enabled: Boolean = true, sha
 fun SizeBtn(ed: EditorState) = HeadBtn(if (ed.panelBig) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore, { ed.panelBig = !ed.panelBig; ed.panelDragDp = null }, shape = RoundedCornerShape(8.dp, 20.dp, 20.dp, 8.dp))
 
 @Composable
-fun DoneBtn(ed: EditorState) = HeadBtn(Icons.Rounded.Check, { ed.closePanel() }, shape = RoundedCornerShape(18.dp), size = androidx.compose.ui.unit.DpSize(52.dp, 48.dp), done = true)
+fun DoneBtn(ed: EditorState) = HeadBtn(Icons.Rounded.Check, { ed.closePanel() }, shape = RoundedCornerShape(18.dp), size = androidx.compose.ui.unit.DpSize(48.dp, 44.dp), done = true)
 
 /** Header halaman panel biasa (Transition / Canvas / Export). */
 @Composable
@@ -225,17 +228,23 @@ fun SwatchRow(cur: Int?, onPick: (Int?) -> Unit, none: Boolean = false, list: Li
 @Composable
 fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainer).padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), fontWeight = FontWeight(650), fontSize = 16.sp); DSwitch(on, onChange)
     }
 }
 
 /* ================= inspector ================= */
 
+/**
+ * Buka inspektur untuk satu klip. Selama inspektur terbuka, preview dikunci ke klip ini (`ed.lockId`):
+ * objek lain tidak bisa disentuh/dipilih di stage maupun timeline, sampai sheet ditutup.
+ */
 fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false, fromDock: Boolean = true) {
     if (ed.playing) ed.pause()
     ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
-    ed.openPanel(PanelSpec(.62f, fromDock = fromDock) { InspectorPanel(ed, id, tab, focus) })
+    if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
+    ed.openPanel(PanelSpec(.52f, onClose = { ed.lockId = null }, fromDock = fromDock) { InspectorPanel(ed, id, tab, focus) })
+    ed.lockId = id
 }
 
 private fun segAt(c: Clip, k: String, tl: Double): Int {
@@ -246,61 +255,41 @@ private fun segAt(c: Clip, k: String, tl: Double): Int {
 
 @Composable
 fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
-    // hanya baca type & nama (derived): geseran slider/dial tidak lagi me-recompose seluruh sheet
+    // hanya baca type & nama (derived): geseran slider/dial tidak me-recompose seluruh sheet
     val ctype by remember(id) { derivedStateOf { ed.clipOf(id)?.type } }
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
     val type = ctype
     if (type == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    var tab by remember { mutableIntStateOf(startTab) }
-    val typeIcon = when (type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
     Column(Modifier.fillMaxSize()) {
-        // header: ikon di "bercak" bentuk lembut + nama + status, tombol undo/redo/selesai
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.size(46.dp).clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 8.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(typeIcon, tint = cs.onPrimaryContainer, size = 24.dp) }
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text(cname, fontSize = 21.sp, fontWeight = FontWeight(800), letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                KfStatus(ed, id)
-            }
-            HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(22.dp, 8.dp, 8.dp, 22.dp))
-            HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(8.dp, 22.dp, 22.dp, 8.dp))
-            DoneBtn(ed)
-        }
-        // kartu animasi: garis waktu klip + kontrol keyframe
-        Column(Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(cs.primaryContainer).padding(8.dp)) {
-            KeyScrub(ed, id); KeyBar(ed, id)
-        }
-        // tab: kapsul kecil (Arrange / Clip) dengan indikator yang meluncur halus
-        val tabs = listOf(Icons.Rounded.OpenWith to "Arrange", when (type) { "text" -> Icons.Rounded.TextFields to "Text"; "shape" -> Icons.Rounded.Palette to "Shape"; else -> Icons.Rounded.Speed to "Clip" })
-        InspectorTabs(tabs, tab) { hap.tick(); tab = it }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AnimatedContent(tab, transitionSpec = {
-                val f = targetState > initialState
-                (slideInHorizontally(tween(300, easing = SmoothEase)) { if (f) it / 5 else -it / 5 } + fadeIn(tween(220, 40))) togetherWith (slideOutHorizontally(tween(260, easing = SmoothEase)) { if (f) -it / 6 else it / 6 } + fadeOut(tween(120))) using SizeTransform(clip = true) { _, _ -> tween(300, easing = SmoothEase) }
-            }, label = "pane") { n ->
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp + navBottom())) {
-                    if (n == 0) TransformDeck(ed, id) else StylePane(ed, id, focus)
-                }
-            }
-        }
+        InspHeader(ed, id, type, cname)
+        KeyStrip(ed, id)
+        InspBody(ed, id, type, startTab, focus)
     }
 }
 
+/** Header satu baris: ikon jenis klip, nama + status keyframe, undo / redo / selesai. */
 @Composable
-private fun InspectorTabs(tabs: List<Pair<ImageVector, String>>, sel: Int, onSel: (Int) -> Unit) {
+private fun InspHeader(ed: EditorState, id: String, type: String, name: String) {
     val cs = MaterialTheme.colorScheme
-    val tw = 92.dp
-    val ix by animateDpAsState(tw * sel, tween(260, easing = SmoothEase), label = "tabx")
-    Box(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 4.dp).height(36.dp).width(tw * tabs.size + 6.dp).clip(CircleShape).background(cs.surfaceContainerHigh).padding(3.dp)) {
-        Box(Modifier.offset(x = ix).width(tw).fillMaxHeight().clip(CircleShape).background(cs.primary))
-        Row {
-            tabs.forEachIndexed { i, (ic, label) ->
-                val fg by animateColorAsState(if (sel == i) cs.onPrimary else cs.onSurfaceVariant, tween(200), label = "tabf")
-                Row(Modifier.width(tw).fillMaxHeight().clip(CircleShape).clickable { onSel(i) }, Arrangement.Center, Alignment.CenterVertically) {
-                    Ic(ic, tint = fg, size = 16.dp); Spacer(Modifier.width(6.dp)); Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight(700), maxLines = 1)
-                }
-            }
+    val icon = when (type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
+    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(icon, tint = cs.onPrimaryContainer, size = 22.dp) }
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(name, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            KfStatus(ed, id)
         }
+        HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp))
+        HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(7.dp, 20.dp, 20.dp, 7.dp))
+        DoneBtn(ed)
+    }
+}
+
+/** Satu kartu untuk semua kontrol animasi: garis waktu klip (scrub) + prev / play / next / keyframe. */
+@Composable
+private fun KeyStrip(ed: EditorState, id: String) {
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh).padding(5.dp)) {
+        KeyScrub(ed, id); KeyBar(ed, id)
     }
 }
 
@@ -311,56 +300,43 @@ fun KfStatus(ed: EditorState, id: String) {
     StatusLine(if (times.isEmpty()) "No keyframes yet" else if (at) "On keyframe $idx of ${times.size}" else if (times.size == 1) "1 keyframe" else "${times.size} keyframes", times.isNotEmpty(), at)
 }
 
+/* ---------- rel properti: satu baris chip yang memuai (morph) + satu panel kontrol di bawahnya ---------- */
+
+private class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val content: @Composable () -> Unit)
+
 @Composable
-fun PropRow(ed: EditorState, id: String, def: PropDef) {
-    val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme
-    val tl = (ed.t - c.start).coerceIn(0.0, c.dur); val v = valOf(c, def.k, tl); val seg = segAt(c, def.k, ed.t - c.start)
-    val a = c.kf[def.k] ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
-    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 0.dp)) {
-        Row(Modifier.heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Ic(def.icon, size = 18.dp, tint = cs.onSurfaceVariant)
-            Text(def.l, fontSize = 13.sp, fontWeight = FontWeight(700))
-            if (moving) Box(Modifier.size(7.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(2.dp)).background(cs.tertiary))
-            Spacer(Modifier.weight(1f))
-            if (seg >= 0) Box(Modifier.size(30.dp, 26.dp).clip(RoundedCornerShape(9.dp)).background(cs.tertiary).clickable { openCurve(ed, id, def.k, seg) }, Alignment.Center) { Ic(Icons.Rounded.ShowChart, tint = cs.surface, size = 18.dp) }
-            Text(def.f(v), Modifier.clip(RoundedCornerShape(9.dp)).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.sp, fontWeight = FontWeight(750))
+private fun RailChip(item: RailItem, on: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
+    val bg by animateColorAsState(if (on) cs.primary else Color.Transparent, tween(220), label = "rcb")
+    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, tween(220), label = "rcf")
+    val r by animateDpAsState(if (on) 14.dp else 20.dp, m.bounce(1), label = "rcr")
+    Row(Modifier.height(40.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(22.dp), Alignment.Center) {
+            Ic(item.icon, tint = fg, size = 22.dp)
+            if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(8.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, if (on) cs.primary else cs.surfaceContainerHigh, CircleShape))
         }
-        DSlider(v, def.min, def.max, { ed.setProp(id, def.k, it) }, Modifier.height(38.dp), step = def.step, onEnd = { ed.commit() })
+        AnimatedVisibility(on, enter = expandHorizontally(tween(260, easing = SmoothEase)) + fadeIn(tween(200, 40)), exit = shrinkHorizontally(tween(220, easing = SmoothEase)) + fadeOut(tween(100))) {
+            Text(item.label, Modifier.padding(start = 7.dp, end = 3.dp), color = fg, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false)
+        }
     }
 }
 
-/* ---------- kontrol mobile-native: chip + dial besar (tanpa daftar slider yang harus di-scroll) ---------- */
-
-class DeckItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val content: @Composable () -> Unit)
-
 @Composable
-fun Deck(items: List<DeckItem>, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    var sel by remember { mutableIntStateOf(0) }; val cur = sel.coerceIn(0, items.lastIndex)
-    Column(modifier) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items.forEachIndexed { n, it ->
-                val on = n == cur
-                val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHighest, tween(220), label = "dc")
-                val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, tween(220), label = "df")
-                val r by animateDpAsState(if (on) 14.dp else 20.dp, tween(220, easing = SmoothEase), label = "dr")
-                Row(Modifier.height(40.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable { hap.tick(); sel = n }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Ic(it.icon, tint = fg, size = 18.dp)
-                    Text(it.label, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
-                    if (it.mark) Box(Modifier.size(7.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(2.dp)).background(if (on) cs.onPrimary else cs.tertiary))
-                }
+private fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh)) {
+        Row(Modifier.fillMaxHeight().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            items.forEachIndexed { i, item ->
+                if (i == split && i > 0) Box(Modifier.padding(horizontal = 5.dp).size(3.dp, 18.dp).clip(CircleShape).background(cs.outlineVariant))
+                RailChip(item, i == sel) { if (i != sel) { hap.tick(); onSel(i) } }
             }
         }
-        AnimatedContent(cur, transitionSpec = {
-            val f = targetState > initialState
-            (slideInHorizontally(tween(300, easing = SmoothEase)) { if (f) it / 5 else -it / 5 } + fadeIn(tween(220, 40))) togetherWith (slideOutHorizontally(tween(240, easing = SmoothEase)) { if (f) -it / 5 else it / 5 } + fadeOut(tween(120))) using SizeTransform(clip = false) { _, _ -> tween(280, easing = SmoothEase) }
-        }, label = "deck") { n -> Box(Modifier.padding(horizontal = 10.dp)) { items.getOrNull(n)?.content?.invoke() } }
     }
 }
 
 @Composable
-private fun DeckCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp), content = content)
+private fun PaneCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp), content = content)
 }
 
 /** Dial besar: geser di mana saja untuk mengubah nilai (ada fling & haptik per tick), plus reset dan tombol ± untuk presisi. */
@@ -378,19 +354,18 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
     }
     val mv = rememberUpdatedState<(Float) -> Unit>({ move(it) })
     val primary = cs.primary; val tertiary = cs.tertiary; val tickC = cs.onSurfaceVariant; val trackC = cs.surfaceContainerHighest
-    DeckCard {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Ic(icon, size = 20.dp, tint = cs.onSurfaceVariant)
-            Column(Modifier.weight(1f).padding(start = 2.dp)) {
+    PaneCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(title, fontSize = 12.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
-                Text(text, fontSize = 30.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1)
+                Text(text, fontSize = 28.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1)
             }
             extra()
-            IBtn(Icons.Rounded.Refresh, { if (def != null) { onChange(def); onEnd() } }, tonal = true, enabled = def != null && abs(value - def) > 1e-9, size = 44.dp)
+            IBtn(Icons.Rounded.Refresh, { if (def != null) { onChange(def); onEnd() } }, tonal = true, enabled = def != null && abs(value - def) > 1e-9, size = 40.dp)
         }
-        Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            IBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, tonal = true, enabled = value > min + 1e-9, size = 52.dp)
-            Box(Modifier.weight(1f).height(68.dp).clip(RoundedCornerShape(26.dp)).background(trackC)
+        Row(Modifier.padding(top = 8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, tonal = true, enabled = value > min + 1e-9, size = 48.dp)
+            Box(Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(24.dp)).background(trackC)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     // klaim cepat begitu geseran dominan horizontal, supaya scroll vertikal sheet tidak merebut jari
@@ -421,7 +396,7 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
                 }
             }) {
             Canvas(Modifier.fillMaxSize()) {
-                val w = size.width; val h = size.height; val cx = w / 2f; val base = h - 12.dp.toPx(); val half = cx / ppu
+                val w = size.width; val h = size.height; val cx = w / 2f; val half = cx / ppu
                 var i = Math.floor((value - half) / perTick).toInt() - 1; val iEnd = Math.ceil((value + half) / perTick).toInt() + 1
                 while (i <= iEnd) {
                     val tv = i * perTick
@@ -435,10 +410,10 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
                 val fw = 56.dp.toPx()
                 drawRect(Brush.horizontalGradient(listOf(trackC, Color.Transparent), 0f, fw), Offset.Zero, Size(fw, h))
                 drawRect(Brush.horizontalGradient(listOf(Color.Transparent, trackC), w - fw, w), Offset(w - fw, 0f), Size(fw, h))
-                drawRoundRect(primary, Offset(cx - 3.dp.toPx(), 10.dp.toPx()), Size(6.dp.toPx(), h - 20.dp.toPx()), CornerRadius(3.dp.toPx()))
+                drawRoundRect(primary, Offset(cx - 3.dp.toPx(), 9.dp.toPx()), Size(6.dp.toPx(), h - 18.dp.toPx()), CornerRadius(3.dp.toPx()))
             }
             }
-            IBtn(Icons.Rounded.Add, { onChange(snap(value + step)); onEnd() }, tonal = true, enabled = value < max - 1e-9, size = 52.dp)
+            IBtn(Icons.Rounded.Add, { onChange(snap(value + step)); onEnd() }, tonal = true, enabled = value < max - 1e-9, size = 48.dp)
         }
     }
 }
@@ -451,80 +426,83 @@ private fun PropDial(ed: EditorState, id: String, def: PropDef) {
     val c = ed.clipOf(id) ?: return
     val tl = (ed.t - c.start).coerceIn(0.0, c.dur); val v = valOf(c, def.k, tl); val seg = segAt(c, def.k, ed.t - c.start)
     DialPanel(def.l, def.icon, def.f(v), v, def.min, def.max, def.step, PDEF[def.k], { ed.setProp(id, def.k, it) }, { ed.commit() }) {
-        if (seg >= 0) HeadBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, def.k, seg) }, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(44.dp, 44.dp))
+        // tombol kurva muncul / hilang dengan melebar halus, bukan loncat
+        AnimatedVisibility(seg >= 0, enter = fadeIn(tween(160)) + expandHorizontally(tween(240, easing = SmoothEase)), exit = fadeOut(tween(100)) + shrinkHorizontally(tween(200, easing = SmoothEase))) {
+            Box(Modifier.padding(end = 6.dp)) { HeadBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, def.k, seg) }, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(40.dp, 40.dp)) }
+        }
     }
 }
 
-private fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): DeckItem {
+private fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailItem {
     val a = c?.kf?.get(d.k) ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
-    return DeckItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving) { PropDial(ed, id, d) }
+    return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving) { PropDial(ed, id, d) }
 }
 
+/** Badan inspektur: SATU baris chip (Arrange + gaya klip, dipisah titik) lalu satu panel kontrol. Tanpa tab bertingkat. */
 @Composable
-private fun TransformDeck(ed: EditorState, id: String) {
-    val c = ed.clipOf(id)
-    Deck(PROPS.map { propItem(ed, id, it, c) })
-}
-
-@Composable
-private fun StylePane(ed: EditorState, id: String, focus: Boolean) {
-    val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    when (c.type) {
+private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, startTab: Int, focus: Boolean) {
+    val c = ed.clipOf(id) ?: return
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    // teks: state editor diangkat ke sini supaya tidak hilang saat pindah chip
+    val tf = remember(id) { mutableStateOf(c.tx?.text.orEmpty().let { s -> TextFieldValue(s, if (focus) TextRange(0, s.length) else TextRange(s.length)) }) }
+    val fr = remember { FocusRequester() }
+    if (type == "text") {
+        LaunchedEffect(tf.value.text) { if (tf.value.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.value.text)) }; delay(600); ed.commit() } }
+        LaunchedEffect(Unit) { if (focus) { delay(500); runCatching { fr.requestFocus() } } }
+    }
+    val arrange = PROPS.map { propItem(ed, id, it, c) }
+    val style: List<RailItem> = when (type) {
         "text" -> {
             val t = c.tx!!
-            var tf by remember { mutableStateOf(TextFieldValue(t.text, if (focus) TextRange(0, t.text.length) else TextRange(t.text.length))) }
-            val fr = remember { FocusRequester() }
-            LaunchedEffect(tf.text) { if (tf.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.text)) }; delay(600); ed.commit() } }
-            LaunchedEffect(Unit) { if (focus) { delay(500); runCatching { fr.requestFocus() } } }
-            Deck(listOf(
-                DeckItem("text", "Text", Icons.Rounded.TextFields) {
-                    BasicTextField(tf, { tf = it }, Modifier.fillMaxWidth().focusRequester(fr).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 110.dp),
+            listOf(
+                RailItem("text", "Text", Icons.Rounded.TextFields) {
+                    BasicTextField(tf.value, { tf.value = it }, Modifier.fillMaxWidth().focusRequester(fr).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 96.dp),
                         textStyle = TextStyle(color = cs.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary))
                 },
                 propItem(ed, id, XPD["ts"]!!, c), propItem(ed, id, XPD["tw"]!!, c),
-                DeckItem("font", "Font", Icons.Rounded.Title) {
-                    DeckCard { Seg(listOf(SegOpt("sans", "Sans"), SegOpt("serif", "Serif"), SegOpt("mono", "Mono")), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, height = 52.dp) }
+                RailItem("font", "Font", Icons.Rounded.Title) {
+                    PaneCard { Seg(listOf(SegOpt("sans", "Sans"), SegOpt("serif", "Serif"), SegOpt("mono", "Mono")), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, height = 48.dp) }
                 },
-                DeckItem("color", "Color", Icons.Rounded.Palette) {
-                    DeckCard { SwatchRow(t.color, { col -> if (col != null) { ed.modify(id) { it.copy(tx = it.tx!!.copy(color = col)) }; ed.commit() } }) }
+                RailItem("color", "Color", Icons.Rounded.Palette) {
+                    PaneCard { SwatchRow(t.color, { col -> if (col != null) { ed.modify(id) { it.copy(tx = it.tx!!.copy(color = col)) }; ed.commit() } }) }
                 },
-                DeckItem("bg", "Pill", Icons.Rounded.Category) {
+                RailItem("bg", "Pill", Icons.Rounded.Category) {
                     SwitchRow("Pill background", t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
                 },
-            ))
+            )
         }
         "shape" -> {
             val sh = c.sh!!
-            Deck(listOf(
-                DeckItem("shape", "Shape", Icons.Rounded.Category) {
-                    DeckCard {
+            listOf(
+                RailItem("shape", "Shape", Icons.Rounded.Category) {
+                    PaneCard {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SHAPES.keys.toList().forEach { k ->
                                 val on = sh.shape == k; val m = LocalMotion.current
-                                val r by animateDpAsState(if (on) 28.dp else 16.dp, m.bounce(1), label = "shr")
-                                Box(Modifier.size(56.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(if (on) cs.primary else cs.surfaceContainerHighest)
+                                val r by animateDpAsState(if (on) 26.dp else 15.dp, m.bounce(1), label = "shr")
+                                Box(Modifier.size(52.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(if (on) cs.primary else cs.surfaceContainerHighest)
                                     .clickable { hap.click(); ed.modify(id) { it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k)) }; ed.commit() }, Alignment.Center) {
-                                    ShapeIcon(k, if (on) cs.onPrimary else cs.onSurfaceVariant, Modifier.size(34.dp))
+                                    ShapeIcon(k, if (on) cs.onPrimary else cs.onSurfaceVariant, Modifier.size(32.dp))
                                 }
                             }
                         }
                     }
                 },
-                DeckItem("fill", "Fill", Icons.Rounded.Palette) {
-                    DeckCard { SwatchRow(sh.fill, { col -> if (col != null) { ed.modify(id) { it.copy(sh = it.sh!!.copy(fill = col)) }; ed.commit() } }) }
+                RailItem("fill", "Fill", Icons.Rounded.Palette) {
+                    PaneCard { SwatchRow(sh.fill, { col -> if (col != null) { ed.modify(id) { it.copy(sh = it.sh!!.copy(fill = col)) }; ed.commit() } }) }
                 },
-                DeckItem("stroke", "Outline", Icons.Rounded.Tune) {
-                    DeckCard { SwatchRow(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, none = true) }
+                RailItem("stroke", "Outline", Icons.Rounded.Tune) {
+                    PaneCard { SwatchRow(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, none = true) }
                 },
                 propItem(ed, id, XPD["sw"]!!, c), propItem(ed, id, XPD["ss"]!!, c),
-                DeckItem("asp", "Stretch", Icons.Rounded.OpenInFull) {
+                RailItem("asp", "Stretch", Icons.Rounded.OpenInFull) {
                     DialPanel("Stretch", Icons.Rounded.OpenInFull, String.format("%.2f", sh.asp), sh.asp, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() })
                 },
-            ))
+            )
         }
         else -> {
-            val items = mutableListOf<DeckItem>()
-            items += DeckItem("speed", "Speed", Icons.Rounded.Speed) {
+            val items = mutableListOf<RailItem>()
+            items += RailItem("speed", "Speed", Icons.Rounded.Speed) {
                 DialPanel("Speed", Icons.Rounded.Speed, "${c.speed}x", c.speed, .25, 4.0, .05, 1.0, { v ->
                     val f = ed.project.find(id); val next = f?.let { ed.project.tracks[it.ti].clips.getOrNull(it.ci + 1) }
                     val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
@@ -532,15 +510,27 @@ private fun StylePane(ed: EditorState, id: String, focus: Boolean) {
                     ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
                 }, { ed.commit() })
             }
-            items += DeckItem("fit", "Framing", Icons.Rounded.FitScreen) {
-                DeckCard { Seg(listOf(SegOpt("cover", "Fill", Icons.Rounded.FitScreen), SegOpt("contain", "Fit", Icons.Rounded.CropFree)), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, height = 52.dp) }
+            items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
+                PaneCard { Seg(listOf(SegOpt("cover", "Fill", Icons.Rounded.FitScreen), SegOpt("contain", "Fit", Icons.Rounded.CropFree)), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, height = 48.dp) }
             }
-            if (c.m?.kind == "sample") items += DeckItem("tone", "Tone", Icons.Rounded.Palette) {
+            if (c.m?.kind == "sample") items += RailItem("tone", "Tone", Icons.Rounded.Palette) {
                 val hues = listOf(55, 205, 140, 335, 285, 28, 100, 235); val cols = hues.map { oklch(.7, .14, it.toDouble()) }
-                DeckCard { SwatchRow(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, list = cols) }
+                PaneCard { SwatchRow(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, list = cols) }
             }
-            Deck(items)
+            items
         }
+    }
+    val all = arrange + style
+    var selKey by remember(id) { mutableStateOf(if (type == "text" && focus) "text" else if (startTab == 1) style.first().key else arrange.first().key) }
+    val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
+    PropRail(all, idx, arrange.size) { selKey = all[it].key }
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp + navBottom())) {
+        AnimatedContent(idx, transitionSpec = {
+            val f = targetState > initialState
+            (slideInHorizontally(tween(320, easing = SmoothEase)) { if (f) it / 6 else -it / 6 } + fadeIn(tween(220, 60))) togetherWith
+                (slideOutHorizontally(tween(260, easing = SmoothEase)) { if (f) -it / 6 else it / 6 } + fadeOut(tween(110))) using
+                SizeTransform(clip = false) { _, _ -> tween(300, easing = SmoothEase) }
+        }, label = "pane") { n -> Box(Modifier.padding(horizontal = 12.dp)) { all.getOrNull(n)?.content?.invoke() } }
     }
 }
 
@@ -565,7 +555,7 @@ fun KeyScrub(ed: EditorState, id: String) {
     val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight(700)) }
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
     val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant
-    Box(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp, 26.dp, 10.dp, 10.dp)).background(cs.surface).pointerInput(id) {
+    Box(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(21.dp, 21.dp, 8.dp, 8.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false); ed.touchStart()
             val c0 = ed.clipOf(id) ?: return@awaitEachGesture
@@ -581,7 +571,7 @@ fun KeyScrub(ed: EditorState, id: String) {
                 if (pinch) { if (pr.isEmpty()) break else continue }
                 val ch = ev.changes.first()
                 if (!ch.pressed) {
-                    if (!moved && ch.position.y > size.height - 28 * dn) {
+                    if (!moved && ch.position.y > size.height - 26 * dn) {
                         val cur = (ed.t - c0.start).coerceIn(0.0, c0.dur)
                         kGroups(c0, cur, w, span, dn).firstOrNull { abs(it.x - ch.position.x) <= 20 * dn }?.let { g ->
                             val a = g.ts.first(); val z = g.ts.last()
@@ -608,26 +598,26 @@ fun KeyScrub(ed: EditorState, id: String) {
                 val t = i * stp
                 if (t >= 0 && t <= c.dur + 1e-6) {
                     val x = half + ((t - cur) * p).toFloat()
-                    drawCircle(onV.copy(alpha = .45f), 1.8.dp.toPx(), Offset(x, 6.dp.toPx()))
+                    drawCircle(onV.copy(alpha = .45f), 1.8.dp.toPx(), Offset(x, 5.dp.toPx()))
                     val lbl = String.format(if (stp < 1) "%.1fs" else "%.0fs", t); val r = tm.measure(lbl, style)
-                    drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 10.dp.toPx()), style)
+                    drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 8.dp.toPx()), style)
                 }
                 i++
             }
             val bh = size.height
-            drawRoundRect(tert, Offset(half - 2.dp.toPx(), 26.dp.toPx()), Size(4.dp.toPx(), bh - 30.dp.toPx()), CornerRadius(2.dp.toPx()))
-            val cy0 = bh - 14.dp.toPx()
+            drawRoundRect(tert, Offset(half - 2.dp.toPx(), 24.dp.toPx()), Size(4.dp.toPx(), bh - 28.dp.toPx()), CornerRadius(2.dp.toPx()))
+            val cy0 = bh - 13.dp.toPx()
             drawCircle(tert, 6.dp.toPx(), Offset(half, cy0))
             for (g in kGroups(c, cur, w, span, density)) {
-                val cy = bh - 14.dp.toPx()
+                val cy = bh - 13.dp.toPx()
                 withTransform({ translate(g.x, cy); rotate(45f, Offset.Zero) }) {
-                    drawRoundRect(surf, Offset(-9.dp.toPx(), -9.dp.toPx()), Size(18.dp.toPx(), 18.dp.toPx()), CornerRadius(6.dp.toPx()))
-                    drawRoundRect(tert, Offset(-7.dp.toPx(), -7.dp.toPx()), Size(14.dp.toPx(), 14.dp.toPx()), CornerRadius(5.dp.toPx()))
+                    drawRoundRect(surf, Offset(-7.5.dp.toPx(), -7.5.dp.toPx()), Size(15.dp.toPx(), 15.dp.toPx()), CornerRadius(5.dp.toPx()))
+                    drawRoundRect(tert, Offset(-5.5.dp.toPx(), -5.5.dp.toPx()), Size(11.dp.toPx(), 11.dp.toPx()), CornerRadius(4.dp.toPx()))
                 }
                 if (g.ts.size > 1) {
                     val lbl = g.ts.size.toString(); val r = tm.measure(lbl, bStyle); val bw = max(18.dp.toPx(), r.size.width + 10.dp.toPx())
-                    drawRoundRect(prim, Offset(g.x + 6.dp.toPx(), cy - 22.dp.toPx()), Size(bw, 18.dp.toPx()), CornerRadius(9.dp.toPx()))
-                    drawTextSafe(tm, lbl, Offset(g.x + 6.dp.toPx() + (bw - r.size.width) / 2, cy - 22.dp.toPx() + (18.dp.toPx() - r.size.height) / 2), bStyle)
+                    drawRoundRect(prim, Offset(g.x + 6.dp.toPx(), cy - 20.dp.toPx()), Size(bw, 16.dp.toPx()), CornerRadius(9.dp.toPx()))
+                    drawTextSafe(tm, lbl, Offset(g.x + 6.dp.toPx() + (bw - r.size.width) / 2, cy - 20.dp.toPx() + (16.dp.toPx() - r.size.height) / 2), bStyle)
                 }
             }
         }
@@ -638,8 +628,8 @@ fun KeyScrub(ed: EditorState, id: String) {
 private fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val ww by animateDpAsState(w, m.bounce(2), label = "bw")
-    Box(Modifier.size(ww, 52.dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
-        Ic(icon, tint = if (primary) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = if (primary) 30.dp else 24.dp)
+    Box(Modifier.size(ww, 44.dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
+        Ic(icon, tint = if (primary) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = if (primary) 26.dp else 22.dp)
     }
 }
 
@@ -648,10 +638,10 @@ fun KeyBar(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     val times = ed.allKf(c); val prevT = times.lastOrNull { it < ed.t - .03 }; val nextT = times.firstOrNull { it > ed.t + .03 }
     val at = !ed.playing && times.any { abs(it - ed.t) < .04 }
-    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(26.dp, 8.dp, 8.dp, 26.dp), enabled = prevT != null) { prevT?.let { ed.animT(it) } }
-        BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(14.dp) else RoundedCornerShape(26.dp), w = if (ed.playing) 64.dp else 56.dp, primary = true) { ed.toggle() }
-        BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 26.dp, 26.dp, 8.dp), enabled = nextT != null) { nextT?.let { ed.animT(it) } }
+    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(22.dp, 8.dp, 8.dp, 22.dp), enabled = prevT != null) { prevT?.let { ed.animT(it) } }
+        BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(14.dp) else RoundedCornerShape(22.dp), w = if (ed.playing) 60.dp else 52.dp, primary = true) { ed.toggle() }
+        BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 22.dp, 22.dp, 8.dp), enabled = nextT != null) { nextT?.let { ed.animT(it) } }
         KeyButton(at, Modifier.weight(1f).padding(start = 5.dp)) {
             if (ed.playing) ed.pause(); ed.keyNow(id)
             val cc = ed.clipOf(id); cc != null && ed.allKf(cc).any { abs(it - ed.t) < .04 }
@@ -669,11 +659,11 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
     LaunchedEffect(want) { if (want != on) { delay(140); on = want } }
     val prog = remember { Animatable(0f) }
     LaunchedEffect(on) { prog.animateTo(if (on) 1f else 0f, spring(.53f, 260f)) }
-    val r by animateDpAsState(if (on) 16.dp else 26.dp, m.bounce(2), label = "kr")
+    val r by animateDpAsState(if (on) 14.dp else 22.dp, m.bounce(2), label = "kr")
     val burst = remember { Animatable(1f) }; var burstOn by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val pop = remember { Animatable(1f) }
-    Box(modifier.height(52.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(r)).background(cs.primary).clickable {
+    Box(modifier.height(44.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(cs.primary).clickable {
         hap.confirm(); val v = onTap(); on = v
         if (!m.reduced) scope.launch {
             burstOn = v; burst.snapTo(0f); launch { burst.animateTo(1f, tween(m.d3)) }
@@ -682,9 +672,9 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
     }) {
         Canvas(Modifier.matchParentSize()) {
             val rr = prog.value.coerceIn(0f, 1f) * size.width * 1.5f
-            if (rr > 0f) drawCircle(cs.tertiary, rr, Offset(26.dp.toPx(), size.height / 2))
+            if (rr > 0f) drawCircle(cs.tertiary, rr, Offset(22.dp.toPx(), size.height / 2))
         }
-        Box(Modifier.padding(6.dp).size(40.dp)) {
+        Box(Modifier.padding(6.dp).size(32.dp)) {
             Canvas(Modifier.fillMaxSize()) {
                 val k = size.minDimension / 100f; val x = prog.value
                 val path = Path()
@@ -700,17 +690,17 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
                 rotate(90f + (x * 270f), Offset(size.width / 2, size.height / 2)) { drawRoundRect(bc, Offset(size.width / 2 - bw / 2, size.height / 2 - bt / 2), Size(bw, bt), CornerRadius(bt / 2)) }
             }
         }
-        Box(Modifier.matchParentSize().padding(start = 50.dp, end = 8.dp), Alignment.Center) {
+        Box(Modifier.matchParentSize().padding(start = 42.dp, end = 8.dp), Alignment.Center) {
             AnimatedContent(on, transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.bounce(2)) { -it } + fadeOut()) }, label = "kt") { o ->
-                Text(if (o) "Remove" else "Keyframe", color = if (o) cs.surface else cs.onPrimary, fontWeight = FontWeight(850), fontSize = 15.sp, maxLines = 1)
+                Text(if (o) "Remove" else "Keyframe", color = if (o) cs.surface else cs.onPrimary, fontWeight = FontWeight(850), fontSize = 14.sp, maxLines = 1)
             }
         }
         Canvas(Modifier.matchParentSize()) {
             val b = burst.value; if (b < 1f) {
                 val q = if (burstOn) b else 1f - b
                 for (i in 0 until 8) {
-                    val a = i / 8f * (PI * 2).toFloat(); val dst = 40.dp.toPx() * q
-                    val bx = 26.dp.toPx()
+                    val a = i / 8f * (PI * 2).toFloat(); val dst = 34.dp.toPx() * q
+                    val bx = 22.dp.toPx()
                     withTransform({ translate(bx + cos(a) * dst, size.height / 2 + sin(a) * dst); rotate(180f * q, Offset.Zero) }) {
                         val sz = 10.dp.toPx() * (1.2f * (1f - q)); drawRoundRect(cs.tertiary.copy(alpha = (1f - q * .4f)), Offset(-sz / 2, -sz / 2), Size(sz, sz), CornerRadius(3.dp.toPx()))
                     }
