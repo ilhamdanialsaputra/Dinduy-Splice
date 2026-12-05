@@ -1241,7 +1241,7 @@ private fun decoderBudget(): Int {
 
 class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     val clock = MasterClock()
-    @Volatile var pausedT = 0.0
+    @Volatile @set:JvmName("setPausedRaw") var pausedT = 0.0
     @Volatile var onFail: (() -> Unit)? = null
 
     private val thread = HandlerThread("SpliceGL", android.os.Process.THREAD_PRIORITY_DISPLAY)
