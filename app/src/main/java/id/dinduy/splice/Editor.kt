@@ -152,10 +152,15 @@ class EditorState(val app: AppState, first: Project) {
 
     val painter = Painter()
     val audio = AudioSync(app.ctx)
+    val engine = PreviewEngine(app.ctx, audio)
+    var glFailed by mutableStateOf(false)
     private val scope get() = app.scope
     private var playJob: Job? = null; private var animJob: Job? = null; private var flingJob: Job? = null
 
-    init { checkMissing() }
+    init {
+        engine.onFail = { android.os.Handler(android.os.Looper.getMainLooper()).post { glFailed = true } }
+        checkMissing()
+    }
 
     fun dur() = project.dur()
     fun clipOf(id: String?): Clip? = id?.let { project.find(it)?.c }
@@ -164,7 +169,8 @@ class EditorState(val app: AppState, first: Project) {
 
     fun checkMissing() {
         val bad = verifyMedia(project); missing = bad
-        project.tracks.forEach { tr -> tr.clips.forEach { c -> val pth = c.m?.path; if (c.m != null && c.m.kind != "sample" && pth != null) app.preview.mark(pth, c.id !in bad) } }
+        project.tracks.forEach { tr -> tr.clips.forEach { c -> val pth = c.m?.path; if (c.m != null && c.m.kind != "sample" && pth != null) { app.preview.mark(pth, c.id !in bad); engine.markMissing(pth, c.id !in bad) } } }
+        engine.ensureProxies(project)
         if (bad.isNotEmpty()) Toasts.show(if (bad.size == 1) "1 clip lost its source file" else "${bad.size} clips lost their source files")
     }
 
@@ -201,19 +207,30 @@ class EditorState(val app: AppState, first: Project) {
         if (dur() <= 0.0) return
         animJob?.cancel(); if (t >= dur() - .02) t = 0.0
         playing = true
+        engine.play(project, t)
         playJob = scope.launch {
-            var last = androidx.compose.runtime.withFrameNanos { it }; var n = 0
             while (playing) {
-                val now = androidx.compose.runtime.withFrameNanos { it }
-                val dt = min(.1, (now - last) / 1e9); last = now
-                var nt = t + dt; val d = dur()
-                if (nt >= d) { if (st.loop && d > 0) nt = 0.0 else { seekTo(d); pause(); break } }
-                seekTo(nt); app.preview.warm(project, nt + .1)
-                if (n++ % 8 == 0) audio.update(renderFrame(project, nt), true)
+                // master clock: waktu dibaca dari clock engine (mulai setelah audio siap), bukan diakumulasi per frame
+                val nt = androidx.compose.runtime.withFrameNanos { ns -> if (engine.clock.running) engine.clock.now(ns) else -1.0 }
+                if (nt < 0.0) continue
+                val d = dur()
+                if (nt >= d) {
+                    if (st.loop && d > 0) { t = 0.0; engine.play(project, 0.0); continue }
+                    seekTo(d); pause(); break
+                }
+                seekTo(nt)
+                if (glFailed) app.preview.warm(project, nt + .1)
             }
         }
     }
-    fun pause() { playing = false; playJob?.cancel(); audio.update(emptyList(), false) }
+    fun pause() {
+        val was = playing
+        playing = false; playJob?.cancel()
+        val c = engine.pause()
+        if (was && c != null) seekTo(c)
+    }
+    fun onBackground() { if (playing) pause(); engine.hold() }
+    fun onForeground() { engine.unhold() }
     fun toggle() { if (playing) pause() else play() }
     fun fling(v0: Double) {
         if (abs(v0) < .15) return
@@ -227,7 +244,7 @@ class EditorState(val app: AppState, first: Project) {
             }
         }
     }
-    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); audio.release(); persistNow(); app.preview.releaseDecoders() }
+    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders() }
 
     /* ---------- props / keyframes ---------- */
     fun setProp(id: String, k: String, v: Double) { project = project.mapClip(id) { setPropAt(it, k, v, t) } }
@@ -413,15 +430,48 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val ah by animateFloatAsState(cv.h.toFloat(), tween(480, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "ah")
     val primary = c.primary; val tertiary = c.tertiary; val onPrimary = c.onPrimary
     val stageFrames = app.stageFrames
-    Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer)) {
+    val dn = LocalDensity.current.density
+    var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    LaunchedEffect(ed) {
+        launch { snapshotFlow { ed.project }.collect { ed.engine.setProject(it) } }
+        launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
+        launch {
+            snapshotFlow { StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
+                val gg = stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), 18f * dn)
+                ed.engine.setStage(gg.k, gg.cx, gg.cy, kk.aw, kk.ah)
+            }
+        }
+    }
+    val hostCtx = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(ed) {
+        val lc = findComponentActivity(hostCtx)?.lifecycle
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> ed.onBackground()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> ed.onForeground()
+                else -> {}
+            }
+        }
+        lc?.addObserver(obs)
+        onDispose { lc?.removeObserver(obs) }
+    }
+    Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer).onSizeChanged { box = it }) {
+        // GL stage; saat preview terbang dari/ke kartu, disembunyikan dan baru muncul begitu tiba
+        if (!ed.glFailed) androidx.compose.ui.viewinterop.AndroidView(
+            factory = { cx -> android.view.TextureView(cx).apply { isOpaque = false; surfaceTextureListener = ed.engine.listener } },
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (MorphHub.openId != null) sstep(.98f, .998f, MorphHub.rubber.main.value) else 1f },
+        )
         Canvas(Modifier.fillMaxSize().stageInput(ed)) {
-            app.preview.version.intValue; app.thumbs.version.intValue // subscribe: frame baru siap -> gambar ulang
+            if (ed.glFailed) { app.preview.version.intValue; app.thumbs.version.intValue } // fallback CPU: frame baru siap -> gambar ulang
             // saat preview terbang dari/ke kartu, stage disembunyikan dan baru muncul begitu tiba (gambar yang sama => tanpa lompatan)
             val rv = if (MorphHub.openId != null) sstep(.98f, .998f, MorphHub.rubber.main.value) else 1f
-            val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val t = ed.t
+            val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
+            val sid = (ed.sel as? ClipSel)?.id
+            val needScene = ed.glFailed || sid != null
+            val t = if (needScene) ed.t else 0.0
             val g = stageGeo(p, size.width, size.height, 18.dp.toPx()); val k = g.k
-            val layers = renderFrame(p, t)
-            if (rv > .01f) drawIntoCanvas { cvs ->
+            val layers: List<Layer> = if (needScene) renderFrame(p, t) else emptyList()
+            if (ed.glFailed && rv > .01f) drawIntoCanvas { cvs ->
                 val n = cvs.nativeCanvas; if (rv < .999f) n.saveLayerAlpha(0f, 0f, size.width, size.height, (rv * 255).toInt()) else n.save()
                 n.save(); n.translate(g.cx, g.cy); n.scale(k, k)
                 n.clipRect(-aw / 2, -ah / 2, aw / 2, ah / 2); n.translate(-W / 2, -H / 2)
@@ -432,7 +482,6 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 if (ed.guideV) drawRect(tertiary, Offset(g.cx - gw / 2, g.cy - H * k / 2), Size(gw, H * k))
                 if (ed.guideH) drawRect(tertiary, Offset(g.cx - W * k / 2, g.cy - gw / 2), Size(W * k, gw))
             }
-            val sid = (ed.sel as? ClipSel)?.id
             val l = if (sid != null) layers.firstOrNull { it.c.id == sid } else null
             if (l != null) {
                 val (bw, bh) = painter.boxOf(l, W, H); val ww = bw * l.s.toFloat() * k; val hh = bh * l.s.toFloat() * k
@@ -454,6 +503,16 @@ fun StageView(ed: EditorState, modifier: Modifier) {
 }
 
 private fun LocalSettingsGuides(app: AppState) = app.settings.guides
+
+private data class StageKey(val w: Int, val h: Int, val cw: Int, val ch: Int, val aw: Float, val ah: Float)
+
+private fun findComponentActivity(c: android.content.Context): androidx.activity.ComponentActivity? {
+    var cur: android.content.Context = c
+    while (true) {
+        if (cur is androidx.activity.ComponentActivity) return cur
+        cur = (cur as? android.content.ContextWrapper)?.baseContext ?: return null
+    }
+}
 
 fun Modifier.stageInput(ed: EditorState): Modifier = pointerInput(ed) {
     var lastTapId: String? = null; var lastTapMs = 0L
