@@ -157,6 +157,8 @@ class CardInfo {
     var color: () -> Color = { Color.Unspecified }
     var radius: () -> Float = { 0f }
     var ghost: @Composable () -> Unit = {}
+    /** ghost untuk menutup: sama persis, tapi thumbnail kartu ikut digambar, jadi kartu tidak pernah kosong selama wadah mendarat */
+    var ghostT: @Composable () -> Unit = {}
     var thumb: () -> Rect? = { null }
     var list: Boolean = false
     var badge: (@Composable () -> Unit)? = null
@@ -436,6 +438,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     info.badge = if (kind == CardKind.Row) null else badgeC
     info.badgeRect = { badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot() }
     info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) {} }
+    info.ghostT = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) { ProjectThumb(app, p, Modifier.fillMaxSize()) } }
     info.thumb = { thumbRect(thumbH[0], p, 0f) }
     androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } }
     Box(modifier.graphicsLayer {

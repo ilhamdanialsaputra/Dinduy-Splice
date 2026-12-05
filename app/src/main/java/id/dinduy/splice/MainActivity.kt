@@ -234,6 +234,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
     LaunchedEffect(page.closing) {
         if (!page.closing) return@LaunchedEffect
         MorphHub.thumbA = 1f   // gambar terbang langsung opak di atas stage
+        if (morph && edit != null) MorphHub.cards[edit.project.id]?.let { ghost = it.ghostT }   // saat mendarat, isi kartu (termasuk thumbnail) sudah ada di bawah gambar terbang
         if (nm != null && MorphHub.nm === nm) { nm.finishNow(); onHandoff(false) }
         if (!morph && edit != null) {
             val id = edit.project.id; val lr = MorphHub.live[id]; val ci = MorphHub.cards[id]
@@ -290,12 +291,13 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
             }, { rb.main.value }, gh)
         }
         if (thumb != null && nm == null) {
-            val painter = remember { Painter() }
+            val painter = remember { Painter() }; val lastFrom = remember { arrayOfNulls<Rect>(1) }
             Canvas(Modifier.fillMaxSize()) {
                 val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
                 val a = if (morph) MorphHub.thumbA else 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
                 (thumb.frames as? ThumbStore)?.version?.intValue   // thumbnail baru selesai di-decode -> gambar ulang
-                val from = thumb.card() ?: thumb.shared ?: return@Canvas
+                val from0 = thumb.card() ?: thumb.shared; if (from0 != null) lastFrom[0] = from0
+                val from = from0 ?: lastFrom[0] ?: return@Canvas   // rect kartu sempat hilang (kartu re-layout) -> pakai yang terakhir, jangan menghilang
                 val (dx, dy, s) = xf(size.width, size.height); val cx = size.width / 2f; val cy = size.height / 2f
                 val to = thumb.to()?.let { t0 ->
                     Rect(cx + (t0.left - cx) * s + dx, cy + (t0.top - cy) * s + dy, cx + (t0.right - cx) * s + dx, cy + (t0.bottom - cy) * s + dy)
