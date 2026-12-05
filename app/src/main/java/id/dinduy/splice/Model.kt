@@ -35,10 +35,24 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val inn: Double = 0.0, val speed: Double = 1.0, val base: Base = Base(),
     val kf: Map<String, List<Kf>> = emptyMap(), val trans: Trans? = null,
     val m: MediaRef? = null, val tx: TextSpec? = null, val sh: ShapeSpec? = null,
+    /** id group induk (null = level teratas). Klip tetap berada di baris timeline-nya; group hanyalah struktur transform. */
+    val gid: String? = null,
+    val hidden: Boolean = false, val locked: Boolean = false,
+    /** anchor point (px, ruang lokal konten dari pusat): pusat rotasi & skala. Statis, tidak di-keyframe. */
+    val ax: Double = 0.0, val ay: Double = 0.0,
+)
+/**
+ * Group = objek sungguhan: punya transform sendiri (base + keyframe, waktu ABSOLUT timeline), pivot (ax, ay) di ruang induknya,
+ * visibility & lock. Anggotanya (klip / group lain) menyimpan properti aslinya sendiri; transform group dikomposisi saat render.
+ */
+@Serializable data class Grp(
+    val id: String, val name: String, val parent: String? = null, val base: Base = Base(),
+    val kf: Map<String, List<Kf>> = emptyMap(), val ax: Double = 0.0, val ay: Double = 0.0,
+    val hidden: Boolean = false, val locked: Boolean = false,
 )
 @Serializable data class Track(val id: String, val clips: List<Clip>)
 @Serializable data class CanvasSpec(val w: Int, val h: Int, val rid: String, val rw: Int, val rh: Int, val bg: Int = 0xFF101010.toInt())
-@Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long)
+@Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long, val groups: List<Grp> = emptyList())
 @Serializable data class Asset(val id: String, val name: String, val kind: String, val path: String? = null, val thumb: String? = null, val dur: Double = 3.0, val w: Int = 0, val h: Int = 0, val hue: Int = 0)
 
 data class Settings(

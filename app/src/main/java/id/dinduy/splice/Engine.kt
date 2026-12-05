@@ -86,7 +86,8 @@ fun renderFrame(p: Project, t: Double): List<Layer> {
                 val d = nt.dur; if (t >= next.start - d / 2 && t <= next.start + d / 2) fo = nt.type to (t - (next.start - d / 2)) / d; v1 += d / 2
             }
             if (!(t >= v0 && t < v1)) return@forEachIndexed
-            val tl = (t - c.start).coerceIn(0.0, c.dur); val pr = propsAt(c, tl)
+            if (c.hidden || (c.gid != null && p.isHiddenClip(c))) return@forEachIndexed
+            val tl = (t - c.start).coerceIn(0.0, c.dur); val pr = worldProps(p, c, tl, propsAt(c, tl)) // group + anchor sudah dikomposisi
             var dx = 0.0; var dy = 0.0; var dr = 0.0; var sm = 1.0; var clip: TrClip? = null
             for (k in 0..1) { val fx = if (k == 0) fi else fo
                 if (fx != null) { val r = trFx(fx.first, fx.second, if (k == 0) "in" else "out", cw); dx += r.dx; dy += r.dy; dr += r.dr; sm *= r.sm; if (r.clip != null) clip = r.clip }

@@ -302,7 +302,7 @@ fun KfStatus(ed: EditorState, id: String) {
 
 /* ---------- rel properti: satu baris chip yang memuai (morph) + satu panel kontrol di bawahnya ---------- */
 
-private class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val content: @Composable () -> Unit)
+internal class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val content: @Composable () -> Unit)
 
 @Composable
 private fun RailChip(item: RailItem, on: Boolean, onClick: () -> Unit) {
@@ -322,7 +322,7 @@ private fun RailChip(item: RailItem, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) -> Unit) {
+internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh)) {
         Row(Modifier.fillMaxHeight().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -335,7 +335,7 @@ private fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) -
 }
 
 @Composable
-private fun PaneCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun PaneCard(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp), content = content)
 }
 
@@ -520,7 +520,8 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
             items
         }
     }
-    val all = arrange + style
+    val manage = manageItems(ed, id, c)
+    val all = arrange + style + manage
     var selKey by remember(id) { mutableStateOf(if (type == "text" && focus) "text" else if (startTab == 1) style.first().key else arrange.first().key) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     PropRail(all, idx, arrange.size) { selKey = all[it].key }
@@ -646,7 +647,7 @@ fun KeyScrub(ed: EditorState, id: String) {
 }
 
 @Composable
-private fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
+internal fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val ww by animateDpAsState(w, m.bounce(2), label = "bw")
     Box(Modifier.size(ww, 44.dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {

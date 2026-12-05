@@ -55,6 +55,12 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LayersClear
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Tune
@@ -129,6 +135,10 @@ val CH = 52.dp   // tinggi clip
 sealed interface Sel { val id: String }
 data class ClipSel(override val id: String) : Sel
 data class JoinSel(override val id: String) : Sel
+/** satu group terpilih (transform bersama; anggota tetap bisa diedit satu per satu lewat ketukan kedua) */
+data class GroupSel(override val id: String) : Sel
+/** beberapa objek (klip / group) terpilih sekaligus; ids berurutan menurut urutan dipilih */
+data class MultiSel(val ids: List<String>) : Sel { override val id: String get() = ids.firstOrNull() ?: "" }
 
 class DragUi(val id: String, val ox: Float, val oy: Float, val slot: Place?)
 /** sisa jarak (px) klip yang baru dilepas ke posisi akhirnya: ClipView meluncur menutup selisih ini dengan spring */
@@ -149,6 +159,9 @@ class EditorState(val app: AppState, first: Project) {
     var sel by mutableStateOf<Sel?>(null)
     /** id klip yang sedang di-inspeksi. Selama non-null, stage & timeline hanya boleh menyentuh klip ini (fokus). */
     var lockId by mutableStateOf<String?>(null)
+    /** mode pilih-banyak: ketukan di stage / timeline menambah / mengurangi objek dari pilihan */
+    var multiMode by mutableStateOf(false)
+    val multiActive: Boolean get() = multiMode && sel is MultiSel
     var pps by mutableFloatStateOf(80f)
     var sy by mutableFloatStateOf(0f)
     var menu by mutableStateOf(false)
@@ -202,6 +215,55 @@ class EditorState(val app: AppState, first: Project) {
         if (bad.isNotEmpty()) Toasts.show(if (bad.size == 1) "1 clip lost its source file" else "${bad.size} clips lost their source files")
     }
 
+    /* ---------- seleksi objek (klip / group), satu sumber kebenaran untuk stage, timeline & hierarki ---------- */
+    val selIds: List<String> get() = when (val s = sel) { is ClipSel -> listOf(s.id); is GroupSel -> listOf(s.id); is MultiSel -> s.ids; else -> emptyList() }
+    private fun exists(id: String) = project.find(id) != null || project.isGroup(id)
+    /** klip ini terpilih langsung, atau lewat group leluhurnya */
+    fun isPicked(clipId: String): Boolean {
+        val ids = selIds; if (ids.isEmpty()) return false
+        if (clipId in ids) return true
+        val c = clipOf(clipId) ?: return false
+        return project.chain(c.gid).any { it.id in ids }
+    }
+    /** klip terpilih TIDAK langsung, hanya karena group-nya (untuk gaya cincin yang lebih lembut) */
+    fun isPickedViaGroup(clipId: String) = isPicked(clipId) && clipId !in selIds
+    fun fixSel() {
+        val s = sel
+        when (s) {
+            is ClipSel -> if (!exists(s.id)) sel = null
+            is GroupSel -> if (!exists(s.id)) sel = null
+            is MultiSel -> { val keep = s.ids.filter { exists(it) }; if (keep.size != s.ids.size) sel = if (multiMode) MultiSel(keep) else selFor(keep) }
+            else -> {}
+        }
+    }
+    private fun selFor(ids: List<String>): Sel? = when {
+        ids.isEmpty() -> null
+        ids.size == 1 && !multiMode -> if (project.isGroup(ids[0])) GroupSel(ids[0]) else ClipSel(ids[0])
+        else -> MultiSel(ids)
+    }
+    fun selectIds(ids: List<String>) { sel = if (multiMode && ids.isEmpty()) MultiSel(emptyList()) else selFor(ids.filter { exists(it) }) }
+    fun toggleSel(id: String) {
+        val cur = selIds; val next = if (id in cur) cur - id else cur + id
+        if (!multiMode) { multiMode = true }
+        sel = MultiSel(next); hap.click()
+    }
+    fun enterMulti() { val cur = selIds; multiMode = true; sel = MultiSel(cur); hap.heavy() }
+    fun exitMulti() { multiMode = false; sel = null }
+    /** item yang dipilih ketika sebuah klip disentuh di stage / timeline (group terluar bila ada) */
+    fun itemFor(clipId: String): String { val c = clipOf(clipId) ?: return clipId; return clipPath(project, c).first() }
+    /**
+     * Aturan sentuh bertingkat: sentuh klip dalam group -> pilih group terluar; bila sudah berada "di dalam" group itu
+     * (pilihan sekarang anak / group itu sendiri), sentuh berikutnya memilih anak langsung di bawahnya.
+     */
+    fun resolveTap(clipId: String): Sel {
+        val c = clipOf(clipId) ?: return ClipSel(clipId); val path = clipPath(project, c)
+        val cur = (sel as? ClipSel)?.id ?: (sel as? GroupSel)?.id
+        val scope = when (sel) { is GroupSel -> cur; is ClipSel -> project.parentOf(cur!!); else -> null }
+        if (scope != null) { val i = path.indexOf(scope); if (i >= 0 && i + 1 < path.size) return selOf(path[i + 1]) }
+        return selOf(path.first())
+    }
+    private fun selOf(id: String): Sel = if (project.isGroup(id)) GroupSel(id) else ClipSel(id)
+
     /* ---------- history ---------- */
     fun commit() {
         val p = sortNorm(project)
@@ -215,7 +277,7 @@ class EditorState(val app: AppState, first: Project) {
     private fun persistNow() { saveJob?.cancel(); val p = project; scope.launch { runCatching { app.repo.save(p) } } }
     private fun restored(p: Project) {
         project = p; canUndo = hist.canUndo; canRedo = hist.canRedo
-        val s = sel; if (s != null && project.find(s.id) == null) sel = null
+        fixSel()
         t = t.coerceIn(0.0, dur()); persist()
     }
     fun undo() { hist.undo()?.let { restored(it); Toasts.show("Undone"); hap.tick() } }
@@ -275,7 +337,23 @@ class EditorState(val app: AppState, first: Project) {
     fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders() }
 
     /* ---------- props / keyframes ---------- */
-    fun setProp(id: String, k: String, v: Double) { project = project.mapClip(id) { setPropAt(it, k, v, t) } }
+    fun setProp(id: String, k: String, v: Double) { if (project.isLockedId(id)) { lockedToast(); return }; project = setObjProp(project, id, k, v, t) }
+    private var lockToastAt = 0L
+    fun lockedToast() { val n = SystemClock.uptimeMillis(); if (n - lockToastAt > 1500) { lockToastAt = n; Toasts.show("Locked — unlock to edit"); hap.tick() } }
+    /** nilai properti klip ATAU group di playhead */
+    fun objVal(id: String, k: String) = objValue(project, id, k, t)
+    /** Ubah properti beberapa objek sekaligus secara relatif (nilai baru = rata-rata + selisih); skala dikalikan. */
+    fun setMulti(ids: List<String>, k: String, v: Double) {
+        val tops = project.topLevel(ids).filter { !project.isLockedId(it) }; if (tops.isEmpty()) { lockedToast(); return }
+        val avg = tops.map { objVal(it, k) }.average()
+        for (id in tops) {
+            val cur = objVal(id, k)
+            val nv = if (k == "s") cur * (v / avg.coerceAtLeast(1e-6)) else cur + (v - avg)
+            project = setObjProp(project, id, k, nv, t)
+        }
+    }
+    fun keyObj(id: String) { if (project.isLockedId(id)) { lockedToast(); return }; project = keyObject(project, id, t); hap.click(); commit() }
+    fun allKfObj(id: String): List<Double> = objKfTimes(project, id).sorted()
     fun modify(id: String, f: (Clip) -> Clip) { project = project.mapClip(id, f) }
     fun toggleKey(id: String, k: String) {
         val c = clipOf(id) ?: return; val tl2 = t - c.start
@@ -299,10 +377,38 @@ class EditorState(val app: AppState, first: Project) {
         if (r == null) { Toasts.show("Move the playhead over a clip to split"); return }
         project = r.first; commit(); sel = ClipSel(r.second); Toasts.show("Split"); hap.heavy()
     }
-    fun duplicate() { val id = (sel as? ClipSel)?.id ?: return; val r = dupClip(project, id) ?: return; project = r.first; commit(); sel = ClipSel(r.second); Toasts.show("Duplicated"); hap.confirm() }
+    fun duplicate() {
+        val s = sel
+        if (s is ClipSel && project.find(s.id)?.c?.gid == null) { val r = dupClip(project, s.id) ?: return; project = r.first; commit(); sel = ClipSel(r.second); Toasts.show("Duplicated"); hap.confirm(); return }
+        val r = duplicateObjects(project, selIds) ?: return
+        project = r.first; commit(); selectIds(r.second); Toasts.show(if (r.second.size > 1) "${r.second.size} objects duplicated" else "Duplicated"); hap.confirm()
+    }
+    fun groupSel() {
+        val r = groupObjects(project, selIds.filter { exists(it) }, t)
+        if (r == null) { Toasts.show(if (project.topLevel(selIds).size < 2) "Select at least 2 objects" else "Select objects from the same level"); hap.tick(); return }
+        project = r.first; commit(); multiMode = false; sel = GroupSel(r.second); Toasts.show("Grouped"); hap.confirm()
+    }
+    fun ungroupSel() {
+        val gs = project.topLevel(selIds).filter { project.isGroup(it) }; if (gs.isEmpty()) { Toasts.show("Select a group to ungroup"); return }
+        var p = project; val out = ArrayList<String>()
+        for (g in gs) { val r = ungroup(p, g) ?: continue; p = r.first; out += r.second }
+        project = p; commit(); multiMode = false; selectIds(out); Toasts.show(if (gs.size > 1) "Ungrouped" else "Ungrouped — nothing moved"); hap.confirm()
+    }
+    fun layer(mode: String) {
+        val before = project; project = moveLayer(project, selIds, mode)
+        if (project.tracks.map { r -> r.clips.map { it.id } } == before.tracks.map { r -> r.clips.map { it.id } }) { Toasts.show(if (mode == "front" || mode == "forward") "Already in front" else "Already at the back"); hap.tick(); return }
+        commit(); hap.confirm()
+    }
+    fun setHiddenSel(ids: List<String>, v: Boolean) { project = setHidden(project, ids, v); commit(); hap.click() }
+    fun setLockedSel(ids: List<String>, v: Boolean) { project = setLocked(project, ids, v); commit(); hap.click(); Toasts.show(if (v) "Locked" else "Unlocked") }
+    fun setAnchorOf(id: String, ax: Double, ay: Double) { if (project.isLockedId(id)) { lockedToast(); return }; project = project.mapClip(id) { setAnchor(it, ax, ay, (t - it.start).coerceIn(0.0, it.dur)) } }
+    fun setDuration(id: String, d: Double) { if (project.isLockedId(id)) { lockedToast(); return }; project = setClipDuration(project, id, d) }
+    fun renameObj(id: String, n: String) { val nm = n.trim().ifBlank { return }; project = if (project.find(id) != null) project.mapClip(id) { it.copy(name = nm) } else project.mapGroup(id) { it.copy(name = nm) }; commit() }
     fun deleteSel() {
-        val id = (sel as? ClipSel)?.id ?: return
-        project = project.copy(tracks = project.tracks.map { tr -> tr.copy(clips = tr.clips.filter { it.id != id }) }); sel = null; commit(); hap.heavy(); Toasts.show("Clip deleted")
+        val ids = project.topLevel(selIds); if (ids.isEmpty()) return
+        val locked = ids.filter { project.isLockedId(it) }; if (locked.isNotEmpty()) { lockedToast(); return }
+        project = deleteObjects(project, ids); sel = if (multiMode) MultiSel(emptyList()) else null; commit(); hap.heavy()
+        Toasts.show(if (ids.size > 1) "${ids.size} objects deleted" else if (ids[0].startsWith("g")) "Group deleted" else "Clip deleted")
     }
     fun removeTransition() { val id = sel?.id ?: return; project = project.mapClip(id) { it.copy(trans = null) }; commit(); Toasts.show("Transition removed") }
     fun rename(n: String) { project = project.copy(name = n.trim().ifBlank { "Untitled" }); commit() }
@@ -312,7 +418,7 @@ class EditorState(val app: AppState, first: Project) {
     fun closePanel() { val p = panel ?: return; while (subs.isNotEmpty()) subs.removeAt(subs.lastIndex).onClose(); panel = null; panelDragDp = null; p.onClose() }
     fun panelSub(onClose: () -> Unit = {}, content: @Composable () -> Unit) { subs.add(SubSpec(onClose, panelBig, content)); panelBig = true; panelDragDp = null }
     fun panelBack() { if (subs.isEmpty()) return; val r = subs.removeAt(subs.lastIndex); r.onClose(); panelBig = r.bigBefore; panelDragDp = null }
-    fun back(): Boolean { if (menu) { menu = false; return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel != null) { closePanel(); return true }; return false }
+    fun back(): Boolean { if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel != null) { closePanel(); return true }; return false }
 
     /* ---------- snapping ---------- */
     private fun snapPts(ex: String?): List<Double> {
@@ -366,10 +472,10 @@ class EditorState(val app: AppState, first: Project) {
         val lk = lockId; if (lk != null && h.kind != HitKind.Ruler && h.clip?.id != lk) return
         when (h.kind) {
             HitKind.Ruler -> animT(t + (x - w / 2) / (pps * d))
-            HitKind.Kd -> { sel = ClipSel(h.clip!!.id); animT(h.clip.start + h.kfT) }
+            HitKind.Kd -> { if (!multiActive) sel = ClipSel(h.clip!!.id); animT(h.clip!!.start + h.kfT) }
             HitKind.Join -> { sel = JoinSel(h.clip!!.id); hap.click() }
-            HitKind.Clip, HitKind.Handle -> { sel = ClipSel(h.clip!!.id); hap.click() }
-            HitKind.None -> sel = null
+            HitKind.Clip, HitKind.Handle -> { if (multiActive) toggleSel(itemFor(h.clip!!.id)) else { sel = ClipSel(h.clip!!.id); hap.click() } }
+            HitKind.None -> if (!multiActive) sel = null
         }
     }
 
@@ -378,6 +484,8 @@ class EditorState(val app: AppState, first: Project) {
     private var dLastX = 0f; private var dPlace: Place? = null; private var curX = 0f; private var curY = 0f; private var curW = 1f; private var curD = 1f
     fun dragStart(id: String, px: Float, py: Float, w: Float, d: Float) {
         if (lockId != null && lockId != id) return
+        if (multiActive) return
+        if (project.isLockedId(id)) { lockedToast(); return }
         val f = project.find(id) ?: return; sel = ClipSel(id); hap.heavy()
         dClip = f.c; dTi0 = f.ti; dStart0 = f.c.start; dGrab = t + (px - w / 2) / (pps * d) - f.c.start; dPy0 = py; dPlace = null
         dLastX = px; dragVel = 0f; settle = null
@@ -421,6 +529,7 @@ class EditorState(val app: AppState, first: Project) {
     /** Mulai drag. Dari timeline: isi px/w/d (posisi jari, lebar timeline, density). Dari inspektur: biarkan default. */
     fun kfBegin(id: String, ts: List<Double>, px: Float = 0f, w: Float = 0f, d: Float = 1f) {
         if (lockId != null && lockId != id) return
+        if (project.isLockedId(id)) { lockedToast(); return }
         val c = clipOf(id) ?: return; if (ts.isEmpty()) return
         sel = ClipSel(id); kdBase = c; kd = KdUi(id, ts, 0.0); hap.heavy()
         kdFromTl = w > 1f; kdX = px; kdW = w.coerceAtLeast(1f); kdD = d
@@ -458,6 +567,7 @@ class EditorState(val app: AppState, first: Project) {
     private var tId = ""; private var tSide = 'r'; private var tStart = 0.0; private var tDur = 0.0; private var tIn = 0.0
     private var tPrev: Clip? = null; private var tNext: Clip? = null
     fun trimInit(id: String, side: Char) {
+        if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
         val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn
         val tr = project.tracks[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); hap.tick()
     }
@@ -494,6 +604,26 @@ class EditorState(val app: AppState, first: Project) {
         return null
     }
     fun layerOf(id: String): Layer? = renderFrame(project, t).firstOrNull { it.c.id == id }
+    /** kotak pembatas (koordinat kanvas berpusat di tengah) dari semua klip di bawah `ids`: [minX, minY, maxX, maxY] */
+    fun boundsOf(ids: List<String>): FloatArray? {
+        val want = project.expandClips(ids).map { it.id }.toSet(); if (want.isEmpty()) return null
+        val W = project.canvas.w.toFloat(); val H = project.canvas.h.toFloat()
+        var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE; var any = false
+        for (l in renderFrame(project, t)) {
+            if (l.c.id !in want) continue
+            val (bw, bh) = painter.boxOf(l, W, H); val sc = (l.s * l.sm).toFloat(); val th = Math.toRadians(l.r + l.dr); val cs = cos(th).toFloat(); val sn = sin(th).toFloat()
+            val cx = (l.x + l.dx).toFloat(); val cy = (l.y + l.dy).toFloat()
+            for (i in 0..3) {
+                val px = (if (i % 2 == 0) -bw else bw) / 2 * sc; val py = (if (i < 2) -bh else bh) / 2 * sc
+                val wx = cx + px * cs - py * sn; val wy = cy + px * sn + py * cs
+                x0 = min(x0, wx); y0 = min(y0, wy); x1 = max(x1, wx); y1 = max(y1, wy); any = true
+            }
+        }
+        return if (any) floatArrayOf(x0, y0, x1, y1) else null
+    }
+    /** pusat putar objek di dunia: pivot group, atau pusat klip */
+    fun pivotWorld(id: String): Pair<Double, Double>? =
+        groupPivotWorld(project, id, t) ?: layerOf(id)?.let { (it.x + it.dx) to (it.y + it.dy) }
 }
 
 class StageGeo(val k: Float, val cx: Float, val cy: Float)
@@ -557,7 +687,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val rv = MorphHub.stageAlpha()
             val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
             val sid = (ed.sel as? ClipSel)?.id
-            val needScene = ed.glFailed || sid != null
+            val needScene = ed.glFailed || ed.selIds.isNotEmpty()
             val t = if (needScene) ed.t else 0.0
             val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
             val g = stageGeo(p, vw0, vh0, 18.dp.toPx()); val k = g.k
@@ -583,6 +713,29 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                     drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(a, a), sw, StrokeCap.Round)
                     drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a - 5.dp.toPx(), a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a, a - 5.dp.toPx()), sw, StrokeCap.Round)
                     drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(-a + 5.dp.toPx(), -a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(-a, -a + 5.dp.toPx()), sw, StrokeCap.Round)
+                }
+            }
+            // group / pilihan banyak: kotak pembatas dunia per item, pivot + gagang untuk group
+            val ssel = ed.sel
+            if (ssel != null && (ssel is GroupSel || ssel is MultiSel)) {
+                val items: List<String> = if (ssel is MultiSel) ssel.ids else listOf(ssel.id)
+                val dash = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 7.dp.toPx()))
+                val pad = 4.dp.toPx(); val sw2 = 2.5.dp.toPx()
+                for (id in items) {
+                    val b = ed.boundsOf(listOf(id)) ?: continue
+                    val col = if (ssel is MultiSel) tertiary else primary
+                    val x0 = g.cx + b[0] * k - pad; val y0 = g.cy + b[1] * k - pad; val x1 = g.cx + b[2] * k + pad; val y1 = g.cy + b[3] * k + pad
+                    drawRoundRect(col, Offset(x0, y0), Size(x1 - x0, y1 - y0), CornerRadius(10.dp.toPx()), style = Stroke(sw2, pathEffect = if (ed.project.isGroup(id)) dash else null))
+                    if (ed.project.isLockedId(id)) drawCircle(col, 9.dp.toPx(), Offset(x1, y0))
+                    if (ssel is GroupSel) {
+                        val pv = ed.pivotWorld(id)
+                        if (pv != null) { val pc = Offset(g.cx + pv.first.toFloat() * k, g.cy + pv.second.toFloat() * k); drawCircle(primary, 6.dp.toPx(), pc); drawCircle(onPrimary, 2.5.dp.toPx(), pc) }
+                        val hc = Offset(x1, y1); drawCircle(primary, 17.dp.toPx(), hc)
+                        val a = 6.dp.toPx(); val sw = 2.dp.toPx()
+                        drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(a, a), sw, StrokeCap.Round)
+                        drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a - 5.dp.toPx(), a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a, a - 5.dp.toPx()), sw, StrokeCap.Round)
+                        drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(-a + 5.dp.toPx(), -a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(-a, -a + 5.dp.toPx()), sw, StrokeCap.Round)
+                    }
                 }
             }
         }
@@ -614,45 +767,77 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
         val x0 = down.position.x; val y0 = down.position.y; val slop = 4f * dn
         val st = ed.app.settings
         val lock = ed.lockId
-        val sc0 = ed.selClip
-        // handle?
+        // objek tunggal (klip ATAU group) yang punya gagang skala/putar
+        val single: String? = (ed.sel as? ClipSel)?.id ?: (ed.sel as? GroupSel)?.id
         var mode = "bg"; var cid: String? = null
-        var s0 = 0.0; var r0 = 0.0; var px0 = 0.0; var py0 = 0.0; var cx = 0f; var cy = 0f; var L0 = 1f; var A0 = 0f
+        var tgt: List<String> = emptyList(); val startPos = HashMap<String, Pair<Double, Double>>()
+        var drill: Sel? = null; var toggleId: String? = null
+        var s0 = 0.0; var r0 = 0.0; var cx = 0f; var cy = 0f; var L0 = 1f; var A0 = 0f
         var pinchD0 = 1f; var pinchA0 = 0f; var pinchMx = 0f; var pinchMy = 0f
         var moved = false; var sx = false; var sy = false
-        fun capture(c: Clip) { val tl = (ed.t - c.start).coerceIn(0.0, c.dur); s0 = evalProp(c, "s", tl); r0 = evalProp(c, "r", tl); px0 = evalProp(c, "x", tl); py0 = evalProp(c, "y", tl) }
-        if (sc0 != null) {
-            val l = ed.layerOf(sc0.id)
-            if (l != null) {
-                val W = ed.project.canvas.w.toFloat(); val H = ed.project.canvas.h.toFloat(); val (bw, bh) = ed.painter.boxOf(l, W, H)
-                val a = Math.toRadians(l.r); val lx = bw / 2 * l.s.toFloat() * k; val ly = bh / 2 * l.s.toFloat() * k
-                val hx = g.cx + l.x.toFloat() * k + (lx * cos(a) - ly * sin(a)).toFloat(); val hy = g.cy + l.y.toFloat() * k + (lx * sin(a) + ly * cos(a)).toFloat()
+        val pinchS = HashMap<String, Double>(); val pinchR = HashMap<String, Double>()
+        fun capture() {
+            startPos.clear()
+            for (id in tgt) startPos[id] = ed.objVal(id, "x") to ed.objVal(id, "y")
+        }
+        if (single != null && !ed.project.isLockedId(single) && lock == null || (single != null && single == lock && !ed.project.isLockedId(single))) {
+            val bnd = ed.boundsOf(listOf(single!!)); val isG = ed.project.isGroup(single)
+            val piv = ed.pivotWorld(single)
+            if (bnd != null && piv != null) {
+                val hx: Float; val hy: Float
+                if (isG) { hx = g.cx + bnd[2] * k; hy = g.cy + bnd[3] * k }
+                else {
+                    val l = ed.layerOf(single)
+                    if (l != null) { val W = ed.project.canvas.w.toFloat(); val H = ed.project.canvas.h.toFloat(); val (bw, bh) = ed.painter.boxOf(l, W, H)
+                        val a = Math.toRadians(l.r); val lx = bw / 2 * l.s.toFloat() * k; val ly = bh / 2 * l.s.toFloat() * k
+                        hx = g.cx + l.x.toFloat() * k + (lx * cos(a) - ly * sin(a)).toFloat(); hy = g.cy + l.y.toFloat() * k + (lx * sin(a) + ly * cos(a)).toFloat()
+                    } else { hx = -1e6f; hy = -1e6f }
+                }
                 if (hypot(x0 - hx, y0 - hy) <= 30f * dn) {
-                    mode = "h"; cid = sc0.id; cx = g.cx + l.x.toFloat() * k; cy = g.cy + l.y.toFloat() * k
-                    L0 = hypot(x0 - cx, y0 - cy).coerceAtLeast(1f); A0 = atan2(y0 - cy, x0 - cx); capture(sc0)
+                    mode = "h"; cid = single; cx = g.cx + piv.first.toFloat() * k; cy = g.cy + piv.second.toFloat() * k
+                    L0 = hypot(x0 - cx, y0 - cy).coerceAtLeast(1f); A0 = atan2(y0 - cy, x0 - cx); s0 = ed.objVal(single, "s"); r0 = ed.objVal(single, "r")
                 }
             }
         }
         if (mode == "bg") {
             // mode fokus (inspektur terbuka): hanya klip yang sedang diinspeksi yang bisa disentuh; objek lain 'tembus'
             val l = ed.pick(x0, y0, g, lock)
-            if (l != null) { cid = l.c.id; val sel = ed.sel; if (sel == null || sel !is ClipSel || sel.id != l.c.id) ed.sel = ClipSel(l.c.id); mode = "mv"; ed.clipOf(cid)?.let { capture(it) } }
+            if (l != null) {
+                val cl = l.c.id; val item = ed.itemFor(cl); val sel0 = ed.sel
+                if (ed.multiActive) {
+                    toggleId = item; val cur = ed.selIds
+                    tgt = if (item in cur) ed.project.topLevel(cur) else listOf(item); cid = item
+                } else if (lock != null) {
+                    cid = cl; tgt = listOf(cl); if (sel0 !is ClipSel || sel0.id != cl) ed.sel = ClipSel(cl)
+                } else {
+                    val rs = ed.resolveTap(cl)
+                    val inSel = ed.isPicked(cl) && (sel0 is GroupSel || sel0 is ClipSel)
+                    if (inSel && sel0 is GroupSel) { tgt = listOf(sel0.id); drill = rs; cid = sel0.id }          // seret = pindahkan group; ketuk = masuk ke anaknya
+                    else { if (sel0 != rs) ed.sel = rs; cid = rs.id; tgt = listOf(rs.id) }
+                }
+                mode = "mv"; capture()
+            }
         }
         while (true) {
             val ev = awaitPointerEvent(); val pressed = ev.changes.filter { it.pressed }
             if (pressed.size >= 2) {
-                val c = ed.selClip
-                if (c != null) {
+                val ids = if (ed.multiActive) ed.project.topLevel(ed.selIds).filter { !ed.project.isLockedId(it) } else listOfNotNull(single).filter { !ed.project.isLockedId(it) }
+                if (ids.isNotEmpty()) {
                     if (mode != "pinch") {
-                        mode = "pinch"; cid = c.id; capture(c)
+                        mode = "pinch"; tgt = ids; capture(); pinchS.clear(); pinchR.clear()
+                        for (id in ids) { pinchS[id] = ed.objVal(id, "s"); pinchR[id] = ed.objVal(id, "r") }
                         pinchD0 = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
                         pinchA0 = atan2(pressed[1].position.y - pressed[0].position.y, pressed[1].position.x - pressed[0].position.x)
                         pinchMx = (pressed[0].position.x + pressed[1].position.x) / 2; pinchMy = (pressed[0].position.y + pressed[1].position.y) / 2
                     }
                     val a = pressed[0].position; val b = pressed[1].position
                     val d = hypot(a.x - b.x, a.y - b.y).coerceAtLeast(1f); val an = atan2(b.y - a.y, b.x - a.x)
-                    ed.setProp(c.id, "s", (s0 * d / pinchD0).coerceIn(.02, 30.0)); ed.setProp(c.id, "r", r0 + (an - pinchA0) * 180 / PI)
-                    ed.setProp(c.id, "x", px0 + ((a.x + b.x) / 2 - pinchMx) / k); ed.setProp(c.id, "y", py0 + ((a.y + b.y) / 2 - pinchMy) / k)
+                    val ddx = (((a.x + b.x) / 2 - pinchMx) / k).toDouble(); val ddy = (((a.y + b.y) / 2 - pinchMy) / k).toDouble()
+                    for (id in ids) {
+                        ed.setProp(id, "s", (pinchS[id]!! * d / pinchD0).coerceIn(.02, 30.0)); ed.setProp(id, "r", pinchR[id]!! + (an - pinchA0) * 180 / PI)
+                        val (lx, ly) = worldDeltaToLocal(ed.project, ed.project.parentOf(id), ed.t, ddx, ddy); val sp = startPos[id]!!
+                        ed.setProp(id, "x", sp.first + lx); ed.setProp(id, "y", sp.second + ly)
+                    }
                     ev.changes.forEach { it.consume() }
                 }
                 continue
@@ -663,20 +848,32 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
             if (!ch.pressed) {
                 ed.guideV = false; ed.guideH = false
                 when (mode) {
-                    "mv" -> if (moved) ed.commit() else if (lock == null) { val now = SystemClock.uptimeMillis(); if (lastTapId == cid && now - lastTapMs < 320 && cid != null) { openInspector(ed, cid); lastTapId = null } else { lastTapId = cid; lastTapMs = now } }
+                    "mv" -> if (moved) ed.commit() else if (toggleId != null) ed.toggleSel(toggleId)
+                            else if (drill != null) { ed.sel = drill; ed.hap.click() }
+                            else if (lock == null) { val now = SystemClock.uptimeMillis(); if (lastTapId == cid && now - lastTapMs < 320 && cid != null) { openEdit(ed, cid); lastTapId = null } else { lastTapId = cid; lastTapMs = now } }
                     "h" -> ed.commit()
-                    "bg" -> if (!moved && lock == null) ed.sel = null
+                    "bg" -> if (!moved && lock == null && !ed.multiActive) ed.sel = null
                 }
                 break
             }
             when (mode) {
                 "mv" -> {
                     if (!moved && hypot(dx, dy) < slop) { continue }
-                    moved = true; var nx = px0 + dx / k; var ny = py0 + dy / k; var snx = false; var sny = false
-                    if (st.snap) { val th = 9.0 / k; if (abs(nx) < th) { nx = 0.0; snx = true }; if (abs(ny) < th) { ny = 0.0; sny = true } }
+                    if (tgt.any { ed.project.isLockedId(it) }) { ed.lockedToast(); continue }
+                    moved = true
+                    val ddx = dx.toDouble() / k; val ddy = dy.toDouble() / k
+                    val one = tgt.size == 1 && ed.project.parentOf(tgt[0]) == null
+                    var snx = false; var sny = false
+                    for (id in tgt) {
+                        val sp = startPos[id] ?: continue
+                        var (lx, ly) = worldDeltaToLocal(ed.project, ed.project.parentOf(id), ed.t, ddx, ddy)
+                        var nx = sp.first + lx; var ny = sp.second + ly
+                        if (one && st.snap && !ed.project.isGroup(id)) { val th = 9.0 / k; if (abs(nx) < th) { nx = 0.0; snx = true }; if (abs(ny) < th) { ny = 0.0; sny = true } }
+                        ed.setProp(id, "x", nx); ed.setProp(id, "y", ny)
+                    }
                     if (st.guides) { ed.guideV = snx; ed.guideH = sny }
                     if ((snx && !sx) || (sny && !sy)) ed.hap.tick(); sx = snx; sy = sny
-                    ed.setProp(cid!!, "x", nx); ed.setProp(cid, "y", ny); ch.consume()
+                    ch.consume()
                 }
                 "h" -> {
                     val L = hypot(px - cx, py - cy).coerceAtLeast(1f); val A = atan2(py - cy, px - cx); var r = r0 + (A - A0) * 180 / PI
@@ -779,7 +976,7 @@ private fun DrawScope.drawTransBand(x0: Float, x1: Float, joinLeft: Boolean, tin
 }
 
 @Composable
-fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Double = 0.0, outD: Double = 0.0) {
+fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Double = 0.0, outD: Double = 0.0, member: Boolean = false) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val bg = when (c.type) { "text" -> cs.tertiaryContainer; "shape" -> cs.secondaryContainer; else -> cs.primaryContainer }
     val dn = LocalDensity.current.density
@@ -797,7 +994,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
     val kdMine by remember(c.id) { derivedStateOf { ed.kd?.id == c.id } }
 
     // ---- gerak: semuanya pegas, tidak ada yang patah ----
-    val ring by animateDpAsState(if (selected) 3.dp else 0.dp, m.bounce(1), label = "ring")
+    val ring by animateDpAsState(if (selected) 3.dp else if (member) 2.dp else 0.dp, m.bounce(1), label = "ring")
     val hw by animateDpAsState(if (trimmingMe) 30.dp else if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
     val gripH by animateDpAsState(if (trimmingMe) 26.dp else 16.dp, m.bounce(1), label = "gh")
     val gripW by animateDpAsState(if (trimmingMe) 5.dp else 3.dp, m.bounce(1), label = "gw")
@@ -841,7 +1038,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         rotationZ = if (mine) (ed.dragVel * .22f).coerceIn(-5f, 5f) else tilt.value
         shadowElevation = (if (selected) 3.dp.toPx() else 0f) + 18.dp.toPx() * lift
         this.shape = clipShape; clip = false
-        alpha = ((pop.value - .88f) / .06f).coerceIn(0f, 1f)
+        alpha = ((pop.value - .88f) / .06f).coerceIn(0f, 1f) * (if (c.hidden) .42f else 1f)
     }.clip(clipShape).background(bg)) {
         val mr = c.m
         if (mr != null && mr.kind == "sample") Box(Modifier.fillMaxSize().background(Color(oklch(.8, .09, mr.hue.toDouble()))))
@@ -879,6 +1076,9 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             }.height(20.dp).clip(RoundedCornerShape(10.dp)).background(cs.inverseSurface).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Ic(if (bad) Icons.Rounded.Warning else icon, tint = cs.inverseOnSurface, size = 13.dp)
+            if (c.gid != null) Ic(Icons.Rounded.Layers, tint = cs.inverseOnSurface, size = 12.dp)
+            if (c.locked) Ic(Icons.Rounded.Lock, tint = cs.inverseOnSurface, size = 12.dp)
+            if (c.hidden) Ic(Icons.Rounded.VisibilityOff, tint = cs.inverseOnSurface, size = 12.dp)
             Text(if (bad) "Missing · $label" else label, Modifier.weight(1f, fill = false), color = cs.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip)
         }
 
@@ -904,7 +1104,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             if (winOff == 0) Box(Modifier.align(Alignment.CenterStart).width(hw).fillMaxHeight().clip(RoundedCornerShape(rad, 0.dp, 0.dp, rad)).background(gripC), Alignment.Center) { Box(Modifier.size(gripW, gripH).clip(RoundedCornerShape(3.dp)).background(gripOn)) }
             if (winOff + wPx >= fullPx) Box(Modifier.align(Alignment.CenterEnd).width(hw).fillMaxHeight().clip(RoundedCornerShape(0.dp, rad, rad, 0.dp)).background(gripC), Alignment.Center) { Box(Modifier.size(gripW, gripH).clip(RoundedCornerShape(3.dp)).background(gripOn)) }
         }
-        if (ring > 0.dp) Box(Modifier.fillMaxSize().border(ring, cs.primary, clipShape))
+        if (ring > 0.dp) Box(Modifier.fillMaxSize().border(ring, if (selected) cs.primary else cs.tertiary, clipShape))
     }
 }
 
@@ -912,7 +1112,7 @@ private class CRef(val ti: Int, val ci: Int, val tr: Track, val c: Clip)
 
 /** Satu klip di timeline: posisi (waktu & baris) beranimasi pegas, kecuali saat di-trim / baru dilepas dari drag. */
 @Composable
-private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boolean) {
+private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boolean, member: Boolean) {
     val c = r.c; val ti = r.ti
     val xs = remember { Animatable(c.start.toFloat()) }; val rs = remember { Animatable(ti.toFloat()) }
     val snapNow = ed.trimming == c.id || ed.settle?.id == c.id
@@ -929,7 +1129,7 @@ private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boole
     val inD = if (prev != null && ct != null && ct.type != "none" && adj(prev, c)) ct.dur else 0.0
     val outD = if (next != null && nt != null && nt.type != "none" && adj(c, next)) nt.dur else 0.0
     Box(Modifier.zIndex(if (raised) 1f else 0f).offset { IntOffset((xs.value * ed.pps * density).roundToInt(), ((RT.value + rs.value * RH.value) * density - ed.sy).roundToInt()) }) {
-        ClipView(ed, c, selected, c.id in ed.missing, inD, outD)
+        ClipView(ed, c, selected, c.id in ed.missing, inD, outD, member)
     }
     if (prev != null && adj(prev, c)) JoinChip(ed, c, selJoin, { xs.value }, { rs.value })
 }
@@ -991,7 +1191,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
             val p = ed.project; val sel = ed.sel
             // satu daftar datar + key(id): klip yang pindah baris tetap membawa state animasinya (tidak "lahir ulang")
             val refs = ArrayList<CRef>(); p.tracks.forEachIndexed { ti, tr -> tr.clips.forEachIndexed { ci, c -> refs.add(CRef(ti, ci, tr, c)) } }
-            refs.forEach { r -> key(r.c.id) { ClipSlot(ed, r, sel is ClipSel && sel.id == r.c.id, sel is JoinSel && sel.id == r.c.id) } }
+            refs.forEach { r -> key(r.c.id) { ClipSlot(ed, r, sel is ClipSel && sel.id == r.c.id, sel is JoinSel && sel.id == r.c.id, !(sel is ClipSel && sel.id == r.c.id) && ed.isPicked(r.c.id)) } }
             // slot drop: meluncur pegas antar-baris/antar-posisi
             val dg = ed.drag
             if (dg?.slot != null) DropSlot(ed, dg.slot, p.find(dg.id)?.c?.dur ?: 1.0, p.tracks.size, tertiary)
@@ -1104,8 +1304,8 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
 fun Dock(ed: EditorState, onMedia: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val sw = LocalConfiguration.current.screenWidthDp.dp
-    val s = if (ed.menu) 1 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else 0
-    val tw = when (s) { 1 -> 244.dp; 2 -> minOf(sw - 32.dp, 392.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
+    val s = if (ed.menu) 1 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is GroupSel) 4 else if (ed.sel is MultiSel) 5 else 0
+    val tw = when (s) { 1 -> 244.dp; 2, 4, 5 -> minOf(sw - 32.dp, 392.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
     val th = if (s == 1) 262.dp else 64.dp
     val rad = if (s == 1) 30.dp else 32.dp
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
@@ -1121,8 +1321,25 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
                             DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
                             DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                             DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
+                            DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
                             DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
                             DockTool(Icons.Rounded.Check, "Done") { ed.sel = null }
+                        }
+                        4 -> Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                            DockTool(Icons.Rounded.Tune, "Edit") { openObjectPanel(ed) }
+                            DockTool(Icons.Rounded.LayersClear, "Ungroup") { ed.ungroupSel() }
+                            DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
+                            DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
+                            DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
+                            DockTool(Icons.Rounded.Check, "Done") { ed.sel = null }
+                        }
+                        5 -> Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                            val n = (ed.sel as? MultiSel)?.ids?.size ?: 0
+                            DockTool(Icons.Rounded.Layers, "Group", enabled = n > 1) { ed.groupSel() }
+                            DockTool(Icons.Rounded.Tune, "Edit", enabled = n > 0) { openObjectPanel(ed) }
+                            DockTool(Icons.Rounded.ContentCopy, "Copy", enabled = n > 0) { ed.duplicate() }
+                            DockTool(Icons.Rounded.Delete, "Delete", danger = true, enabled = n > 0) { ed.deleteSel() }
+                            DockTool(Icons.Rounded.Check, if (n > 0) "$n" else "Done") { ed.exitMulti() }
                         }
                         3 -> Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
                             DockTool(Icons.Rounded.Animation, "Transition") { ed.sel?.id?.let { openTransition(ed, it) } }
@@ -1158,9 +1375,9 @@ private fun DockItem(on: Boolean, i: Int, icon: androidx.compose.ui.graphics.vec
 }
 
 @Composable
-private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
+private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    MorphSurface(onClick, Modifier.size(60.dp, 56.dp), rest = 20.dp, pressed = 14.dp, scale = .92f) {
+    MorphSurface(onClick, Modifier.size(52.dp, 56.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }, rest = 20.dp, pressed = 14.dp, scale = .92f, enabled = enabled) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp); Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
         }
@@ -1173,7 +1390,7 @@ private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose.ui.geometry.Rect) -> Unit = {}, onPickMedia: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     SideEffect { ed.hap = hap }
-    BackHandler(enabled = ed.panel != null || ed.menu) { ed.back() }
+    BackHandler(enabled = ed.panel != null || ed.menu || ed.multiActive) { ed.back() }
     val sh = LocalConfiguration.current.screenHeightDp; val dnS = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawRect(cs.surface, alpha = MorphHub.surfaceAlpha()) }) {
         val H = maxHeight; val topH = statusTop() + 62.dp
@@ -1341,6 +1558,7 @@ private fun EditorTop(ed: EditorState, onBack: () -> Unit) {
         // saat mengetik nama, kontrol di kanan menyingkir (menyusut membal) supaya field punya ruang lega
         AnimatedVisibility(!editing, enter = fadeIn(tween(180, 60)) + expandHorizontally(m.spatial(2)), exit = fadeOut(tween(90)) + shrinkHorizontally(m.spatial(2))) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IBtn(Icons.Rounded.AccountTree, { openHierarchy(ed) }, tonal = true, size = 40.dp)
                 Chip(ed.project.canvas.rid, { openCanvasPanel(ed) }, icon = Icons.Rounded.AspectRatio)
                 Btn("Export", { openExportPanel(ed) }, size = BS.Sm)
             }
