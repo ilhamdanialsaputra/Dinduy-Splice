@@ -1306,11 +1306,14 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     // ================= API publik (thread mana pun) =================
 
+    /** dipanggil sekali (thread UI) saat stage GL selesai menggambar frame pertamanya */
+    @Volatile var onFirstFrame: (() -> Unit)? = null
+
     val listener: TextureView.SurfaceTextureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) { attach(s, w, h) }
         override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) { handler.post { vw = w; vh = h; dirty = true; schedule() } }
         override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean { detach(); return true }
-        override fun onSurfaceTextureUpdated(s: SurfaceTexture) { }
+        override fun onSurfaceTextureUpdated(s: SurfaceTexture) { onFirstFrame?.let { onFirstFrame = null; it() } }
     }
 
     fun setProject(p: Project) { proj = p; audio.setProject(p); requestRender() }

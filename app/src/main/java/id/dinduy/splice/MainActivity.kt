@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,7 +65,7 @@ sealed class Page(val origin: Rect?) {
     val badgeRect: Rect? = MorphHub.takeBadgeRect()
     class New(val assetIds: List<String>, origin: Rect?) : Page(origin)
     /** instant = langsung penuh tanpa animasi masuk (project baru: halaman "New project" sudah menutupi layar). */
-    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
+    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
 }
 
@@ -122,16 +124,28 @@ private fun Root() {
             pages.toList().forEachIndexed { idx, page ->
                 key(page) {
                     val isTop = idx == pages.lastIndex
-                    PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e -> ThumbSpec(e.project, app.stageFrames, e.shared, { MorphHub.cards[e.project.id]?.thumb?.invoke() }) { e.stage } }, onGone = {
+                    PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e ->
+                        // gambar terbang = persis gambar kartu: provider thumbnail yang sama (bukan frame preview) dan project TERKINI dari editor (bukan snapshot saat dibuka)
+                        ThumbSpec({ editor?.takeIf { it.project.id == e.project.id }?.project ?: e.project }, app.thumbs, e.shared,
+                            { MorphHub.cards[e.project.id]?.thumb?.invoke() }, { e.stage }, { editor?.takeIf { it.project.id == e.project.id }?.let { it.stageLive || it.glFailed } ?: true })
+                    }, onHandoff = { reset ->
+                        pages.removeAll { it is Page.New }; MorphHub.nm = null; if (reset) scope.launch { MorphHub.reset() }
+                    }, onGone = {
                         pages.remove(page); MorphHub.fabOpen = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
-                            is Page.New -> NewProjectPage(app, page.assetIds, { close(page) }) { np ->
+                            is Page.New -> NewProjectPage(app, page.assetIds, { close(page) }) { np, nm ->
                                 scope.launch { repo.save(np) }; app.mediaSel.clear()
-                                val i = pages.indexOf(page); if (i >= 0) pages.removeAt(i)
-                                scope.launch { MorphHub.reset() }
-                                open(Page.Edit(np, null, null, true))
+                                if (nm != null) {
+                                    // halaman New project TETAP ada di bawah: kotak stage, kotak rasio & tombol Start melar jadi stage, kanvas & dock editor
+                                    MorphHub.nm = nm
+                                    open(Page.Edit(np, null, null, true, nm))
+                                } else {
+                                    val i = pages.indexOf(page); if (i >= 0) pages.removeAt(i)
+                                    scope.launch { MorphHub.reset() }
+                                    open(Page.Edit(np, null, null, true))
+                                }
                             }
                             is Page.Edit -> {
                                 val ed = remember(page) { EditorState(app, page.project) }
@@ -170,7 +184,7 @@ class RubberShape(val rc: Rect, val tl: Float, val tr: Float, val br: Float, val
 private fun cornerR(fr: Float, q: Float): Float =
     if (q <= 0f) fr * (1f - q * 1.6f) else { val x = (q / .85f).coerceIn(0f, 1f); fr * (1f - x * x * (3f - 2f * x)) }
 
-class ThumbSpec(val project: Project, val frames: FrameProvider, val shared: Rect?, val card: () -> Rect?, val to: () -> Rect?)
+class ThumbSpec(val project: () -> Project, val frames: FrameProvider, val shared: Rect?, val card: () -> Rect?, val to: () -> Rect?, val live: () -> Boolean = { true })
 
 /**
  * Container transform karet: wadah tumbuh dari rect kartu/FAB ke layar penuh (atau sebaliknya). Tiap sisi punya pegas
@@ -179,7 +193,7 @@ class ThumbSpec(val project: Project, val frames: FrameProvider, val shared: Rec
  * Halaman yang dibuka tanpa kartu (project baru) tetap morph balik ke kartunya saat ditutup.
  */
 @Composable
-private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () -> Unit, content: @Composable () -> Unit) {
+private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (Boolean) -> Unit, onGone: () -> Unit, content: @Composable () -> Unit) {
     val m = LocalMotion.current; val dn = LocalDensity.current.density; val rb = MorphHub.rubber
     val edit = page as? Page.Edit
     val openMorph = page.origin?.let { it.width > 0f } == true
@@ -192,8 +206,11 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
     var badge by remember { mutableStateOf(page.badge) }
     var badgeSrc by remember { mutableStateOf(page.badgeRect) }
     val instant = edit?.instant == true
+    val nm = edit?.fromNew
     val local = remember { Animatable(if (instant) 1f else 0f) }
-    val enter = remember { Animatable(if (instant) 0f else 1f) }
+    val enter = remember { Animatable(if (instant && nm == null) 0f else 1f) }
+    // alpha gambar terbang: 1 selama terbang/mendarat, baru memudar SETELAH stage asli di bawahnya siap (tanpa crossfade yang bolong = tanpa kedip)
+    val thumbA = MorphHub.thumbA
     val win = remember { mutableStateOf(IntSize.Zero) }
     // sumber terkini: wadah selalu menuju/menguncup ke posisi kartu SEKARANG
     val liveO: () -> Rect? = { edit?.let { e -> MorphHub.live[e.project.id]?.takeIf { it.width > 1f && it.height > 1f } } ?: src }
@@ -201,12 +218,21 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
     LaunchedEffect(Unit) {
         if (openMorph) {
             val s = snapshotFlow { win.value }.first { it.width > 0 }
-            rb.snap(0f); rb.run(1f, page.origin!!, s.width.toFloat(), s.height.toFloat(), isList)
-        } else if (instant) enter.animateTo(1f, m.eff(2))
-        else local.animateTo(1f, m.spatial(3))
+            thumbA.snapTo(1f); rb.snap(0f); rb.run(1f, page.origin!!, s.width.toFloat(), s.height.toFloat(), isList)
+            withTimeoutOrNull(700) { snapshotFlow { thumb?.live?.invoke() ?: true }.first { it } }
+            thumbA.animateTo(0f, tween(160))
+        } else if (instant) {
+            if (nm != null) {
+                nm.run()
+                withTimeoutOrNull(700) { snapshotFlow { thumb?.live?.invoke() ?: true }.first { it } }
+                if (MorphHub.nm === nm) { nm.ovA.animateTo(0f, tween(180)); if (MorphHub.nm === nm) onHandoff(true) }
+            } else enter.animateTo(1f, m.eff(2))
+        } else local.animateTo(1f, m.spatial(3))
     }
     LaunchedEffect(page.closing) {
         if (!page.closing) return@LaunchedEffect
+        launch { thumbA.animateTo(1f, tween(90)) }   // gambar terbang opak DI ATAS stage dulu; stage baru disembunyikan setelah itu (tanpa crossfade bolong)
+        if (nm != null && MorphHub.nm === nm) { nm.finishNow(); onHandoff(false) }
         if (!morph && edit != null) {
             val id = edit.project.id; val lr = MorphHub.live[id]; val ci = MorphHub.cards[id]
             if (lr != null && ci != null && lr.width > 1f && lr.height > 1f) {
@@ -244,7 +270,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
                 translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
                 clip = true; shape = RoundedCornerShape(((1f - q) * 28f + backP * 28f).coerceAtLeast(0f).dp)
             }
-        }.drawBehind { drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else surface) }
+        }.drawBehind { if (nm != null && MorphHub.nm != null) Unit else drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else surface) }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 alpha = if (morph) sstep(.18f, .8f, rb.main.value) else enter.value
@@ -258,11 +284,12 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
                 val w = win.value; liveO()?.let { rb.rect(it, w.width.toFloat(), w.height.toFloat()).center } ?: sr.center
             }, { rb.main.value }, gh)
         }
-        if (thumb != null) {
+        if (thumb != null && nm == null) {
             val painter = remember { Painter() }
             Canvas(Modifier.fillMaxSize()) {
                 val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
-                val a = 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
+                val a = if (morph) thumbA.value else 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
+                (thumb.frames as? ThumbStore)?.version?.intValue   // thumbnail baru selesai di-decode -> gambar ulang
                 val from = thumb.card() ?: thumb.shared ?: return@Canvas
                 val (dx, dy, s) = xf(size.width, size.height); val cx = size.width / 2f; val cy = size.height / 2f
                 val to = thumb.to()?.let { t0 ->
@@ -270,13 +297,15 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onGone: () ->
                 } ?: from
                 val l = from.left + (to.left - from.left) * q; val t = from.top + (to.top - from.top) * q
                 val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
-                val pr = thumb.project; val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
+                val pr = thumb.project(); val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
                 drawIntoCanvas { cv ->
                     val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); n.clipRect(l, t, r, b); n.translate(l, t); n.scale(k, k)
                     painter.draw(n, pr, 0.0, thumb.frames); n.restore()
                 }
             }
         }
+        // New project -> editor: kotak stage, kotak rasio & tombol Start melar jadi stage, kanvas & dock
+        if (nm != null && MorphHub.nm === nm && thumb != null) NewMorphOverlay(nm, thumb.frames)
         // badge durasi: lapisan paling atas (di atas preview yang terbang), menempel di kartu yang tumbuh lalu memudar bersama ghost
         val bd = badge; val bs0 = badgeSrc; val sr2 = src
         if (morph && bd != null && bs0 != null && sr2 != null) {

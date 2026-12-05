@@ -20,6 +20,14 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -126,6 +134,18 @@ object MorphHub {
     val cards = HashMap<String, CardInfo>()
     var pagesOpen by mutableIntStateOf(0)
     suspend fun reset() { fabOpen = false; rubber.snap(0f) }
+    /** serah-terima New project -> editor (null = tidak sedang berlangsung) */
+    var nm by mutableStateOf<NewMorph?>(null)
+    /** wadah stage editor: tersembunyi sampai wadah morph dari halaman New project tiba */
+    fun stageBoxAlpha(): Float = nm?.stageShow() ?: 1f
+    /** isi stage (GL / kanvas): saat dibuka dari kartu, baru muncul DI BAWAH preview yang terbang (preview memudar belakangan, tanpa crossfade yang bolong) */
+    fun stageAlpha(): Float = if (nm != null || openId == null) 1f
+        else maxOf(sstep(.96f, .99f, rubber.main.value), 1f - sstep(.97f, 1f, thumbA.value))
+    /** opasitas preview terbang (gambar kartu): 1 = menutupi stage sepenuhnya. Stage baru disembunyikan SETELAH preview opak, dan baru terlihat saat preview memudar. */
+    val thumbA = Animatable(1f)
+    fun barsIn(): Float = nm?.eBars?.value ?: 1f
+    fun dockAlpha(): Float = nm?.dockShow() ?: 1f
+    fun surfaceAlpha(): Float = nm?.eFade?.value?.coerceIn(0f, 1f) ?: 1f
 }
 
 fun sstep(a: Float, b: Float, x: Float): Float { val t = ((x - a) / (b - a)).coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
@@ -311,7 +331,7 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
         val fabNew = tab == 0 && app.homeSel.isEmpty(); val fabMedia = tab == 1 && app.mediaSel.isNotEmpty()
         val lastMedia = remember { BooleanArray(1) }; if (fabNew || fabMedia) lastMedia[0] = fabMedia
         val media = lastMedia[0]
-        Fab(if (media) Icons.Rounded.Movie else Icons.Rounded.Add, if (media) "Create project" else "New project", fabNew || fabMedia, if (media) false else fabMin,
+        Fab(if (media) Icons.Rounded.Movie else Icons.Rounded.Add, if (media) "Create project" else "New project", (fabNew || fabMedia) && MorphHub.openId == null, if (media) false else fabMin,
             Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 100.dp + navBottom())) { r -> if (media) openNew(app.mediaSel.toList(), r) else openNew(emptyList(), r) }
         Box(Modifier.align(Alignment.BottomCenter)) { BottomNav(tab) { i -> scope.launch { pager.animateScrollToPage(i, animationSpec = m.spatial(3)) } } }
     }
@@ -319,8 +339,10 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
 
 private fun collapseP(st: LazyGridState): () -> Float = { if (st.firstVisibleItemIndex > 0) 1f else (st.firstVisibleItemScrollOffset / 56f / 3f).coerceIn(0f, 1f) }
 
+private fun collapseP(st: LazyStaggeredGridState): () -> Float = { if (st.firstVisibleItemIndex > 0) 1f else (st.firstVisibleItemScrollOffset / 56f / 3f).coerceIn(0f, 1f) }
+
 @Composable
-fun TrackFab(st: LazyGridState, onMin: (Boolean) -> Unit) {
+fun TrackFab(st: LazyStaggeredGridState, onMin: (Boolean) -> Unit) {
     LaunchedEffect(st) {
         var last = 0
         snapshotFlow { st.firstVisibleItemIndex * 100000 + st.firstVisibleItemScrollOffset }.collectLatest { v ->
@@ -336,7 +358,7 @@ class CardTone(val bg: Color, val on: Color)
 
 @Composable
 fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Boolean) -> Unit) {
-    val st = rememberLazyGridState(); val hap = LocalHaptics.current; val sel = app.homeSel; val list = app.homeList
+    val st = rememberLazyStaggeredGridState(); val hap = LocalHaptics.current; val sel = app.homeSel; val list = app.homeList; val mo = LocalMotion.current
     TrackFab(st, onFabMin)
     val ps = app.projects
     @Composable fun PCard(p: Project, kind: CardKind, mod: Modifier) =
@@ -344,10 +366,11 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Bool
             if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) } else openEditor(p, r)
         }
     Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
+        // 2 kolom = staggered: tinggi kartu mengikuti rasio video, susunannya jadi dinamis / organik
+        LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 104.dp + statusTop() + 4.dp, bottom = 200.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (app.loaded && ps.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            verticalItemSpacing = 12.dp, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (app.loaded && ps.isEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ShapeIcon("cookie", MaterialTheme.colorScheme.primaryContainer, Modifier.size(120.dp))
                     Text("No projects yet", fontWeight = FontWeight(750), fontSize = 22.sp, modifier = Modifier.padding(top = 10.dp))
@@ -356,12 +379,12 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Bool
             }
             if (!list && ps.isNotEmpty()) {
                 val first = ps.first()
-                item(key = first.id, span = { GridItemSpan(maxLineSpan) }) { PCard(first, CardKind.Hero, Modifier.animateItem()) }
-                if (ps.size > 1) item(key = "earlier", span = { GridItemSpan(maxLineSpan) }) {
+                item(key = first.id, span = StaggeredGridItemSpan.FullLine) { PCard(first, CardKind.Hero, Modifier.animateItem(placementSpec = mo.spatial(2))) }
+                if (ps.size > 1) item(key = "earlier", span = StaggeredGridItemSpan.FullLine) {
                     Text("Earlier", Modifier.padding(start = 8.dp, top = 12.dp), fontSize = 14.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                items(ps.drop(1), key = { it.id }) { p -> PCard(p, CardKind.Grid, Modifier.animateItem()) }
-            } else items(ps, key = { it.id }) { p -> PCard(p, CardKind.Row, Modifier.animateItem()) }
+                items(ps.drop(1), key = { it.id }) { p -> PCard(p, CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2))) }
+            } else items(ps, key = { it.id }) { p -> PCard(p, CardKind.Row, Modifier.animateItem(placementSpec = mo.spatial(2))) }
         }
         Box(Modifier.align(Alignment.TopStart)) {
             CollapsingHeader("Projects", collapseP(st), sel.isNotEmpty(),
@@ -391,6 +414,8 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val r by animateFloatAsState(if (selected) 22f else if (pr) 16f else rest, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected || pr) .97f else 1f, m.bounce(1), label = "sc")
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
+    // tinggi well mengikuti rasio video; berubah mulus kalau rasio kanvas diganti di editor
+    val ratioA = animateFloatAsState(cardRatio(p, kind), m.spatial(2), label = "ratio")
     val tone0 = when {
         kind == CardKind.Hero -> CardTone(c.primaryContainer, c.onPrimaryContainer)
         (p.id.hashCode() and 0x7fffffff) % 3 == 0 -> CardTone(c.secondaryContainer, c.onSecondaryContainer)
@@ -408,7 +433,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val badgeC: @Composable () -> Unit = { ChipPill(fmtS(p.dur()), Modifier, c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface) }
     info.badge = if (kind == CardKind.Row) null else badgeC
     info.badgeRect = { badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot() }
-    info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, Modifier, Modifier, false) {} }
+    info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) {} }
     info.thumb = { thumbRect(thumbH[0], p, 12f * dn) }
     androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } }
     Box(modifier.graphicsLayer {
@@ -428,7 +453,8 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         }
     }.clip(shape).background(bg).onGloballyPositioned {
             holder[0] = it
-            if (MorphHub.openP.value <= .001f && it.isAttached) { val b = it.boundsInRoot(); if (b.width > 1f && b.height > 1f) { myRect[0] = b; MorphHub.live[p.id] = b } }
+            // kartu sumber morph terus melaporkan posisinya (mis. bergeser setelah project diedit) supaya wadah menutup ke tempat yang benar
+            if ((MorphHub.openP.value <= .001f || MorphHub.openId == p.id) && it.isAttached) { val b = it.boundsInRoot(); if (b.width > 1f && b.height > 1f) { myRect[0] = b; MorphHub.live[p.id] = b } }
         }
         .combinedClickable(src, null, onLongClick = onLong, onClick = {
             if (selecting) onClick(null) else {
@@ -438,7 +464,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
                 onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
             }
         })) {
-        CardBody(kind, p, CardTone(bg, on), chk, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) { ProjectThumb(app, p, Modifier.fillMaxSize()) }
+        CardBody(kind, p, CardTone(bg, on), chk, { ratioA.value }, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) { ProjectThumb(app, p, Modifier.fillMaxSize()) }
     }
 }
 
@@ -448,7 +474,7 @@ private fun ChipPill(text: String, modifier: Modifier, bg: Color, fg: Color) =
 
 /** Isi kartu. Dipakai kartu asli dan "ghost" morph (tata letak identik, thumbnail diganti kosong). */
 @Composable
-fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, thumb: @Composable BoxScope.() -> Unit) {
+fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -> Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, thumb: @Composable BoxScope.() -> Unit) {
     val c = MaterialTheme.colorScheme
     val subC = tone.on.copy(alpha = .72f)
     val wellC = androidx.compose.ui.graphics.lerp(tone.bg, c.surface, .55f)
@@ -462,7 +488,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Mo
         }
     when (kind) {
         CardKind.Hero -> Column(Modifier.padding(10.dp)) {
-            Well(Modifier.fillMaxWidth().aspectRatio(1.6f), 26.dp, 36.dp, true)
+            Well(Modifier.fillMaxWidth().wellRatio(ratio), 26.dp, 36.dp, true)
             Row(Modifier.padding(start = 10.dp, end = 2.dp, top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("CONTINUE EDITING", color = subC, fontSize = 11.sp, fontWeight = FontWeight(750), letterSpacing = .8.sp)
@@ -473,7 +499,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Mo
             }
         }
         CardKind.Grid -> Column(Modifier.padding(8.dp)) {
-            Well(Modifier.fillMaxWidth().aspectRatio(1f), 24.dp, 30.dp, true)
+            Well(Modifier.fillMaxWidth().wellRatio(ratio), 24.dp, 30.dp, true)
             Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp)) {
                 Text(p.name, color = tone.on, fontWeight = FontWeight(750), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(rel(p.ts), Modifier.padding(top = 1.dp), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
@@ -491,6 +517,19 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, wellMod: Mo
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(tone.on.copy(alpha = .12f)), Alignment.Center) { Ic(Icons.AutoMirrored.Rounded.ArrowForward, tint = tone.on, size = 22.dp) }
         }
     }
+}
+
+/** Rasio kanvas project untuk well kartu. Grid (2 kolom): bebas mengikuti video; hero (lebar penuh): dibatasi supaya tidak raksasa. */
+fun cardRatio(p: Project, kind: CardKind): Float {
+    val r = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()
+    return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.56f, 1.9f)
+}
+
+/** Tinggi well = (lebar - 2*pad) / rasio + 2*pad, jadi thumbnail (yang dipasang dengan pad yang sama) persis memenuhi well. Dibaca di fase layout: animasi rasio tidak merekomposisi. */
+private fun Modifier.wellRatio(ratio: () -> Float): Modifier = layout { m, c ->
+    val w = c.maxWidth; val pad = (12.dp.roundToPx() * 2)
+    val h = (((w - pad) / ratio().coerceAtLeast(.1f)) + pad).roundToInt().coerceAtLeast(1)
+    val pl = m.measure(Constraints.fixed(w, h)); layout(w, h) { pl.place(0, 0) }
 }
 
 @Composable
@@ -618,18 +657,18 @@ fun SettingsTab(app: AppState) {
 data class RatioSel(val rid: String, val rw: Int, val rh: Int)
 
 @Composable
-fun RatioPicker(init: RatioSel, onChange: (RatioSel) -> Unit, showStage: Boolean = true) {
+fun RatioPicker(init: RatioSel, onChange: (RatioSel) -> Unit, showStage: Boolean = true, stageMod: Modifier = Modifier, ratioMod: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     var cur by remember { mutableStateOf(init) }
     fun set(r: RatioSel) { cur = r; onChange(if (r.rid == "custom") r.copy(rid = "${r.rw}:${r.rh}") else r) }
     val isCustom = cur.rid == "custom" || RATIOS.none { it.id == cur.rid }
     Column {
         if (showStage) {
-            BoxWithConstraints(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(32.dp)).background(c.surfaceContainer), Alignment.Center) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(250.dp).then(stageMod).clip(RoundedCornerShape(32.dp)).background(c.surfaceContainer), Alignment.Center) {
                 val k = min((maxWidth.value - 44) / cur.rw, (maxHeight.value - 44) / cur.rh)
                 val w by animateDpAsState((cur.rw * k).dp, tween(480), label = "w"); val h by animateDpAsState((cur.rh * k).dp, tween(480), label = "h")
                 val d = pxDims(cur.rw, cur.rh)
-                Box(Modifier.size(w, h).clip(RoundedCornerShape(min(44f, max(20f, min(w.value, h.value) / 4)).dp)).background(c.primaryContainer), Alignment.Center) {
+                Box(Modifier.size(w, h).then(ratioMod).clip(RoundedCornerShape(min(44f, max(20f, min(w.value, h.value) / 4)).dp)).background(c.primaryContainer), Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(if (isCustom) "${cur.rw}:${cur.rh}" else cur.rid, fontSize = 34.sp, fontWeight = FontWeight(800), color = c.onPrimaryContainer, maxLines = 1)
                         Text("${d.first} × ${d.second}", fontSize = 12.sp, fontWeight = FontWeight(650), color = c.onSurfaceVariant, maxLines = 1)
@@ -704,19 +743,25 @@ fun PageScaffold(title: String, onClose: () -> Unit, bottom: @Composable BoxScop
 }
 
 @Composable
-fun NewProjectPage(app: AppState, assetIds: List<String>, onClose: () -> Unit, onStart: (Project) -> Unit) {
+fun NewProjectPage(app: AppState, assetIds: List<String>, onClose: () -> Unit, onStart: (Project, NewMorph?) -> Unit) {
     val r0 = RATIOS[0]; var sel by remember { mutableStateOf(RatioSel(r0.id, r0.w, r0.h)) }; var name by remember { mutableStateOf("Project ${app.projects.size + 1}") }; var fps by remember { mutableIntStateOf(app.settings.fps) }
     val assets = remember(assetIds) { app.allAssets().filter { it.id in assetIds } }
+    // bagian halaman yang nanti "melar" jadi bagian editor: kotak stage, kotak rasio, dan tombol Start
+    val stageH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val ratioH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val btnH = remember { arrayOfNulls<LayoutCoordinates>(1) }
     PageScaffold("New project", onClose, bottom = {
         Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp + navBottom())) {
             Btn("Start editing", {
                 var p = mkProj(name.trim().ifBlank { "Untitled" }, sel.rid, sel.rw, sel.rh, 0, fps)
                 if (assets.isNotEmpty()) { var cur = 0.0; val cl = assets.map { a -> cMedia(a, cur).also { cur += it.dur } }; p = p.copy(tracks = listOf(Track(uid("t"), cl))) }
-                onStart(p)
-            }, icon = Icons.AutoMirrored.Rounded.ArrowForward, size = BS.Xl)
+                fun rc(l: LayoutCoordinates?) = l?.takeIf { it.isAttached }?.boundsInRoot()?.takeIf { it.width > 1f && it.height > 1f }
+                val s0 = rc(stageH[0]); val r0 = rc(ratioH[0]); val b0 = rc(btnH[0])
+                val d = pxDims(sel.rw, sel.rh)
+                val nm = if (s0 != null && r0 != null && b0 != null) NewMorph(s0, r0, b0, if (sel.rid == "custom") "${sel.rw}:${sel.rh}" else sel.rid, "${d.first} × ${d.second}", "Start editing", p) else null
+                onStart(p, nm)
+            }, Modifier.onGloballyPositioned { btnH[0] = it }, icon = Icons.AutoMirrored.Rounded.ArrowForward, size = BS.Xl)
         }
     }) {
-        RatioPicker(sel, { sel = it })
+        RatioPicker(sel, { sel = it }, stageMod = Modifier.onGloballyPositioned { stageH[0] = it }, ratioMod = Modifier.onGloballyPositioned { ratioH[0] = it })
         if (assets.isNotEmpty()) Box(Modifier.padding(top = 12.dp)) { Li(Icons.Rounded.VideoLibrary, "${assets.size} clip${if (assets.size > 1) "s" else ""} ready", "They will be placed on the timeline", 3) }
         Cap("Details"); Field("Project name", name) { name = it }
         Cap("Frame rate"); Seg(listOf(SegOpt(24, "24 fps"), SegOpt(30, "30 fps"), SegOpt(60, "60 fps")), fps, { fps = it })

@@ -154,11 +154,14 @@ class EditorState(val app: AppState, first: Project) {
     val audio = AudioSync(app.ctx)
     val engine = PreviewEngine(app.ctx, audio)
     var glFailed by mutableStateOf(false)
+    /** stage GL sudah menggambar frame pertamanya: preview terbang boleh memudar tanpa membuka lubang kosong */
+    var stageLive by mutableStateOf(false)
     private val scope get() = app.scope
     private var playJob: Job? = null; private var animJob: Job? = null; private var flingJob: Job? = null
 
     init {
         engine.onFail = { android.os.Handler(android.os.Looper.getMainLooper()).post { glFailed = true } }
+        engine.onFirstFrame = { stageLive = true }
         checkMissing()
     }
 
@@ -459,12 +462,12 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         // GL stage; saat preview terbang dari/ke kartu, disembunyikan dan baru muncul begitu tiba
         if (!ed.glFailed) androidx.compose.ui.viewinterop.AndroidView(
             factory = { cx -> android.view.TextureView(cx).apply { isOpaque = false; surfaceTextureListener = ed.engine.listener } },
-            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (MorphHub.openId != null) sstep(.98f, .998f, MorphHub.rubber.main.value) else 1f },
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = MorphHub.stageAlpha() },
         )
         Canvas(Modifier.fillMaxSize().stageInput(ed)) {
             if (ed.glFailed) { app.preview.version.intValue; app.thumbs.version.intValue } // fallback CPU: frame baru siap -> gambar ulang
             // saat preview terbang dari/ke kartu, stage disembunyikan dan baru muncul begitu tiba (gambar yang sama => tanpa lompatan)
-            val rv = if (MorphHub.openId != null) sstep(.98f, .998f, MorphHub.rubber.main.value) else 1f
+            val rv = MorphHub.stageAlpha()
             val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
             val sid = (ed.sel as? ClipSel)?.id
             val needScene = ed.glFailed || sid != null
@@ -857,7 +860,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(if (s >= 2) cs.surfaceContainerHigh else cs.primaryContainer, tween(300), label = "bg")
     val fg = if (s >= 2) cs.onSurface else cs.onPrimaryContainer
     Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(64.dp) + 24.dp + navBottom()), Alignment.BottomCenter) {
-        Box(Modifier.padding(bottom = 14.dp + navBottom()).size(w, h).clip(RoundedCornerShape(rad)).background(bg), Alignment.BottomCenter) {
+        Box(Modifier.padding(bottom = 14.dp + navBottom()).size(w, h).onGloballyPositioned { MorphHub.nm?.dock = it.boundsInRoot() }.clip(RoundedCornerShape(rad)).background(bg), Alignment.BottomCenter) {
             CompositionLocalProvider(LocalContentColor provides fg) {
                 AnimatedContent(if (s >= 2) s else 1, transitionSpec = { (slideInVertically(m.spatial(2)) { it / 2 } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { -it / 2 } + fadeOut()) }, label = "dk") { g ->
                     when (g) {
@@ -919,14 +922,16 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
     SideEffect { ed.hap = hap }
     BackHandler(enabled = ed.panel != null || ed.menu) { ed.back() }
     val sh = LocalConfiguration.current.screenHeightDp; val dnS = LocalDensity.current.density
-    BoxWithConstraints(Modifier.fillMaxSize().background(cs.surface)) {
+    BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawRect(cs.surface, alpha = MorphHub.surfaceAlpha()) }) {
         val H = maxHeight; val topH = statusTop() + 62.dp
         Column(Modifier.fillMaxSize()) {
-            EditorTop(ed, onBack)
-            StageView(ed, Modifier.weight(1f).heightIn(min = 120.dp).fillMaxWidth().padding(horizontal = 8.dp).onGloballyPositioned { lc ->
+            // transisi dari New project: top bar turun, wadah stage menunggu wadah morph tiba
+            Box(Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.05f, .6f, e); translationY = -(1f - e) * 56.dp.toPx() }) { EditorTop(ed, onBack) }
+            StageView(ed, Modifier.weight(1f).heightIn(min = 120.dp).fillMaxWidth().padding(horizontal = 8.dp).graphicsLayer { alpha = MorphHub.stageBoxAlpha() }.onGloballyPositioned { lc ->
                 val b = lc.boundsInRoot(); val pr = ed.project; val g = stageGeo(pr, b.width, b.height, 18f * dnS)
                 val cw = pr.canvas.w * g.k; val chh = pr.canvas.h * g.k
-                onStage(androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2))
+                val cvr = androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2)
+                onStage(cvr); MorphHub.nm?.let { it.stageBox = b; it.canvasRect = cvr }
             })
             val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
             val ready = remember { BooleanArray(1) }
@@ -955,13 +960,13 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             SheetRegion(reveal, { hA.value }, idleOn, spec != null, spec?.fromDock == true,
                 idle = {
                     Column {
-                        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
+                        Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
                             TimeText(ed, Modifier.align(Alignment.CenterStart))
                             Box(Modifier.align(Alignment.Center)) { PlayButton(ed.playing) { hap.click(); ed.toggle() } }
                             Row(Modifier.align(Alignment.CenterEnd)) { IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo); IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo) }
                         }
-                        Timeline(ed, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp))
-                        Dock(ed, onPickMedia)
+                        Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp))
+                        Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) { Dock(ed, onPickMedia) }
                     }
                 },
                 sheet = { if (spec != null) PanelHost(ed, spec, reveal, { hA.value.dp }, normal, full) })
