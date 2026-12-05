@@ -442,11 +442,22 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // tinggi terbesar yang pernah dipakai stage: TextureView/GL SELALU diukur sebesar ini, jadi tidak di-resize tiap frame saat sheet beranimasi
     val fullH = remember { mutableIntStateOf(0) }
+    // Geometri stage (tinggi yang dipakai untuk memusatkan & menskala kanvas). Saat sheet sedang ditarik jari, geometri DIBEKUKAN:
+    // stage hanya terpotong halus dari bawah (tanpa re-layout / update GL tiap frame = tanpa getar). Begitu dilepas, ia menyusul dengan mulus.
+    val geoH = remember { Animatable(0f) }; val catchUp = remember { mutableStateOf(false) }
+    val dragging = ed.panelDragDp != null
+    LaunchedEffect(box.height, dragging) {
+        if (dragging) { catchUp.value = true; return@LaunchedEffect }
+        val tg = box.height.toFloat()
+        if (geoH.value <= 0f || !catchUp.value) geoH.snapTo(tg)
+        else { geoH.animateTo(tg, tween(240, easing = CubicBezierEasing(.2f, 0f, 0f, 1f))); if (abs(geoH.value - box.height) < 1f) catchUp.value = false }
+    }
+    val gh = { if (geoH.value > 0f) geoH.value else box.height.toFloat() }
     LaunchedEffect(ed) {
         launch { snapshotFlow { ed.project }.collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
         launch {
-            snapshotFlow { StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
+            snapshotFlow { StageKey(box.width, gh().roundToInt(), ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
                 val gg = stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), 18f * dn)
                 ed.engine.setStage(gg.k, gg.cx, gg.cy, kk.aw, kk.ah)
             }
@@ -476,7 +487,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             factory = { cx -> android.view.TextureView(cx).apply { isOpaque = false; surfaceTextureListener = ed.engine.listener } },
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = MorphHub.stageAlpha() },
         )
-        Canvas(Modifier.fillMaxSize().stageInput(ed) { box }) {
+        Canvas(Modifier.fillMaxSize().stageInput(ed) { androidx.compose.ui.unit.IntSize(box.width, gh().roundToInt()) }) {
             if (ed.glFailed) { app.preview.version.intValue; app.thumbs.version.intValue } // fallback CPU: frame baru siap -> gambar ulang
             // saat preview terbang dari/ke kartu, stage disembunyikan dan baru muncul begitu tiba (gambar yang sama => tanpa lompatan)
             val rv = MorphHub.stageAlpha()
@@ -484,7 +495,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val sid = (ed.sel as? ClipSel)?.id
             val needScene = ed.glFailed || sid != null
             val t = if (needScene) ed.t else 0.0
-            val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
+            val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) gh() else size.height
             val g = stageGeo(p, vw0, vh0, 18.dp.toPx()); val k = g.k
             val layers: List<Layer> = if (needScene) renderFrame(p, t) else emptyList()
             if (ed.glFailed && rv > .01f) drawIntoCanvas { cvs ->
@@ -973,7 +984,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 if (!ready[0] || ed.panelDragDp != null) { hA.snapTo(tgt); ready[0] = true } else hA.animateTo(tgt, androidx.compose.animation.core.spring(1f, 450f, .05f))
             }
             val idleOn by remember { derivedStateOf { ed.panel == null || reveal.value < .5f } }
-            SheetRegion(reveal, { hA.value }, idleOn, spec != null, spec?.fromDock == true,
+            SheetRegion(reveal, { ed.panelDragDp ?: hA.value }, idleOn, spec != null, spec?.fromDock == true,
                 idle = {
                     Column {
                         Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
@@ -985,7 +996,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                         Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) { Dock(ed, onPickMedia) }
                     }
                 },
-                sheet = { if (spec != null) PanelHost(ed, spec, reveal, { hA.value.dp }, normal, full) })
+                sheet = { if (spec != null) PanelHost(ed, spec, reveal, { (ed.panelDragDp ?: hA.value).dp }, normal, full) })
         }
     }
 }
@@ -1050,15 +1061,19 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
         }) {
             Box(Modifier.fillMaxWidth().height(22.dp).pointerInput(ed, normal, full) {
                 awaitEachGesture {
-                    val dn = awaitFirstDown(requireUnconsumed = false); val startH = if (ed.panelBig) full else normal; val y0 = dn.position.y; moved = false; dragH = startH; hap.tick()
+                    val dn = awaitFirstDown(requireUnconsumed = false); val startH = if (ed.panelBig) full else normal; moved = false; dragH = startH; hap.tick()
+                    // Posisi lokal handle ikut naik-turun bersama sheet, jadi (y0 - position.y) membentuk lingkaran umpan-balik -> getar.
+                    // Yang dipakai: selisih posisi antar-event (positionChange), yang selalu sama dengan gerak jari sesungguhnya.
+                    var accDp = 0f
                     while (true) {
                         val ev = awaitPointerEvent(); val ch = ev.changes.first()
                         if (!ch.pressed) {
                             if (!moved) { ed.panelBig = !ed.panelBig; ed.panelDragDp = null } else if (dragH < normal * .8f) ed.closePanel() else { ed.panelBig = dragH > (normal + full) / 2; ed.panelDragDp = null }
                             hap.tick(); break
                         }
-                        val dy = (y0 - ch.position.y) / density; if (abs(dy) > 6) moved = true
-                        dragH = (startH + dy).coerceIn(normal * .5f, full); if (moved) ed.panelDragDp = dragH; ch.consume()
+                        accDp += -(ch.position.y - ch.previousPosition.y) / density
+                        if (abs(accDp) > 6f) moved = true
+                        dragH = (startH + accDp).coerceIn(normal * .5f, full); if (moved) ed.panelDragDp = dragH; ch.consume()
                     }
                 }
             }, Alignment.Center) {
