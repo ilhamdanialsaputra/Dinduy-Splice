@@ -1312,7 +1312,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     val listener: TextureView.SurfaceTextureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) { attach(s, w, h) }
         override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) { handler.post { vw = w; vh = h; dirty = true; schedule() } }
-        override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean { detach(); return true }
+        override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean { detach(s); return false }
         override fun onSurfaceTextureUpdated(s: SurfaceTexture) { onFirstFrame?.let { onFirstFrame = null; it() } }
     }
 
@@ -1380,10 +1380,10 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         }
     }
 
-    private fun detach() {
-        if (closing) return
-        val l = CountDownLatch(1)
-        if (handler.post { releaseWin(); l.countDown() }) l.await(1, TimeUnit.SECONDS)
+    /** Dibuang TANPA menahan thread UI: sebelumnya menunggu GL thread (hingga 1 detik) tepat saat animasi tutup selesai = frame macet lalu kartu muncul mendadak (kedip). Sekarang jendela EGL dilepas di GL thread, lalu SurfaceTexture dirilis di sana juga (listener mengembalikan false). */
+    private fun detach(s: SurfaceTexture) {
+        val posted = runCatching { handler.post { if (curSt === s) releaseWin(); runCatching { s.release() } } }.getOrDefault(false)
+        if (!posted) runCatching { s.release() }
     }
 
     private fun releaseWin() {

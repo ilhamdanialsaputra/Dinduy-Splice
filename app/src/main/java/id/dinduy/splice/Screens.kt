@@ -126,6 +126,8 @@ object MorphHub {
     /** progres utama (0 = di sumber, 1 = layar penuh); dipakai FAB & kartu tetangga */
     val openP get() = rubber.main
     var openId by mutableStateOf<String?>(null)
+    /** wadah tutup sudah mendarat di kartunya: kartu asli ditampilkan LEBIH DULU di bawah wadah (gambarnya identik), baru halaman dilepas, jadi tidak ada frame kosong/kedip */
+    var landed by mutableStateOf(false)
     /** FAB sedang jadi sumber morph: FAB asli disembunyikan, wadah morph yang menggambarnya (tidak ada lapisan ganda) */
     var fabOpen by mutableStateOf(false)
     var openRect: Rect? = null
@@ -440,7 +442,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         scaleX = sc; scaleY = sc
         // project lain membuka: kartu ini didorong oleh sisi wadah karet yang melebar (ikut melar & memantul), sedikit mengecil dan memudar
         val oid = MorphHub.openId
-        if (oid == p.id) alpha = 0f   // kartu ini sumber morph: wadah yang menggambarnya, jangan dobel
+        if (oid == p.id) alpha = if (MorphHub.landed) 1f else 0f   // kartu ini sumber morph: wadah yang menggambarnya, jangan dobel (kecuali sudah mendarat: tampil di bawah wadah sebelum halaman dilepas)
         else if (oid != null) {
             val pp = MorphHub.openP.value.coerceIn(0f, 1f); val me = myRect[0]; val orc = MorphHub.openRect
             if (me != null && orc != null && MorphHub.winW > 0f) {

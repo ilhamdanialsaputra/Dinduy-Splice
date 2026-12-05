@@ -107,6 +107,7 @@ private fun Root() {
             restoreId = p.project.id; val oo = p.origin
             if (oo != null && oo.width > 0f) { MorphHub.openId = p.project.id; MorphHub.openRect = oo } else { MorphHub.openId = null; MorphHub.openRect = null }
         }
+        MorphHub.landed = false
         pages.add(p)
     }
     SideEffect { MorphHub.pagesOpen = pages.size }
@@ -132,7 +133,7 @@ private fun Root() {
                     }, onHandoff = { reset ->
                         pages.removeAll { it is Page.New }; MorphHub.nm = null; if (reset) scope.launch { MorphHub.reset() }
                     }, onGone = {
-                        pages.remove(page); MorphHub.fabOpen = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
+                        pages.remove(page); MorphHub.fabOpen = false; MorphHub.landed = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
@@ -246,6 +247,9 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
         if (morph) {
             val s = snapshotFlow { win.value }.first { it.width > 0 }
             rb.run(0f, liveO() ?: src ?: Rect(0f, 0f, 1f, 1f), s.width.toFloat(), s.height.toFloat(), isList)
+            // mendarat: kartu asli tampil dulu di bawah wadah (identik), tunggu 2 frame, baru lepas halaman (pelepasan editor yang berat tidak lagi terlihat sebagai kedip)
+            MorphHub.landed = true
+            withFrameNanos { }; withFrameNanos { }
         } else local.animateTo(0f, m.spatial(3))
         onGone()
     }
