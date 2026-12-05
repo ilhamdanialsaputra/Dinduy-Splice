@@ -66,7 +66,7 @@ sealed class Page(val origin: Rect?) {
     val badgeRect: Rect? = MorphHub.takeBadgeRect()
     class New(val assetIds: List<String>, origin: Rect?) : Page(origin)
     /** instant = langsung penuh tanpa animasi masuk (project baru: halaman "New project" sudah menutupi layar). */
-    class Edit(val project: Project, origin: Rect?, val shared: Fly? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
+    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
 }
 
@@ -186,7 +186,7 @@ class RubberShape(val rc: Rect, val tl: Float, val tr: Float, val br: Float, val
 private fun cornerR(fr: Float, q: Float): Float =
     if (q <= 0f) fr * (1f - q * 1.6f) else { val x = (q / .85f).coerceIn(0f, 1f); fr * (1f - x * x * (3f - 2f * x)) }
 
-class ThumbSpec(val project: () -> Project, val frames: FrameProvider, val shared: Fly?, val card: () -> Fly?, val to: () -> Rect?, val live: () -> Boolean = { true })
+class ThumbSpec(val project: () -> Project, val frames: FrameProvider, val shared: Rect?, val card: () -> Rect?, val to: () -> Rect?, val live: () -> Boolean = { true })
 
 /**
  * Container transform karet: wadah tumbuh dari rect kartu/FAB ke layar penuh (atau sebaliknya). Tiap sisi punya pegas
@@ -291,7 +291,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
             }, { rb.main.value }, gh)
         }
         if (thumb != null && nm == null) {
-            val painter = remember { Painter() }; val lastFrom = remember { arrayOfNulls<Fly>(1) }
+            val painter = remember { Painter() }; val lastFrom = remember { arrayOfNulls<Rect>(1) }
             Canvas(Modifier.fillMaxSize()) {
                 val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
                 val a = if (morph) MorphHub.thumbA else 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
@@ -301,14 +301,12 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
                 val (dx, dy, s) = xf(size.width, size.height); val cx = size.width / 2f; val cy = size.height / 2f
                 val to = thumb.to()?.let { t0 ->
                     Rect(cx + (t0.left - cx) * s + dx, cy + (t0.top - cy) * s + dy, cx + (t0.right - cx) * s + dx, cy + (t0.bottom - cy) * s + dy)
-                } ?: from.clip
-                // clip (well <-> stage) dan konten (kanvas cover <-> stage) berinterpolasi bersamaan: di ujung kartu isinya persis thumbnail kartu (cover), di ujung editor persis stage
-                fun mix(a: Rect, b: Rect) = Rect(a.left + (b.left - a.left) * q, a.top + (b.top - a.top) * q, a.right + (b.right - a.right) * q, a.bottom + (b.bottom - a.bottom) * q)
-                val cl = mix(from.clip, to); val ct = mix(from.content, to)
-                val l = cl.left; val t = cl.top; val r = cl.right; val b = cl.bottom
-                val pr = thumb.project(); val k = ct.width / pr.canvas.w.toFloat(); if (k <= 0f || r <= l || b <= t) return@Canvas
+                } ?: from
+                val l = from.left + (to.left - from.left) * q; val t = from.top + (to.top - from.top) * q
+                val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
+                val pr = thumb.project(); val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
                 drawIntoCanvas { cv ->
-                    val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); val cr0 = 24f * dn * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(l, t, r, b), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(ct.left, ct.top); n.scale(k, k)
+                    val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); val cr0 = 24f * dn * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(l, t, r, b), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
                     painter.draw(n, pr, 0.0, thumb.frames); n.restore()
                 }
             }
