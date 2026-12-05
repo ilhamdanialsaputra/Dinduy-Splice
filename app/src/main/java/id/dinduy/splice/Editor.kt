@@ -442,22 +442,11 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // tinggi terbesar yang pernah dipakai stage: TextureView/GL SELALU diukur sebesar ini, jadi tidak di-resize tiap frame saat sheet beranimasi
     val fullH = remember { mutableIntStateOf(0) }
-    // Geometri stage (tinggi yang dipakai untuk memusatkan & menskala kanvas). Saat sheet sedang ditarik jari, geometri DIBEKUKAN:
-    // stage hanya terpotong halus dari bawah (tanpa re-layout / update GL tiap frame = tanpa getar). Begitu dilepas, ia menyusul dengan mulus.
-    val geoH = remember { Animatable(0f) }; val catchUp = remember { mutableStateOf(false) }
-    val dragging = ed.panelDragDp != null
-    LaunchedEffect(box.height, dragging) {
-        if (dragging) { catchUp.value = true; return@LaunchedEffect }
-        val tg = box.height.toFloat()
-        if (geoH.value <= 0f || !catchUp.value) geoH.snapTo(tg)
-        else { geoH.animateTo(tg, tween(240, easing = CubicBezierEasing(.2f, 0f, 0f, 1f))); if (abs(geoH.value - box.height) < 1f) catchUp.value = false }
-    }
-    val gh = { if (geoH.value > 0f) geoH.value else box.height.toFloat() }
     LaunchedEffect(ed) {
         launch { snapshotFlow { ed.project }.collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
         launch {
-            snapshotFlow { StageKey(box.width, gh().roundToInt(), ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
+            snapshotFlow { StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
                 val gg = stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), 18f * dn)
                 ed.engine.setStage(gg.k, gg.cx, gg.cy, kk.aw, kk.ah)
             }
@@ -476,7 +465,11 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         lc?.addObserver(obs)
         onDispose { lc?.removeObserver(obs) }
     }
-    Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer).onSizeChanged { box = it; if (it.height > fullH.intValue) fullH.intValue = it.height }) {
+    Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer).onSizeChanged {
+        box = it; if (it.height > fullH.intValue) fullH.intValue = it.height
+        // sinkron dengan layout frame ini: GL & overlay memakai geometri yang sama persis, tidak tertinggal 1 frame
+        val gg = stageGeo(ed.project, it.width.toFloat(), it.height.toFloat(), 18f * dn); ed.engine.setStage(gg.k, gg.cx, gg.cy, aw, ah)
+    }) {
         Box(Modifier.fillMaxWidth().layout { mea, cc ->
             val h = max(cc.maxHeight, fullH.intValue)
             val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed(cc.maxWidth, h))
@@ -487,7 +480,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             factory = { cx -> android.view.TextureView(cx).apply { isOpaque = false; surfaceTextureListener = ed.engine.listener } },
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = MorphHub.stageAlpha() },
         )
-        Canvas(Modifier.fillMaxSize().stageInput(ed) { androidx.compose.ui.unit.IntSize(box.width, gh().roundToInt()) }) {
+        Canvas(Modifier.fillMaxSize().stageInput(ed) { box }) {
             if (ed.glFailed) { app.preview.version.intValue; app.thumbs.version.intValue } // fallback CPU: frame baru siap -> gambar ulang
             // saat preview terbang dari/ke kartu, stage disembunyikan dan baru muncul begitu tiba (gambar yang sama => tanpa lompatan)
             val rv = MorphHub.stageAlpha()
@@ -495,7 +488,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val sid = (ed.sel as? ClipSel)?.id
             val needScene = ed.glFailed || sid != null
             val t = if (needScene) ed.t else 0.0
-            val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) gh() else size.height
+            val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
             val g = stageGeo(p, vw0, vh0, 18.dp.toPx()); val k = g.k
             val layers: List<Layer> = if (needScene) renderFrame(p, t) else emptyList()
             if (ed.glFailed && rv > .01f) drawIntoCanvas { cvs ->
@@ -1063,7 +1056,7 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
                 awaitEachGesture {
                     val dn = awaitFirstDown(requireUnconsumed = false); val startH = if (ed.panelBig) full else normal; moved = false; dragH = startH; hap.tick()
                     // Posisi lokal handle ikut naik-turun bersama sheet, jadi (y0 - position.y) membentuk lingkaran umpan-balik -> getar.
-                    // Yang dipakai: selisih posisi antar-event (positionChange), yang selalu sama dengan gerak jari sesungguhnya.
+                    // Yang dipakai: selisih posisi antar-event, yang selalu sama dengan gerak jari sesungguhnya.
                     var accDp = 0f
                     while (true) {
                         val ev = awaitPointerEvent(); val ch = ev.changes.first()
