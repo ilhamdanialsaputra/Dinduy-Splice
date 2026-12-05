@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -210,7 +211,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
     val local = remember { Animatable(if (instant) 1f else 0f) }
     val enter = remember { Animatable(if (instant && nm == null) 0f else 1f) }
     // alpha gambar terbang: 1 selama terbang/mendarat, baru memudar SETELAH stage asli di bawahnya siap (tanpa crossfade yang bolong = tanpa kedip)
-    val thumbA = MorphHub.thumbA
+    remember { if (openMorph) { MorphHub.thumbA = 1f }; 0 }   // sinkron di komposisi pertama: tidak ada frame tanpa gambar terbang
     val win = remember { mutableStateOf(IntSize.Zero) }
     // sumber terkini: wadah selalu menuju/menguncup ke posisi kartu SEKARANG
     val liveO: () -> Rect? = { edit?.let { e -> MorphHub.live[e.project.id]?.takeIf { it.width > 1f && it.height > 1f } } ?: src }
@@ -218,9 +219,9 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
     LaunchedEffect(Unit) {
         if (openMorph) {
             val s = snapshotFlow { win.value }.first { it.width > 0 }
-            thumbA.snapTo(1f); rb.snap(0f); rb.run(1f, page.origin!!, s.width.toFloat(), s.height.toFloat(), isList)
+            rb.snap(0f); rb.run(1f, page.origin!!, s.width.toFloat(), s.height.toFloat(), isList)
             withTimeoutOrNull(700) { snapshotFlow { thumb?.live?.invoke() ?: true }.first { it } }
-            thumbA.animateTo(0f, tween(160))
+            animate(1f, 0f, animationSpec = tween(160)) { v, _ -> MorphHub.thumbA = v }
         } else if (instant) {
             if (nm != null) {
                 nm.run()
@@ -231,7 +232,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
     }
     LaunchedEffect(page.closing) {
         if (!page.closing) return@LaunchedEffect
-        launch { thumbA.animateTo(1f, tween(90)) }   // gambar terbang opak DI ATAS stage dulu; stage baru disembunyikan setelah itu (tanpa crossfade bolong)
+        MorphHub.thumbA = 1f   // gambar terbang langsung opak di atas stage
         if (nm != null && MorphHub.nm === nm) { nm.finishNow(); onHandoff(false) }
         if (!morph && edit != null) {
             val id = edit.project.id; val lr = MorphHub.live[id]; val ci = MorphHub.cards[id]
@@ -288,7 +289,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
             val painter = remember { Painter() }
             Canvas(Modifier.fillMaxSize()) {
                 val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
-                val a = if (morph) thumbA.value else 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
+                val a = if (morph) MorphHub.thumbA else 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
                 (thumb.frames as? ThumbStore)?.version?.intValue   // thumbnail baru selesai di-decode -> gambar ulang
                 val from = thumb.card() ?: thumb.shared ?: return@Canvas
                 val (dx, dy, s) = xf(size.width, size.height); val cx = size.width / 2f; val cy = size.height / 2f
@@ -299,7 +300,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
                 val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
                 val pr = thumb.project(); val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
                 drawIntoCanvas { cv ->
-                    val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); n.clipRect(l, t, r, b); n.translate(l, t); n.scale(k, k)
+                    val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); val cr0 = 24f * dn * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(l, t, r, b), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
                     painter.draw(n, pr, 0.0, thumb.frames); n.restore()
                 }
             }
