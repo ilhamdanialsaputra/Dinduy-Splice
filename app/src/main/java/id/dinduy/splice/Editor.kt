@@ -131,6 +131,8 @@ class EditorState(val app: AppState, first: Project) {
     var t by mutableDoubleStateOf(0.0); private set
     var playing by mutableStateOf(false); private set
     var sel by mutableStateOf<Sel?>(null)
+    /** id klip yang sedang di-inspeksi. Selama non-null, stage & timeline hanya boleh menyentuh klip ini (fokus). */
+    var lockId by mutableStateOf<String?>(null)
     var pps by mutableFloatStateOf(80f)
     var sy by mutableFloatStateOf(0f)
     var menu by mutableStateOf(false)
@@ -338,6 +340,7 @@ class EditorState(val app: AppState, first: Project) {
         return Hit(HitKind.None)
     }
     fun tap(h: Hit, x: Float, w: Float, d: Float) {
+        val lk = lockId; if (lk != null && h.kind != HitKind.Ruler && h.clip?.id != lk) return
         when (h.kind) {
             HitKind.Ruler -> animT(t + (x - w / 2) / (pps * d))
             HitKind.Kd -> { sel = ClipSel(h.clip!!.id); animT(h.clip.start + h.kfT) }
@@ -351,6 +354,7 @@ class EditorState(val app: AppState, first: Project) {
     private var dClip: Clip? = null; private var dTi0 = 0; private var dStart0 = 0.0; private var dGrab = 0.0; private var dPy0 = 0f
     private var dPlace: Place? = null; private var curX = 0f; private var curY = 0f; private var curW = 1f; private var curD = 1f
     fun dragStart(id: String, px: Float, py: Float, w: Float, d: Float) {
+        if (lockId != null && lockId != id) return
         val f = project.find(id) ?: return; sel = ClipSel(id); hap.heavy()
         dClip = f.c; dTi0 = f.ti; dStart0 = f.c.start; dGrab = t + (px - w / 2) / (pps * d) - f.c.start; dPy0 = py; dPlace = null
         dragMove(px, py, w, d)
@@ -405,10 +409,11 @@ class EditorState(val app: AppState, first: Project) {
     fun trimEnd() { snapLine = null; commit() }
 
     /* ---------- stage ---------- */
-    fun pick(px: Float, py: Float, g: StageGeo): Layer? {
+    fun pick(px: Float, py: Float, g: StageGeo, only: String? = null): Layer? {
         val p = project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
         val lx0 = (px - g.cx) / g.k; val ly0 = (py - g.cy) / g.k
         for (l in renderFrame(p, t).sortedByDescending { it.z }) {
+            if (only != null && l.c.id != only) continue
             val (bw, bh) = painter.boxOf(l, W, H)
             val x = lx0 - (l.x + l.dx).toFloat(); val y = ly0 - (l.y + l.dy).toFloat()
             val a = -Math.toRadians(l.r + l.dr); val cs = cos(a).toFloat(); val sn = sin(a).toFloat()
@@ -533,6 +538,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
         val dn = density; val vs = vis().let { if (it.width > 0 && it.height > 0) it else size }; val g = stageGeo(ed.project, vs.width.toFloat(), vs.height.toFloat(), 18f * dn); val k = g.k
         val x0 = down.position.x; val y0 = down.position.y; val slop = 4f * dn
         val st = ed.app.settings
+        val lock = ed.lockId
         val sc0 = ed.selClip
         // handle?
         var mode = "bg"; var cid: String? = null
@@ -553,7 +559,8 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
             }
         }
         if (mode == "bg") {
-            val l = ed.pick(x0, y0, g)
+            // mode fokus (inspektur terbuka): hanya klip yang sedang diinspeksi yang bisa disentuh; objek lain 'tembus'
+            val l = ed.pick(x0, y0, g, lock)
             if (l != null) { cid = l.c.id; val sel = ed.sel; if (sel == null || sel !is ClipSel || sel.id != l.c.id) ed.sel = ClipSel(l.c.id); mode = "mv"; ed.clipOf(cid)?.let { capture(it) } }
         }
         while (true) {
@@ -581,9 +588,9 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
             if (!ch.pressed) {
                 ed.guideV = false; ed.guideH = false
                 when (mode) {
-                    "mv" -> if (moved) ed.commit() else { val now = SystemClock.uptimeMillis(); if (lastTapId == cid && now - lastTapMs < 320 && cid != null) { openInspector(ed, cid); lastTapId = null } else { lastTapId = cid; lastTapMs = now } }
+                    "mv" -> if (moved) ed.commit() else if (lock == null) { val now = SystemClock.uptimeMillis(); if (lastTapId == cid && now - lastTapMs < 320 && cid != null) { openInspector(ed, cid); lastTapId = null } else { lastTapId = cid; lastTapMs = now } }
                     "h" -> ed.commit()
-                    "bg" -> if (!moved) ed.sel = null
+                    "bg" -> if (!moved && lock == null) ed.sel = null
                 }
                 break
             }
