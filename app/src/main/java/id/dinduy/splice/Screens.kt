@@ -140,9 +140,9 @@ object MorphHub {
     fun stageBoxAlpha(): Float = nm?.stageShow() ?: 1f
     /** isi stage (GL / kanvas): saat dibuka dari kartu, baru muncul DI BAWAH preview yang terbang (preview memudar belakangan, tanpa crossfade yang bolong) */
     fun stageAlpha(): Float = if (nm != null || openId == null) 1f
-        else maxOf(sstep(.96f, .99f, rubber.main.value), 1f - sstep(.97f, 1f, thumbA.value))
+        else maxOf(sstep(.96f, .99f, rubber.main.value), 1f - thumbA)
     /** opasitas preview terbang (gambar kartu): 1 = menutupi stage sepenuhnya. Stage baru disembunyikan SETELAH preview opak, dan baru terlihat saat preview memudar. */
-    val thumbA = Animatable(1f)
+    var thumbA by mutableFloatStateOf(1f)
     fun barsIn(): Float = nm?.eBars?.value ?: 1f
     fun dockAlpha(): Float = nm?.dockShow() ?: 1f
     fun surfaceAlpha(): Float = nm?.eFade?.value?.coerceIn(0f, 1f) ?: 1f
@@ -434,7 +434,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     info.badge = if (kind == CardKind.Row) null else badgeC
     info.badgeRect = { badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot() }
     info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) {} }
-    info.thumb = { thumbRect(thumbH[0], p, 12f * dn) }
+    info.thumb = { thumbRect(thumbH[0], p, 0f) }
     androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } }
     Box(modifier.graphicsLayer {
         scaleX = sc; scaleY = sc
@@ -458,7 +458,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         }
         .combinedClickable(src, null, onLongClick = onLong, onClick = {
             if (selecting) onClick(null) else {
-                MorphHub.rect = thumbRect(thumbH[0], p, 12f * dn)
+                MorphHub.rect = thumbRect(thumbH[0], p, 0f)
                 MorphHub.color = bg; MorphHub.radius = r * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
                 MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
                 onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
@@ -522,12 +522,12 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
 /** Rasio kanvas project untuk well kartu. Grid (2 kolom): bebas mengikuti video; hero (lebar penuh): dibatasi supaya tidak raksasa. */
 fun cardRatio(p: Project, kind: CardKind): Float {
     val r = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()
-    return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.56f, 1.9f)
+    return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.45f, 2.2f)
 }
 
 /** Tinggi well = (lebar - 2*pad) / rasio + 2*pad, jadi thumbnail (yang dipasang dengan pad yang sama) persis memenuhi well. Dibaca di fase layout: animasi rasio tidak merekomposisi. */
 private fun Modifier.wellRatio(ratio: () -> Float): Modifier = layout { m, c ->
-    val w = c.maxWidth; val pad = (12.dp.roundToPx() * 2)
+    val w = c.maxWidth; val pad = 0
     val h = (((w - pad) / ratio().coerceAtLeast(.1f)) + pad).roundToInt().coerceAtLeast(1)
     val pl = m.measure(Constraints.fixed(w, h)); layout(w, h) { pl.place(0, 0) }
 }
@@ -537,7 +537,7 @@ fun ProjectThumb(app: AppState, p: Project, modifier: Modifier) {
     val painter = remember { Painter() }
     Canvas(modifier) {
         app.thumbs.version.intValue // subscribe
-        val pad = 12.dp.toPx(); val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
+        val pad = 0f; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
         val k = min((size.width - pad * 2) / W, (size.height - pad * 2) / H); if (k <= 0f) return@Canvas
         drawIntoCanvas { cv ->
             val n = cv.nativeCanvas; n.save(); n.translate(size.width / 2 - W * k / 2, size.height / 2 - H * k / 2); n.scale(k, k)
