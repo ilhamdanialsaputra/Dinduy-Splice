@@ -115,7 +115,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
  * Satu penggerak [Rubber] dipakai bersama: wadah morph, kartu tetangga yang terdorong, dan FAB.
  */
 object MorphHub {
-    var rect: Rect? = null; fun take(): Rect? = rect.also { rect = null }
+    var rect: Fly? = null; fun take(): Fly? = rect.also { rect = null }
     var color: Color? = null; fun takeColor(): Color? = color.also { color = null }
     var radius: Float = 0f; fun takeRadius(): Float = radius.also { radius = 0f }
     var ghost: (@Composable () -> Unit)? = null; fun takeGhost(): (@Composable () -> Unit)? = ghost.also { ghost = null }
@@ -159,7 +159,7 @@ class CardInfo {
     var ghost: @Composable () -> Unit = {}
     /** ghost untuk menutup: sama persis, tapi thumbnail kartu ikut digambar, jadi kartu tidak pernah kosong selama wadah mendarat */
     var ghostT: @Composable () -> Unit = {}
-    var thumb: () -> Rect? = { null }
+    var thumb: () -> Fly? = { null }
     var list: Boolean = false
     var badge: (@Composable () -> Unit)? = null
     var badgeRect: () -> Rect? = { null }
@@ -403,10 +403,13 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Bool
     }
 }
 
-private fun thumbRect(lc: LayoutCoordinates?, p: Project, pad: Float): Rect? {
+/** Geometri thumbnail kartu: [clip] = well (area terlihat), [content] = kanvas project yang diskalakan menutup penuh well (cover, bagian lebih terpotong). Gambar terbang menginterpolasi keduanya dari/ke kotak stage editor. */
+class Fly(val clip: Rect, val content: Rect)
+
+private fun thumbFly(lc: LayoutCoordinates?, p: Project): Fly? {
     val b = lc?.takeIf { it.isAttached }?.boundsInRoot() ?: return null
-    val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = min((b.width - pad * 2) / W, (b.height - pad * 2) / H)
-    return if (k > 0f) Rect(b.center.x - W * k / 2, b.center.y - H * k / 2, b.center.x + W * k / 2, b.center.y + H * k / 2) else null
+    val W = p.canvas.w.toFloat().coerceAtLeast(1f); val H = p.canvas.h.toFloat().coerceAtLeast(1f); val k = max(b.width / W, b.height / H)
+    return if (k > 0f && b.width > 1f && b.height > 1f) Fly(b, Rect(b.center.x - W * k / 2, b.center.y - H * k / 2, b.center.x + W * k / 2, b.center.y + H * k / 2)) else null
 }
 
 @Composable
@@ -439,7 +442,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     info.badgeRect = { badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot() }
     info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) {} }
     info.ghostT = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) { ProjectThumb(app, p, Modifier.fillMaxSize()) } }
-    info.thumb = { thumbRect(thumbH[0], p, 0f) }
+    info.thumb = { thumbFly(thumbH[0], p) }
     androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } }
     Box(modifier.graphicsLayer {
         scaleX = sc; scaleY = sc
@@ -463,7 +466,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         }
         .combinedClickable(src, null, onLongClick = onLong, onClick = {
             if (selecting) onClick(null) else {
-                MorphHub.rect = thumbRect(thumbH[0], p, 0f)
+                MorphHub.rect = thumbFly(thumbH[0], p)
                 MorphHub.color = bg; MorphHub.radius = r * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
                 MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
                 onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
@@ -524,11 +527,9 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
     }
 }
 
-/** Rasio kanvas project untuk well kartu. Grid (2 kolom): bebas mengikuti video; hero (lebar penuh): dibatasi supaya tidak raksasa. */
-fun cardRatio(p: Project, kind: CardKind): Float {
-    val r = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()
-    return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.45f, 2.2f)
-}
+/** Rasio well kartu TETAP, tidak peduli rasio kanvas project: thumbnail mengisi penuh (cover). Grid (2 kolom) 1:1, hero 16:9; baris list (1 kolom) persegi 96dp. */
+@Suppress("UNUSED_PARAMETER")
+fun cardRatio(p: Project, kind: CardKind): Float = if (kind == CardKind.Hero) 16f / 9f else 1f
 
 /** Tinggi well = (lebar - 2*pad) / rasio + 2*pad, jadi thumbnail (yang dipasang dengan pad yang sama) persis memenuhi well. Dibaca di fase layout: animasi rasio tidak merekomposisi. */
 private fun Modifier.wellRatio(ratio: () -> Float): Modifier = layout { m, c ->
@@ -543,9 +544,9 @@ fun ProjectThumb(app: AppState, p: Project, modifier: Modifier) {
     Canvas(modifier) {
         app.thumbs.version.intValue // subscribe
         val pad = 0f; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
-        val k = min((size.width - pad * 2) / W, (size.height - pad * 2) / H); if (k <= 0f) return@Canvas
+        val k = max((size.width - pad * 2) / W, (size.height - pad * 2) / H); if (k <= 0f) return@Canvas   // cover: isi penuh
         drawIntoCanvas { cv ->
-            val n = cv.nativeCanvas; n.save(); n.translate(size.width / 2 - W * k / 2, size.height / 2 - H * k / 2); n.scale(k, k)
+            val n = cv.nativeCanvas; n.save(); n.clipRect(0f, 0f, size.width, size.height); n.translate(size.width / 2 - W * k / 2, size.height / 2 - H * k / 2); n.scale(k, k)
             painter.draw(n, p, 0.0, app.thumbs); n.restore()
         }
     }
