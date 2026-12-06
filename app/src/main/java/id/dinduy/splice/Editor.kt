@@ -1803,11 +1803,10 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
                         // halaman sub berukuran sendiri (mis. Motion curve): sheet flat memuai/menyusut (spring tinggi), isi lama memudar cepat
                         // sambil terangkat sedikit, isi baru naik pelan dari bawah ke tempatnya (maju); mundur: kebalikannya
                         val fwd = targetState.second > initialState.second
-                        if (fwd) (fadeIn(tween(240, 90)) + slideInVertically(tween(360, easing = ease)) { it / 14 }) togetherWith
-                            (fadeOut(tween(90)) + androidx.compose.animation.slideOutVertically(tween(260, easing = ease)) { -it / 28 })
-                        // mundur: sheet curva turun menutup ke arah rel; inspektur (menempel di dasar sheet) tersingkap di tempatnya, tidak bergerak
-                        else fadeIn(tween(200, 70)) togetherWith
-                            (fadeOut(tween(120)) + androidx.compose.animation.slideOutVertically(tween(280, easing = ease)) { it / 10 })
+                        // maju & mundur memakai waktu yang SAMA persis, arah gesernya dibalik (sheet naik: isi baru menyusul dari bawah; sheet turun: dari atas)
+                        val dir = if (fwd) 1 else -1
+                        (fadeIn(tween(240, 90)) + slideInVertically(tween(360, easing = ease)) { dir * it / 14 }) togetherWith
+                            (fadeOut(tween(90)) + androidx.compose.animation.slideOutVertically(tween(260, easing = ease)) { -dir * it / 28 })
                     } else {
                         val fwd = targetState.second > initialState.second
                         (androidx.compose.animation.slideInHorizontally(tween(300, easing = ease)) { if (fwd) it / 6 else -it / 6 } + fadeIn(tween(240, 60))) togetherWith

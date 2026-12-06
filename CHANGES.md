@@ -215,3 +215,6 @@ Jarak rel ke tepi bawah 8 -> 22 dp, tinggi sheet inspektur 296 -> 314 dp (header
 ## Revisi: transisi curva -> inspektur
 - Isi inspektur (flat, `dp` != null) sekarang berukuran tetap dan menempel di dasar sheet (bukan di atas), jadi saat sheet memuai/menyusut rel tidak melayang/bergeser mengikuti tinggi.
 - Mundur dari curva: isi curva memudar sambil turun mengikuti tepi sheet yang menyusut; inspektur tersingkap di tempatnya (fade-in, tanpa geser). Maju tidak berubah.
+
+## Revisi: transisi curva -> inspektur = cermin maju
+Mundur memakai durasi/delay/easing yang sama persis dengan maju (keluar 90 ms, masuk delay 90 + 240 ms, geser 360/260 ms); hanya arah geser yang dibalik (`dir`). Versi sebelumnya (fade-in delay 70 tanpa geser) terasa telat.
