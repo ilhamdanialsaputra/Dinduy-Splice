@@ -519,6 +519,7 @@ class Repo(val ctx: Context) {
     suspend fun load(id: String): Project? = dao.project(id)?.let { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() }
     suspend fun save(p: Project) { val j = withContext(Dispatchers.Default) { json.encodeToString(Project.serializer(), p) }; dao.upsert(ProjectEntity(p.id, j, p.ts)) }
     suspend fun delete(ids: List<String>) = dao.deleteProjects(ids)
+    suspend fun deleteAssets(ids: List<String>) = dao.deleteAssets(ids)
     suspend fun saveAsset(a: Asset) = dao.upsertAsset(AssetEntity(a.id, json.encodeToString(Asset.serializer(), a), System.currentTimeMillis()))
     suspend fun resetDemo() { dao.clearProjects(); seedProjects().forEach { save(it) } }
 

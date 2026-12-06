@@ -119,6 +119,8 @@ import coil.compose.rememberAsyncImagePainter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.io.File
 import kotlin.math.*
 
@@ -194,12 +196,23 @@ class EditorState(val app: AppState, first: Project) {
     var glFailed by mutableStateOf(false)
     /** stage GL sudah menggambar frame pertamanya: preview terbang boleh memudar tanpa membuka lubang kosong */
     var stageLive by mutableStateOf(false)
+    /** "Preparing": menunggu audio siap + frame awal semua layer sebelum jam mulai */
+    var preparing by mutableStateOf(false)
+    /** gerbang "Optimizing media": media berat yang belum punya proxy */
+    var gate by mutableStateOf<ProxyNeed?>(null)
+    var gateShow by mutableStateOf(false)
+    var gateForPlay by mutableStateOf(false)
+    private val anyway = HashSet<String>()
+    private var stackJob: Job? = null
+    private var exportWatch: Job? = null
     private val scope get() = app.scope
     private var playJob: Job? = null; private var animJob: Job? = null; private var flingJob: Job? = null
 
     init {
         engine.onFail = { android.os.Handler(android.os.Looper.getMainLooper()).post { glFailed = true } }
         engine.onFirstFrame = { stageLive = true }
+        engine.onPreparing = { b -> preparing = b }
+        exportWatch = scope.launch { ExportBus.state.collect { engine.setSuspended(it is ExportState.Run) } }
         checkMissing()
     }
 
@@ -269,7 +282,7 @@ class EditorState(val app: AppState, first: Project) {
         val p = sortNorm(project)
         if (p.copy(ts = hist.last.ts) == hist.last) { project = p; return }
         val q = p.copy(ts = System.currentTimeMillis())
-        hist.push(q); project = q; canUndo = hist.canUndo; canRedo = hist.canRedo; persist()
+        hist.push(q); project = q; canUndo = hist.canUndo; canRedo = hist.canRedo; persist(); maybeStackGate()
         t = t.coerceIn(0.0, dur())
     }
     private var saveJob: Job? = null
@@ -297,10 +310,13 @@ class EditorState(val app: AppState, first: Project) {
         if (dur() <= 0.0) return
         animJob?.cancel(); if (t >= dur() - .02) t = 0.0
         playing = true
-        engine.play(project, t)
+        playJob?.cancel()
         playJob = scope.launch {
+            if (!awaitReady()) { playing = false; return@launch }
+            if (!playing) return@launch
+            engine.play(project, t)
             while (playing) {
-                // master clock: waktu dibaca dari clock engine (mulai setelah audio siap), bukan diakumulasi per frame
+                // master clock: waktu dibaca dari clock engine (jam audio), bukan diakumulasi per frame
                 val nt = androidx.compose.runtime.withFrameNanos { ns -> if (engine.clock.running) engine.clock.now(ns) else -1.0 }
                 if (nt < 0.0) continue
                 val d = dur()
@@ -313,6 +329,66 @@ class EditorState(val app: AppState, first: Project) {
             }
         }
     }
+
+    /** Gerbang ala CapCut: tunggu proxy media berat (progres nyata). false = dibatalkan. */
+    private suspend fun awaitReady(): Boolean {
+        val ctx = app.ctx
+        var need = withContext(Dispatchers.Default) { ProxyStore.pendingFor(ctx, project) }
+        if (need.all.none { it !in anyway }) return true
+        val t0 = SystemClock.uptimeMillis()
+        gateForPlay = true
+        try {
+            while (playing) {
+                val left = need.all.filter { it !in anyway }
+                if (left.isEmpty()) return true
+                gate = need
+                gateShow = need.videoPaths.any { it !in anyway } || SystemClock.uptimeMillis() - t0 > 900L
+                delay(250)
+                need = withContext(Dispatchers.Default) { ProxyStore.pendingFor(ctx, project) }
+            }
+            return false
+        } finally { gate = null; gateShow = false }
+    }
+
+    private fun hasStack(p: Project): Boolean {
+        val v = ArrayList<Clip>()
+        for (tr in p.tracks) for (c in tr.clips) { val mm = c.m; if (c.type == "media" && mm != null && mm.kind == "video" && mm.path != null) v.add(c) }
+        for (i in v.indices) for (j in i + 1 until v.size) {
+            val a = v[i]; val b = v[j]
+            if (a.start < b.start + b.dur - .05 && b.start < a.start + a.dur - .05) return true
+        }
+        return false
+    }
+
+    /** Mulai menumpuk klip video berat: tampilkan gerbang yang sama (otomatis tutup saat selesai). */
+    fun maybeStackGate() {
+        if (playing) return
+        stackJob?.cancel()
+        stackJob = scope.launch {
+            delay(450)
+            val p = project
+            if (!hasStack(p)) return@launch
+            var need = withContext(Dispatchers.Default) { ProxyStore.pendingFor(app.ctx, p) }
+            if (need.videoPaths.none { it !in anyway }) return@launch
+            gateForPlay = false
+            try {
+                while (!playing) {
+                    if (need.videoPaths.none { it !in anyway }) break
+                    gate = need; gateShow = true
+                    delay(300)
+                    need = withContext(Dispatchers.Default) { ProxyStore.pendingFor(app.ctx, project) }
+                }
+            } finally { gate = null; gateShow = false }
+        }
+    }
+
+    /** "Preview anyway": jangan tunggu proxy untuk media ini (sesi ini). */
+    fun previewAnyway() { gate?.let { anyway.addAll(it.all) } }
+    fun cancelGate() { if (gateForPlay) pause() else previewAnyway() }
+
+    /** Dipanggil sebelum export: lepas semua decoder/audio preview. */
+    fun beforeExport() { if (playing) pause(); engine.hold(); audio.stop() }
+
     fun pause() {
         val was = playing
         playing = false; playJob?.cancel()
@@ -334,7 +410,7 @@ class EditorState(val app: AppState, first: Project) {
             }
         }
     }
-    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders() }
+    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); stackJob?.cancel(); exportWatch?.cancel(); engine.onPreparing = null; audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders() }
 
     /* ---------- props / keyframes ---------- */
     fun setProp(id: String, k: String, v: Double) { if (project.isLockedId(id)) { lockedToast(); return }; project = setObjProp(project, id, k, v, t) }
@@ -1391,6 +1467,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     SideEffect { ed.hap = hap }
     BackHandler(enabled = ed.panel != null || ed.menu || ed.multiActive) { ed.back() }
+    BackHandler(enabled = ed.gateShow) { ed.cancelGate() }
+    val view = androidx.compose.ui.platform.LocalView.current
     val sh = LocalConfiguration.current.screenHeightDp; val dnS = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawRect(cs.surface, alpha = MorphHub.surfaceAlpha()) }) {
         val H = maxHeight; val topH = statusTop() + 62.dp
@@ -1427,6 +1505,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 if (!ready[0] || ed.panelDragDp != null) { hA.snapTo(tgt); ready[0] = true } else hA.animateTo(tgt, androidx.compose.animation.core.spring(1f, 450f, .05f))
             }
             val idleOn by remember { derivedStateOf { ed.panel == null || reveal.value < .5f } }
+            SideEffect { view.keepScreenOn = ed.playing || ExportBus.state.value is ExportState.Run }
             SheetRegion(reveal, { ed.panelDragDp ?: hA.value }, idleOn, spec != null, spec?.fromDock == true,
                 idle = {
                     Column {
@@ -1441,6 +1520,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 },
                 sheet = { if (spec != null) PanelHost(ed, spec, reveal, { (ed.panelDragDp ?: hA.value).dp }, normal, full) })
         }
+        PreparingPill(ed, Modifier.align(Alignment.TopCenter).padding(top = statusTop() + 72.dp))
+        OptimizingOverlay(ed)
     }
 }
 

@@ -102,6 +102,12 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
         }
     }
     fun delete(ids: List<String>) = scope.launch { repo.delete(ids) }
+    /** Hapus aset media beserta file, proxy, dan cache-nya. */
+    fun deleteAssets(ids: List<String>) = scope.launch {
+        val gone = assets.filter { it.id in ids }
+        repo.deleteAssets(ids)
+        withContext(Dispatchers.IO) { for (a in gone) { a.path?.let { ProxyStore.remove(ctx, it); runCatching { File(it).delete() } }; a.thumb?.let { runCatching { File(it).delete() } } } }
+    }
     fun duplicate(ids: List<String>) = scope.launch {
         projects.filter { it.id in ids }.forEach { p ->
             repo.save(p.copy(id = uid("p"), name = p.name + " copy", ts = System.currentTimeMillis(), tracks = p.tracks.map { t -> t.copy(id = uid("t"), clips = t.clips.map { it.copy(id = uid("c")) }) }))
@@ -321,7 +327,7 @@ fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, 
 /* ================= main (3 tab + pager) ================= */
 
 @Composable
-fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<String>, Rect?) -> Unit) {
+fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<String>, Rect?) -> Unit, openDiag: () -> Unit = {}) {
     val pager = rememberPagerState { 3 }; val scope = rememberCoroutineScope(); val m = LocalMotion.current; val c = MaterialTheme.colorScheme
     val tab = pager.targetPage; var fabMin by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(c.surface)) {
@@ -329,7 +335,7 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
             when (page) {
                 0 -> HomeTab(app, openEditor) { fabMin = it }
                 1 -> MediaTab(app)
-                else -> SettingsTab(app)
+                else -> SettingsTab(app, openDiag)
             }
         }
         val fabNew = tab == 0 && app.homeSel.isEmpty(); val fabMedia = tab == 1 && app.mediaSel.isNotEmpty()
@@ -623,7 +629,7 @@ fun MediaTab(app: AppState) {
 /* ---------- Settings (tanpa hue / AMOLED: Material You murni) ---------- */
 
 @Composable
-fun SettingsTab(app: AppState) {
+fun SettingsTab(app: AppState, onDiag: () -> Unit = {}) {
     val s = app.settings; val sc = rememberScrollState(); val hap = LocalHaptics.current; val m = LocalMotion.current
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(sc).padding(top = 104.dp + statusTop(), bottom = 200.dp)) {
@@ -645,6 +651,10 @@ fun SettingsTab(app: AppState) {
                 Li(Icons.Rounded.Speed, "Default frame rate", "Used for new projects", 2, below = {
                     Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.updateSettings(s.copy(fps = it)) })
                 })
+            }
+            sub("Performance")
+            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Li(Icons.Rounded.Speed, "Diagnostics", "Playback, proxies and export report", 3, onTap = onDiag, trail = { Ic(Icons.Rounded.ChevronRight) })
             }
             sub("About")
             Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -1,0 +1,334 @@
+package id.dinduy.splice
+
+import android.graphics.Bitmap
+import android.graphics.RectF
+import android.opengl.GLES11Ext
+import android.opengl.GLES20
+import android.opengl.GLUtils
+import kotlin.math.*
+
+/* =====================================================================================
+ * GlCompositor.kt — kompositor GL SATU-SATUNYA: dipakai PreviewEngine (layar) dan export
+ * (Surface encoder). Digambar dengan kode yang sama => hasil identik. Dipanggil dari satu
+ * thread yang memegang konteks EGL.
+ * ===================================================================================== */
+
+internal interface VideoTex {
+    val oes: Boolean
+    val tex: Int
+    val texM: FloatArray
+    val dispW: Int
+    val dispH: Int
+    val hasFrame: Boolean
+}
+
+internal interface CompEnv {
+    /** Tekstur video untuk layer ini (sudah di-latch di thread GL), atau null -> placeholder. */
+    fun videoFor(l: Layer): VideoTex?
+    fun isMissing(l: Layer): Boolean
+    fun isMissingPath(path: String): Boolean
+    fun addMissing(path: String)
+    /** Muat gambar; [done] dipanggil di thread GL (preview: async, export: langsung). */
+    fun loadImage(path: String, done: (Bitmap?) -> Unit)
+    fun redraw()
+}
+
+internal class PvRaster {
+    var tex = 0; var tw = 0; var th = 0
+    var l = 0f; var t = 0f; var r = 0f; var b = 0f
+    var bw = 0f; var bh = 0f
+    var bmp: Bitmap? = null
+    val sig = DoubleArray(8); var sigA: String? = null; var sigB: String? = null
+    var used = 0L; var valid = false
+}
+
+internal class PvImg { var tex = 0; var w = 0; var h = 0; var state = 0 }
+
+
+internal class GlCompositor(private val env: CompEnv) {
+    private lateinit var pOes: GlProg
+    private lateinit var p2d: GlProg
+    private lateinit var quad: GlQuad
+    private var white = 0
+    private var curProg: GlProg? = null
+    private val painter = Painter()
+    private val freeTex = ArrayList<Int>()
+    private val rasters = HashMap<String, PvRaster>()
+    private val imgs = HashMap<String, PvImg>()
+    private val mvp = FloatArray(16)
+    private val sigTmp = DoubleArray(8)
+    private val zCmp = Comparator<Layer> { a, b -> a.z.compareTo(b.z) }
+    private var frameNo = 0L
+    private var vw = 0; private var vh = 0
+    private var curSt = GlStage(1f, 0f, 0f, 1000f, 1000f)
+    private var ready = false
+    private val fp = object : FrameProvider {
+        override fun frame(l: Layer): Bitmap? = null
+        override fun missing(l: Layer): Boolean = env.isMissing(l)
+    }
+
+    /** Harus dipanggil dengan konteks EGL sudah current. */
+    fun init() {
+        pOes = GlProg(true); p2d = GlProg(false); quad = GlQuad()
+        white = newTex2d()
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, white)
+        val bb = java.nio.ByteBuffer.allocateDirect(4); bb.put(byteArrayOf(-1, -1, -1, -1)); bb.position(0)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bb)
+        GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        curProg = null; ready = true
+    }
+
+    fun release() {
+        if (!ready) return
+        runCatching { clearCaches() }
+        runCatching { pOes.delete(); p2d.delete(); quad.delete() }
+        freeTex.clear(); ready = false
+    }
+
+    fun resetState() { rasters.clear(); imgs.clear(); freeTex.clear(); curProg = null }
+
+    /**
+     * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
+     * Persis urutan lama PreviewEngine.drawFrame: clear transparan, scissor ke area kanvas, isi bg, layer terurut z.
+     */
+    fun render(p: Project, layers: List<Layer>, st: GlStage, vw: Int, vh: Int) {
+        if (!ready) return
+        frameNo++
+        this.vw = vw; this.vh = vh; curSt = st
+        curProg = null
+        GLES20.glViewport(0, 0, vw, vh)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = st.k
+        val hw = min(st.aw, W) / 2f * k; val hh = min(st.ah, H) / 2f * k
+        val x0 = floor(st.cx - hw).toInt().coerceIn(0, vw); val x1 = ceil(st.cx + hw).toInt().coerceIn(0, vw)
+        val y0 = floor(st.cy - hh).toInt().coerceIn(0, vh); val y1 = ceil(st.cy + hh).toInt().coerceIn(0, vh)
+        if (x1 > x0 && y1 > y0) {
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(x0, vh - y1, x1 - x0, y1 - y0)
+            val bg = p.canvas.bg
+            val ba = ((bg ushr 24) and 0xFF) / 255f
+            GLES20.glClearColor(((bg shr 16) and 0xFF) / 255f * ba, ((bg shr 8) and 0xFF) / 255f * ba, (bg and 0xFF) / 255f * ba, ba)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            val ordered = if (layers.size > 1) layers.sortedWith(zCmp) else layers
+            for (l in ordered) drawLayer(l, W, H, st)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        }
+    }
+
+    fun prune(p: Project) = pruneRasters(p)
+
+
+    fun clearCaches() {
+        for (r in rasters.values) { r.bmp?.recycle(); r.bmp = null; r.valid = false; if (r.tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(r.tex), 0); r.tex = 0 } }
+        rasters.clear()
+        for (g in imgs.values) { if (g.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(g.tex), 0) }
+        imgs.clear()
+    }
+
+    fun newTex2d(): Int {
+        if (freeTex.isNotEmpty()) return freeTex.removeAt(freeTex.size - 1)
+        val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0]); glTexInit(GLES20.GL_TEXTURE_2D)
+        return ids[0]
+    }
+
+
+    private fun useProg(p: GlProg) {
+        if (curProg !== p) { GLES20.glUseProgram(p.id); GLES20.glUniform1i(p.tex, 0); curProg = p }
+    }
+
+
+    private fun setMvp(l: Layer, st: GlStage) {
+        val sc = (l.s * l.sm).toFloat().coerceAtLeast(1e-4f)
+        val th = Math.toRadians(l.r + l.dr)
+        val c = cos(th).toFloat(); val s = sin(th).toFloat()
+        val a = sc * c * st.k; val b = sc * s * st.k
+        val tx = st.cx + (l.x + l.dx).toFloat() * st.k; val ty = st.cy + (l.y + l.dy).toFloat() * st.k
+        java.util.Arrays.fill(mvp, 0f)
+        mvp[0] = 2f * a / vw; mvp[1] = -2f * b / vh
+        mvp[4] = -2f * b / vw; mvp[5] = -2f * a / vh
+        mvp[10] = 1f; mvp[12] = 2f * tx / vw - 1f; mvp[13] = 1f - 2f * ty / vh; mvp[15] = 1f
+    }
+
+    private fun drawLayer(l: Layer, W: Float, H: Float, st: GlStage) {
+        val c = l.c; val m = c.m
+        val alpha = if (l.o < .999) l.o.coerceIn(0.0, 1.0).toFloat() else 1f
+        setMvp(l, st)
+        if (c.type == "media" && m != null && m.kind == "video") { drawVideo(l, m, W, H, alpha); return }
+        if (c.type == "media" && m != null && m.kind == "image") { drawImage(l, m, W, H, alpha); return }
+        drawRaster(l, W, H, st, alpha)
+    }
+
+    private fun issue(pr: GlProg, oes: Boolean, tex: Int, texM: FloatArray, l: Float, t: Float, r: Float, b: Float,
+                      tr: Float, tg: Float, tb: Float, ta: Float, boxX: Float, boxY: Float, ly: Layer, bw: Float, bh: Float) {
+        useProg(pr)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(if (oes) GLES11Ext.GL_TEXTURE_EXTERNAL_OES else GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glUniformMatrix4fv(pr.mvp, 1, false, mvp, 0); GLES20.glUniformMatrix4fv(pr.texM, 1, false, texM, 0)
+        GLES20.glUniform4f(pr.rect, l, t, r, b); GLES20.glUniform4f(pr.tint, tr * ta, tg * ta, tb * ta, ta)
+        GLES20.glUniform2f(pr.box, boxX, boxY)
+        when (val k = ly.clip) {
+            is Circ -> { GLES20.glUniform1i(pr.clipT, 1); GLES20.glUniform4f(pr.clipA, (k.pct / 100 * sqrt((bw * bw + bh * bh) / 2.0)).toFloat().coerceAtLeast(0f), 0f, 0f, 0f) }
+            is Inset -> {
+                val cl = -bw / 2 + (k.left / 100 * bw).toFloat(); val ct = -bh / 2 + (k.top / 100 * bh).toFloat()
+                val cr = bw / 2 - (k.right / 100 * bw).toFloat(); val cb = bh / 2 - (k.bottom / 100 * bh).toFloat()
+                GLES20.glUniform1i(pr.clipT, 2); GLES20.glUniform4f(pr.clipA, cl, ct, cr, cb)
+                GLES20.glUniform2f(pr.clipR, min((cr - cl) / 2, (k.roundPct / 100 * bw).toFloat()), min((cb - ct) / 2, (k.roundPct / 100 * bh).toFloat()))
+            }
+            null -> GLES20.glUniform1i(pr.clipT, 0)
+        }
+        quad.draw()
+    }
+
+    private fun drawVideo(l: Layer, m: MediaRef, W: Float, H: Float, alpha: Float) {
+        val path = m.path
+        if (path == null || env.isMissingPath(path)) { drawRaster(l, W, H, curSt, alpha); return }
+        val s = env.videoFor(l)
+        if (s != null && s.hasFrame) {
+            val sw = if (s.dispW > 0) s.dispW else m.w; val sh = if (s.dispH > 0) s.dispH else m.h
+            var hw = W / 2; var hh = H / 2
+            if (sw > 0 && sh > 0) {
+                val kx = W / sw; val ky = H / sh; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
+                hw = sw * k / 2; hh = sh * k / 2
+            }
+            issue(if (s.oes) pOes else p2d, s.oes, s.tex, s.texM, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, W / 2, H / 2, l, W, H)
+        } else {
+            issue(p2d, false, white, GL_ID4, -W / 2, -H / 2, W / 2, H / 2, 0.106f, 0.106f, 0.106f, alpha, W / 2, H / 2, l, W, H)
+        }
+    }
+
+    private fun drawImage(l: Layer, m: MediaRef, W: Float, H: Float, alpha: Float) {
+        val path = m.path
+        if (path == null || env.isMissingPath(path)) { drawRaster(l, W, H, curSt, alpha); return }
+        var im = imgs[path]
+        if (im == null) { im = PvImg(); imgs[path] = im; startLoad(path, im) }
+        if (im.state == 1) {
+            val kx = W / im.w; val ky = H / im.h; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
+            val hw = im.w * k / 2; val hh = im.h * k / 2
+            issue(p2d, false, im.tex, GL_FLIP, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, W / 2, H / 2, l, W, H)
+        } else if (im.state == 2) {
+            env.addMissing(path); drawRaster(l, W, H, curSt, alpha)
+        } else {
+            issue(p2d, false, white, GL_ID4, -W / 2, -H / 2, W / 2, H / 2, 0.106f, 0.106f, 0.106f, alpha, W / 2, H / 2, l, W, H)
+        }
+    }
+
+    private fun startLoad(path: String, im: PvImg) {
+        env.loadImage(path) { b ->
+            if (b == null) im.state = 2
+            else {
+                try {
+                    val bb = if (b.config == Bitmap.Config.ARGB_8888) b else b.copy(Bitmap.Config.ARGB_8888, false)
+                    val tex = newTex2d()
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bb, 0)
+                    im.tex = tex; im.w = bb.width; im.h = bb.height; im.state = 1
+                    if (bb !== b) bb.recycle()
+                } catch (e: Throwable) { im.state = 2 }
+                b.recycle()
+            }
+            env.redraw()
+        }
+    }
+
+    // ---- raster: teks, shape, sample, placeholder (via Painter yang sama dengan export) ----
+
+    private val tmpR = RectF()
+
+    private fun rsIdx(x: Double): Int = Math.round(ln(x.coerceIn(0.2, 6.0)) / ln(2.0) * 4.0).toInt()
+
+    private fun drawRaster(l: Layer, W: Float, H: Float, st: GlStage, alpha: Float) {
+        val r = rasterFor(l, W, H, st) ?: return
+        issue(p2d, false, r.tex, GL_FLIP, r.l, r.t, r.r, r.b, 1f, 1f, 1f, alpha, 0f, 0f, l, r.bw, r.bh)
+    }
+
+    private fun rasterFor(l: Layer, W: Float, H: Float, st: GlStage): PvRaster? {
+        val c = l.c
+        var ent = rasters[c.id]
+        if (ent == null) { ent = PvRaster(); rasters[c.id] = ent }
+        ent.used = frameNo
+        val sg = sigTmp; java.util.Arrays.fill(sg, 0.0)
+        var a: String? = null; var b: String? = null; var idx = 0
+        when (c.type) {
+            "text" -> {
+                val tx = c.tx ?: return null
+                idx = rsIdx(l.s * l.sm * st.k)
+                sg[0] = 1.0; sg[1] = l.ts; sg[2] = l.tw; sg[3] = tx.color.toDouble(); sg[4] = if (tx.bg) 1.0 else 0.0; a = tx.text; b = tx.font
+            }
+            "shape" -> {
+                val sh = c.sh ?: return null
+                idx = rsIdx(l.s * l.sm * st.k)
+                sg[0] = 2.0; sg[1] = l.ss; sg[2] = l.sw; sg[3] = sh.asp; sg[4] = sh.fill.toDouble(); sg[5] = sh.stroke?.toDouble() ?: -1e12; a = sh.shape
+            }
+            else -> {
+                val m = c.m ?: return null
+                sg[0] = 3.0; sg[1] = if (m.kind == "sample") c.inn + l.tl * c.speed else 0.0; sg[2] = m.hue.toDouble()
+                sg[3] = if (env.isMissing(l)) 1.0 else 0.0; sg[4] = if (m.kind == "audio") 1.0 else 0.0; sg[5] = W.toDouble(); sg[6] = H.toDouble(); a = m.kind
+            }
+        }
+        sg[7] = idx.toDouble()
+        if (!ent.valid || !java.util.Arrays.equals(sg, ent.sig) || ent.sigA != a || ent.sigB != b) {
+            buildRaster(ent, l, W, H, idx)
+            System.arraycopy(sg, 0, ent.sig, 0, 8); ent.sigA = a; ent.sigB = b
+        }
+        return if (ent.valid) ent else null
+    }
+
+    private fun buildRaster(e: PvRaster, l: Layer, W: Float, H: Float, idx: Int) {
+        val c = l.c
+        var rs = 2.0.pow(idx / 4.0)
+        var left = 0f; var top = 0f; var right = 0f; var bottom = 0f
+        when (c.type) {
+            "text" -> {
+                val bx = painter.boxOf(l, W, H); e.bw = bx.first; e.bh = bx.second
+                val pad = max(l.ts.toFloat() * .25f, (2.0 / rs).toFloat())
+                left = -e.bw / 2 - pad; right = e.bw / 2 + pad; top = -e.bh / 2 - pad; bottom = e.bh / 2 + pad
+            }
+            "shape" -> {
+                val sh = c.sh!!
+                e.bw = l.ss.toFloat(); e.bh = (l.ss * sh.asp).toFloat()
+                painter.shapeBounds(sh.shape, tmpR)
+                val sw = painter.strokeW(l); val hw = if (sh.stroke != null && sw > 0f) sw / 2 else 0f
+                val sx = (l.ss / 100).toFloat(); val sy = (l.ss * sh.asp / 100).toFloat(); val px = (2.0 / rs).toFloat()
+                val x0 = (tmpR.left - hw) * sx; val x1 = (tmpR.right + hw) * sx; val y0 = (tmpR.top - hw) * sy; val y1 = (tmpR.bottom + hw) * sy
+                left = min(x0, x1) - px; right = max(x0, x1) + px; top = min(y0, y1) - px; bottom = max(y0, y1) + px
+            }
+            else -> {
+                e.bw = W; e.bh = H; left = -W / 2; right = W / 2; top = -H / 2; bottom = H / 2
+                rs = 512.0 / max(W, H)
+            }
+        }
+        val ew = max(1e-3f, right - left); val eh = max(1e-3f, bottom - top)
+        val maxD = max(ew, eh)
+        if (maxD * rs > 2048.0) rs = 2048.0 / maxD
+        val tw = ceil(ew * rs).toInt().coerceIn(1, 2048); val th = ceil(eh * rs).toInt().coerceIn(1, 2048)
+        e.l = left; e.t = top; e.r = left + (tw / rs).toFloat(); e.b = top + (th / rs).toFloat(); e.tw = tw; e.th = th
+        val old = e.bmp
+        val bmp: Bitmap
+        if (old == null || old.isRecycled || old.width != tw || old.height != th) { old?.recycle(); bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888); e.bmp = bmp }
+        else { old.eraseColor(0); bmp = old }
+        val cv = android.graphics.Canvas(bmp)
+        cv.scale(rs.toFloat(), rs.toFloat()); cv.translate(-left, -top)
+        painter.drawContent(cv, l, e.bw, e.bh, fp, false)
+        if (e.tex == 0) e.tex = newTex2d()
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.tex)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        e.valid = true
+    }
+
+    private fun freeRaster(r: PvRaster) {
+        r.bmp?.recycle(); r.bmp = null; r.valid = false
+        if (r.tex != 0) { if (freeTex.size < 16) freeTex.add(r.tex) else GLES20.glDeleteTextures(1, intArrayOf(r.tex), 0); r.tex = 0 }
+    }
+
+    private fun pruneRasters(p: Project) {
+        val ids = HashSet<String>()
+        for (tr in p.tracks) for (c in tr.clips) ids.add(c.id)
+        val it = rasters.entries.iterator()
+        while (it.hasNext()) { val en = it.next(); if (en.key !in ids) { freeRaster(en.value); it.remove() } }
+        while (rasters.size > 24) {
+            var oldest: String? = null; var ou = Long.MAX_VALUE
+            for ((k, v) in rasters) if (v.used < ou) { ou = v.used; oldest = k }
+            val ok = oldest ?: break
+            rasters.remove(ok)?.let { freeRaster(it) }
+        }
+    }}

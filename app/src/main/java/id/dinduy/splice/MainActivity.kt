@@ -68,6 +68,7 @@ sealed class Page(val origin: Rect?) {
     /** instant = langsung penuh tanpa animasi masuk (project baru: halaman "New project" sudah menutupi layar). */
     class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
+    class Diagnostics(origin: Rect?) : Page(origin)
 }
 
 class MainActivity : ComponentActivity() {
@@ -121,7 +122,7 @@ private fun Root() {
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim)) {
             Box(Modifier.fillMaxSize()) {
-                MainScreen(app, { p, r -> open(Page.Edit(p, r)) }, { ids, r -> open(Page.New(ids, r)) })
+                MainScreen(app, { p, r -> open(Page.Edit(p, r)) }, { ids, r -> open(Page.New(ids, r)) }, { open(Page.Diagnostics(null)) })
             }
             pages.toList().forEachIndexed { idx, page ->
                 key(page) {
@@ -155,6 +156,7 @@ private fun Root() {
                                 EditorScreen(ed, { close(page) }, { page.stage = it }) { open(Page.Pick(null)) }
                             }
                             is Page.Pick -> MediaPickerPage(app, { close(page) }) { list -> editor?.addAssets(list); close(page) }
+                            is Page.Diagnostics -> DiagnosticsPage { close(page) }
                         }
                     }
                 }

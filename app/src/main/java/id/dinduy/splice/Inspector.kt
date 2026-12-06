@@ -950,6 +950,7 @@ fun ExportPanel(ed: EditorState) {
         if (p.dur() <= 0.0) { Toasts.show("Add something to the timeline first"); return }
         if (Build.VERSION.SDK_INT >= 33) notif.launch(Manifest.permission.POST_NOTIFICATIONS)
         hap.heavy()
+        ed.beforeExport()
         scope.launch { ed.app.repo.save(ed.project); ExportWorker.start(ctx, ed.project.id, res, fps) }
     }
     val s = if (st is ExportState.Run) 1 else if (st is ExportState.Done) 2 else 0
@@ -970,11 +971,14 @@ fun ExportPanel(ed: EditorState) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Ic(Icons.Rounded.Movie, size = 28.dp); Text("Export video", fontSize = 22.sp, fontWeight = FontWeight(750)) }
                             }
                             1 -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center) {
-                                val pr = (st as? ExportState.Run)?.p ?: 0f
-                                Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                val run = st as? ExportState.Run
+                                val pr = run?.p ?: 0f
+                                Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                     Loader(Modifier.size(48.dp)); Text((pr * 100).roundToInt().toString() + "%", Modifier.weight(1f), fontSize = 40.sp, fontWeight = FontWeight(800), letterSpacing = (-1.2).sp)
                                     Btn("Cancel", { ExportWorker.cancel(ctx) }, kind = BK.Tonal, size = BS.Sm)
                                 }
+                                Text(exportPhaseText(run), Modifier.padding(bottom = 2.dp), fontSize = 14.sp, fontWeight = FontWeight(650))
+                                run?.note?.let { Text(it, Modifier.padding(bottom = 6.dp), fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                                 Wavy({ (st as? ExportState.Run)?.p ?: pr })
                             }
                             else -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center) {
