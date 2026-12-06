@@ -142,7 +142,7 @@ data class GroupSel(override val id: String) : Sel
 /** beberapa objek (klip / group) terpilih sekaligus; ids berurutan menurut urutan dipilih */
 data class MultiSel(val ids: List<String>) : Sel { override val id: String get() = ids.firstOrNull() ?: "" }
 
-class DragUi(val id: String, val ox: Float, val oy: Float, val slot: Place?)
+class DragUi(val id: String, val ox: Float, val oy: Float, val slot: Drop?)
 /** sisa jarak (px) klip yang baru dilepas ke posisi akhirnya: ClipView meluncur menutup selisih ini dengan spring */
 class SettleUi(val id: String, val dx: Float, val dy: Float)
 /** drag titik keyframe yang sedang berlangsung: `ts` = waktu-waktu awal (lokal klip), `delta` = geseran sekarang (dtk) */
@@ -541,7 +541,9 @@ class EditorState(val app: AppState, first: Project) {
     private fun showSnap(line: Double?) { if (line != null && line != snapLine) hap.tick(); snapLine = line }
 
     /* ---------- timeline hit-test ---------- */
-    fun maxSyPx(d: Float): Float = max(0f, (project.tracks.size * RH.value + 16f - (tlHpx / d - RT.value)) * d)
+    fun maxSyPx(d: Float): Float { val extra = if (dClip != null) 1 else 0; return max(0f, ((project.tracks.size + extra) * RH.value + 16f - (tlHpx / d - RT.value)) * d) }
+    /** pergeseran baris (0 / 1) akibat celah yang terbuka untuk pratinjau NewRow; klip yang sedang diseret tidak ikut bergeser */
+    fun rowShift(ti: Int): Float { val s = drag?.slot as? NewRow ?: return 0f; return if (ti >= s.at) 1f else 0f }
     fun hit(x: Float, y: Float, w: Float, d: Float): Hit {
         if (y < 30f * d) return Hit(HitKind.Ruler)
         val ppsPx = pps * d; val phX = w / 2
@@ -579,14 +581,14 @@ class EditorState(val app: AppState, first: Project) {
     }
 
     /* ---------- clip drag (long press) ---------- */
-    private var dClip: Clip? = null; private var dTi0 = 0; private var dStart0 = 0.0; private var dGrab = 0.0; private var dPy0 = 0f
-    private var dLastX = 0f; private var dPlace: Place? = null; private var curX = 0f; private var curY = 0f; private var curW = 1f; private var curD = 1f
+    private var dClip: Clip? = null; private var dTi0 = 0; private var dStart0 = 0.0; private var dGrab = 0.0; private var dPy0 = 0f; private var dSy0 = 0f
+    private var dLastX = 0f; private var dDrop: Drop? = null; private var dZone: DZone? = null; private var curX = 0f; private var curY = 0f; private var curW = 1f; private var curD = 1f
     fun dragStart(id: String, px: Float, py: Float, w: Float, d: Float) {
         if (lockId != null && lockId != id) return
         if (multiActive) return
         if (project.isLockedId(id)) { lockedToast(); return }
         val f = project.find(id) ?: return; sel = ClipSel(id); hap.heavy()
-        dClip = f.c; dTi0 = f.ti; dStart0 = f.c.start; dGrab = t + (px - w / 2) / (pps * d) - f.c.start; dPy0 = py; dPlace = null
+        dClip = f.c; dTi0 = f.ti; dStart0 = f.c.start; dGrab = t + (px - w / 2) / (pps * d) - f.c.start; dPy0 = py; dSy0 = sy; dDrop = null; dZone = null
         dLastX = px; dragVel = 0f; settle = null
         dragMove(px, py, w, d)
     }
@@ -594,32 +596,48 @@ class EditorState(val app: AppState, first: Project) {
         val c = dClip ?: return; curX = px; curY = py; curW = w; curD = d
         dragVel = .6f * dragVel + .4f * (px - dLastX); dLastX = px
         val ts = max(0.0, t + (px - w / 2) / (pps * d) - dGrab); val sn = snapTime(ts, c); val tsn = max(0.0, sn.first); showSnap(sn.second)
-        val n = project.tracks.size; val ry = py / d - RT.value + sy / d
-        var newRow: String? = null; var ri = floor(ry / RH.value).toInt()
-        if (ry < -12) newRow = "top" else if (ry > n * RH.value + 4) newRow = "bottom"
-        ri = ri.coerceIn(0, max(0, n - 1))
-        val pl = if (newRow == null && ri != dTi0) Place(ti = ri, start = tsn, swap = true) else resolvePlace(project, c, ri, tsn, newRow)
-        dPlace = pl
-        drag = DragUi(c.id, ((ts - dStart0) * pps * d).toFloat(), py - dPy0, pl)
+        // jari (dp, 0 = tepi atas baris pertama) -> zona (dengan histeresis) -> keputusan. Keputusan yang SAMA dipakai pratinjau dan dragEnd.
+        val ry = py / d - RT.value + sy / d
+        val zone = dropZone(ry, project.tracks.size, RH.value, dZone)
+        val dec = resolveDrop(project.tracks, c, dTi0, zone, tsn)
+        val prev = dDrop
+        if (prev != null && prev.slotKey() != dec.slotKey()) hap.tick()
+        dZone = zone; dDrop = dec
+        drag = DragUi(c.id, ((ts - dStart0) * pps * d).toFloat(), py - dPy0 + (sy - dSy0), dec)
     }
+    /** dipanggil tiap frame selama drag: auto-scroll horizontal (waktu) di tepi kiri/kanan, vertikal (baris) di tepi atas/bawah, kecepatan proporsional */
     fun dragAuto() {
         if (dClip == null) return
         dragVel *= .86f
+        var changed = false
         val edge = 48f * curD; var dir = 0f
         if (curX < edge) dir = -(edge - curX) / edge else if (curX > curW - edge) dir = (curX - (curW - edge)) / edge
-        if (dir != 0f) { seekTo(t + dir * (420.0 / pps) / 60); dragMove(curX, curY, curW, curD) }
+        if (dir != 0f) { seekTo(t + dir * (420.0 / pps) / 60); changed = true }
+        val maxS = maxSyPx(curD)
+        if (maxS > 0f && tlHpx > 0) {
+            val top = (RT.value + 20f) * curD; val bot = 56f * curD; var dy = 0f
+            if (curY < top) dy = -(top - curY) / top else if (curY > tlHpx - bot) dy = (curY - (tlHpx - bot)) / bot
+            if (dy != 0f) { val ns = (sy + dy.coerceIn(-1.5f, 1.5f) * 10f * curD).coerceIn(0f, maxS); if (ns != sy) { sy = ns; changed = true } }
+        }
+        if (changed) dragMove(curX, curY, curW, curD)
     }
-    fun dragAbort() { dClip = null; drag = null; snapLine = null }
+    fun dragAbort() { dClip = null; drag = null; snapLine = null; dDrop = null; dZone = null; easeScroll() }
     fun dragEnd() {
-        val c = dClip ?: return; val pl = dPlace ?: Place(ti = dTi0, start = dStart0); val dg = drag
-        dClip = null; drag = null; snapLine = null
-        project = dropClip(project, c.id, dTi0, pl); commit(); hap.confirm()
+        val c = dClip ?: return; val dec = dDrop ?: Free(dTi0, dStart0); val dg = drag
+        dClip = null; drag = null; snapLine = null; dDrop = null; dZone = null
+        project = dropClip(project, c.id, dec); commit(); hap.confirm()
         // klip tidak "lompat" ke slot: ia meluncur dari posisi jari ke posisi akhir dengan spring (lihat ClipView)
         val nf = project.find(c.id)
         if (dg != null && nf != null) {
             val d = curD
             settle = SettleUi(c.id, (dStart0 * pps * d + dg.ox - nf.c.start * pps * d).toFloat(), (dTi0 - nf.ti) * RH.value * d + dg.oy)
         }
+        easeScroll()
+    }
+    /** setelah drag, batas scroll kembali normal (tanpa baris ekstra): luncurkan sy ke batas baru dengan spring, bukan loncat */
+    private fun easeScroll() {
+        val to = sy.coerceIn(0f, maxSyPx(curD)); val from = sy
+        if (abs(to - from) > .5f) scope.launch { Animatable(from).animateTo(to, spring<Float>(.82f, 420f)) { sy = value } }
     }
 
     /* ---------- drag titik keyframe (dari timeline utama maupun strip keyframe di inspektur) ---------- */
@@ -875,7 +893,13 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
         val single: String? = (ed.sel as? ClipSel)?.id ?: (ed.sel as? GroupSel)?.id
         var mode = "bg"; var cid: String? = null
         var tgt: List<String> = emptyList(); val startPos = HashMap<String, Pair<Double, Double>>()
-        var drill: Sel? = null; var toggleId: String? = null
+        var toggleId: String? = null
+        /** klip teratas di bawah jari saat sentuh awal: HANYA kandidat ketukan, tidak mengubah seleksi sebelum jari lepas */
+        var tapId: String? = null
+        /** seleksi baru dibuat oleh sentuhan ini (tanpa seleksi sebelumnya): lepas tanpa geser = ketukan pada objek itu */
+        var fresh = false
+        /** ketukan jatuh di titik yang juga kena seleksi, sementara objek teratas di titik itu BUKAN bagian seleksi: seleksi dipertahankan (prioritas) */
+        var keepSel = false
         var s0 = 0.0; var r0 = 0.0; var cx = 0f; var cy = 0f; var L0 = 1f; var A0 = 0f
         var pinchD0 = 1f; var pinchA0 = 0f; var pinchMx = 0f; var pinchMy = 0f
         var moved = false; var sx = false; var sy = false
@@ -903,29 +927,46 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 }
             }
         }
+        fun tapped(id: String) {
+            val now = SystemClock.uptimeMillis()
+            if (lastTapId == id && now - lastTapMs < 320) { openEdit(ed, id); lastTapId = null } else { lastTapId = id; lastTapMs = now }
+        }
         if (mode == "bg") {
             // mode fokus (inspektur terbuka): hanya klip yang sedang diinspeksi yang bisa disentuh; objek lain 'tembus'
             val l = ed.pick(x0, y0, g, lock)
-            if (l != null) {
-                val cl = l.c.id; val item = ed.itemFor(cl); val sel0 = ed.sel
-                if (ed.multiActive) {
-                    toggleId = item; val cur = ed.selIds
-                    tgt = if (item in cur) ed.project.topLevel(cur) else listOf(item); cid = item
-                } else if (lock != null) {
-                    cid = cl; tgt = listOf(cl); if (sel0 !is ClipSel || sel0.id != cl) ed.sel = ClipSel(cl)
-                } else {
-                    val rs = ed.resolveTap(cl)
-                    val inSel = ed.isPicked(cl) && (sel0 is GroupSel || sel0 is ClipSel)
-                    if (inSel && sel0 is GroupSel) { tgt = listOf(sel0.id); drill = rs; cid = sel0.id }          // seret = pindahkan group; ketuk = masuk ke anaknya
-                    else { if (sel0 != rs) ed.sel = rs; cid = rs.id; tgt = listOf(rs.id) }
+            val cl = l?.c?.id
+            val curSel = ed.selIds
+            if (ed.multiActive) {
+                // mode multi: ketuk = toggle objek di bawah jari; geser di mana pun = pindahkan SEMUA terpilih
+                if (cl != null) toggleId = ed.itemFor(cl)
+                tgt = if (curSel.isNotEmpty()) ed.project.topLevel(curSel) else listOfNotNull(toggleId)
+                cid = toggleId
+                if (tgt.isNotEmpty()) { mode = "mv"; capture() }
+            } else if (lock != null) {
+                if (cl != null) {
+                    cid = cl; tgt = listOf(cl); val sel0 = ed.sel; if (sel0 !is ClipSel || sel0.id != cl) ed.sel = ClipSel(cl)
+                    mode = "mv"; capture()
                 }
-                mode = "mv"; capture()
+            } else if (curSel.isNotEmpty()) {
+                // ada seleksi: geser/cubit di mana pun HANYA memengaruhi seleksi itu (berapa pun urutan z di bawah jari).
+                // Sentuhan awal tidak mengubah seleksi; seleksi berganti hanya lewat ketukan (lepas tanpa geser).
+                tgt = if (ed.sel is MultiSel) ed.project.topLevel(curSel) else curSel
+                tapId = cl; cid = curSel.first(); mode = "mv"; capture()
+                if (cl != null) {
+                    val mine = ed.project.expandClips(curSel).map { it.id }
+                    keepSel = cl !in mine && mine.any { ed.pick(x0, y0, g, it) != null }
+                }
+            } else if (cl != null) {
+                // tanpa seleksi: sentuh-lalu-geser memilih objek teratas (aturan sentuh bertingkat group) dan menggesernya
+                val rs = ed.resolveTap(cl); ed.sel = rs; fresh = true
+                cid = rs.id; tgt = listOf(rs.id); mode = "mv"; capture()
             }
         }
         while (true) {
             val ev = awaitPointerEvent(); val pressed = ev.changes.filter { it.pressed }
             if (pressed.size >= 2) {
-                val ids = if (ed.multiActive) ed.project.topLevel(ed.selIds).filter { !ed.project.isLockedId(it) } else listOfNotNull(single).filter { !ed.project.isLockedId(it) }
+                val live: List<String> = if (ed.multiActive || ed.sel is MultiSel) ed.project.topLevel(ed.selIds) else listOfNotNull((ed.sel as? ClipSel)?.id ?: (ed.sel as? GroupSel)?.id)
+                val ids = live.filter { !ed.project.isLockedId(it) }
                 if (ids.isNotEmpty()) {
                     if (mode != "pinch") {
                         mode = "pinch"; tgt = ids; capture(); pinchS.clear(); pinchR.clear()
@@ -952,9 +993,18 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
             if (!ch.pressed) {
                 ed.guideV = false; ed.guideH = false
                 when (mode) {
-                    "mv" -> if (moved) ed.commit() else if (toggleId != null) ed.toggleSel(toggleId)
-                            else if (drill != null) { ed.sel = drill; ed.hap.click() }
-                            else if (lock == null) { val now = SystemClock.uptimeMillis(); if (lastTapId == cid && now - lastTapMs < 320 && cid != null) { openEdit(ed, cid); lastTapId = null } else { lastTapId = cid; lastTapMs = now } }
+                    "mv" -> if (moved) ed.commit()
+                            else if (ed.multiActive) { if (toggleId != null) ed.toggleSel(toggleId!!) }
+                            else if (lock == null) {
+                                val tc = tapId
+                                if (fresh || keepSel) { val id = ed.sel?.id; if (id != null) tapped(id) }
+                                else if (tc == null) ed.sel = null                                   // ketuk area kosong = batal pilih
+                                else {
+                                    val rs = ed.resolveTap(tc)
+                                    if (rs != ed.sel) { ed.sel = rs; ed.hap.click() }
+                                    tapped(rs.id)
+                                }
+                            }
                     "h" -> ed.commit()
                     "bg" -> if (!moved && lock == null && !ed.multiActive) ed.sel = null
                 }
@@ -1218,13 +1268,16 @@ private class CRef(val ti: Int, val ci: Int, val tr: Track, val c: Clip)
 @Composable
 private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boolean, member: Boolean) {
     val c = r.c; val ti = r.ti
-    val xs = remember { Animatable(c.start.toFloat()) }; val rs = remember { Animatable(ti.toFloat()) }
+    // celah pratinjau NewRow: baris di bawah titik sisip bergeser satu baris (pegas); klip yang sedang diseret tidak ikut bergeser
+    val shift by remember(c.id, ti) { derivedStateOf { if (ed.drag?.id == c.id) 0f else ed.rowShift(ti) } }
+    val rowT = ti + shift
+    val xs = remember { Animatable(c.start.toFloat()) }; val rs = remember { Animatable(rowT) }
     val snapNow = ed.trimming == c.id || ed.settle?.id == c.id
-    LaunchedEffect(c.start, ti) {
-        if (snapNow) { xs.snapTo(c.start.toFloat()); rs.snapTo(ti.toFloat()) }
+    LaunchedEffect(c.start, rowT) {
+        if (snapNow) { xs.snapTo(c.start.toFloat()); rs.snapTo(rowT) }
         else {
             launch { xs.animateTo(c.start.toFloat(), spring<Float>(.82f, 420f)) }
-            rs.animateTo(ti.toFloat(), spring<Float>(.82f, 420f))
+            rs.animateTo(rowT, spring<Float>(.82f, 420f))
         }
     }
     val raised by remember(c.id) { derivedStateOf { ed.drag?.id == c.id || ed.settle?.id == c.id } }
@@ -1238,21 +1291,35 @@ private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boole
     if (prev != null && adj(prev, c)) JoinChip(ed, c, selJoin, { xs.value }, { rs.value })
 }
 
+/** Satu jalur. `f` 0..1: jalur yang baru muncul / sedang menutup mengecil-membesar dengan pegas (skala vertikal, tanpa fade). */
 @Composable
-private fun Lane(ed: EditorState, ti: Int, hot: Boolean, wDp: Dp) {
+private fun Lane(ed: EditorState, ti: Int, hot: Boolean, wDp: Dp, f: Float) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val a by animateFloatAsState(if (hot) 1f else 0f, m.bounce(1), label = "lane")
     val col = androidx.compose.ui.graphics.lerp(cs.surfaceContainer.copy(alpha = .6f), cs.tertiaryContainer.copy(alpha = .75f), a.coerceIn(0f, 1f))
     Box(Modifier.offset { IntOffset(8.dp.roundToPx(), ((RT.value + ti * RH.value) * density - ed.sy).roundToInt()) }
-        .size((wDp - 16.dp).coerceAtLeast(0.dp), CH).clip(RoundedCornerShape(18.dp)).background(col))
+        .size((wDp - 16.dp).coerceAtLeast(0.dp), CH).graphicsLayer { scaleY = f.coerceIn(0f, 1f) }.clip(RoundedCornerShape(18.dp)).background(col))
 }
 
+/**
+ * Semua jalur. Jumlah jalur beranimasi (pegas): baris baru tumbuh, baris kosong menutup tanpa meloncat.
+ * Jalur seragam, jadi yang tumbuh / menutup selalu yang paling bawah sementara klip bergeser ke posisinya masing-masing.
+ */
 @Composable
-private fun DropSlot(ed: EditorState, sl: Place, dur: Double, n: Int, color: Color) {
+private fun Lanes(ed: EditorState, hotTi: Int, wDp: Dp, gap: Boolean) {
+    val m = LocalMotion.current
+    val target = ed.project.tracks.size + if (gap) 1 else 0
+    val count by animateFloatAsState(target.toFloat(), m.bounce(1), label = "lanes")
+    val upto = ceil(max(count, target.toFloat()) - .001f).toInt()
+    for (i in 0 until upto) key(i) { Lane(ed, i, hotTi == i, wDp, min(count, target.toFloat()) - i) }
+}
+
+/** Pratinjau drop: slot putus-putus (Free), dua slot (Swap: tujuan klip + posisi baru klip yang tertimpa), bar tebal di celah (NewRow). */
+@Composable
+private fun DropSlot(ed: EditorState, row: Float, start: Double, dur: Double, bar: Boolean, color: Color) {
     val m = LocalMotion.current; val d = LocalDensity.current.density
-    val bar = sl.newRow != null
-    val topDp = if (bar) (if (sl.newRow == "top") RT.value - 8 else RT.value + n * RH.value - 6) else RT.value + sl.ti * RH.value
-    val x by animateFloatAsState(sl.start.toFloat(), spring(.8f, 700f), label = "sx")
+    val topDp = if (bar) RT.value + row * RH.value + CH.value / 2f - 3f else RT.value + row * RH.value
+    val x by animateFloatAsState(start.toFloat(), spring(.8f, 700f), label = "sx")
     val y by animateFloatAsState(topDp, spring(.75f, 600f), label = "sy")
     val hA by animateDpAsState(if (bar) 6.dp else CH, m.bounce(1), label = "sh")
     Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset((x * ed.pps * density).roundToInt(), (y * density - ed.sy).roundToInt()) }
@@ -1261,6 +1328,19 @@ private fun DropSlot(ed: EditorState, sl: Place, dur: Double, n: Int, color: Col
             if (bar) drawRoundRect(color, cornerRadius = CornerRadius(3.dp.toPx()))
             else drawRoundRect(color, cornerRadius = CornerRadius(18.dp.toPx()), style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 9.dp.toPx()))))
         })
+}
+
+@Composable
+private fun DropPreview(ed: EditorState, dg: DragUi, slot: Drop, c: Clip, tertiary: Color, secondary: Color) {
+    when (slot) {
+        is Free -> DropSlot(ed, slot.ti.toFloat(), slot.start, c.dur, false, tertiary)
+        is Swap -> {
+            DropSlot(ed, slot.ti.toFloat(), slot.start, c.dur, false, tertiary)
+            val src = ed.project.find(dg.id)?.ti ?: -1
+            if (src >= 0) dropHits(ed.project.tracks, c, slot.ti, slot.start).forEach { h -> key(h.id) { DropSlot(ed, src.toFloat(), h.start, h.dur, false, secondary) } }
+        }
+        is NewRow -> DropSlot(ed, slot.at.toFloat(), slot.start, c.dur, true, tertiary)
+    }
 }
 
 /** Waktu di dalam kepala playhead: hanya komposisi ini yang berulang tiap frame saat scrub. */
@@ -1283,14 +1363,16 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     val primary = cs.primary; val tertiary = cs.tertiary
     val playScale by animateFloatAsState(if (ed.playing) 1f else 0f, m.bounce(2), label = "pl")
     val scrubA by animateFloatAsState(if (ed.scrubbing) 1f else 0f, m.bounce(2), label = "scrub")
-    val hotTi by remember { derivedStateOf { ed.drag?.slot?.let { if (it.newRow == null) it.ti else -1 } ?: -1 } }
+    val hotTi by remember { derivedStateOf { when (val sl = ed.drag?.slot) { is Free -> sl.ti; is Swap -> sl.ti; else -> -1 } } }
+    val gapOpen by remember { derivedStateOf { ed.drag?.slot is NewRow } }
+    val secondary = cs.secondary
     val hold = remember { TipHold() }
     val kdv = ed.kd
     if (kdv != null) ed.project.find(kdv.id)?.let { f -> hold.text = fmtKfTime(kdv.ts.first() + kdv.delta); hold.abs = f.c.start + kdv.ts.first() + kdv.delta; hold.row = f.ti }
     Box(modifier.clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerLow).onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
         // jalur (lane) tiap baris: struktur terbaca jelas, dan jalur tujuan menyala saat klip diseret ke atasnya
         val wDp = (ed.tlWpx / d).dp
-        ed.project.tracks.forEachIndexed { ti, _ -> key(ti) { Lane(ed, ti, hotTi == ti, wDp) } }
+        Lanes(ed, hotTi, wDp, gapOpen)
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width / 2f - (ed.t * ed.pps * density).toFloat() }) {
             val p = ed.project; val sel = ed.sel
             // satu daftar datar + key(id): klip yang pindah baris tetap membawa state animasinya (tidak "lahir ulang")
@@ -1298,7 +1380,8 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
             refs.forEach { r -> key(r.c.id) { ClipSlot(ed, r, sel is ClipSel && sel.id == r.c.id, sel is JoinSel && sel.id == r.c.id, !(sel is ClipSel && sel.id == r.c.id) && ed.isPicked(r.c.id)) } }
             // slot drop: meluncur pegas antar-baris/antar-posisi
             val dg = ed.drag
-            if (dg?.slot != null) DropSlot(ed, dg.slot, p.find(dg.id)?.c?.dur ?: 1.0, p.tracks.size, tertiary)
+            val dc = if (dg?.slot != null) p.find(dg.id)?.c else null
+            if (dg != null && dg.slot != null && dc != null) DropPreview(ed, dg, dg.slot, dc, tertiary, secondary)
             val sn = ed.snapLine
             if (sn != null) Box(Modifier.offset { IntOffset((sn * ed.pps * density).roundToInt() - 1.dp.roundToPx(), 0) }.width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(tertiary))
         }

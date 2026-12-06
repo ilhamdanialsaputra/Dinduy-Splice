@@ -96,3 +96,51 @@ Tidak ada toolchain di lingkungan penulisan: kode di-review manual sebagai compi
 - Semua tanpa gradient/emoji/blur/shadow; gerak pegas/morph/skala. Warna tonal memakai skema yang ada.
 - Rentang y grafik -0.6..1.6, seret dibatasi -0.5..1.5 seperti sebelumnya (preset Overshoot 1.56 tetap tampil).
 - Risiko build: import baru `PathEffect`, `scaleIn`, `scaleOut`; `drawLine(... pathEffect = ...)`; `Modifier.size(cell, cell * .94f)`. Belum dikompilasi di lingkungan ini.
+
+
+---
+
+# Tugas 2: seleksi stage yang kokoh + drag klip antar-baris
+
+## File diubah
+`Model.kt` (hapus `Place`, `resolvePlace`, `dropClip` lama; tambah `DZone`/`DRow`/`DGap`, `Drop`/`Free`/`Swap`/`NewRow`, `dropZone`, `dropHits`, `resolveDrop`, `applyDrop`, `dropClip(p, id, drop)`), `Editor.kt` (`stageInput`, drag klip di `EditorState`, `ClipSlot`, `Lane`/`Lanes`, `DropSlot`/`DropPreview`, `Timeline`), `CHANGES.md`, `FEATURES.md`.
+
+## A. Seleksi stage
+**Akar masalah:** saat jari menyentuh, `pick()` mengambil layer teratas dan `ed.sel` langsung diganti sebelum jari bergerak; cubit memakai seleksi yang sudah berpindah.
+**Perubahan:**
+- Bila ada seleksi (klip / group / beberapa objek), sentuhan awal TIDAK mengubah seleksi. Geser satu jari di mana pun di stage (juga di area kosong) dan cubit/putar dua jari hanya memengaruhi seleksi itu, berapa pun urutan z di bawah jari.
+- Seleksi berganti hanya lewat ketukan (lepas tanpa melewati slop): objek teratas di bawah jari via `resolveTap` (aturan sentuh bertingkat group tetap), ketuk kosong = batal pilih.
+- Tanpa seleksi: sentuh-lalu-geser memilih dan menggeser objek seperti sebelumnya (seleksi dibuat saat sentuh, ditandai `fresh` supaya lepas tanpa geser tidak langsung "masuk" ke anak group).
+- Pinch memakai seleksi yang berlaku saat dua jari ada (bukan yang ditangkap saat jari pertama). Akibat: tanpa seleksi, sentuh objek lalu cubit juga bekerja.
+- Gagang skala/putar tetap prioritas pertama; mode fokus (`lockId`), snap tengah + garis panduan, ketuk dua kali, haptik tetap.
+- Multi: ketuk = toggle, geser di mana pun = pindahkan semua terpilih (sebelumnya mendarat di objek tak terpilih hanya memindahkan objek itu).
+**Alasan:** seleksi adalah niat pengguna; sentuhan tidak boleh mengubahnya. Klip di layer belakang kini bisa dimanipulasi tanpa bentrok.
+
+## B. Drag klip antar-baris
+**Akar masalah:** baris beda selalu `swap` dengan fallback menukar isi satu baris penuh; baris sama memakai loncat-ke-tepi; baris baru hanya di luar ujung; tak ada auto-scroll vertikal; lane per indeks tanpa animasi.
+**Perubahan:**
+- `dropZone` (murni): tiap baris punya zona tengah dan zona batas antar baris; zona batas di atas baris pertama dan di bawah baris terakhir lebih lapang (14 dp vs 10 dp); histeresis 5 dp (zona aktif melebar), plus deadband 6 dp untuk sisi atas/bawah.
+- `resolveDrop(rows: List<Track>, clip, src, zone, start)` (murni, daftar baris generik) menghasilkan `Free` / `Swap` / `NewRow`. Tengah + kosong = Free; tengah + terisi = Swap hanya bila yang tertimpa muat di baris asal pada waktunya sendiri, selain itu NewRow di sebelah baris tujuan (sisi sesuai separuh baris tempat jari berada); zona batas = NewRow. Tidak ada lagi tukar-satu-baris maupun loncat-ke-tepi.
+- `dragMove` memakai fungsi yang sama untuk pratinjau; `dragEnd` menerapkan keputusan terakhir yang sama via `applyDrop` (apa yang terlihat = hasil saat lepas). Undo = satu langkah (`commit`).
+- Pratinjau: slot putus-putus (Free), dua slot (Swap: tujuan klip + posisi baru klip yang tertimpa, warna sekunder), bar tebal di celah (NewRow). Baris di bawah titik sisip bergeser membuka celah dengan pegas.
+- Jumlah lane beranimasi pegas (`Lanes`): baris baru tumbuh, baris kosong menutup (klip di bawahnya meluncur naik) tanpa meloncat.
+- Auto-scroll vertikal saat jari dekat tepi atas/bawah timeline (kecepatan proporsional, selain horizontal). Klip yang diseret menempel ke jari saat scroll (offset memasukkan delta `sy`). Selama drag ada satu baris ekstra di bawah supaya batas bawah terjangkau; setelah lepas, `sy` meluncur ke batas normal.
+- Haptik: tick saat target (jenis/baris) berpindah, confirm saat lepas.
+- Klip sambung: mencabut klip dari rantai meninggalkan celah (tanpa ripple); `sortNorm` tetap membersihkan transisi yang tak berpasangan.
+- Tetap: long-press 280 ms, klip terpilih langsung drag, trim, JoinChip, snapping, undo satu langkah.
+
+## Asumsi
+- Drop di baris asal yang bertabrakan: tidak ada pihak untuk "ditukar" di baris yang sama, jadi mengikuti cabang "tidak muat": baris baru di sebelah baris itu.
+- Klip sendirian di baris asal yang dijatuhkan di batas yang menempel baris itu tetap Free di baris itu (menghindari cabut-lalu-sisip yang hasilnya sama).
+- Klip terkunci di stage tetap bisa diketuk/dipilih (supaya bisa di-unlock); geser memunculkan toast terkunci. Klip tersembunyi tidak dirender sehingga tidak tersentuh.
+- Data proyek tidak berubah (tidak ada field baru).
+
+## Risiko
+- Belum dikompilasi di lingkungan ini (tanpa Kotlin/Android SDK).
+- `Lanes` memakai skala vertikal pada lane yang sedang tumbuh/menutup; di mode Reduced motion pegasnya lebih kaku tetapi tetap ada.
+- Zona drop dikalibrasi untuk RH = 60 dp / CH = 52 dp; mengubah dimensi baris perlu menyesuaikan konstanta di `dropZone`.
+
+## Tambahan tugas 2: ketukan memprioritaskan seleksi
+- Ketukan di titik yang juga kena objek terseleksi (walau tertutup objek lain di atasnya) mempertahankan seleksi. Objek lain terpilih hanya bila diketuk di bagian yang tidak tertutup/tidak kena seleksi.
+- Ketukan pada anggota seleksi sendiri tetap memakai aturan sentuh bertingkat group (masuk ke anak).
+- Risiko: objek yang seluruhnya berada di bawah seleksi tidak bisa dipilih lewat preview (pilih lewat timeline/hierarki). Memakai `ed.pick(..., only)` per klip seleksi (biaya kecil, hanya saat sentuh awal).

@@ -369,40 +369,113 @@ fun placeNew(p: Project, c: Clip, mode: String): Project {
     return p.copy(tracks = listOf(Track(uid("t"), listOf(c))) + p.tracks)
 }
 
-data class Place(val ti: Int = 0, val start: Double, val newRow: String? = null, val swap: Boolean = false)
+/* ================= drop klip antar-baris (murni, bekerja pada daftar baris generik) ================= */
 
-fun resolvePlace(p: Project, c: Clip, ri: Int, ts: Double, newRow: String?): Place {
-    if (newRow != null) return Place(start = ts, newRow = newRow)
-    val tr = p.tracks[ri]; if (fitsIn(tr, c, ts)) return Place(ti = ri, start = ts)
-    val cands = mutableListOf(0.0); tr.clips.forEach { o -> if (o.id != c.id) { cands.add(o.start + o.dur); cands.add(o.start - c.dur) } }
-    val ok = cands.filter { it >= 0 && fitsIn(tr, c, it) }.sortedBy { abs(it - ts) }
-    if (ok.isNotEmpty()) return Place(ti = ri, start = ok[0])
-    return Place(start = ts, newRow = if (ri >= p.tracks.size / 2.0) "bottom" else "top")
-}
+/** Zona vertikal jari: tengah sebuah baris (`below` = jari di separuh bawah, menentukan sisi baris baru bila tidak muat) atau batas antar baris (sisipkan di indeks `at`, 0..n). */
+sealed interface DZone
+data class DRow(val ti: Int, val below: Boolean = false) : DZone
+data class DGap(val at: Int) : DZone
 
-fun dropClip(p: Project, id: String, ti0: Int, pl: Place): Project {
-    val c0 = p.find(id)?.c ?: return p
-    if (pl.swap) {
-        val src = p.tracks[ti0]; val dst = p.tracks[pl.ti]; val st = r3(pl.start); val en = st + c0.dur
-        val c = c0.copy(start = st)
-        val hit = dst.clips.filter { !(en <= it.start + .001 || st >= it.start + it.dur - .001) }
-        val rest = src.clips.filter { it.id != id }
-        val fits = hit.all { o -> rest.all { x -> o.start + o.dur <= x.start + .001 || o.start >= x.start + x.dur - .001 } }
-        val tr = p.tracks.toMutableList()
-        if (hit.isEmpty() || fits) {
-            tr[pl.ti] = dst.copy(clips = dst.clips.filter { it !in hit } + c); tr[ti0] = src.copy(clips = rest + hit)
-        } else {
-            val cc = if (fitsIn(src, c0, st)) c else c0
-            tr[ti0] = dst; tr[pl.ti] = src.copy(clips = src.clips.map { if (it.id == id) cc else it })
+/** Keputusan drop. Pratinjau (DropSlot, Lane) dan [dropClip] memakai keputusan yang SAMA. */
+sealed interface Drop { val start: Double }
+/** mendarat di baris `ti` pada `start` (rentang kosong) */
+data class Free(val ti: Int, override val start: Double) : Drop
+/** tukar: klip yang tertimpa di baris `ti` pindah ke baris asal pada waktunya sendiri */
+data class Swap(val ti: Int, override val start: Double) : Drop
+/** baris baru, disisipkan di indeks `at` (sebelum baris yang sekarang berindeks `at`), berisi klip ini saja */
+data class NewRow(val at: Int, override val start: Double) : Drop
+
+/** kunci target (jenis + baris) untuk haptik tick saat target pindah; waktu `start` sengaja tidak ikut */
+fun Drop.slotKey(): Int = when (this) { is Free -> ti * 4; is Swap -> ti * 4 + 1; is NewRow -> at * 4 + 2 }
+
+/**
+ * Jari (`ry` dp, 0 = tepi atas baris pertama; baris i menempati ry in [i*pitch, i*pitch+52]) -> zona.
+ * Zona batas antar-baris sempit di antara baris; di atas baris pertama dan di bawah baris terakhir lebih lapang.
+ * Histeresis: zona yang sedang aktif sedikit melebar, jadi tidak berkedip di perbatasan.
+ */
+fun dropZone(ry: Float, n: Int, pitch: Float, prev: DZone?): DZone {
+    if (n <= 0) return DGap(0)
+    val hys = 5f
+    fun half(k: Int): Float {
+        val base = if (k == 0 || k == n) 14f else 10f
+        return when {
+            prev is DGap && prev.at == k -> base + hys
+            prev is DRow && (prev.ti == k || prev.ti == k - 1) -> base - hys
+            else -> base
         }
-        return p.copy(tracks = tr)
     }
-    val c = c0.copy(start = r3(pl.start))
-    var tr = p.tracks.map { t -> t.copy(clips = t.clips.filter { it.id != id }) }
-    if (pl.newRow != null) { val nt = Track(uid("t"), listOf(c)); tr = if (pl.newRow == "top") listOf(nt) + tr else tr + nt }
-    else tr = tr.mapIndexed { i, t -> if (i == pl.ti) t.copy(clips = t.clips + c) else t }
-    return p.copy(tracks = tr)
+    for (k in 0..n) {
+        val b = k * pitch - 4f; val h = half(k)
+        val inside = if (k == 0) ry < b + h else if (k == n) ry > b - h else abs(ry - b) < h
+        if (inside) return DGap(k)
+    }
+    val i = floor(ry / pitch).toInt().coerceIn(0, n - 1)
+    val c = i * pitch + 26f
+    val below = if (prev is DRow && prev.ti == i) (if (prev.below) ry > c - 6f else ry > c + 6f) else ry > c
+    return DRow(i, below)
 }
+
+private fun overlapsSpan(o: Clip, s: Double, e: Double) = !(e <= o.start + .001 || s >= o.start + o.dur - .001)
+
+/** klip di baris `ti` yang akan tertimpa `clip` bila diletakkan di `start` (tanpa klip itu sendiri) */
+fun dropHits(rows: List<Track>, clip: Clip, ti: Int, start: Double): List<Clip> =
+    rows.getOrNull(ti)?.clips?.filter { it.id != clip.id && overlapsSpan(it, start, start + clip.dur) } ?: emptyList()
+
+private fun resolveRowDrop(rows: List<Track>, clip: Clip, src: Int, zone: DRow, start: Double): Drop {
+    val ti = zone.ti.coerceIn(0, max(0, rows.size - 1))
+    val tr = rows.getOrNull(ti) ?: return NewRow(0, start)
+    if (fitsIn(tr, clip, start)) return Free(ti, start)
+    val beside = NewRow(if (zone.below) ti + 1 else ti, start)
+    if (src !in rows.indices || src == ti) return beside
+    val hit = dropHits(rows, clip, ti, start)
+    val rest = rows[src].clips.filter { it.id != clip.id }
+    val fits = hit.all { o -> rest.all { x -> o.start + o.dur <= x.start + .001 || o.start >= x.start + x.dur - .001 } }
+    return if (hit.isNotEmpty() && fits) Swap(ti, start) else beside
+}
+
+/**
+ * SATU-satunya pengambil keputusan drop. `src` = indeks baris asal klip di `rows` (-1 bila klip datang dari luar daftar ini).
+ *  - zona batas        -> NewRow (kecuali klip sendirian di baris asal dan batasnya menempel baris itu: tetap Free di sana);
+ *  - tengah, kosong    -> Free;
+ *  - tengah, terisi    -> Swap bila yang tertimpa muat di baris asal, kalau tidak NewRow di sebelah baris tujuan (tidak pernah menukar seluruh baris).
+ */
+fun resolveDrop(rows: List<Track>, clip: Clip, src: Int, zone: DZone, start0: Double): Drop {
+    val start = r3(max(0.0, start0))
+    return when (zone) {
+        is DGap -> {
+            val alone = src in rows.indices && rows[src].clips.all { it.id == clip.id }
+            if (alone && (zone.at == src || zone.at == src + 1)) Free(src, start) else NewRow(zone.at.coerceIn(0, rows.size), start)
+        }
+        is DRow -> resolveRowDrop(rows, clip, src, zone, start)
+    }
+}
+
+/** Terapkan keputusan ke daftar baris. Baris asal yang kosong dibiarkan (dibuang sortNorm saat commit); indeks NewRow = indeks SEBELUM klip dicabut. */
+fun applyDrop(rows: List<Track>, id: String, d: Drop): List<Track> {
+    val src = rows.indexOfFirst { r -> r.clips.any { it.id == id } }
+    val c0 = rows.getOrNull(src)?.clips?.firstOrNull { it.id == id } ?: return rows
+    val c = c0.copy(start = r3(d.start))
+    return when (d) {
+        is Free -> rows.mapIndexed { i, t ->
+            if (i == d.ti) t.copy(clips = t.clips.filter { it.id != id } + c)
+            else if (i == src) t.copy(clips = t.clips.filter { it.id != id }) else t
+        }
+        is Swap -> {
+            val hit = dropHits(rows, c0, d.ti, c.start)
+            rows.mapIndexed { i, t ->
+                if (i == d.ti) t.copy(clips = t.clips.filter { o -> hit.none { it.id == o.id } } + c)
+                else if (i == src) t.copy(clips = t.clips.filter { it.id != id } + hit) else t
+            }
+        }
+        is NewRow -> {
+            val nt = Track(uid("t"), listOf(c)); val at = d.at.coerceIn(0, rows.size)
+            val ins = rows.toMutableList(); ins.add(at, nt)
+            ins.map { t -> if (t.id == nt.id) t else t.copy(clips = t.clips.filter { it.id != id }) }
+        }
+    }
+}
+
+fun dropClip(p: Project, id: String, d: Drop): Project = p.copy(tracks = applyDrop(p.tracks, id, d))
 
 fun splitClip(p: Project, t: Double, selId: String?): Pair<Project, String>? {
     fun ok(c: Clip) = t > c.start + .1 && t < c.start + c.dur - .1

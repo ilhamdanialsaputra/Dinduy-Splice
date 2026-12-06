@@ -48,3 +48,12 @@
 
 ## Update: layar Motion curve
 - [x] Grafik interaktif (handle besar + magnet + haptic, zona overshoot), pratinjau nilai dengan Play/Pause + scrub waktu, preset berupa kartu kurva mini, pembacaan handle, slider Spring, Reset/Undo/Redo.
+
+## Update: seleksi stage & drag klip antar-baris (tugas 2)
+- [x] Stage: dengan seleksi, geser 1 jari (di mana pun) dan cubit/putar 2 jari hanya memengaruhi seleksi; sentuhan awal tidak mengganti seleksi; seleksi berganti lewat ketukan (ketuk kosong = batal pilih). Klip di layer belakang aman dimanipulasi.
+- [x] Timeline: `resolveDrop` murni (Free / Swap / NewRow) pada daftar baris generik; satu keputusan untuk pratinjau dan drop.
+- [x] Zona vertikal (tengah baris vs batas antar-baris, histeresis), baris baru lewat gestur di batas atas/tengah/bawah.
+- [x] Tukar hanya bila muat; bila tidak, baris baru di sebelah baris tujuan (tak ada tukar seluruh baris).
+- [x] Pratinjau: slot putus-putus, dua slot untuk tukar, bar tebal + celah pegas untuk baris baru; lane muncul/menutup dengan animasi.
+- [x] Auto-scroll vertikal saat drag mendekati tepi atas/bawah; haptik tick antar-target, confirm saat lepas.
+- [ ] Belum dibuild/diuji di perangkat: cek kalibrasi zona drop dan kenyamanan auto-scroll.
