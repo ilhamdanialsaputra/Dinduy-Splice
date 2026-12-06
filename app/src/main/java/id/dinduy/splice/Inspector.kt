@@ -253,8 +253,8 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
     ed.railOpen = focus && ed.clipOf(id)?.type == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
     ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
-    // tinggi pas isi: handle 22 + header 48 + strip animasi 128 + rel 86 + napas 8 (+ nav bar otomatis); tidak ada baris tombol lagi di bawah rel
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 296f) { InspectorPanel(ed, id, tab, focus) })
+    // tinggi pas isi: handle 22 + header 48 + strip animasi 128 + rel 86 + napas bawah 22 (+ nav bar otomatis); tidak ada baris tombol lagi di bawah rel
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 314f) { InspectorPanel(ed, id, tab, focus) })
     ed.lockId = id
 }
 
@@ -520,7 +520,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
     var selKey by remember(id) { mutableStateOf(ed.inspSel[id] ?: if (type == "text" && focus) "text" else if (startTab == 1) style.first().key else arrange.first().key) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol (termasuk tombol kurva) tinggal DI DALAM capsule rel; tidak ada apa-apa di bawahnya.
-    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp + navBottom()), Alignment.Center) {
+    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 22.dp + navBottom()), Alignment.Center) {
         PropRail(all, idx, arrange.size, ed.railOpen, { ed.railOpen = it }) { selKey = all[it].key; ed.inspSel[id] = selKey }
     }
 }

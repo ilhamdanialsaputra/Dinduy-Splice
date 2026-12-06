@@ -197,3 +197,6 @@ File diubah: `Editor.kt`, `Inspector.kt`. Tidak ada perubahan data / engine. Bel
 ## B. Geser kanan-kiri
 - `Theme.kt`: `LocalViewConfiguration` dengan `touchSlop` x0,6 untuk seluruh app -> capsule clip (dock), preset Motion curve, swatch/shape, dll. mulai bergulir lebih cepat.
 - `Rail.kt`: geser nama/rel pakai `hDrag` sendiri (ambang kecil, klaim saat dominan horizontal, jarak ambang ikut terhitung sehingga tidak ada lag awal) menggantikan `draggable`. Pindah tombol sekarang diputuskan dari geseran > 24 dp ATAU lemparan cepat; sebelumnya harus melewati separuh lebar layar (satu halaman = lebar layar) sehingga geseran pendek memantul balik dan terasa tidak responsif.
+
+## Revisi: napas bawah inspektur
+Jarak rel ke tepi bawah 8 -> 22 dp, tinggi sheet inspektur 296 -> 314 dp (header/strip/rel tidak berubah).
