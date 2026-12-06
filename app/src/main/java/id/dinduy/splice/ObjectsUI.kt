@@ -149,7 +149,9 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     val cs = MaterialTheme.colorScheme
     val arrange = PROPS.map { d ->
         val moving = single != null && (ed.project.group(single)?.kf?.get(d.k)?.let { a -> a.any { abs(it.v - a[0].v) > 1e-6 } } ?: false)
-        RailItem(d.k, OBJ_SHORT[d.k] ?: d.l, d.icon, moving) { ObjDial(ed, ids, single, d) }
+        fun cur() = if (single != null) ed.objVal(single, d.k) else project0(ed, ids, d.k)
+        RailItem(d.k, OBJ_SHORT[d.k] ?: d.l, d.icon, moving, slider = RailSlider({ cur() }, d.min, d.max, d.step, OBJ_DEF[d.k],
+            { if (single != null) ed.setProp(single, d.k, it) else ed.setMulti(ids, d.k, it) }, { ed.commit() }, { d.f(cur()) })) {}
     }
     val manage = mutableListOf<RailItem>()
     manage += RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerPane(ed, ids) }

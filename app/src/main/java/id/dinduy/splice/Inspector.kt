@@ -313,31 +313,41 @@ fun KfStatus(ed: EditorState, id: String) {
 
 /* ---------- rel properti: satu baris chip yang memuai (morph) + satu panel kontrol di bawahnya ---------- */
 
-internal class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val value: (() -> String)? = null, val content: @Composable () -> Unit)
+/** Slider yang tinggal DI DALAM capsule tombol rel (tanpa panel di bawah, tanpa tombol +/-/reset). */
+internal class RailSlider(val value: () -> Double, val min: Double, val max: Double, val step: Double, val def: Double?, val onChange: (Double) -> Unit, val onEnd: () -> Unit, val text: () -> String)
 
-private val RAIL_TW = 68.dp; private val RAIL_TH = 54.dp
+internal class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val slider: RailSlider? = null, val extra: (@Composable () -> Unit)? = null, val content: @Composable () -> Unit)
 
-/** Satu tombol rel: kotak tumpul berisi ikon (label di atasnya). Terpilih -> MEMUAI ke samping jadi capsule lebar; tombol lain terdorong memberi ruang. */
+private val RAIL_TW = 68.dp; private val RAIL_TH = 56.dp
+
+/** Satu tombol rel: kotak tumpul berisi ikon (label di atasnya). Terpilih -> MEMUAI ke samping jadi capsule; kalau punya slider, slider-nya tumbuh DI DALAM capsule itu. Tombol lain terdorong, label di atasnya ikut merenggang. */
 @Composable
 private fun RailTile(item: RailItem, on: Boolean, selW: Dp, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
+    val sl = item.slider
     val w by animateDpAsState(if (on) selW else RAIL_TW, m.bounce(2), label = "rtw")
-    val r by animateDpAsState(if (on) 27.dp else 18.dp, m.bounce(2), label = "rtr")
-    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(220), label = "rtb")
-    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "rtf")
+    val r by animateDpAsState(if (on) 28.dp else 18.dp, m.bounce(2), label = "rtr")
+    val bg by animateColorAsState(if (on && sl == null) cs.primary else cs.surfaceContainerHigh, tween(220), label = "rtb")
+    val fg by animateColorAsState(if (on && sl == null) cs.onPrimary else cs.onSurface, tween(220), label = "rtf")
     val lab by animateColorAsState(if (on) cs.onSurface else cs.onSurfaceVariant, tween(220), label = "rtl")
+    val sa by animateFloatAsState(if (on && sl != null) 1f else 0f, tween(if (on) 220 else 90, if (on) 110 else 0), label = "rts")
     Column(Modifier.width(w.coerceAtLeast(RAIL_TW)), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(item.label, Modifier.padding(bottom = 5.dp).wrapContentWidth(unbounded = true), color = lab, fontSize = 12.sp, fontWeight = FontWeight(if (on) 800 else 600), maxLines = 1, softWrap = false)
-        Box(Modifier.fillMaxWidth().height(RAIL_TH).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick), Alignment.Center) {
-            Row(Modifier.wrapContentWidth(unbounded = true).padding(horizontal = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.fillMaxWidth().height(RAIL_TH).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(enabled = !on, onClick = onClick), Alignment.Center) {
+            Box(Modifier.graphicsLayer { alpha = 1f - sstep(0f, .5f, sa) }, Alignment.Center) {
                 Box(Modifier.size(24.dp), Alignment.Center) {
                     Ic(item.icon, tint = fg, size = 24.dp)
                     if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(9.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, if (on) cs.primary else cs.surfaceContainerHigh, CircleShape))
                 }
-                val vt = item.value
-                if (vt != null) AnimatedVisibility(on, enter = expandHorizontally(tween(260, easing = SmoothEase)) + fadeIn(tween(200, 80)), exit = shrinkHorizontally(tween(180, easing = SmoothEase)) + fadeOut(tween(80))) {
-                    Text(vt(), Modifier.padding(start = 10.dp), color = fg, fontSize = 16.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
+            }
+            if (sl != null && sa > .01f) Row(Modifier.requiredWidth(selW).graphicsLayer { alpha = sstep(.35f, 1f, sa) }.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(24.dp), Alignment.Center) {
+                    Ic(item.icon, tint = cs.primary, size = 24.dp)
+                    if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(9.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, cs.surfaceContainerHigh, CircleShape))
                 }
+                CapsuleSlider(sl.value(), sl.min, sl.max, sl.step, sl.def, sl.onChange, sl.onEnd, Modifier.weight(1f), compact = true)
+                Text(sl.text(), Modifier.widthIn(min = 44.dp).padding(start = 2.dp), textAlign = TextAlign.End, fontSize = 15.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
+                item.extra?.invoke()
             }
         }
     }
@@ -348,13 +358,14 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) 
     val hap = LocalHaptics.current; val dn = LocalDensity.current.density
     val ss = rememberScrollState()
     var vw by remember { mutableIntStateOf(0) }
-    val selW = if (items.any { it.value != null }) 148.dp else 124.dp
+    val fullW = if (vw > 0) (vw / dn).dp - 24.dp else 300.dp
+    fun selWOf(it: RailItem): Dp = if (it.slider != null) fullW else 124.dp
     // rel menggulir halus sehingga tombol terpilih ada di tengah SELAMA ia memuai (lebar akhir dihitung, bukan diukur: ukuran masih bergerak)
     LaunchedEffect(sel, items.size, vw) {
         if (vw <= 0 || sel !in items.indices) return@LaunchedEffect
         val lead = 12f * dn; val tw = RAIL_TW.value * dn; val gap = 6f * dn; val divW = (13f + 6f) * dn
         val left = lead + sel * (tw + gap) + (if (split in 1..sel) divW else 0f)
-        val target = (left + selW.value * dn / 2f - vw / 2f)
+        val target = (left + selWOf(items[sel]).value * dn / 2f - vw / 2f)
         var t0 = androidx.compose.runtime.withFrameNanos { it }; var now = t0
         while (now - t0 < 700_000_000L) {
             val cur = ss.value; val goal = target.toInt().coerceIn(0, ss.maxValue)
@@ -366,7 +377,7 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) 
         Row(Modifier.horizontalScroll(ss).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
             items.forEachIndexed { i, item ->
                 if (i == split && i > 0) Box(Modifier.padding(start = 5.dp, end = 5.dp, bottom = 1.dp * ((RAIL_TH.value - 18f) / 2f)).size(3.dp, 18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
-                RailTile(item, i == sel, selW) { if (i != sel) { hap.tick(); onSel(i) } }
+                RailTile(item, i == sel, selWOf(item)) { if (i != sel) { hap.tick(); onSel(i) } }
             }
         }
     }
@@ -531,7 +542,14 @@ private fun PropDial(ed: EditorState, id: String, def: PropDef) {
 
 private fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailItem {
     val a = c?.kf?.get(d.k) ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
-    return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving, value = { val cc = ed.clipOf(id); if (cc == null) "" else d.f(valOf(cc, d.k, (ed.t - cc.start).coerceIn(0.0, cc.dur))) }) { PropDial(ed, id, d) }
+    fun cur(): Double { val cc = ed.clipOf(id) ?: return d.min; return valOf(cc, d.k, (ed.t - cc.start).coerceIn(0.0, cc.dur)) }
+    val sl = RailSlider({ cur() }, d.min, d.max, d.step, PDEF[d.k], { ed.setProp(id, d.k, it) }, { ed.commit() }, { d.f(cur()) })
+    // tombol kurva ikut muncul DI DALAM capsule bila posisi sekarang ada di antara dua keyframe
+    val extra: @Composable () -> Unit = {
+        val cc = ed.clipOf(id); val seg = if (cc == null) -1 else segAt(cc, d.k, ed.t - cc.start)
+        if (seg >= 0) IBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, d.k, seg) }, tonal = true, size = 40.dp)
+    }
+    return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving, sl, extra) {}
 }
 
 /** Badan inspektur: SATU baris chip (Arrange + gaya klip, dipisah titik) lalu satu panel kontrol. Tanpa tab bertingkat. */
@@ -591,21 +609,18 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
                     PaneCard { SwatchRow(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, none = true) }
                 },
                 propItem(ed, id, XPD["sw"]!!, c), propItem(ed, id, XPD["ss"]!!, c),
-                RailItem("asp", "Stretch", Icons.Rounded.OpenInFull) {
-                    DialPanel("Stretch", Icons.Rounded.OpenInFull, String.format("%.2f", sh.asp), sh.asp, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() })
-                },
+                RailItem("asp", "Stretch", Icons.Rounded.OpenInFull, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
             )
         }
         else -> {
             val items = mutableListOf<RailItem>()
-            items += RailItem("speed", "Speed", Icons.Rounded.Speed) {
-                DialPanel("Speed", Icons.Rounded.Speed, "${c.speed}x", c.speed, .25, 4.0, .05, 1.0, { v ->
-                    val f = ed.project.find(id); val next = f?.let { ed.project.tracks[it.ti].clips.getOrNull(it.ci + 1) }
-                    val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
-                    val sp = (v * 100).roundToInt() / 100.0
-                    ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
-                }, { ed.commit() })
-            }
+            items += RailItem("speed", "Speed", Icons.Rounded.Speed, slider = RailSlider({ ed.clipOf(id)?.speed ?: 1.0 }, .25, 4.0, .05, 1.0, { v ->
+                val c = ed.clipOf(id) ?: return@RailSlider
+                val f = ed.project.find(id); val next = f?.let { ed.project.tracks[it.ti].clips.getOrNull(it.ci + 1) }
+                val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
+                val sp = (v * 100).roundToInt() / 100.0
+                ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
+            }, { ed.commit() }, { "${ed.clipOf(id)?.speed ?: 1.0}x" })) {}
             items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
                 PaneCard { Seg(listOf(SegOpt("cover", "Fill", Icons.Rounded.FitScreen), SegOpt("contain", "Fit", Icons.Rounded.CropFree)), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, height = 48.dp) }
             }
