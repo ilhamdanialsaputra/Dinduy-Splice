@@ -251,6 +251,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     if (ed.playing) ed.pause()
     ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
+    ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
     ed.openPanel(PanelSpec(.52f, onClose = { ed.lockId = null }, fromDock = fromDock) { InspectorPanel(ed, id, tab, focus) })
     ed.lockId = id
 }
@@ -312,43 +313,60 @@ fun KfStatus(ed: EditorState, id: String) {
 
 /* ---------- rel properti: satu baris chip yang memuai (morph) + satu panel kontrol di bawahnya ---------- */
 
-internal class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val content: @Composable () -> Unit)
+internal class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val value: (() -> String)? = null, val content: @Composable () -> Unit)
 
+private val RAIL_TW = 68.dp; private val RAIL_TH = 54.dp
+
+/** Satu tombol rel: kotak tumpul berisi ikon (label di atasnya). Terpilih -> MEMUAI ke samping jadi capsule lebar; tombol lain terdorong memberi ruang. */
 @Composable
-private fun RailChip(item: RailItem, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun RailTile(item: RailItem, on: Boolean, selW: Dp, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    val bg by animateColorAsState(if (on) cs.primary else Color.Transparent, tween(220), label = "rcb")
-    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, tween(220), label = "rcf")
-    val r by animateDpAsState(if (on) 14.dp else 20.dp, m.bounce(1), label = "rcr")
-    Row(modifier.height(40.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(22.dp), Alignment.Center) {
-            Ic(item.icon, tint = fg, size = 22.dp)
-            if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(8.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, if (on) cs.primary else cs.surfaceContainerHigh, CircleShape))
-        }
-        AnimatedVisibility(on, enter = expandHorizontally(tween(260, easing = SmoothEase)) + fadeIn(tween(200, 40)), exit = shrinkHorizontally(tween(220, easing = SmoothEase)) + fadeOut(tween(100))) {
-            Text(item.label, Modifier.padding(start = 7.dp, end = 3.dp), color = fg, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false)
+    val w by animateDpAsState(if (on) selW else RAIL_TW, m.bounce(2), label = "rtw")
+    val r by animateDpAsState(if (on) 27.dp else 18.dp, m.bounce(2), label = "rtr")
+    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(220), label = "rtb")
+    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "rtf")
+    val lab by animateColorAsState(if (on) cs.onSurface else cs.onSurfaceVariant, tween(220), label = "rtl")
+    Column(Modifier.width(w.coerceAtLeast(RAIL_TW)), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(item.label, Modifier.padding(bottom = 5.dp).wrapContentWidth(unbounded = true), color = lab, fontSize = 12.sp, fontWeight = FontWeight(if (on) 800 else 600), maxLines = 1, softWrap = false)
+        Box(Modifier.fillMaxWidth().height(RAIL_TH).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick), Alignment.Center) {
+            Row(Modifier.wrapContentWidth(unbounded = true).padding(horizontal = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(24.dp), Alignment.Center) {
+                    Ic(item.icon, tint = fg, size = 24.dp)
+                    if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(9.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, if (on) cs.primary else cs.surfaceContainerHigh, CircleShape))
+                }
+                val vt = item.value
+                if (vt != null) AnimatedVisibility(on, enter = expandHorizontally(tween(260, easing = SmoothEase)) + fadeIn(tween(200, 80)), exit = shrinkHorizontally(tween(180, easing = SmoothEase)) + fadeOut(tween(80))) {
+                    Text(vt(), Modifier.padding(start = 10.dp), color = fg, fontSize = 16.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
+                }
+            }
         }
     }
 }
 
 @Composable
 internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) -> Unit) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    val hap = LocalHaptics.current; val dn = LocalDensity.current.density
     val ss = rememberScrollState()
-    val lefts = remember(items.size) { IntArray(items.size) }; val widths = remember(items.size) { IntArray(items.size) }
     var vw by remember { mutableIntStateOf(0) }
-    // chip terpilih memuai -> setelah ukurannya jadi, geser rel supaya chip itu ada di tengah (tidak terpotong di tepi)
+    val selW = if (items.any { it.value != null }) 148.dp else 124.dp
+    // rel menggulir halus sehingga tombol terpilih ada di tengah SELAMA ia memuai (lebar akhir dihitung, bukan diukur: ukuran masih bergerak)
     LaunchedEffect(sel, items.size, vw) {
-        if (vw <= 0 || sel !in lefts.indices) return@LaunchedEffect
-        delay(120)
-        val mid = lefts[sel] + widths[sel] / 2
-        ss.animateScrollTo((mid - vw / 2).coerceIn(0, ss.maxValue), spring(.9f, 380f))
+        if (vw <= 0 || sel !in items.indices) return@LaunchedEffect
+        val lead = 12f * dn; val tw = RAIL_TW.value * dn; val gap = 6f * dn; val divW = (13f + 6f) * dn
+        val left = lead + sel * (tw + gap) + (if (split in 1..sel) divW else 0f)
+        val target = (left + selW.value * dn / 2f - vw / 2f)
+        var t0 = androidx.compose.runtime.withFrameNanos { it }; var now = t0
+        while (now - t0 < 700_000_000L) {
+            val cur = ss.value; val goal = target.toInt().coerceIn(0, ss.maxValue)
+            ss.scrollTo(cur + ((goal - cur) * .24f).toInt().let { d -> if (d == 0 && goal != cur) (if (goal > cur) 1 else -1) else d })
+            now = androidx.compose.runtime.withFrameNanos { it }
+        }
     }
-    Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).onGloballyPositioned { vw = it.size.width }) {
-        Row(Modifier.fillMaxHeight().horizontalScroll(ss).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.padding(top = 8.dp).fillMaxWidth().onGloballyPositioned { vw = it.size.width }) {
+        Row(Modifier.horizontalScroll(ss).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
             items.forEachIndexed { i, item ->
-                if (i == split && i > 0) Box(Modifier.padding(horizontal = 5.dp).size(3.dp, 18.dp).clip(CircleShape).background(cs.outlineVariant))
-                RailChip(item, i == sel, Modifier.onGloballyPositioned { lefts[i] = it.positionInParent().x.toInt(); widths[i] = it.size.width }) { if (i != sel) { hap.tick(); onSel(i) } }
+                if (i == split && i > 0) Box(Modifier.padding(start = 5.dp, end = 5.dp, bottom = (RAIL_TH.value - 18f) / 2f * 1.dp).size(3.dp, 18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
+                RailTile(item, i == sel, selW) { if (i != sel) { hap.tick(); onSel(i) } }
             }
         }
     }
@@ -513,7 +531,7 @@ private fun PropDial(ed: EditorState, id: String, def: PropDef) {
 
 private fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailItem {
     val a = c?.kf?.get(d.k) ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
-    return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving) { PropDial(ed, id, d) }
+    return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving, value = { val cc = ed.clipOf(id); if (cc == null) "" else d.f(valOf(cc, d.k, (ed.t - cc.start).coerceIn(0.0, cc.dur))) }) { PropDial(ed, id, d) }
 }
 
 /** Badan inspektur: SATU baris chip (Arrange + gaya klip, dipisah titik) lalu satu panel kontrol. Tanpa tab bertingkat. */
@@ -600,14 +618,15 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
     }
     val manage = manageItems(ed, id, c)
     val all = arrange + style + manage
-    var selKey by remember(id) { mutableStateOf(if (type == "text" && focus) "text" else if (startTab == 1) style.first().key else arrange.first().key) }
+    // pilihan chip diingat di EditorState: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
+    var selKey by remember(id) { mutableStateOf(ed.inspSel[id] ?: if (type == "text" && focus) "text" else if (startTab == 1) style.first().key else arrange.first().key) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
-    PropRail(all, idx, arrange.size) { selKey = all[it].key }
+    PropRail(all, idx, arrange.size) { selKey = all[it].key; ed.inspSel[id] = selKey }
     var nudgeRaw by remember { mutableFloatStateOf(0f) }
     val nudge by animateFloatAsState(nudgeRaw, if (nudgeRaw == 0f) spring(.62f, 420f) else spring(1f, 2400f), label = "nudge")
     val idxS by rememberUpdatedState(idx)
     Column(Modifier.weight(1f).fillMaxWidth()
-        .swipeSwitch({ nudgeRaw = it }) { dir -> val n = (idxS + dir).coerceIn(0, all.size - 1); if (n != idxS) { hap.tick(); selKey = all[n].key } }
+        .swipeSwitch({ nudgeRaw = it }) { dir -> val n = (idxS + dir).coerceIn(0, all.size - 1); if (n != idxS) { hap.tick(); selKey = all[n].key; ed.inspSel[id] = selKey } }
         .verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp + navBottom())) {
         AnimatedContent(idx, transitionSpec = {
             val f = targetState > initialState
@@ -872,6 +891,12 @@ private fun HandleReadout(label: String, x: Double, y: Double, modifier: Modifie
     }
 }
 
+/** Persen progres kurva; dibaca di scope-nya sendiri supaya hanya teks ini yang recompose tiap frame. */
+@Composable
+private fun CurvePct(u: () -> Float, ease: () -> Ease) {
+    Text((evalEase(ease(), u().toDouble()) * 100).roundToInt().toString() + "%", Modifier.padding(end = 2.dp), fontSize = 16.sp, fontWeight = FontWeight(850), maxLines = 1)
+}
+
 @Composable
 fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val c0 = ed.clipOf(id)
@@ -933,69 +958,6 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     // grafik "menggambar" dirinya saat halaman dibuka
     val intro = remember { Animatable(if (m.reduced) 1f else 0f) }
     LaunchedEffect(Unit) { if (!m.reduced) intro.animateTo(1f, tween(720, easing = SmoothEase)) }
-    var page by remember { mutableIntStateOf(0) }
-    var nudgeRaw by remember { mutableFloatStateOf(0f) }
-    val nudge by animateFloatAsState(nudgeRaw, if (nudgeRaw == 0f) spring(.62f, 420f) else spring(1f, 2400f), label = "cnudge")
-    val pageS by rememberUpdatedState(page)
-
-    // ---- tiga halaman di bawah grafik: Presets · Preview · (Handles | Bounce | Info). Dipindah dengan chip atau geser kanan-kiri ----
-    val pages = listOf(
-        RailItem("presets", "Presets", Icons.Rounded.ShowChart) {
-            val ps = rememberScrollState(); val dnp = LocalDensity.current.density
-            LaunchedEffect(Unit) { val i = PRESETS.indexOfFirst { sameE(it.second, ease) }; if (i > 2) ps.animateScrollTo(((i - 1) * 82 * dnp).toInt(), spring(.9f, 300f)) }
-            Row(Modifier.fillMaxWidth().height(96.dp).horizontalScroll(ps), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                PRESETS.forEach { (n, pe) ->
-                    val on = sameE(pe, ease)
-                    val r by animateDpAsState(if (on) 37.dp else 22.dp, m.bounce(1), label = "pr")
-                    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainer, tween(250), label = "pb")
-                    val pop by animateFloatAsState(if (on) 1.05f else 1f, m.bounce(2), label = "pp")
-                    val fg = if (on) cs.onPrimary else cs.onSurface; val line = if (on) cs.onPrimary else cs.primary
-                    Column(Modifier.size(74.dp, 92.dp).graphicsLayer { scaleX = pop; scaleY = pop }.clip(RoundedCornerShape(r)).background(bg).clickable { hap.click(); applyPreset(pe) }, Arrangement.Center, Alignment.CenterHorizontally) {
-                        Canvas(Modifier.size(40.dp).padding(3.dp)) { drawMiniEase(pe, line, 3.5f * density) }
-                        Spacer(Modifier.height(5.dp)); Text(n, color = fg, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1)
-                    }
-                }
-            }
-        },
-        RailItem("play", "Preview", Icons.Rounded.PlayArrow) {
-            val ev = evalEase(ease, u.toDouble())
-            PaneCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 48.dp)
-                    CapsuleSlider(u.toDouble(), 0.0, 1.0, 0.0, null, { v -> playing = false; jobRef[0]?.cancel(); seekU(v.toFloat()) }, {}, Modifier.weight(1f), compact = true, follow = true)
-                    Text((ev * 100).roundToInt().toString() + "%", Modifier.width(50.dp), textAlign = TextAlign.End, fontSize = 16.sp, fontWeight = FontWeight(850), maxLines = 1)
-                }
-                if (pm != null) Text(pm.l + " · " + pm.f(a.v) + " → " + pm.f(b.v) + " · now " + pm.f(a.v + (b.v - a.v) * ev), Modifier.padding(start = 6.dp, top = 2.dp), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(650), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        RailItem("tune", when (ease.t) { "bezier" -> "Handles"; "spring" -> "Bounce"; else -> "Info" }, when (ease.t) { "bezier" -> Icons.Rounded.Tune; "spring" -> Icons.Rounded.Autorenew; else -> Icons.Rounded.ShowChart }, over) {
-            val e = ease
-            when (e.t) {
-                "bezier" -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HandleReadout("Start handle", e.p[0], e.p[1], Modifier.weight(1f), dragIdx == 0)
-                        HandleReadout("End handle", e.p[2], e.p[3], Modifier.weight(1f), dragIdx == 2)
-                    }
-                    Text("Drag the dots · they snap to guides · past the dashed lines = overshoot", Modifier.fillMaxWidth().padding(horizontal = 8.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 12.sp, lineHeight = 16.sp)
-                }
-                "spring" -> PaneCard {
-                    Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Bounciness", fontWeight = FontWeight(700), fontSize = 14.sp)
-                            Text("Lower is bouncier", color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 12.sp)
-                        }
-                        Text(String.format(java.util.Locale.US, "%.2f", e.z), fontWeight = FontWeight(850), fontSize = 20.sp)
-                    }
-                    CapsuleSlider(e.z, .15, .9, .01, .45, { v -> set(ease.copy(z = v)) }, { mark() }, Modifier.fillMaxWidth(), compact = true)
-                }
-                else -> PaneCard {
-                    Text(if (e.t == "bounce") "A fixed bouncing curve. Pick a smooth preset to edit the handles." else "Holds the start value, then jumps at the end. Pick a smooth preset to edit the handles.",
-                        Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 14.sp)
-                }
-            }
-        },
-    )
-    val pg = page.coerceIn(0, pages.size - 1)
 
     Column(Modifier.fillMaxSize().pointerInput(Unit) {
         // hanya mengamati (pass Initial, tidak mengonsumsi): tahu kapan jari ada di halaman
@@ -1018,26 +980,47 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
             IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 40.dp)
         }
         // ---- grafik interaktif: mengisi sisa tinggi, jadi tidak ada scroll vertikal ----
-        Column(Modifier.weight(1f).fillMaxWidth().heightIn(min = 130.dp).padding(horizontal = 12.dp).clip(RoundedCornerShape(30.dp)).background(cs.surfaceContainer)) {
-            Row(Modifier.padding(start = 14.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.clip(RoundedCornerShape(12.dp)).background(cs.primaryContainer).padding(horizontal = 10.dp, vertical = 5.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp).clip(RoundedCornerShape(36.dp)).background(cs.surfaceContainer)) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(RoundedCornerShape(14.dp)).background(cs.primaryContainer).padding(horizontal = 12.dp, vertical = 6.dp)) {
                     AnimatedContent(name, transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn(tween(140))) togetherWith (slideOutVertically(tween(160)) { -it } + fadeOut(tween(100))) }, label = "cname") { n ->
                         Text(n, color = cs.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
                     }
                 }
                 AnimatedVisibility(over, enter = scaleIn(m.bounce(2)) + fadeIn(), exit = scaleOut(m.bounce(2)) + fadeOut()) {
-                    Text("Overshoots", Modifier.clip(RoundedCornerShape(12.dp)).background(cs.tertiaryContainer).padding(horizontal = 10.dp, vertical = 5.dp), color = cs.onTertiaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
+                    Text("Overshoots", Modifier.clip(RoundedCornerShape(14.dp)).background(cs.tertiaryContainer).padding(horizontal = 12.dp, vertical = 6.dp), color = cs.onTertiaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
                 }
+                Spacer(Modifier.weight(1f))
+                CurvePct({ u }, { ease })
+                IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 44.dp)
             }
             Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(id, i) {
                 awaitEachGesture {
                     val dn = awaitFirstDown(requireUnconsumed = false)
-                    if (ease.t != "bezier") return@awaitEachGesture
                     val g = CGeo(size.width.toFloat(), size.height.toFloat(), density)
-                    val p0 = ease.p
-                    val h1 = Offset(g.gx(p0[0]), g.gy(p0[1])); val h2 = Offset(g.gx(p0[2]), g.gy(p0[3]))
-                    val d1 = (dn.position - h1).getDistance(); val d2 = (dn.position - h2).getDistance()
-                    if (min(d1, d2) > 52f * density) return@awaitEachGesture
+                    var h1 = Offset.Zero; var h2 = Offset.Zero; var d1 = 0f; var d2 = 0f; var near = false
+                    if (ease.t == "bezier") {
+                        val p0 = ease.p
+                        h1 = Offset(g.gx(p0[0]), g.gy(p0[1])); h2 = Offset(g.gx(p0[2]), g.gy(p0[3]))
+                        d1 = (dn.position - h1).getDistance(); d2 = (dn.position - h2).getDistance()
+                        near = min(d1, d2) <= 52f * density
+                    }
+                    if (!near) {
+                        // jauh dari handle = scrub pratinjau (geser horizontal / tap): loop berhenti, marker ikut jari
+                        val slop = viewConfiguration.touchSlop; var claimed = false; var cancelled = false
+                        while (true) {
+                            val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == dn.id } ?: break
+                            if (!ch.pressed) { if (!claimed && !cancelled) { playing = false; jobRef[0]?.cancel(); seekU(g.ix(ch.position.x).toFloat()) }; break }
+                            val mx = ch.position.x - dn.position.x; val my = ch.position.y - dn.position.y
+                            if (!claimed && !cancelled) {
+                                if (abs(mx) > slop * .5f && abs(mx) >= abs(my) * .8f) { claimed = true; playing = false; jobRef[0]?.cancel() }
+                                else if (abs(my) > slop * 1.5f && abs(my) > abs(mx) * 1.5f) cancelled = true
+                            }
+                            if (cancelled) break
+                            if (claimed) { seekU(g.ix(ch.position.x).toFloat()); ch.consume() }
+                        }
+                        return@awaitEachGesture
+                    }
                     val which = if (d1 <= d2) 0 else 2
                     val off = (if (which == 0) h1 else h2) - dn.position   // handle tidak melompat ke jari
                     jobRef[0]?.cancel(); dragIdx = which; hap.tick(); dn.consume()
@@ -1063,13 +1046,6 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
                 // zona overshoot (tonal) + area 0..1
                 drawRoundRect(cs.tertiaryContainer.copy(alpha = .4f), Offset(g.x0, g.top), Size(pw, g.bot - g.top), CornerRadius(14f * dn))
                 drawRect(cs.surface, Offset(g.x0, y1), Size(pw, y0 - y1))
-                drawTextSafe(tm, "Overshoot zone", Offset(g.x0 + 10f * dn, g.top + 8f * dn), zs)
-                drawTextSafe(tm, "Overshoot zone", Offset(g.x0 + 10f * dn, y0 + 8f * dn), zs)
-                // grid
-                for (sg in doubleArrayOf(.25, .5, .75)) {
-                    drawLine(cs.outlineVariant, Offset(g.gx(sg), y1), Offset(g.gx(sg), y0), 1f * dn)
-                    drawLine(cs.outlineVariant, Offset(g.x0, g.gy(sg)), Offset(g.x1, g.gy(sg)), 1f * dn)
-                }
                 val dash = PathEffect.dashPathEffect(floatArrayOf(9f * dn, 7f * dn), 0f)
                 drawLine(cs.outline, Offset(g.x0, y1), Offset(g.x1, y1), 1.5f * dn, pathEffect = dash)
                 drawLine(cs.outline, Offset(g.x0, y0), Offset(g.x1, y0), 1.5f * dn, pathEffect = dash)
@@ -1080,10 +1056,10 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
                 if (e.t == "bezier") { val p = e.p; full.moveTo(g.gx(0.0), g.gy(0.0)); full.cubicTo(g.gx(p[0]), g.gy(p[1]), g.gx(p[2]), g.gy(p[3]), g.gx(1.0), g.gy(1.0)) }
                 else for (q in 0..120) { val t = q / 120.0; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) full.moveTo(px, py) else full.lineTo(px, py) }
                 val shownPath = if (ip < .999f) Path().also { dst -> val pmz = androidx.compose.ui.graphics.PathMeasure(); pmz.setPath(full, false); pmz.getSegment(0f, pmz.length * ip, dst, true) } else full
-                drawPath(shownPath, cs.primaryContainer, style = Stroke(9f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(shownPath, cs.primaryContainer, style = Stroke(12f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 val uu = u.toDouble(); val steps = max(2, (uu * 90).toInt()); val done = Path()
                 for (q in 0..steps) { val t = uu * q / steps; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) done.moveTo(px, py) else done.lineTo(px, py) }
-                if (ip > .999f) drawPath(done, cs.primary, style = Stroke(5f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                if (ip > .999f) drawPath(done, cs.primary, style = Stroke(7f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 // handle
                 if (e.t == "bezier") {
                     val p = e.p
@@ -1094,7 +1070,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
                     for (nn in 0..1) {
                         val l = ls[nn]; val sIn = ip * ip
                         drawCircle(cs.tertiary.copy(alpha = .18f + .1f * l), (24f + 12f * l) * dn * sIn, hs[nn])
-                        drawCircle(cs.tertiary, (13f + 4f * l) * dn * sIn, hs[nn]); drawCircle(cs.onTertiary, 4f * dn * sIn, hs[nn])
+                        drawCircle(cs.tertiary, (15f + 4f * l) * dn * sIn, hs[nn]); drawCircle(cs.onTertiary, 5f * dn * sIn, hs[nn])
                     }
                 }
                 // bola penanda (cookie, bahasa visual yang sama dengan keyframe)
@@ -1110,15 +1086,29 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
                 put(fmtKfTime(a.t), g.x0, g.bot + 18f * dn, false); put(fmtKfTime(b.t), g.x1, g.bot + 18f * dn, true)
             }
         }
-        // ---- rel halaman + isi halaman: geser kanan-kiri seperti inspektur ----
-        PropRail(pages, pg, -1) { page = it }
-        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).height(112.dp)
-            .swipeSwitch({ nudgeRaw = it }) { dir -> val n = (pageS + dir).coerceIn(0, pages.size - 1); if (n != pageS) { hap.tick(); page = n } }.clipToBounds()) {
-            AnimatedContent(pg, transitionSpec = {
-                val f = targetState > initialState
-                (slideInHorizontally(tween(300, easing = SmoothEase)) { if (f) it / 3 else -it / 3 } + fadeIn(tween(220, 50))) togetherWith
-                    (slideOutHorizontally(tween(240, easing = SmoothEase)) { if (f) -it / 3 else it / 3 } + fadeOut(tween(110)))
-            }, label = "cpage", modifier = Modifier.graphicsLayer { translationX = nudge }) { n -> Box(Modifier.fillMaxSize()) { pages.getOrNull(n)?.content?.invoke() } }
+        // ---- slider bounce hanya muncul untuk preset Spring ----
+        AnimatedVisibility(ease.t == "spring", enter = androidx.compose.animation.expandVertically(spring(.85f, 420f)) + fadeIn(tween(160)), exit = androidx.compose.animation.shrinkVertically(tween(180, easing = SmoothEase)) + fadeOut(tween(90))) {
+            Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Bounce", fontWeight = FontWeight(750), fontSize = 13.sp, color = cs.onSurfaceVariant)
+                Text(String.format(java.util.Locale.US, "%.2f", ease.z), Modifier.padding(start = 8.dp), fontWeight = FontWeight(850), fontSize = 14.sp, color = cs.primary)
+                CapsuleSlider(ease.z, .15, .9, .01, .45, { v -> set(ease.copy(z = v)) }, { mark() }, Modifier.weight(1f), compact = true)
+            }
+        }
+        // ---- preset: satu-satunya kontrol di bawah grafik (ringkas) ----
+        val ps = rememberScrollState(); val dnp = LocalDensity.current.density
+        LaunchedEffect(Unit) { val i = PRESETS.indexOfFirst { sameE(it.second, ease) }; if (i > 2) ps.animateScrollTo(((i - 1) * 74 * dnp).toInt(), spring(.9f, 300f)) }
+        Row(Modifier.padding(top = 8.dp).fillMaxWidth().height(80.dp).horizontalScroll(ps).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            PRESETS.forEach { (n, pe) ->
+                val on = sameE(pe, ease)
+                val r by animateDpAsState(if (on) 33.dp else 20.dp, m.bounce(1), label = "pr")
+                val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainer, tween(250), label = "pb")
+                val pop by animateFloatAsState(if (on) 1.04f else 1f, m.bounce(2), label = "pp")
+                val fg = if (on) cs.onPrimary else cs.onSurface; val line = if (on) cs.onPrimary else cs.primary
+                Column(Modifier.size(66.dp, 76.dp).graphicsLayer { scaleX = pop; scaleY = pop }.clip(RoundedCornerShape(r)).background(bg).clickable { hap.click(); applyPreset(pe) }, Arrangement.Center, Alignment.CenterHorizontally) {
+                    Canvas(Modifier.size(34.dp).padding(3.dp)) { drawMiniEase(pe, line, 3.2f * density) }
+                    Spacer(Modifier.height(4.dp)); Text(n, color = fg, fontSize = 10.5.sp, fontWeight = FontWeight(700), maxLines = 1)
+                }
+            }
         }
         Spacer(Modifier.height(10.dp + navBottom()))
     }
