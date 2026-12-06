@@ -1734,7 +1734,10 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
     var dragH by remember { mutableFloatStateOf(0f) }; var moved by remember { mutableStateOf(false) }
     val dragging = ed.panelDragDp != null
     val nav = navBottom(); val fromDock = spec.fromDock
-    val capC = cs.surfaceContainerHigh; val sheetC = if (spec.flat) cs.surface else cs.surfaceContainerLow
+    // flat hanya untuk halaman utama sheet; sub-halaman (mis. Motion curve) kembali ke bottom sheet biasa
+    val flatNow = spec.flat && ed.subs.isEmpty()
+    val capC = cs.surfaceContainerHigh
+    val sheetC by androidx.compose.animation.animateColorAsState(if (flatNow) cs.surface else cs.surfaceContainerLow, tween(220), label = "sheetc")
     Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
       Box(Modifier
         .offset { if (fromDock) IntOffset(0, -lerpF((14.dp + nav).toPx(), 0f, reveal.value.coerceIn(0f, 1f)).roundToInt()) else IntOffset.Zero }
@@ -1760,8 +1763,8 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
             val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, hp))
             layout(c.maxWidth, c.maxHeight) { pl.place(0, 0) }
         }) {
-            Box(Modifier.fillMaxWidth().height(if (spec.flat) 8.dp else 22.dp).pointerInput(ed, normal, full, spec.flat) {
-                if (spec.flat) return@pointerInput
+            Box(Modifier.fillMaxWidth().height(if (flatNow) 8.dp else 22.dp).pointerInput(ed, normal, full, flatNow) {
+                if (flatNow) return@pointerInput
                 awaitEachGesture {
                     val dn = awaitFirstDown(requireUnconsumed = false); val startH = if (ed.panelBig) full else normal; moved = false; dragH = startH; hap.tick()
                     // Posisi lokal handle ikut naik-turun bersama sheet, jadi (y0 - position.y) membentuk lingkaran umpan-balik -> getar.
@@ -1781,7 +1784,7 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
             }, Alignment.Center) {
                 val gw by animateDpAsState(if (dragging) 84.dp else 48.dp, m.bounce(1), label = "gw")
                 val gh by animateDpAsState(if (dragging) 8.dp else 6.dp, m.bounce(1), label = "gh")
-                if (!spec.flat) Box(Modifier.size(gw, gh).clip(RoundedCornerShape(4.dp)).background(if (dragging) cs.primary else cs.outline))
+                if (!flatNow) Box(Modifier.size(gw, gh).clip(RoundedCornerShape(4.dp)).background(if (dragging) cs.primary else cs.outline))
             }
             Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
                 val r = reveal.value
