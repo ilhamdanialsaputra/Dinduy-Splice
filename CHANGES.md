@@ -155,3 +155,16 @@ Tidak ada toolchain di lingkungan penulisan: kode di-review manual sebagai compi
 - Perubahan: state `AnimatedContent` sekarang membawa `SubSpec` itu sendiri, jadi halaman keluar tetap tampil sampai animasinya selesai. Maju: halaman baru naik dari bawah, yang lama terangkat; mundur: kebalikannya (yang lama turun, inspektur turun dari atas), skala + geser vertikal berpegas. Loop pratinjau berhenti begitu halaman ditutup (`alive`).
 - Responsivitas: loop pratinjau jeda selama jari menyentuh halaman (kecuali sedang menyeret handle) dan `seekTo` ke stage dibatasi ~30 fps (marker grafik tetap per frame); cache `TextMeasurer` dinaikkan ke 48 supaya label tidak di-layout ulang tiap frame.
 - Risiko: `rememberTextMeasurer(cacheSize = ...)` butuh Compose UI >= 1.3; bila build gagal di situ, hapus argumennya.
+
+
+---
+
+# Tugas UI/UX: timeline, inspektur, kurva, bar aksi klip
+
+File diubah: `Editor.kt`, `Inspector.kt`. Tidak ada perubahan data / engine. Belum dikompilasi (tidak ada toolchain): kalau ada `e:` di log build, kirim balik.
+
+1. **Drag klip = tahan lama.** `timelineInput`: geseran pada klip (terpilih maupun tidak) sebelum tahan 340 ms sekarang = scrub / pan timeline. Klip baru "terangkat" (haptik) setelah ditahan. Klip terpilih tidak lagi ikut jari langsung.
+2. **Slider inspektur gaya M3 Expressive.** `CapsuleSlider` baru (dipakai `DialPanel`): trek tebal berbentuk pil, gagang kapsul yang memuai + trek menebal saat disentuh, celah di sekitar gagang, titik default dengan magnet + haptik, tap = lompat. Strip keyframe di atas (`KeyScrub`, `KeyBar`, `KeyButton`) dibesarkan sedikit.
+3. **Responsif.** Geser kanan-kiri di konten inspektur pindah ke properti sebelum / sesudahnya (`swipeSwitch`, konten ikut jari dengan hambatan lalu kembali berpegas). Slider tetap menang atas geseran horizontal; geseran vertikal tetap milik scroll. Rel chip otomatis memusatkan chip terpilih. Transisi panel dipercepat.
+4. **Sheet kurva tanpa scroll vertikal.** Grafik mengisi sisa tinggi; di bawahnya rel 3 halaman (Presets, Preview, Handles / Bounce / Info) yang bisa digeser kanan-kiri atau dipilih lewat chip. Semua fitur lama tetap ada. Animasi baru: kurva "tergambar" saat dibuka, handle muncul berskala, badge nama kurva bergeser, kartu preset memuai.
+5. **Bar aksi klip (Dock).** Capsule alat bisa digeser kanan-kiri (tepi memudar bila ada isi tersembunyi), tombol centang terpisah di kanan dengan bentuk scallop 9 lobus yang memutar + melicin saat ditekan. Berlaku untuk klip, group, multi-select (badge jumlah), dan transisi.

@@ -3,6 +3,11 @@
 package id.dinduy.splice
 
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Add
@@ -291,7 +296,7 @@ private fun InspHeader(ed: EditorState, id: String, type: String, name: String) 
 @Composable
 private fun KeyStrip(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh).padding(5.dp)) {
+    Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh).padding(6.dp)) {
         KeyScrub(ed, id); KeyBar(ed, id)
     }
 }
@@ -310,12 +315,12 @@ fun KfStatus(ed: EditorState, id: String) {
 internal class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val content: @Composable () -> Unit)
 
 @Composable
-private fun RailChip(item: RailItem, on: Boolean, onClick: () -> Unit) {
+private fun RailChip(item: RailItem, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val bg by animateColorAsState(if (on) cs.primary else Color.Transparent, tween(220), label = "rcb")
     val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, tween(220), label = "rcf")
     val r by animateDpAsState(if (on) 14.dp else 20.dp, m.bounce(1), label = "rcr")
-    Row(Modifier.height(40.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.height(40.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(22.dp), Alignment.Center) {
             Ic(item.icon, tint = fg, size = 22.dp)
             if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(8.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, if (on) cs.primary else cs.surfaceContainerHigh, CircleShape))
@@ -329,11 +334,21 @@ private fun RailChip(item: RailItem, on: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh)) {
-        Row(Modifier.fillMaxHeight().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+    val ss = rememberScrollState()
+    val lefts = remember(items.size) { IntArray(items.size) }; val widths = remember(items.size) { IntArray(items.size) }
+    var vw by remember { mutableIntStateOf(0) }
+    // chip terpilih memuai -> setelah ukurannya jadi, geser rel supaya chip itu ada di tengah (tidak terpotong di tepi)
+    LaunchedEffect(sel, items.size, vw) {
+        if (vw <= 0 || sel !in lefts.indices) return@LaunchedEffect
+        delay(120)
+        val mid = lefts[sel] + widths[sel] / 2
+        ss.animateScrollTo((mid - vw / 2).coerceIn(0, ss.maxValue), spring(.9f, 380f))
+    }
+    Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).onGloballyPositioned { vw = it.size.width }) {
+        Row(Modifier.fillMaxHeight().horizontalScroll(ss).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             items.forEachIndexed { i, item ->
                 if (i == split && i > 0) Box(Modifier.padding(horizontal = 5.dp).size(3.dp, 18.dp).clip(CircleShape).background(cs.outlineVariant))
-                RailChip(item, i == sel) { if (i != sel) { hap.tick(); onSel(i) } }
+                RailChip(item, i == sel, Modifier.onGloballyPositioned { lefts[i] = it.positionInParent().x.toInt(); widths[i] = it.size.width }) { if (i != sel) { hap.tick(); onSel(i) } }
             }
         }
     }
@@ -344,21 +359,91 @@ internal fun PaneCard(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp), content = content)
 }
 
-/** Dial besar: geser di mana saja untuk mengubah nilai (ada fling & haptik per tick), plus reset dan tombol ± untuk presisi. */
+/**
+ * Slider kapsul gaya Material 3 Expressive.
+ * - trek tebal berbentuk pil: bagian aktif (primary) dan sisa (tonal) dipisah celah di sekitar gagang
+ * - gagang berupa kapsul vertikal yang MEMUAI (lebih lebar + lebih tinggi + trek ikut menebal) begitu disentuh
+ * - titik kecil menandai nilai default; gagang "menempel" (magnet + haptik) saat melewatinya
+ * - gestur ikut aturan sheet: dominan horizontal langsung diklaim, dominan vertikal dilepas ke scroll
+ * `follow` = true mematikan peredam pegas (dipakai bila nilai digerakkan dari luar tiap frame, mis. playback).
+ */
+@Composable
+internal fun CapsuleSlider(
+    value: Double, min: Double, max: Double, step: Double, def: Double?, onChange: (Double) -> Unit, onEnd: () -> Unit,
+    modifier: Modifier = Modifier, compact: Boolean = false, follow: Boolean = false,
+) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val m = LocalMotion.current
+    var down by remember { mutableStateOf(false) }
+    var local by remember { mutableStateOf<Double?>(null) }
+    val onC by rememberUpdatedState(onChange); val onE by rememberUpdatedState(onEnd); val vNow by rememberUpdatedState(value)
+    val range = (max - min).coerceAtLeast(1e-9)
+    val target = (((local ?: value) - min) / range).toFloat().coerceIn(0f, 1f)
+    val fr by animateFloatAsState(target, if (follow) tween(0) else if (down) spring(1f, 1500f) else spring(.78f, 420f), label = "csf")
+    val grow by animateFloatAsState(if (down) 1f else 0f, m.bounce(2), label = "csg")
+    val defFr = def?.let { ((it - min) / range).toFloat().coerceIn(0f, 1f) }
+    val trackC = cs.surfaceContainerHighest; val fill = cs.primary; val dotOn = cs.onPrimary; val dotOff = cs.onSurfaceVariant
+    // ukuran (dp): [diam, memuai]
+    val boxH = if (compact) 56f else 76f
+    val trk0 = if (compact) 32f else 44f; val trk1 = if (compact) 42f else 58f
+    val thW0 = if (compact) 8f else 10f; val thW1 = if (compact) 15f else 22f
+    val thH0 = if (compact) 44f else 60f; val thH1 = if (compact) 54f else 72f
+    val padDp = if (compact) 14f else 18f
+    Canvas(modifier.fillMaxWidth().height(boxH.dp).pointerInput(min, max, step, def) {
+        awaitEachGesture {
+            val d = awaitFirstDown(requireUnconsumed = false); down = true
+            val slop = viewConfiguration.touchSlop; val padPx = padDp * density
+            val usable = (size.width - 2 * padPx).coerceAtLeast(1f)
+            val f0 = (((local ?: vNow) - min) / range).toFloat().coerceIn(0f, 1f)
+            val thumbX = padPx + f0 * usable
+            // menyentuh dekat gagang = gagang tidak melompat ke jari; menyentuh trek = gagang menyusul jari
+            var offX = if (abs(d.position.x - thumbX) <= 44f * density) thumbX - d.position.x else 0f
+            var claimed = false; var cancelled = false; var lastV = Double.NaN; var lastTick = (f0 * 48).toInt(); var inDef = false
+            fun push(x: Float) {
+                val f = ((x + offX - padPx) / usable).coerceIn(0f, 1f)
+                var v = min + f * range
+                if (def != null) {
+                    val df = (def - min) / range
+                    if (abs(f - df) < .02) { v = def; if (!inDef) { inDef = true; hap.click() } } else inDef = false
+                }
+                if (step > 0) v = (v / step).roundToInt() * step
+                v = (Math.round(v * 1e6) / 1e6).coerceIn(min, max)
+                val tk = (f * 48).toInt(); if (tk != lastTick) { lastTick = tk; if (!inDef) hap.tick() }
+                local = v; if (v != lastV) { lastV = v; onC(v) }
+            }
+            while (true) {
+                val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
+                if (!ch.pressed) { if (!claimed && !cancelled) { offX = 0f; push(ch.position.x) }; break }   // tap = lompat ke titik itu
+                val dx = ch.position.x - d.position.x; val dy = ch.position.y - d.position.y
+                if (!claimed && !cancelled) {
+                    if (abs(dx) > slop * .5f && abs(dx) >= abs(dy) * .8f) claimed = true
+                    else if (abs(dy) > slop * 1.5f && abs(dy) > abs(dx) * 1.5f) cancelled = true
+                }
+                if (cancelled) break
+                if (claimed) { push(ch.position.x); ch.consume() }
+            }
+            local = null; down = false; if (!cancelled) onE()
+        }
+    }) {
+        val cy = size.height / 2f
+        val trk = (trk0 + (trk1 - trk0) * grow).dp.toPx(); val thW = (thW0 + (thW1 - thW0) * grow).dp.toPx(); val thH = (thH0 + (thH1 - thH0) * grow).dp.toPx()
+        val pad = padDp.dp.toPx(); val x = pad + fr * (size.width - 2 * pad)
+        val gap = (5f + 3f * grow).dp.toPx(); val top = cy - trk / 2f; val rOut = trk / 2f; val rIn = 5.dp.toPx()
+        val rx0 = x + thW / 2f + gap; val ax1 = x - thW / 2f - gap
+        if (rx0 < size.width - 1f) drawPath(Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(rx0, top, size.width, top + trk, CornerRadius(rIn), CornerRadius(rOut), CornerRadius(rOut), CornerRadius(rIn))) }, trackC)
+        if (ax1 > 1f) drawPath(Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, top, ax1, top + trk, CornerRadius(rOut), CornerRadius(rIn), CornerRadius(rIn), CornerRadius(rOut))) }, fill)
+        if (defFr != null) {
+            val dx = pad + defFr * (size.width - 2 * pad)
+            if (abs(dx - x) > thW / 2f + gap + 6.dp.toPx()) drawCircle(if (dx < ax1) dotOn.copy(alpha = .8f) else dotOff.copy(alpha = .7f), 3.dp.toPx(), Offset(dx, cy))
+        }
+        drawRoundRect(fill, Offset(x - thW / 2f, cy - thH / 2f), Size(thW, thH), CornerRadius(thW / 2f))
+    }
+}
+
+/** Panel nilai: angka besar + slider kapsul. Tombol ± untuk presisi, reset ke default. */
 @Composable
 fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min: Double, max: Double, step: Double, def: Double?, onChange: (Double) -> Unit, onEnd: () -> Unit, extra: @Composable () -> Unit = {}) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val dn = LocalDensity.current.density
-    val perTick = (Math.ceil((max - min) / 120.0 / step) * step).coerceAtLeast(step)
-    val ppu = (9f * dn) / perTick.toFloat()
-    val acc = remember { doubleArrayOf(value) }; val latest = rememberUpdatedState(value)
-    val scope = rememberCoroutineScope(); val fling = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }; val endS = rememberUpdatedState(onEnd)
+    val cs = MaterialTheme.colorScheme
     fun snap(v: Double): Double { val r = Math.round(v / step) * step; return (Math.round(r * 1e6) / 1e6).coerceIn(min, max) }
-    fun move(dxPx: Float) {
-        val before = Math.floor(acc[0] / perTick); acc[0] = (acc[0] + dxPx / ppu).coerceIn(min, max)
-        if (Math.floor(acc[0] / perTick) != before) hap.tick(); onChange(snap(acc[0]))
-    }
-    val mv = rememberUpdatedState<(Float) -> Unit>({ move(it) })
-    val primary = cs.primary; val tertiary = cs.tertiary; val tickC = cs.onSurfaceVariant; val trackC = cs.surfaceContainerHighest
     PaneCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
@@ -368,57 +453,45 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
             extra()
             IBtn(Icons.Rounded.Refresh, { if (def != null) { onChange(def); onEnd() } }, tonal = true, enabled = def != null && abs(value - def) > 1e-9, size = 40.dp)
         }
-        Row(Modifier.padding(top = 8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            IBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, tonal = true, enabled = value > min + 1e-9, size = 48.dp)
-            Box(Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(24.dp)).background(trackC)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    // klaim cepat begitu geseran dominan horizontal, supaya scroll vertikal sheet tidak merebut jari
-                    val d = awaitFirstDown(requireUnconsumed = false)
-                    fling[0]?.cancel(); acc[0] = latest.value
-                    val vt = VelocityTracker(); vt.addPointerInputChange(d)
-                    val slop = viewConfiguration.touchSlop
-                    var claimed = false; var cancelled = false; var lastX = d.position.x
-                    while (true) {
-                        val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
-                        if (!ch.pressed) break
-                        vt.addPointerInputChange(ch)
-                        val dx = ch.position.x - d.position.x; val dy = ch.position.y - d.position.y
-                        if (!claimed && !cancelled) {
-                            if (abs(dx) > slop * .5f && abs(dx) >= abs(dy) * .8f) { claimed = true; lastX = d.position.x }
-                            else if (abs(dy) > slop * 1.5f && abs(dy) > abs(dx) * 1.5f) cancelled = true
-                        }
-                        if (cancelled) break
-                        if (claimed) { mv.value(ch.position.x - lastX); lastX = ch.position.x; ch.consume() }
-                    }
-                    if (claimed) {
-                        val vel = vt.calculateVelocity().x
-                        if (abs(vel) > 250f) fling[0] = scope.launch {
-                            try { var last = 0f; androidx.compose.animation.core.Animatable(0f).animateDecay(vel, exponentialDecay(1.3f)) { val dd = this.value - last; last = this.value; mv.value(dd) } }
-                            finally { endS.value() }
-                        } else endS.value()
-                    }
+        Row(Modifier.padding(top = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, tonal = true, enabled = value > min + 1e-9, size = 44.dp)
+            CapsuleSlider(value, min, max, step, def, onChange, onEnd, Modifier.weight(1f))
+            IBtn(Icons.Rounded.Add, { onChange(snap(value + step)); onEnd() }, tonal = true, enabled = value < max - 1e-9, size = 44.dp)
+        }
+    }
+}
+
+/**
+ * Geser kanan-kiri di area konten = pindah ke item sebelum / sesudahnya. Hanya bereaksi pada geseran yang BELUM
+ * dikonsumsi anak (slider, daftar yang bisa discroll, dll. menang lebih dulu) dan dominan horizontal.
+ * Selama menggeser, konten ikut jari sedikit (onNudge, dengan hambatan) lalu kembali dengan pegas.
+ */
+@Composable
+internal fun Modifier.swipeSwitch(onNudge: (Float) -> Unit, onStep: (Int) -> Unit): Modifier {
+    val step by rememberUpdatedState(onStep); val nudge by rememberUpdatedState(onNudge)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val d = awaitFirstDown(requireUnconsumed = true)
+            val slop = viewConfiguration.touchSlop; val th = 52f * density
+            val vt = VelocityTracker(); vt.addPointerInputChange(d)
+            var dx = 0f; var fired = false; var horiz = false
+            while (true) {
+                val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
+                if (!ch.pressed) break
+                if (ch.isConsumed) { horiz = false; break }
+                vt.addPointerInputChange(ch)
+                dx = ch.position.x - d.position.x; val dy = ch.position.y - d.position.y
+                if (!horiz && !fired) {
+                    if (abs(dy) > slop * 1.2f && abs(dy) > abs(dx) * 1.2f) break   // vertikal = milik scroll sheet
+                    if (abs(dx) > slop * 1.4f && abs(dx) > abs(dy) * 1.2f) horiz = true
                 }
-            }) {
-            Canvas(Modifier.fillMaxSize()) {
-                val w = size.width; val h = size.height; val cx = w / 2f; val half = cx / ppu
-                var i = Math.floor((value - half) / perTick).toInt() - 1; val iEnd = Math.ceil((value + half) / perTick).toInt() + 1
-                while (i <= iEnd) {
-                    val tv = i * perTick
-                    if (tv >= min - 1e-9 && tv <= max + 1e-9) {
-                        val x = cx - ((tv - value) * ppu).toFloat(); val major = i % 5 == 0; val isDef = def != null && abs(tv - def) < perTick / 2
-                        val rad = (if (isDef) 6f else if (major) 3.5f else 2.2f).dp.toPx()
-                        drawCircle(if (isDef) tertiary else tickC.copy(alpha = if (major) .6f else .3f), rad, Offset(x, h / 2f))
-                    }
-                    i++
-                }
-                val fw = 56.dp.toPx()
-                drawRect(Brush.horizontalGradient(listOf(trackC, Color.Transparent), 0f, fw), Offset.Zero, Size(fw, h))
-                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, trackC), w - fw, w), Offset(w - fw, 0f), Size(fw, h))
-                drawRoundRect(primary, Offset(cx - 3.dp.toPx(), 9.dp.toPx()), Size(6.dp.toPx(), h - 18.dp.toPx()), CornerRadius(3.dp.toPx()))
+                if (horiz && !fired) {
+                    nudge((dx * .3f).coerceIn(-36f * density, 36f * density)); ch.consume()
+                    if (abs(dx) > th) { fired = true; step(if (dx < 0) 1 else -1) }
+                } else if (fired) ch.consume()
             }
-            }
-            IBtn(Icons.Rounded.Add, { onChange(snap(value + step)); onEnd() }, tonal = true, enabled = value < max - 1e-9, size = 48.dp)
+            if (horiz && !fired && abs(dx) > 24f * density && abs(vt.calculateVelocity().x) > 900f) step(if (dx < 0) 1 else -1)
+            nudge(0f)
         }
     }
 }
@@ -530,13 +603,18 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
     var selKey by remember(id) { mutableStateOf(if (type == "text" && focus) "text" else if (startTab == 1) style.first().key else arrange.first().key) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     PropRail(all, idx, arrange.size) { selKey = all[it].key }
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp + navBottom())) {
+    var nudgeRaw by remember { mutableFloatStateOf(0f) }
+    val nudge by animateFloatAsState(nudgeRaw, if (nudgeRaw == 0f) spring(.62f, 420f) else spring(1f, 2400f), label = "nudge")
+    val idxS by rememberUpdatedState(idx)
+    Column(Modifier.weight(1f).fillMaxWidth()
+        .swipeSwitch({ nudgeRaw = it }) { dir -> val n = (idxS + dir).coerceIn(0, all.size - 1); if (n != idxS) { hap.tick(); selKey = all[n].key } }
+        .verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp + navBottom())) {
         AnimatedContent(idx, transitionSpec = {
             val f = targetState > initialState
-            (slideInHorizontally(tween(320, easing = SmoothEase)) { if (f) it / 6 else -it / 6 } + fadeIn(tween(220, 60))) togetherWith
-                (slideOutHorizontally(tween(260, easing = SmoothEase)) { if (f) -it / 6 else it / 6 } + fadeOut(tween(110))) using
-                SizeTransform(clip = false) { _, _ -> tween(300, easing = SmoothEase) }
-        }, label = "pane") { n -> Box(Modifier.padding(horizontal = 12.dp)) { all.getOrNull(n)?.content?.invoke() } }
+            (slideInHorizontally(tween(280, easing = SmoothEase)) { if (f) it / 5 else -it / 5 } + fadeIn(tween(200, 40))) togetherWith
+                (slideOutHorizontally(tween(220, easing = SmoothEase)) { if (f) -it / 5 else it / 5 } + fadeOut(tween(100))) using
+                SizeTransform(clip = false) { _, _ -> tween(260, easing = SmoothEase) }
+        }, label = "pane", modifier = Modifier.graphicsLayer { translationX = nudge }) { n -> Box(Modifier.padding(horizontal = 12.dp)) { all.getOrNull(n)?.content?.invoke() } }
     }
 }
 
@@ -558,19 +636,19 @@ fun KeyScrub(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme; val tm = rememberTextMeasurer(); val m = LocalMotion.current
     val dur0 = ed.clipOf(id)?.dur ?: 1.0
     var span by remember(id) { mutableFloatStateOf(min(dur0, 4.0).toFloat().coerceAtLeast(.2f)) }
-    val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight(700)) }
+    val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(700)) }
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
     val tipStyle = remember(cs.onTertiary) { TextStyle(color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
     val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant
     val kLift by animateFloatAsState(if (ed.kd?.id == id) 1f else 0f, m.bounce(2), label = "kslift")
-    Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(21.dp, 21.dp, 8.dp, 8.dp)).background(cs.surface).pointerInput(id) {
+    Box(Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false); ed.touchStart()
             val c0 = ed.clipOf(id) ?: return@awaitEachGesture
             val w = size.width.toFloat(); val dn = density; val x0 = down.position.x; val t0 = (ed.t - c0.start).coerceIn(0.0, c0.dur); val s0 = span
             var pinch = false; var d0 = 1f; var moved = false; var kmode = false
             // menyentuh sebuah titik keyframe (di baris bawah strip) = bisa di-drag; di tempat lain = scrub playhead
-            val grp = if (down.position.y > size.height - 34 * dn) kGroups(c0, t0, w, span, dn).firstOrNull { abs(it.x - x0) <= 22 * dn } else null
+            val grp = if (down.position.y > size.height - 42 * dn) kGroups(c0, t0, w, span, dn).firstOrNull { abs(it.x - x0) <= 26 * dn } else null
             try {
                 while (true) {
                     val ev = awaitPointerEvent(); val pr = ev.changes.filter { it.pressed }
@@ -584,7 +662,7 @@ fun KeyScrub(ed: EditorState, id: String) {
                     val ch = ev.changes.first()
                     if (!ch.pressed) {
                         if (kmode) { ed.kfEnd(); break }
-                        if (!moved && ch.position.y > size.height - 26 * dn) {
+                        if (!moved && ch.position.y > size.height - 34 * dn) {
                             val cur = (ed.t - c0.start).coerceIn(0.0, c0.dur)
                             kGroups(c0, cur, w, span, dn).firstOrNull { abs(it.x - ch.position.x) <= 20 * dn }?.let { g ->
                                 val a = g.ts.first(); val z = g.ts.last()
@@ -620,21 +698,21 @@ fun KeyScrub(ed: EditorState, id: String) {
                 val t = i * stp
                 if (t >= 0 && t <= c.dur + 1e-6) {
                     val x = half + ((t - cur) * p).toFloat()
-                    drawCircle(onV.copy(alpha = .45f), 1.8.dp.toPx(), Offset(x, 5.dp.toPx()))
+                    drawCircle(onV.copy(alpha = .45f), 2.dp.toPx(), Offset(x, 6.dp.toPx()))
                     val lbl = String.format(if (stp < 1) "%.1fs" else "%.0fs", t); val r = tm.measure(lbl, style)
-                    drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 8.dp.toPx()), style)
+                    drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 10.dp.toPx()), style)
                 }
                 i++
             }
             val bh = size.height
-            drawRoundRect(tert, Offset(half - 2.dp.toPx(), 24.dp.toPx()), Size(4.dp.toPx(), bh - 28.dp.toPx()), CornerRadius(2.dp.toPx()))
-            val cy = bh - 15.dp.toPx(); val reach = 26.dp.toPx(); val u = ed.kd
+            drawRoundRect(tert, Offset(half - 2.5.dp.toPx(), 28.dp.toPx()), Size(5.dp.toPx(), bh - 33.dp.toPx()), CornerRadius(2.5.dp.toPx()))
+            val cy = bh - 19.dp.toPx(); val reach = 30.dp.toPx(); val u = ed.kd
             val gs = kGroups(c, cur, w, span, density)
             for (k in 0 until gs.size - 1) drawLine(tert.copy(alpha = .35f), Offset(gs[k].x, cy), Offset(gs[k + 1].x, cy), 2.5.dp.toPx(), StrokeCap.Round)
             for (g in gs) {
                 val isDrag = u != null && u.id == id && g.ts.any { gt -> u.ts.any { abs(it + u.delta - gt) < .0015 } }
                 val morph = if (isDrag) 1f else kfProximity(g.x, half, reach)
-                drawKfMarker(Offset(g.x, cy), 6.5.dp.toPx(), morph, if (isDrag) kLift else 0f, tert, surf, surf)
+                drawKfMarker(Offset(g.x, cy), 8.dp.toPx(), morph, if (isDrag) kLift else 0f, tert, surf, surf)
                 if (g.ts.size > 1) {
                     val lbl = g.ts.size.toString(); val r = tm.measure(lbl, bStyle); val bw = max(18.dp.toPx(), r.size.width + 10.dp.toPx())
                     drawRoundRect(prim, Offset(g.x + 8.dp.toPx(), cy - 22.dp.toPx()), Size(bw, 16.dp.toPx()), CornerRadius(9.dp.toPx()))
@@ -655,7 +733,7 @@ fun KeyScrub(ed: EditorState, id: String) {
 internal fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val ww by animateDpAsState(w, m.bounce(2), label = "bw")
-    Box(Modifier.size(ww, 44.dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
+    Box(Modifier.size(ww, 50.dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
         Ic(icon, tint = if (primary) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = if (primary) 26.dp else 22.dp)
     }
 }
@@ -666,9 +744,9 @@ fun KeyBar(ed: EditorState, id: String) {
     val times = ed.allKf(c); val prevT = times.lastOrNull { it < ed.t - .03 }; val nextT = times.firstOrNull { it > ed.t + .03 }
     val at = !ed.playing && times.any { abs(it - ed.t) < .04 }
     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(22.dp, 8.dp, 8.dp, 22.dp), enabled = prevT != null) { prevT?.let { ed.animT(it) } }
-        BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(14.dp) else RoundedCornerShape(22.dp), w = if (ed.playing) 60.dp else 52.dp, primary = true) { ed.toggle() }
-        BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 22.dp, 22.dp, 8.dp), enabled = nextT != null) { nextT?.let { ed.animT(it) } }
+        BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(25.dp, 8.dp, 8.dp, 25.dp), w = 40.dp, enabled = prevT != null) { prevT?.let { ed.animT(it) } }
+        BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(15.dp) else RoundedCornerShape(25.dp), w = if (ed.playing) 64.dp else 56.dp, primary = true) { ed.toggle() }
+        BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 25.dp, 25.dp, 8.dp), w = 40.dp, enabled = nextT != null) { nextT?.let { ed.animT(it) } }
         KeyButton(at, Modifier.weight(1f).padding(start = 5.dp)) {
             if (ed.playing) ed.pause(); ed.keyNow(id)
             val cc = ed.clipOf(id); cc != null && ed.allKf(cc).any { abs(it - ed.t) < .04 }
@@ -686,11 +764,11 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
     LaunchedEffect(want) { if (want != on) { delay(140); on = want } }
     val prog = remember { Animatable(0f) }
     LaunchedEffect(on) { prog.animateTo(if (on) 1f else 0f, spring(.53f, 260f)) }
-    val r by animateDpAsState(if (on) 14.dp else 22.dp, m.bounce(2), label = "kr")
+    val r by animateDpAsState(if (on) 15.dp else 25.dp, m.bounce(2), label = "kr")
     val burst = remember { Animatable(1f) }; var burstOn by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val pop = remember { Animatable(1f) }
-    Box(modifier.height(44.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(cs.primary).clickable {
+    Box(modifier.height(50.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(cs.primary).clickable {
         hap.confirm(); val v = onTap(); on = v
         if (!m.reduced) scope.launch {
             burstOn = v; burst.snapTo(0f); launch { burst.animateTo(1f, tween(m.d3)) }
@@ -699,9 +777,9 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
     }) {
         Canvas(Modifier.matchParentSize()) {
             val rr = prog.value.coerceIn(0f, 1f) * size.width * 1.5f
-            if (rr > 0f) drawCircle(cs.tertiary, rr, Offset(22.dp.toPx(), size.height / 2))
+            if (rr > 0f) drawCircle(cs.tertiary, rr, Offset(25.dp.toPx(), size.height / 2))
         }
-        Box(Modifier.padding(6.dp).size(32.dp)) {
+        Box(Modifier.padding(horizontal = 9.dp, vertical = 9.dp).size(32.dp)) {
             Canvas(Modifier.fillMaxSize()) {
                 val k = size.minDimension / 100f; val x = prog.value
                 val path = Path()
@@ -717,7 +795,7 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
                 rotate(90f + (x * 270f), Offset(size.width / 2, size.height / 2)) { drawRoundRect(bc, Offset(size.width / 2 - bw / 2, size.height / 2 - bt / 2), Size(bw, bt), CornerRadius(bt / 2)) }
             }
         }
-        Box(Modifier.matchParentSize().padding(start = 42.dp, end = 8.dp), Alignment.Center) {
+        Box(Modifier.matchParentSize().padding(start = 50.dp, end = 8.dp), Alignment.Center) {
             AnimatedContent(on, transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.bounce(2)) { -it } + fadeOut()) }, label = "kt") { o ->
                 Text(if (o) "Remove" else "Keyframe", color = if (o) cs.surface else cs.onPrimary, fontWeight = FontWeight(850), fontSize = 14.sp, maxLines = 1)
             }
@@ -727,7 +805,7 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
                 val q = if (burstOn) b else 1f - b
                 for (i in 0 until 8) {
                     val a = i / 8f * (PI * 2).toFloat(); val dst = 34.dp.toPx() * q
-                    val bx = 22.dp.toPx()
+                    val bx = 25.dp.toPx()
                     withTransform({ translate(bx + cos(a) * dst, size.height / 2 + sin(a) * dst); rotate(180f * q, Offset.Zero) }) {
                         val sz = 10.dp.toPx() * (1.2f * (1f - q)); drawRoundRect(cs.tertiary.copy(alpha = (1f - q * .4f)), Offset(-sz / 2, -sz / 2), Size(sz, sz), CornerRadius(3.dp.toPx()))
                     }
@@ -780,7 +858,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMiniEase(e: Eas
 
 fun openCurve(ed: EditorState, id: String, k: String, i: Int) {
     if (ed.playing) ed.pause(); val t0 = ed.t
-    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }, frac = .6f) { CurvePage(ed, id, k, i) }
+    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }, frac = .66f) { CurvePage(ed, id, k, i) }
 }
 
 @Composable
@@ -788,7 +866,7 @@ private fun HandleReadout(label: String, x: Double, y: Double, modifier: Modifie
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val r by animateDpAsState(if (active) 14.dp else 24.dp, m.bounce(1), label = "hr")
     val bg by animateColorAsState(if (active) cs.tertiaryContainer else cs.surfaceContainer, tween(200), label = "hb")
-    Column(modifier.clip(RoundedCornerShape(r)).background(bg).padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(modifier.clip(RoundedCornerShape(r)).background(bg).padding(horizontal = 16.dp, vertical = 9.dp)) {
         Text(label, fontSize = 12.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
         Text(String.format(java.util.Locale.US, "%.2f · %.2f", x, y), fontSize = 18.sp, fontWeight = FontWeight(800), maxLines = 1)
     }
@@ -810,7 +888,6 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     var playing by remember { mutableStateOf(true) }
     var u by remember { mutableFloatStateOf(0f) }
     val jobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
-    val sc = rememberScrollState()
     var touching by remember { mutableStateOf(false) }
     val liftA by animateFloatAsState(if (dragIdx == 0) 1f else 0f, m.bounce(2), label = "la")
     val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
@@ -838,9 +915,9 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
         var last = androidx.compose.runtime.withFrameNanos { it }; var ph = u * seg; var lastPush = 0L
         while (true) {
             val now = androidx.compose.runtime.withFrameNanos { it }
-            // jari menyentuh halaman (scroll / tap) -> pratinjau berhenti sejenak; render stage tiap frame membuat scroll berat.
+            // jari menyentuh halaman (geser halaman / tap) -> pratinjau berhenti sejenak supaya gestur tetap ringan.
             // Menyeret handle kurva dikecualikan: stage tetap menampilkan gerak dengan kurva yang sedang diedit.
-            if (sc.isScrollInProgress || (touching && dragIdx < 0)) { last = now; continue }
+            if (touching && dragIdx < 0) { last = now; continue }
             ph += (now - last) / 1e9; last = now
             val cyc = seg + .5; if (ph >= cyc) ph -= cyc
             // marker grafik halus tiap frame; render stage (mahal) dibatasi ~30 fps
@@ -851,197 +928,199 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val tm = rememberTextMeasurer(cacheSize = 48)
     val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight(650)) }
     val zs = remember(cs.onTertiaryContainer) { TextStyle(color = cs.onTertiaryContainer, fontSize = 10.sp, fontWeight = FontWeight(700)) }
-    val tb = remember(cs.primary) { TextStyle(color = cs.primary, fontSize = 13.sp, fontWeight = FontWeight(850)) }
     val over = remember(ease) { overshoots(ease) }
     val name = PRESETS.firstOrNull { sameE(it.second, ease) }?.first ?: "Custom"
+    // grafik "menggambar" dirinya saat halaman dibuka
+    val intro = remember { Animatable(if (m.reduced) 1f else 0f) }
+    LaunchedEffect(Unit) { if (!m.reduced) intro.animateTo(1f, tween(720, easing = SmoothEase)) }
+    var page by remember { mutableIntStateOf(0) }
+    var nudgeRaw by remember { mutableFloatStateOf(0f) }
+    val nudge by animateFloatAsState(nudgeRaw, if (nudgeRaw == 0f) spring(.62f, 420f) else spring(1f, 2400f), label = "cnudge")
+    val pageS by rememberUpdatedState(page)
 
-    Column(Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp)) {
-        // ---- header (tetap di atas, tidak ikut scroll) ----
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() }, size = 44.dp)
+    // ---- tiga halaman di bawah grafik: Presets · Preview · (Handles | Bounce | Info). Dipindah dengan chip atau geser kanan-kiri ----
+    val pages = listOf(
+        RailItem("presets", "Presets", Icons.Rounded.ShowChart) {
+            val ps = rememberScrollState(); val dnp = LocalDensity.current.density
+            LaunchedEffect(Unit) { val i = PRESETS.indexOfFirst { sameE(it.second, ease) }; if (i > 2) ps.animateScrollTo(((i - 1) * 82 * dnp).toInt(), spring(.9f, 300f)) }
+            Row(Modifier.fillMaxWidth().height(96.dp).horizontalScroll(ps), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                PRESETS.forEach { (n, pe) ->
+                    val on = sameE(pe, ease)
+                    val r by animateDpAsState(if (on) 37.dp else 22.dp, m.bounce(1), label = "pr")
+                    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainer, tween(250), label = "pb")
+                    val pop by animateFloatAsState(if (on) 1.05f else 1f, m.bounce(2), label = "pp")
+                    val fg = if (on) cs.onPrimary else cs.onSurface; val line = if (on) cs.onPrimary else cs.primary
+                    Column(Modifier.size(74.dp, 92.dp).graphicsLayer { scaleX = pop; scaleY = pop }.clip(RoundedCornerShape(r)).background(bg).clickable { hap.click(); applyPreset(pe) }, Arrangement.Center, Alignment.CenterHorizontally) {
+                        Canvas(Modifier.size(40.dp).padding(3.dp)) { drawMiniEase(pe, line, 3.5f * density) }
+                        Spacer(Modifier.height(5.dp)); Text(n, color = fg, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1)
+                    }
+                }
+            }
+        },
+        RailItem("play", "Preview", Icons.Rounded.PlayArrow) {
+            val ev = evalEase(ease, u.toDouble())
+            PaneCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 48.dp)
+                    CapsuleSlider(u.toDouble(), 0.0, 1.0, 0.0, null, { v -> playing = false; jobRef[0]?.cancel(); seekU(v.toFloat()) }, {}, Modifier.weight(1f), compact = true, follow = true)
+                    Text((ev * 100).roundToInt().toString() + "%", Modifier.width(50.dp), textAlign = TextAlign.End, fontSize = 16.sp, fontWeight = FontWeight(850), maxLines = 1)
+                }
+                if (pm != null) Text(pm.l + " · " + pm.f(a.v) + " → " + pm.f(b.v) + " · now " + pm.f(a.v + (b.v - a.v) * ev), Modifier.padding(start = 6.dp, top = 2.dp), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(650), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
+        RailItem("tune", when (ease.t) { "bezier" -> "Handles"; "spring" -> "Bounce"; else -> "Info" }, when (ease.t) { "bezier" -> Icons.Rounded.Tune; "spring" -> Icons.Rounded.Autorenew; else -> Icons.Rounded.ShowChart }, over) {
+            val e = ease
+            when (e.t) {
+                "bezier" -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HandleReadout("Start handle", e.p[0], e.p[1], Modifier.weight(1f), dragIdx == 0)
+                        HandleReadout("End handle", e.p[2], e.p[3], Modifier.weight(1f), dragIdx == 2)
+                    }
+                    Text("Drag the dots · they snap to guides · past the dashed lines = overshoot", Modifier.fillMaxWidth().padding(horizontal = 8.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                "spring" -> PaneCard {
+                    Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Bounciness", fontWeight = FontWeight(700), fontSize = 14.sp)
+                            Text("Lower is bouncier", color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 12.sp)
+                        }
+                        Text(String.format(java.util.Locale.US, "%.2f", e.z), fontWeight = FontWeight(850), fontSize = 20.sp)
+                    }
+                    CapsuleSlider(e.z, .15, .9, .01, .45, { v -> set(ease.copy(z = v)) }, { mark() }, Modifier.fillMaxWidth(), compact = true)
+                }
+                else -> PaneCard {
+                    Text(if (e.t == "bounce") "A fixed bouncing curve. Pick a smooth preset to edit the handles." else "Holds the start value, then jumps at the end. Pick a smooth preset to edit the handles.",
+                        Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 14.sp)
+                }
+            }
+        },
+    )
+    val pg = page.coerceIn(0, pages.size - 1)
+
+    Column(Modifier.fillMaxSize().pointerInput(Unit) {
+        // hanya mengamati (pass Initial, tidak mengonsumsi): tahu kapan jari ada di halaman
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            touching = true
+            do { val e = awaitPointerEvent(PointerEventPass.Initial) } while (e.changes.any { it.pressed })
+            touching = false
+        }
+    }) {
+        // ---- header ringkas ----
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() }, size = 40.dp)
             Column(Modifier.weight(1f).padding(start = 2.dp)) {
-                Text("Motion curve", fontSize = 20.sp, fontWeight = FontWeight(850), letterSpacing = (-.3).sp, maxLines = 1)
+                Text("Motion curve", fontSize = 19.sp, fontWeight = FontWeight(850), letterSpacing = (-.3).sp, maxLines = 1)
                 StatusLine((pm?.l ?: k) + " · " + fmtKfTime(a.t) + " → " + fmtKfTime(b.t), true, false)
             }
-            IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 44.dp)
-            IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 44.dp)
-            IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 44.dp)
+            IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 40.dp)
+            IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 40.dp)
+            IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 40.dp)
         }
-        Column(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
-            // hanya mengamati (pass Initial, tidak mengonsumsi): tahu kapan jari ada di halaman
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                touching = true
-                do { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial) } while (e.changes.any { it.pressed })
-                touching = false
-            }
-        }.verticalScroll(sc).padding(bottom = 24.dp + navBottom())) {
-        // ---- grafik interaktif ----
-        BoxWithConstraints(Modifier.padding(top = 4.dp).fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().height((maxWidth * .64f).coerceIn(190.dp, 270.dp)).clip(RoundedCornerShape(32.dp)).background(cs.surfaceContainer)) {
-                Row(Modifier.padding(start = 14.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, Modifier.clip(RoundedCornerShape(12.dp)).background(cs.primaryContainer).padding(horizontal = 10.dp, vertical = 5.dp), color = cs.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
-                    AnimatedVisibility(over, enter = scaleIn(m.bounce(2)), exit = scaleOut(m.bounce(2))) {
-                        Text("Overshoots", Modifier.clip(RoundedCornerShape(12.dp)).background(cs.tertiaryContainer).padding(horizontal = 10.dp, vertical = 5.dp), color = cs.onTertiaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
+        // ---- grafik interaktif: mengisi sisa tinggi, jadi tidak ada scroll vertikal ----
+        Column(Modifier.weight(1f).fillMaxWidth().heightIn(min = 130.dp).padding(horizontal = 12.dp).clip(RoundedCornerShape(30.dp)).background(cs.surfaceContainer)) {
+            Row(Modifier.padding(start = 14.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(RoundedCornerShape(12.dp)).background(cs.primaryContainer).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    AnimatedContent(name, transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn(tween(140))) togetherWith (slideOutVertically(tween(160)) { -it } + fadeOut(tween(100))) }, label = "cname") { n ->
+                        Text(n, color = cs.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
                     }
                 }
-                Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(id, i) {
-                    awaitEachGesture {
-                        val dn = awaitFirstDown(requireUnconsumed = false)
-                        if (ease.t != "bezier") return@awaitEachGesture
-                        val g = CGeo(size.width.toFloat(), size.height.toFloat(), density)
-                        val p0 = ease.p
-                        val h1 = Offset(g.gx(p0[0]), g.gy(p0[1])); val h2 = Offset(g.gx(p0[2]), g.gy(p0[3]))
-                        val d1 = (dn.position - h1).getDistance(); val d2 = (dn.position - h2).getDistance()
-                        if (min(d1, d2) > 52f * density) return@awaitEachGesture
-                        val which = if (d1 <= d2) 0 else 2
-                        val off = (if (which == 0) h1 else h2) - dn.position   // handle tidak melompat ke jari
-                        jobRef[0]?.cancel(); dragIdx = which; hap.tick(); dn.consume()
-                        var lastX = -1.0; var lastY = -1.0
-                        while (true) {
-                            val ev = awaitPointerEvent(); val ch = ev.changes.first()
-                            if (!ch.pressed) break
-                            val pos = ch.position + off
-                            var nx = g.ix(pos.x).coerceIn(0.0, 1.0); var ny = g.iy(pos.y).coerceIn(-.5, 1.5)
-                            var sx = -1.0; var sy = -1.0
-                            for (s in SNAPS) { if (abs(nx - s) < .025) { nx = s; sx = s }; if (abs(ny - s) < .03) { ny = s; sy = s } }
-                            if ((sx >= 0 && sx != lastX) || (sy >= 0 && sy != lastY)) hap.tick()
-                            lastX = sx; lastY = sy
-                            snapX = if (sx >= 0) sx else null; snapY = if (sy >= 0) sy else null
-                            val np = ease.p.toMutableList(); np[which] = r3(nx); np[which + 1] = r3(ny)
-                            set(ease.copy(p = np)); ch.consume()
-                        }
-                        dragIdx = -1; snapX = null; snapY = null; mark()
-                    }
-                }) {
-                    val dn = density; val g = CGeo(size.width, size.height, dn); val e = ease; val pw = g.x1 - g.x0
-                    val y1 = g.gy(1.0); val y0 = g.gy(0.0)
-                    // zona overshoot (tonal) + area 0..1
-                    drawRoundRect(cs.tertiaryContainer.copy(alpha = .4f), Offset(g.x0, g.top), Size(pw, g.bot - g.top), CornerRadius(14f * dn))
-                    drawRect(cs.surface, Offset(g.x0, y1), Size(pw, y0 - y1))
-                    drawTextSafe(tm, "Overshoot zone", Offset(g.x0 + 10f * dn, g.top + 8f * dn), zs)
-                    drawTextSafe(tm, "Overshoot zone", Offset(g.x0 + 10f * dn, y0 + 8f * dn), zs)
-                    // grid
-                    for (s in doubleArrayOf(.25, .5, .75)) {
-                        drawLine(cs.outlineVariant, Offset(g.gx(s), y1), Offset(g.gx(s), y0), 1f * dn)
-                        drawLine(cs.outlineVariant, Offset(g.x0, g.gy(s)), Offset(g.x1, g.gy(s)), 1f * dn)
-                    }
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(9f * dn, 7f * dn), 0f)
-                    drawLine(cs.outline, Offset(g.x0, y1), Offset(g.x1, y1), 1.5f * dn, pathEffect = dash)
-                    drawLine(cs.outline, Offset(g.x0, y0), Offset(g.x1, y0), 1.5f * dn, pathEffect = dash)
-                    snapX?.let { drawLine(cs.primary, Offset(g.gx(it), y1), Offset(g.gx(it), y0), 2.5f * dn) }
-                    snapY?.let { drawLine(cs.primary, Offset(g.x0, g.gy(it)), Offset(g.x1, g.gy(it)), 2.5f * dn) }
-                    // kurva (jalur penuh) + bagian yang sudah "dimainkan"
-                    val full = Path()
-                    if (e.t == "bezier") { val p = e.p; full.moveTo(g.gx(0.0), g.gy(0.0)); full.cubicTo(g.gx(p[0]), g.gy(p[1]), g.gx(p[2]), g.gy(p[3]), g.gx(1.0), g.gy(1.0)) }
-                    else for (q in 0..120) { val t = q / 120.0; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) full.moveTo(px, py) else full.lineTo(px, py) }
-                    drawPath(full, cs.primaryContainer, style = Stroke(9f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    val uu = u.toDouble(); val steps = max(2, (uu * 90).toInt()); val done = Path()
-                    for (q in 0..steps) { val t = uu * q / steps; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) done.moveTo(px, py) else done.lineTo(px, py) }
-                    drawPath(done, cs.primary, style = Stroke(5f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    // handle
-                    if (e.t == "bezier") {
-                        val p = e.p
-                        val o = Offset(g.gx(0.0), g.gy(0.0)); val z = Offset(g.gx(1.0), g.gy(1.0))
-                        val hs = listOf(Offset(g.gx(p[0]), g.gy(p[1])), Offset(g.gx(p[2]), g.gy(p[3]))); val ls = listOf(liftA, liftB)
-                        drawLine(cs.tertiary, o, hs[0], 3f * dn, StrokeCap.Round); drawLine(cs.tertiary, z, hs[1], 3f * dn, StrokeCap.Round)
-                        for (pt in listOf(o, z)) { drawCircle(cs.surface, 8f * dn, pt); drawCircle(cs.primary, 8f * dn, pt, style = Stroke(3f * dn)) }
-                        for (n in 0..1) {
-                            val l = ls[n]
-                            drawCircle(cs.tertiary.copy(alpha = .18f + .1f * l), (24f + 12f * l) * dn, hs[n])
-                            drawCircle(cs.tertiary, (13f + 4f * l) * dn, hs[n]); drawCircle(cs.onTertiary, 4f * dn, hs[n])
-                        }
-                    }
-                    // bola penanda (cookie, bahasa visual yang sama dengan keyframe)
-                    val bp = Offset(g.gx(uu), g.gy(evalEase(e, uu)))
-                    drawLine(cs.primary.copy(alpha = .45f), Offset(g.x0, bp.y), bp, 1.5f * dn, pathEffect = dash)
-                    drawLine(cs.primary.copy(alpha = .45f), Offset(bp.x, g.bot), bp, 1.5f * dn, pathEffect = dash)
-                    drawKfMarker(bp, 9f * dn, 1f, 0f, cs.primary, cs.surface, cs.surface)
-                    // etiket sumbu
-                    fun put(t: String, x: Float, y: Float, end: Boolean) { val r = tm.measure(t, ts); drawTextSafe(tm, t, Offset(if (end) x - r.size.width else x, y - r.size.height / 2f), ts) }
-                    put("100%", g.x0 - 6f * dn, y1, true); put("0%", g.x0 - 6f * dn, y0, true)
-                    put(fmtKfTime(a.t), g.x0, g.bot + 18f * dn, false); put(fmtKfTime(b.t), g.x1, g.bot + 18f * dn, true)
+                AnimatedVisibility(over, enter = scaleIn(m.bounce(2)) + fadeIn(), exit = scaleOut(m.bounce(2)) + fadeOut()) {
+                    Text("Overshoots", Modifier.clip(RoundedCornerShape(12.dp)).background(cs.tertiaryContainer).padding(horizontal = 10.dp, vertical = 5.dp), color = cs.onTertiaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
                 }
             }
-        }
-        // ---- jalur pratinjau nilai + scrub waktu ----
-        Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh).padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing)
-                Canvas(Modifier.weight(1f).height(60.dp)) {
-                    val dn = density; val e = ease; val ev = evalEase(e, u.toDouble())
-                    val lo = -.3; val hi = 1.3; val xa = 14f * dn; val xb = size.width - 14f * dn; val cy = size.height * .4f
-                    fun lx(v: Double): Float = (xa + (v - lo) / (hi - lo) * (xb - xa)).toFloat()
-                    drawLine(cs.outlineVariant, Offset(xa, cy), Offset(xb, cy), 6f * dn, StrokeCap.Round)
-                    drawLine(cs.primaryContainer, Offset(lx(0.0), cy), Offset(lx(1.0), cy), 6f * dn, StrokeCap.Round)
-                    drawCircle(cs.primary, 6f * dn, Offset(lx(0.0), cy))
-                    drawCircle(cs.primary, 8f * dn, Offset(lx(1.0), cy), style = Stroke(3f * dn))
-                    drawKfMarker(Offset(lx(ev), cy), 10f * dn, 1f, 0f, cs.tertiary, cs.surface, cs.surface)
-                    fun put(t: String, x: Float, y: Float, st: TextStyle, mode: Int) { val r = tm.measure(t, st); val xx = if (mode == 0) x - r.size.width / 2f else x - r.size.width; drawTextSafe(tm, t, Offset(xx, y), st) }
-                    if (pm != null) { put(pm.f(a.v), lx(0.0), cy + 16f * dn, ts, 0); put(pm.f(b.v), lx(1.0), cy + 16f * dn, ts, 0) }
-                    put((ev * 100).roundToInt().toString() + "%", size.width - 2f * dn, 0f, tb, 1)
-                }
-            }
-            Canvas(Modifier.padding(top = 2.dp).fillMaxWidth().height(40.dp).pointerInput(id, i) {
+            Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(id, i) {
                 awaitEachGesture {
-                    val d = awaitFirstDown(requireUnconsumed = false); playing = false; jobRef[0]?.cancel()
-                    val pad = 14f * density; val span = (size.width - 2 * pad).coerceAtLeast(1f)
-                    seekU((d.position.x - pad) / span); d.consume()
+                    val dn = awaitFirstDown(requireUnconsumed = false)
+                    if (ease.t != "bezier") return@awaitEachGesture
+                    val g = CGeo(size.width.toFloat(), size.height.toFloat(), density)
+                    val p0 = ease.p
+                    val h1 = Offset(g.gx(p0[0]), g.gy(p0[1])); val h2 = Offset(g.gx(p0[2]), g.gy(p0[3]))
+                    val d1 = (dn.position - h1).getDistance(); val d2 = (dn.position - h2).getDistance()
+                    if (min(d1, d2) > 52f * density) return@awaitEachGesture
+                    val which = if (d1 <= d2) 0 else 2
+                    val off = (if (which == 0) h1 else h2) - dn.position   // handle tidak melompat ke jari
+                    jobRef[0]?.cancel(); dragIdx = which; hap.tick(); dn.consume()
+                    var lastX = -1.0; var lastY = -1.0
                     while (true) {
                         val ev = awaitPointerEvent(); val ch = ev.changes.first()
                         if (!ch.pressed) break
-                        seekU((ch.position.x - pad) / span); ch.consume()
+                        val pos = ch.position + off
+                        var nx = g.ix(pos.x).coerceIn(0.0, 1.0); var ny = g.iy(pos.y).coerceIn(-.5, 1.5)
+                        var sx = -1.0; var sy = -1.0
+                        for (sn in SNAPS) { if (abs(nx - sn) < .025) { nx = sn; sx = sn }; if (abs(ny - sn) < .03) { ny = sn; sy = sn } }
+                        if ((sx >= 0 && sx != lastX) || (sy >= 0 && sy != lastY)) hap.tick()
+                        lastX = sx; lastY = sy
+                        snapX = if (sx >= 0) sx else null; snapY = if (sy >= 0) sy else null
+                        val np = ease.p.toMutableList(); np[which] = r3(nx); np[which + 1] = r3(ny)
+                        set(ease.copy(p = np)); ch.consume()
                     }
+                    dragIdx = -1; snapX = null; snapY = null; mark()
                 }
             }) {
-                val dn = density; val pad = 14f * dn; val cy = size.height / 2f; val xe = size.width - pad; val px = pad + u * (xe - pad)
-                drawLine(cs.surfaceContainerHighest, Offset(pad, cy), Offset(xe, cy), 8f * dn, StrokeCap.Round)
-                drawLine(cs.primary, Offset(pad, cy), Offset(px, cy), 8f * dn, StrokeCap.Round)
-                drawRoundRect(cs.primary, Offset(px - 2.5f * dn, cy - 15f * dn), Size(5f * dn, 30f * dn), CornerRadius(2.5f * dn))
-            }
-        }
-        // ---- preset: kartu dengan kurva mini; terpilih = bentuk memuai (morph) ----
-        MiniCap("Presets")
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gap = 8.dp; val cell = (maxWidth - gap * 3) / 4
-            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                PRESETS.chunked(4).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        row.forEach { (n, pe) ->
-                            val on = sameE(pe, ease)
-                            val r by animateDpAsState(if (on) cell * .4f else 22.dp, m.bounce(1), label = "pr")
-                            val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainer, tween(250), label = "pb")
-                            val fg = if (on) cs.onPrimary else cs.onSurface; val line = if (on) cs.onPrimary else cs.primary
-                            Column(Modifier.size(cell, cell * .94f).clip(RoundedCornerShape(r)).background(bg).clickable { hap.click(); applyPreset(pe) }, Arrangement.Center, Alignment.CenterHorizontally) {
-                                Canvas(Modifier.size(38.dp).padding(3.dp)) { drawMiniEase(pe, line, 3.5f * density) }
-                                Spacer(Modifier.height(5.dp)); Text(n, color = fg, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1)
-                            }
-                        }
+                val dn = density; val g = CGeo(size.width, size.height, dn); val e = ease; val pw = g.x1 - g.x0; val ip = intro.value
+                val y1 = g.gy(1.0); val y0 = g.gy(0.0)
+                // zona overshoot (tonal) + area 0..1
+                drawRoundRect(cs.tertiaryContainer.copy(alpha = .4f), Offset(g.x0, g.top), Size(pw, g.bot - g.top), CornerRadius(14f * dn))
+                drawRect(cs.surface, Offset(g.x0, y1), Size(pw, y0 - y1))
+                drawTextSafe(tm, "Overshoot zone", Offset(g.x0 + 10f * dn, g.top + 8f * dn), zs)
+                drawTextSafe(tm, "Overshoot zone", Offset(g.x0 + 10f * dn, y0 + 8f * dn), zs)
+                // grid
+                for (sg in doubleArrayOf(.25, .5, .75)) {
+                    drawLine(cs.outlineVariant, Offset(g.gx(sg), y1), Offset(g.gx(sg), y0), 1f * dn)
+                    drawLine(cs.outlineVariant, Offset(g.x0, g.gy(sg)), Offset(g.x1, g.gy(sg)), 1f * dn)
+                }
+                val dash = PathEffect.dashPathEffect(floatArrayOf(9f * dn, 7f * dn), 0f)
+                drawLine(cs.outline, Offset(g.x0, y1), Offset(g.x1, y1), 1.5f * dn, pathEffect = dash)
+                drawLine(cs.outline, Offset(g.x0, y0), Offset(g.x1, y0), 1.5f * dn, pathEffect = dash)
+                snapX?.let { drawLine(cs.primary, Offset(g.gx(it), y1), Offset(g.gx(it), y0), 2.5f * dn) }
+                snapY?.let { drawLine(cs.primary, Offset(g.x0, g.gy(it)), Offset(g.x1, g.gy(it)), 2.5f * dn) }
+                // kurva (jalur penuh, tergambar bertahap saat intro) + bagian yang sudah "dimainkan"
+                val full = Path()
+                if (e.t == "bezier") { val p = e.p; full.moveTo(g.gx(0.0), g.gy(0.0)); full.cubicTo(g.gx(p[0]), g.gy(p[1]), g.gx(p[2]), g.gy(p[3]), g.gx(1.0), g.gy(1.0)) }
+                else for (q in 0..120) { val t = q / 120.0; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) full.moveTo(px, py) else full.lineTo(px, py) }
+                val shownPath = if (ip < .999f) Path().also { dst -> val pmz = androidx.compose.ui.graphics.PathMeasure(); pmz.setPath(full, false); pmz.getSegment(0f, pmz.length * ip, dst, true) } else full
+                drawPath(shownPath, cs.primaryContainer, style = Stroke(9f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val uu = u.toDouble(); val steps = max(2, (uu * 90).toInt()); val done = Path()
+                for (q in 0..steps) { val t = uu * q / steps; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) done.moveTo(px, py) else done.lineTo(px, py) }
+                if (ip > .999f) drawPath(done, cs.primary, style = Stroke(5f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                // handle
+                if (e.t == "bezier") {
+                    val p = e.p
+                    val o = Offset(g.gx(0.0), g.gy(0.0)); val z = Offset(g.gx(1.0), g.gy(1.0))
+                    val hs = listOf(Offset(g.gx(p[0]), g.gy(p[1])), Offset(g.gx(p[2]), g.gy(p[3]))); val ls = listOf(liftA, liftB)
+                    drawLine(cs.tertiary.copy(alpha = ip), o, hs[0], 3f * dn, StrokeCap.Round); drawLine(cs.tertiary.copy(alpha = ip), z, hs[1], 3f * dn, StrokeCap.Round)
+                    for (pt in listOf(o, z)) { drawCircle(cs.surface, 8f * dn, pt); drawCircle(cs.primary, 8f * dn, pt, style = Stroke(3f * dn)) }
+                    for (nn in 0..1) {
+                        val l = ls[nn]; val sIn = ip * ip
+                        drawCircle(cs.tertiary.copy(alpha = .18f + .1f * l), (24f + 12f * l) * dn * sIn, hs[nn])
+                        drawCircle(cs.tertiary, (13f + 4f * l) * dn * sIn, hs[nn]); drawCircle(cs.onTertiary, 4f * dn * sIn, hs[nn])
                     }
                 }
+                // bola penanda (cookie, bahasa visual yang sama dengan keyframe)
+                if (ip > .6f) {
+                    val bp = Offset(g.gx(uu), g.gy(evalEase(e, uu)))
+                    drawLine(cs.primary.copy(alpha = .45f), Offset(g.x0, bp.y), bp, 1.5f * dn, pathEffect = dash)
+                    drawLine(cs.primary.copy(alpha = .45f), Offset(bp.x, g.bot), bp, 1.5f * dn, pathEffect = dash)
+                    drawKfMarker(bp, 9f * dn * ((ip - .6f) / .4f).coerceIn(0f, 1f), 1f, 0f, cs.primary, cs.surface, cs.surface)
+                }
+                // etiket sumbu
+                fun put(t: String, x: Float, y: Float, end: Boolean) { val r = tm.measure(t, ts); drawTextSafe(tm, t, Offset(if (end) x - r.size.width else x, y - r.size.height / 2f), ts) }
+                put("100%", g.x0 - 6f * dn, y1, true); put("0%", g.x0 - 6f * dn, y0, true)
+                put(fmtKfTime(a.t), g.x0, g.bot + 18f * dn, false); put(fmtKfTime(b.t), g.x1, g.bot + 18f * dn, true)
             }
         }
-        // ---- detail sesuai tipe ----
-        val e = ease
-        if (e.t == "bezier") Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HandleReadout("Start handle", e.p[0], e.p[1], Modifier.weight(1f), dragIdx == 0)
-            HandleReadout("End handle", e.p[2], e.p[3], Modifier.weight(1f), dragIdx == 2)
+        // ---- rel halaman + isi halaman: geser kanan-kiri seperti inspektur ----
+        PropRail(pages, pg, -1) { page = it }
+        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).height(112.dp)
+            .swipeSwitch({ nudgeRaw = it }) { dir -> val n = (pageS + dir).coerceIn(0, pages.size - 1); if (n != pageS) { hap.tick(); page = n } }.clipToBounds()) {
+            AnimatedContent(pg, transitionSpec = {
+                val f = targetState > initialState
+                (slideInHorizontally(tween(300, easing = SmoothEase)) { if (f) it / 3 else -it / 3 } + fadeIn(tween(220, 50))) togetherWith
+                    (slideOutHorizontally(tween(240, easing = SmoothEase)) { if (f) -it / 3 else it / 3 } + fadeOut(tween(110)))
+            }, label = "cpage", modifier = Modifier.graphicsLayer { translationX = nudge }) { n -> Box(Modifier.fillMaxSize()) { pages.getOrNull(n)?.content?.invoke() } }
         }
-        if (e.t == "spring") Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(start = 18.dp, end = 8.dp, top = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Bounciness", Modifier.weight(1f), fontWeight = FontWeight(650), fontSize = 15.sp)
-                Text(String.format(java.util.Locale.US, "%.2f", e.z), Modifier.padding(end = 10.dp), fontWeight = FontWeight(750), fontSize = 15.sp)
-            }
-            DSlider(e.z, .15, .9, { v -> set(ease.copy(z = v)) }, step = .01, onEnd = { mark() })
-        }
-        val hint = when (e.t) {
-            "bezier" -> "Drag the dots. They snap to the guides, and going past the dashed lines makes the motion overshoot."
-            "spring" -> "Slide to choose how much the spring bounces before it settles. Lower is bouncier."
-            "bounce" -> "A fixed bouncing curve. Pick a smooth preset to edit the handles."
-            else -> "Holds the start value, then jumps at the end. Pick a smooth preset to edit the handles."
-        }
-        Text(hint, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 14.sp)
-        }
+        Spacer(Modifier.height(10.dp + navBottom()))
     }
 }
 

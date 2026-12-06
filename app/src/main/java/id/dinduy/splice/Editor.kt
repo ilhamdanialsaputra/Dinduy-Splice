@@ -32,6 +32,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1424,6 +1426,9 @@ private fun JoinChip(ed: EditorState, c: Clip, selected: Boolean, x: () -> Float
     }
 }
 
+/** Durasi tahan (ms) sebelum klip "terangkat" dan bisa dipindah. */
+private const val LONG_PRESS_MS = 340L
+
 fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -1436,7 +1441,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
         var lastX = x0; var lastMs = down.uptimeMillis; var vel = 0f; var pinchD0 = 1f; var pps0 = ed.pps
         try {
             while (true) {
-                val rem = 280L - (SystemClock.uptimeMillis() - down.uptimeMillis)
+                val rem = LONG_PRESS_MS - (SystemClock.uptimeMillis() - down.uptimeMillis)
                 val ev = if (mode == "down" && canLong) { if (rem <= 0L) null else withTimeoutOrNull(rem) { awaitPointerEvent() } } else awaitPointerEvent()
                 if (ev == null) { ed.dragStart(hit.clip!!.id, x0, y0, w, dn); mode = "drag"; continue }
                 val pressed = ev.changes.filter { it.pressed }
@@ -1465,8 +1470,9 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                         if (ed.kd != null) mode = "kd"
                     }
                     if (mode == "down") {
-                        val selClip = hit.kind == HitKind.Clip && (ed.sel as? ClipSel)?.id == hit.clip?.id
-                        mode = if (selClip) { ed.dragStart(hit.clip!!.id, x0, y0, w, dn); "drag" } else if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
+                        // klip (terpilih atau tidak) TIDAK langsung ikut jari: geseran sebelum tahan-lama = scrub / pan timeline.
+                        // Drag klip hanya lahir dari tahan-lama (timeout di atas) supaya klip terpilih tidak tergeser tanpa sengaja.
+                        mode = if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
                     }
                     if (mode == "scrub") ed.scrubbing = true
                 }
@@ -1498,41 +1504,40 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
     val rad = if (s == 1) 30.dp else 32.dp
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
     SideEffect { if (s >= 2) ed.dockW = tw.value }
-    val bg by androidx.compose.animation.animateColorAsState(if (s >= 2) cs.surfaceContainerHigh else cs.primaryContainer, tween(300), label = "bg")
+    // s >= 2: wadah luar transparan; capsule alat dan tombol centang adalah dua permukaan terpisah (lihat ToolBar)
+    val bg by androidx.compose.animation.animateColorAsState(if (s >= 2) cs.surfaceContainerHigh.copy(alpha = 0f) else cs.primaryContainer, tween(300), label = "bg")
     val fg = if (s >= 2) cs.onSurface else cs.onPrimaryContainer
     Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(64.dp) + 24.dp + navBottom()), Alignment.BottomCenter) {
-        Box(Modifier.padding(bottom = 14.dp + navBottom()).size(w, h).onGloballyPositioned { MorphHub.nm?.dock = it.boundsInRoot() }.clip(RoundedCornerShape(rad)).background(bg), Alignment.BottomCenter) {
+        Box(Modifier.padding(bottom = 14.dp + navBottom()).size(w, h).onGloballyPositioned { MorphHub.nm?.dock = it.boundsInRoot() }.then(if (s >= 2) Modifier else Modifier.clip(RoundedCornerShape(rad))).background(bg), Alignment.BottomCenter) {
             CompositionLocalProvider(LocalContentColor provides fg) {
                 AnimatedContent(if (s >= 2) s else 1, transitionSpec = { (slideInVertically(m.spatial(2)) { it / 2 } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { -it / 2 } + fadeOut()) }, label = "dk") { g ->
                     when (g) {
-                        2 -> Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                        2 -> ToolBar(onDone = { ed.sel = null }) {
                             DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
                             DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                             DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
                             DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
                             DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
-                            DockTool(Icons.Rounded.Check, "Done") { ed.sel = null }
                         }
-                        4 -> Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                        4 -> ToolBar(onDone = { ed.sel = null }) {
                             DockTool(Icons.Rounded.Tune, "Edit") { openObjectPanel(ed) }
                             DockTool(Icons.Rounded.LayersClear, "Ungroup") { ed.ungroupSel() }
                             DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
                             DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
                             DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
-                            DockTool(Icons.Rounded.Check, "Done") { ed.sel = null }
                         }
-                        5 -> Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                        5 -> {
                             val n = (ed.sel as? MultiSel)?.ids?.size ?: 0
-                            DockTool(Icons.Rounded.Layers, "Group", enabled = n > 1) { ed.groupSel() }
-                            DockTool(Icons.Rounded.Tune, "Edit", enabled = n > 0) { openObjectPanel(ed) }
-                            DockTool(Icons.Rounded.ContentCopy, "Copy", enabled = n > 0) { ed.duplicate() }
-                            DockTool(Icons.Rounded.Delete, "Delete", danger = true, enabled = n > 0) { ed.deleteSel() }
-                            DockTool(Icons.Rounded.Check, if (n > 0) "$n" else "Done") { ed.exitMulti() }
+                            ToolBar(badge = n, onDone = { ed.exitMulti() }) {
+                                DockTool(Icons.Rounded.Layers, "Group", enabled = n > 1) { ed.groupSel() }
+                                DockTool(Icons.Rounded.Tune, "Edit", enabled = n > 0) { openObjectPanel(ed) }
+                                DockTool(Icons.Rounded.ContentCopy, "Copy", enabled = n > 0) { ed.duplicate() }
+                                DockTool(Icons.Rounded.Delete, "Delete", danger = true, enabled = n > 0) { ed.deleteSel() }
+                            }
                         }
-                        3 -> Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                        3 -> ToolBar(onDone = { ed.sel = null }) {
                             DockTool(Icons.Rounded.Animation, "Transition") { ed.sel?.id?.let { openTransition(ed, it) } }
                             DockTool(Icons.Rounded.Block, "Remove") { ed.removeTransition() }
-                            DockTool(Icons.Rounded.Check, "Done") { ed.sel = null }
                         }
                         else -> Column(Modifier.fillMaxWidth()) {
                             val on = ed.menu
@@ -1562,12 +1567,69 @@ private fun DockItem(on: Boolean, i: Int, icon: androidx.compose.ui.graphics.vec
     }
 }
 
+/** Satu alat di dalam capsule: pil tonal yang memuai (morph) saat ditekan. */
 @Composable
 private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    MorphSurface(onClick, Modifier.size(52.dp, 56.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }, rest = 20.dp, pressed = 14.dp, scale = .92f, enabled = enabled) {
+    MorphSurface(onClick, Modifier.size(62.dp, 54.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }, rest = 27.dp, pressed = 14.dp, scale = .9f, enabled = enabled,
+        color = if (danger && enabled) cs.errorContainer.copy(alpha = .45f) else Color.Transparent) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp); Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
+            Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp); Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = if (danger) cs.error else cs.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * Bar aksi klip, gaya Material 3 Expressive: DUA permukaan terpisah.
+ * - capsule utama (bisa digeser kanan-kiri; tepi memudar bila masih ada isi di luar layar)
+ * - tombol centang di paling kanan dengan bentuk sendiri (scallop / "cookie"), bukan capsule.
+ */
+@Composable
+private fun ToolBar(badge: Int = 0, onDone: () -> Unit, tools: @Composable RowScope.() -> Unit) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
+    val sc = rememberScrollState()
+    val inCap = remember { Animatable(0f) }; val inBtn = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        launch { inCap.animateTo(1f, m.spatial(2)) }
+        delay(70); inBtn.animateTo(1f, m.bounce(2))
+    }
+    val fadeL by animateFloatAsState(if (sc.canScrollBackward) 1f else 0f, tween(160), label = "fl")
+    val fadeR by animateFloatAsState(if (sc.canScrollForward) 1f else 0f, tween(160), label = "fr")
+    Row(Modifier.fillMaxWidth().height(64.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).fillMaxHeight().graphicsLayer { val v = inCap.value; alpha = v.coerceIn(0f, 1f); scaleX = .9f + .1f * v; scaleY = .9f + .1f * v; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f) }
+            .clip(RoundedCornerShape(32.dp)).background(cs.surfaceContainerHigh)) {
+            Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = 6.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically, content = tools)
+            val bgc = cs.surfaceContainerHigh
+            Box(Modifier.align(Alignment.CenterStart).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeL }.background(Brush.horizontalGradient(listOf(bgc, Color.Transparent))))
+            Box(Modifier.align(Alignment.CenterEnd).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeR }.background(Brush.horizontalGradient(listOf(Color.Transparent, bgc))))
+        }
+        DoneBlob(badge, Modifier.graphicsLayer { val v = inBtn.value; scaleX = v; scaleY = v; alpha = v.coerceIn(0f, 1f) }, onDone)
+    }
+}
+
+/** Tombol centang: bentuk scallop 9 lobus yang melicin jadi hampir lingkaran + berputar saat ditekan. */
+@Composable
+private fun DoneBlob(badge: Int, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+    val amp by animateFloatAsState(if (pr) .015f else .07f, m.bounce(1), label = "da")
+    val rot by animateFloatAsState(if (pr) 40f else 0f, m.bounce(2), label = "dr")
+    val sc by animateFloatAsState(if (pr) .9f else 1f, m.bounce(1), label = "ds")
+    val fill = cs.primary; val ink = cs.onPrimary
+    Box(modifier.size(64.dp).graphicsLayer { scaleX = sc; scaleY = sc }.drawBehind {
+        val r = size.minDimension / 2f; val c = Offset(size.width / 2f, size.height / 2f); val path = Path()
+        val n = 120
+        for (i in 0..n) {
+            val a = i.toDouble() / n * PI * 2; val rd = r * (1f - 2f * amp + 2f * amp * ((cos(9 * a).toFloat() + 1f) / 2f))
+            val x = c.x + (cos(a) * rd).toFloat(); val y = c.y + (sin(a) * rd).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        rotate(rot, c) { drawPath(path, fill) }
+    }.clickable(src, null) { hap.confirm(); onClick() }, Alignment.Center) {
+        Ic(Icons.Rounded.Check, tint = ink, size = 30.dp)
+        if (badge > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp).defaultMinSize(20.dp, 20.dp).clip(CircleShape).background(cs.tertiary), Alignment.Center) {
+            Text(badge.toString(), color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(850), modifier = Modifier.padding(horizontal = 4.dp))
         }
     }
 }
