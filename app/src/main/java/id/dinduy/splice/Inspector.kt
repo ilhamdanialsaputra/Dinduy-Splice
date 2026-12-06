@@ -365,7 +365,7 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) 
     Box(Modifier.padding(top = 8.dp).fillMaxWidth().onGloballyPositioned { vw = it.size.width }) {
         Row(Modifier.horizontalScroll(ss).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
             items.forEachIndexed { i, item ->
-                if (i == split && i > 0) Box(Modifier.padding(start = 5.dp, end = 5.dp, bottom = (RAIL_TH.value - 18f) / 2f * 1.dp).size(3.dp, 18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
+                if (i == split && i > 0) Box(Modifier.padding(start = 5.dp, end = 5.dp, bottom = 1.dp * ((RAIL_TH.value - 18f) / 2f)).size(3.dp, 18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
                 RailTile(item, i == sel, selW) { if (i != sel) { hap.tick(); onSel(i) } }
             }
         }
