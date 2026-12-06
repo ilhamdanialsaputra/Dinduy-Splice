@@ -780,7 +780,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMiniEase(e: Eas
 
 fun openCurve(ed: EditorState, id: String, k: String, i: Int) {
     if (ed.playing) ed.pause(); val t0 = ed.t
-    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }) { CurvePage(ed, id, k, i) }
+    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }, frac = .6f) { CurvePage(ed, id, k, i) }
 }
 
 @Composable
@@ -810,6 +810,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     var playing by remember { mutableStateOf(true) }
     var u by remember { mutableFloatStateOf(0f) }
     val jobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val sc = rememberScrollState()
     val liftA by animateFloatAsState(if (dragIdx == 0) 1f else 0f, m.bounce(2), label = "la")
     val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
     fun write(e: Ease) { ed.modify(id) { cl -> cl.copy(kf = cl.kf + (k to (cl.kf[k] ?: emptyList()).mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q })) } }
@@ -833,7 +834,10 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
         if (!playing) return@LaunchedEffect
         var last = androidx.compose.runtime.withFrameNanos { it }; var ph = u * seg
         while (true) {
-            val now = androidx.compose.runtime.withFrameNanos { it }; ph += (now - last) / 1e9; last = now
+            val now = androidx.compose.runtime.withFrameNanos { it }
+            // selama halaman di-scroll, loop pratinjau berhenti sejenak (render stage tiap frame membuat scroll berat)
+            if (sc.isScrollInProgress) { last = now; continue }
+            ph += (now - last) / 1e9; last = now
             val cyc = seg + .5; if (ph >= cyc) ph -= cyc
             seekU((ph / seg).toFloat())
         }
@@ -845,8 +849,8 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val over = remember(ease) { overshoots(ease) }
     val name = PRESETS.firstOrNull { sameE(it.second, ease) }?.first ?: "Custom"
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 24.dp + navBottom())) {
-        // ---- header ----
+    Column(Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp)) {
+        // ---- header (tetap di atas, tidak ikut scroll) ----
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() }, size = 44.dp)
             Column(Modifier.weight(1f).padding(start = 2.dp)) {
@@ -857,9 +861,10 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
             IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 44.dp)
             IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 44.dp)
         }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sc).padding(bottom = 24.dp + navBottom())) {
         // ---- grafik interaktif ----
         BoxWithConstraints(Modifier.padding(top = 4.dp).fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().height(maxWidth * 1.08f).clip(RoundedCornerShape(32.dp)).background(cs.surfaceContainer)) {
+            Column(Modifier.fillMaxWidth().height((maxWidth * .64f).coerceIn(190.dp, 270.dp)).clip(RoundedCornerShape(32.dp)).background(cs.surfaceContainer)) {
                 Row(Modifier.padding(start = 14.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(name, Modifier.clip(RoundedCornerShape(12.dp)).background(cs.primaryContainer).padding(horizontal = 10.dp, vertical = 5.dp), color = cs.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
                     AnimatedVisibility(over, enter = scaleIn(m.bounce(2)), exit = scaleOut(m.bounce(2))) {
@@ -1022,6 +1027,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
             else -> "Holds the start value, then jumps at the end. Pick a smooth preset to edit the handles."
         }
         Text(hint, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 14.sp)
+        }
     }
 }
 

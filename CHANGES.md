@@ -144,3 +144,8 @@ Tidak ada toolchain di lingkungan penulisan: kode di-review manual sebagai compi
 - Ketukan di titik yang juga kena objek terseleksi (walau tertutup objek lain di atasnya) mempertahankan seleksi. Objek lain terpilih hanya bila diketuk di bagian yang tidak tertutup/tidak kena seleksi.
 - Ketukan pada anggota seleksi sendiri tetap memakai aturan sentuh bertingkat group (masuk ke anak).
 - Risiko: objek yang seluruhnya berada di bawah seleksi tidak bisa dipilih lewat preview (pilih lewat timeline/hierarki). Memakai `ed.pick(..., only)` per klip seleksi (biaya kecil, hanya saat sentuh awal).
+
+## Tambahan tugas 2: sheet Motion curve
+- Akar masalah: sub-halaman selalu memaksa sheet ke tinggi penuh (`panelBig = true`), grafik setinggi 1,08x lebar layar, header ikut ter-scroll, transisinya geser horizontal, dan loop pratinjau menggerakkan playhead (render stage) tiap frame, termasuk saat jari men-scroll.
+- Perubahan: `SubSpec`/`panelSub` punya `frac` opsional (tinggi sheet sendiri); Motion curve memakai 0,6 tinggi layar dan tinggi sheet berpindah dengan pegas (bisa tetap ditarik ke penuh lewat handle). Grafik diperpendek (0,64x lebar, 190-270 dp). Transisi ke/dari halaman ini morph: sheet memuai/menyusut, isi naik-turun + skala dengan pegas. Header (kembali, reset, undo/redo) tetap di atas; hanya isi yang scroll. Loop pratinjau berhenti sejenak selama scroll berlangsung.
+- Risiko: tinggi 0,6 dan rasio grafik perlu dicoba di HP; halaman sub lain tidak berubah (frac = null, perilaku lama).

@@ -148,7 +148,8 @@ class SettleUi(val id: String, val dx: Float, val dy: Float)
 /** drag titik keyframe yang sedang berlangsung: `ts` = waktu-waktu awal (lokal klip), `delta` = geseran sekarang (dtk) */
 class KdUi(val id: String, val ts: List<Double>, val delta: Double)
 class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val content: @Composable () -> Unit)
-class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val content: @Composable () -> Unit)
+/** `frac` != null: halaman sub memakai tinggi sheet sendiri (pecahan tinggi layar, bukan layar penuh) dan transisinya morph vertikal */
+class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val frac: Float?, val content: @Composable () -> Unit)
 
 enum class HitKind { None, Ruler, Join, Handle, Kd, Clip }
 class Hit(val kind: HitKind, val clip: Clip? = null, val side: Char = 'r', val kfT: Double = 0.0)
@@ -515,7 +516,7 @@ class EditorState(val app: AppState, first: Project) {
     /* ---------- panel ---------- */
     fun openPanel(spec: PanelSpec) { if (panel != null) closePanel(); if (playing) pause(); menu = false; panelBig = false; panelDragDp = null; panel = spec }
     fun closePanel() { val p = panel ?: return; while (subs.isNotEmpty()) subs.removeAt(subs.lastIndex).onClose(); panel = null; panelDragDp = null; p.onClose() }
-    fun panelSub(onClose: () -> Unit = {}, content: @Composable () -> Unit) { subs.add(SubSpec(onClose, panelBig, content)); panelBig = true; panelDragDp = null }
+    fun panelSub(onClose: () -> Unit = {}, frac: Float? = null, content: @Composable () -> Unit) { subs.add(SubSpec(onClose, panelBig, frac, content)); panelBig = frac == null; panelDragDp = null }
     fun panelBack() { if (subs.isEmpty()) return; val r = subs.removeAt(subs.lastIndex); r.onClose(); panelBig = r.bigBefore; panelDragDp = null }
     fun back(): Boolean { if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel != null) { closePanel(); return true }; return false }
 
@@ -1602,7 +1603,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 else { reveal.animateTo(0f, androidx.compose.animation.core.spring(1f, 520f, .0005f)); mounted = null; ready[0] = false }
             }
             val spec = ed.panel ?: mounted
-            val normal = if (spec != null) min(H.value * spec.frac, H.value - topH.value - 130f) else 0f
+            val subFrac = ed.subs.lastOrNull()?.frac
+            val normal = if (spec != null) min(H.value * (subFrac ?: spec.frac), H.value - topH.value - 130f) else 0f
             val full = H.value - topH.value - 88f
             val live = ed.panelDragDp ?: if (ed.panelBig) full else normal
             val keep = remember { FloatArray(1) }
@@ -1724,10 +1726,16 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
             }) {
                 val tOrg = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
                 val ease = CubicBezierEasing(.2f, 0f, 0f, 1f)
-                AnimatedContent(spec to ed.subs.size, transitionSpec = {
+                AnimatedContent(Triple(spec, ed.subs.size, ed.subs.lastOrNull()?.frac), transitionSpec = {
+                    val compactSub = targetState.third != null || initialState.third != null
                     if (targetState.first !== initialState.first) {
                         (fadeIn(tween(220, 90)) + androidx.compose.animation.scaleIn(tween(320, easing = ease), .95f, tOrg) + slideInVertically(tween(320, easing = ease)) { it / 16 }) togetherWith
                             (fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(200, easing = ease), .98f, tOrg))
+                    } else if (compactSub) {
+                        // halaman sub berukuran sendiri (mis. Motion curve): sheet memuai/menyusut dengan pegas, isi naik-turun + skala (morph)
+                        val fwd = targetState.second > initialState.second
+                        (androidx.compose.animation.scaleIn(spring<Float>(.85f, 480f), if (fwd) .92f else 1.04f, tOrg) + slideInVertically(spring<IntOffset>(.9f, 480f)) { if (fwd) it / 8 else -it / 12 } + fadeIn(tween(160, 40))) togetherWith
+                            (androidx.compose.animation.scaleOut(tween(180, easing = ease), if (fwd) .96f else .92f, tOrg) + fadeOut(tween(90)))
                     } else {
                         val fwd = targetState.second > initialState.second
                         (androidx.compose.animation.slideInHorizontally(tween(300, easing = ease)) { if (fwd) it / 6 else -it / 6 } + fadeIn(tween(240, 60))) togetherWith

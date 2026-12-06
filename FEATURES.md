@@ -57,3 +57,4 @@
 - [x] Pratinjau: slot putus-putus, dua slot untuk tukar, bar tebal + celah pegas untuk baris baru; lane muncul/menutup dengan animasi.
 - [x] Auto-scroll vertikal saat drag mendekati tepi atas/bawah; haptik tick antar-target, confirm saat lepas.
 - [ ] Belum dibuild/diuji di perangkat: cek kalibrasi zona drop dan kenyamanan auto-scroll.
+- [x] Motion curve: sheet lebih pendek (0,6 tinggi layar), grafik lebih ringkas, morph tinggi + isi dengan pegas, header tetap, scroll lebih responsif (pratinjau jeda saat scroll).
