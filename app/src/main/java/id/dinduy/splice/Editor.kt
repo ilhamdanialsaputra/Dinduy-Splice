@@ -1803,14 +1803,27 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
                         // halaman sub berukuran sendiri (mis. Motion curve): sheet flat memuai/menyusut (spring tinggi), isi lama memudar cepat
                         // sambil terangkat sedikit, isi baru naik pelan dari bawah ke tempatnya (maju); mundur: kebalikannya
                         val fwd = targetState.second > initialState.second
-                        (fadeIn(tween(240, 90)) + slideInVertically(tween(360, easing = ease)) { if (fwd) it / 14 else -it / 20 }) togetherWith
-                            (fadeOut(tween(90)) + androidx.compose.animation.slideOutVertically(tween(260, easing = ease)) { if (fwd) -it / 28 else it / 14 })
+                        if (fwd) (fadeIn(tween(240, 90)) + slideInVertically(tween(360, easing = ease)) { it / 14 }) togetherWith
+                            (fadeOut(tween(90)) + androidx.compose.animation.slideOutVertically(tween(260, easing = ease)) { -it / 28 })
+                        // mundur: sheet curva turun menutup ke arah rel; inspektur (menempel di dasar sheet) tersingkap di tempatnya, tidak bergerak
+                        else fadeIn(tween(200, 70)) togetherWith
+                            (fadeOut(tween(120)) + androidx.compose.animation.slideOutVertically(tween(280, easing = ease)) { it / 10 })
                     } else {
                         val fwd = targetState.second > initialState.second
                         (androidx.compose.animation.slideInHorizontally(tween(300, easing = ease)) { if (fwd) it / 6 else -it / 6 } + fadeIn(tween(240, 60))) togetherWith
                             (androidx.compose.animation.slideOutHorizontally(tween(260, easing = ease)) { if (fwd) -it / 6 else it / 6 } + fadeOut(tween(110)))
                     }
-                }, label = "sub") { st -> if (st.second == 0) st.first.content() else st.third?.content?.invoke() }
+                }, label = "sub") { st ->
+                    if (st.second == 0) {
+                        val dpH = st.first.dp
+                        // isi inspektur berukuran tetap & menempel di DASAR sheet: saat sheet curva memuai/menyusut, rel tidak ikut naik-turun / melayang di tengah
+                        if (dpH != null && st.first.flat) Box(Modifier.fillMaxSize().layout { mea, c ->
+                            val h = ((dpH + nav.value - 8f) * density).roundToInt()
+                            val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, h))
+                            layout(c.maxWidth, c.maxHeight) { pl.place(0, c.maxHeight - h) }
+                        }) { st.first.content() } else st.first.content()
+                    } else st.third?.content?.invoke()
+                }
             }
         }
       }

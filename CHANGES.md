@@ -211,3 +211,7 @@ Jarak rel ke tepi bawah 8 -> 22 dp, tinggi sheet inspektur 296 -> 314 dp (header
 - `flat` berlaku untuk seluruh sheet inspektur termasuk sub-halaman Motion curve (latar = latar editor, tanpa pegangan). Tidak ada lagi pergantian warna/pegangan saat pindah halaman.
 - Transisi inspektur <-> curva: shared-axis vertikal tanpa scale. Sheet memuai/menyusut dengan spring tinggi, isi lama memudar cepat sambil terangkat sedikit, isi baru naik pelan ke tempatnya; mundur kebalikannya. Grafik tetap "menggambar dirinya".
 - `CurvePage`: bingkai kartu grafik dihapus (latar = editor); badge nama preset & "Overshoots", subjudul header, label sumbu (0%/100%, waktu) dihapus. Header = tombol back + nama properti + reset/undo/redo. Di atas grafik tinggal persen + play. Tinggi sheet curva .66 -> .62.
+
+## Revisi: transisi curva -> inspektur
+- Isi inspektur (flat, `dp` != null) sekarang berukuran tetap dan menempel di dasar sheet (bukan di atas), jadi saat sheet memuai/menyusut rel tidak melayang/bergeser mengikuti tinggi.
+- Mundur dari curva: isi curva memudar sambil turun mengikuti tepi sheet yang menyusut; inspektur tersingkap di tempatnya (fade-in, tanpa geser). Maju tidak berubah.
