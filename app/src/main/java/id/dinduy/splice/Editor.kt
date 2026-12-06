@@ -413,7 +413,29 @@ class EditorState(val app: AppState, first: Project) {
     fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); stackJob?.cancel(); exportWatch?.cancel(); engine.onPreparing = null; audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders() }
 
     /* ---------- props / keyframes ---------- */
-    fun setProp(id: String, k: String, v: Double) { if (project.isLockedId(id)) { lockedToast(); return }; project = setObjProp(project, id, k, v, t) }
+    fun setProp(id: String, k: String, v: Double) {
+        if (project.isLockedId(id)) { lockedToast(); return }
+        if (autoGuard(id, k)) return
+        project = setObjProp(project, id, k, v, t)
+    }
+    /* ---------- auto-keyframe: umpan balik ---------- */
+    private val autoNoted = HashSet<String>(); private var outToastAt = 0L
+    /** klip / group sedang "auto" (armed): ada key di properti keyable mana pun */
+    fun isAuto(id: String): Boolean { val c = project.find(id)?.c ?: project.group(id)?.asClip() ?: return false; return isArmed(c) }
+    /**
+     * true = perubahan DITOLAK (klip armed tapi playhead di luar rentangnya; toast, tidak mengubah apa pun).
+     * Selain itu, toast satu kali per klip per sesi saat auto-keyframe pertama kali bekerja.
+     */
+    private fun autoGuard(id: String, k: String): Boolean {
+        val c = project.find(id)?.c ?: project.group(id)?.asClip() ?: return false
+        if (autoKeyBlocked(c, k, t)) {
+            val n = SystemClock.uptimeMillis()
+            if (n - outToastAt > 1500) { outToastAt = n; Toasts.show("Move the playhead inside this clip"); hap.tick() }
+            return true
+        }
+        if (isArmed(c) && isKeyable(c, k) && autoNoted.add(id)) Toasts.show("Auto-keyframe on for this clip")
+        return false
+    }
     private var lockToastAt = 0L
     fun lockedToast() { val n = SystemClock.uptimeMillis(); if (n - lockToastAt > 1500) { lockToastAt = n; Toasts.show("Locked — unlock to edit"); hap.tick() } }
     /** nilai properti klip ATAU group di playhead */
@@ -425,6 +447,7 @@ class EditorState(val app: AppState, first: Project) {
         for (id in tops) {
             val cur = objVal(id, k)
             val nv = if (k == "s") cur * (v / avg.coerceAtLeast(1e-6)) else cur + (v - avg)
+            if (autoGuard(id, k)) continue
             project = setObjProp(project, id, k, nv, t)
         }
     }
@@ -437,7 +460,7 @@ class EditorState(val app: AppState, first: Project) {
         project = project.mapClip(id) { toggleKeyProp(it, k, tl2) }; hap.click(); commit()
     }
     fun keyNow(id: String) { project = project.mapClip(id) { keyHere(it, t) }; hap.click(); commit() }
-    fun allKf(c: Clip): List<Double> = kfTimes(c).map { r3(c.start + it) }.sorted()
+    fun allKf(c: Clip): List<Double> = kfTimesVisible(c).map { r3(c.start + it) }.sorted()
 
     /* ---------- actions ---------- */
     fun addClip(c: Clip, mode: String) { project = placeNew(project, c, mode); commit(); sel = ClipSel(c.id); hap.confirm() }
@@ -538,7 +561,7 @@ class EditorState(val app: AppState, first: Project) {
                 if (x < x0 || x > x1) return@forEach
                 val selected = (sel as? ClipSel)?.id == c.id
                 if (selected) { if (x - x0 <= 22 * d) return Hit(HitKind.Handle, c, 'l'); if (x1 - x <= 22 * d) return Hit(HitKind.Handle, c, 'r') }
-                if (y >= top + (CH.value - 28f) * d) for (kt in kfTimes(c)) { val kx = x0 + (x1 - x0) * (kt / c.dur).toFloat(); if (abs(x - kx) <= 16 * d) return Hit(HitKind.Kd, c, kfT = kt) }
+                if (y >= top + (CH.value - 28f) * d) for (kt in kfTimesVisible(c)) { val kx = x0 + (x1 - x0) * (kt / c.dur).toFloat(); if (abs(x - kx) <= 16 * d) return Hit(HitKind.Kd, c, kfT = kt) }
                 return Hit(HitKind.Clip, c)
             }
         }
@@ -642,9 +665,11 @@ class EditorState(val app: AppState, first: Project) {
     /* ---------- trim ---------- */
     private var tId = ""; private var tSide = 'r'; private var tStart = 0.0; private var tDur = 0.0; private var tIn = 0.0
     private var tPrev: Clip? = null; private var tNext: Clip? = null
+    /** key klip saat trim dimulai: trim kiri selalu menghitung ulang dari sini (tanpa akumulasi pembulatan) */
+    private var tKf0: Map<String, List<Kf>> = emptyMap()
     fun trimInit(id: String, side: Char) {
         if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
-        val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn
+        val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf
         val tr = project.tracks[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); hap.tick()
     }
     fun trimMove(dxPx: Float, d: Float) {
@@ -660,7 +685,10 @@ class EditorState(val app: AppState, first: Project) {
             val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0; val bk = if (c.type == "media") tIn / c.speed else Double.POSITIVE_INFINITY
             val lo = min(max(minS, tStart - bk), endF - .2); val hi = endF - .2
             val ns = min(max(sn.first, lo), hi)
-            modify(tId) { it.copy(start = r3(ns), dur = r3(endF - ns), inn = if (it.type == "media") max(0.0, tIn + (ns - tStart) * it.speed) else it.inn) }
+            // key tersimpan dalam waktu LOKAL (relatif start): geser sebesar (startLama - startBaru) supaya waktu ABSOLUT-nya tetap.
+            // Key di luar rentang baru tidak dihapus (waktu lokal boleh negatif / > dur) dan muncul lagi bila klip dipanjangkan.
+            val ns2 = r3(ns)
+            modify(tId) { it.copy(start = ns2, dur = r3(endF - ns2), inn = if (it.type == "media") max(0.0, tIn + (ns2 - tStart) * it.speed) else it.inn, kf = shiftKf(tKf0, tStart - ns2)) }
         }
     }
     fun trimEnd() { snapLine = null; trimming = null; commit() }
@@ -1103,7 +1131,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         if (dragging) wasDragging = true
         else if (wasDragging) { wasDragging = false; tilt.snapTo((ed.dragVel * .22f).coerceIn(-5f, 5f)); ed.dragVel = 0f; tilt.animateTo(0f, spring<Float>(.35f, 280f)) }
     }
-    val kfs = remember(c.kf) { kfTimes(c) }
+    val kfs = remember(c.kf, c.dur) { kfTimesVisible(c) }
     Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(winOff, 0) }.width(w).height(CH).graphicsLayer {
         val dg = ed.drag; val s = ed.settle; val mine = dg != null && dg.id == c.id
         var tx = 0f; var ty = 0f

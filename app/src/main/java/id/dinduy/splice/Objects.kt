@@ -101,7 +101,7 @@ fun objValue(p: Project, id: String, k: String, t: Double): Double {
     return 0.0
 }
 
-/** Ubah properti objek tanpa membuat keyframe baru (aturan sama dengan setPropAt). */
+/** Ubah properti objek (klip ATAU group) lewat setPropAt: base bila belum armed, auto-keyframe di playhead bila sudah armed. */
 fun setObjProp(p: Project, id: String, k: String, v: Double, t: Double): Project {
     if (p.find(id) != null) return p.mapClip(id) { setPropAt(it, k, v, t) }
     val g = p.group(id) ?: return p
@@ -115,7 +115,7 @@ fun keyObject(p: Project, id: String, t: Double): Project {
 }
 
 fun objKfTimes(p: Project, id: String): List<Double> {
-    p.find(id)?.c?.let { c -> return kfTimes(c).map { r3(c.start + it) } }
+    p.find(id)?.c?.let { c -> return kfTimesVisible(c).map { r3(c.start + it) } }
     p.group(id)?.let { return kfTimes(it.asClip()) }
     return emptyList()
 }

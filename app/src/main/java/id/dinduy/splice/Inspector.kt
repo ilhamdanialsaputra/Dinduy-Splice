@@ -297,7 +297,9 @@ private fun KeyStrip(ed: EditorState, id: String) {
 fun KfStatus(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     val times = ed.allKf(c); val at = times.any { abs(it - ed.t) < .04 }; val idx = times.count { it <= ed.t + .04 }
-    StatusLine(if (times.isEmpty()) "No keyframes yet" else if (at) "On keyframe $idx of ${times.size}" else if (times.size == 1) "1 keyframe" else "${times.size} keyframes", times.isNotEmpty(), at)
+    val auto = isArmed(c)   // klip sudah punya key -> perubahan berikutnya auto-keyframe di playhead
+    val base = if (times.isEmpty()) (if (auto) "Keys outside this clip" else "No keyframes yet") else if (at) "On keyframe $idx of ${times.size}" else if (times.size == 1) "1 keyframe" else "${times.size} keyframes"
+    StatusLine(if (auto) "$base · Auto" else base, times.isNotEmpty(), at)
 }
 
 /* ---------- rel properti: satu baris chip yang memuai (morph) + satu panel kontrol di bawahnya ---------- */
@@ -540,7 +542,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
 private class KGroup(var x: Float, val ts: MutableList<Double>)
 private fun kGroups(c: Clip, cur: Double, w: Float, span: Float, dn: Float): List<KGroup> {
     val p = w / span; val half = w / 2; val gs = ArrayList<KGroup>()
-    for (t in kfTimes(c)) {
+    for (t in kfTimesVisible(c)) {
         val x = half + ((t - cur) * p).toFloat(); if (x < -24 * dn || x > w + 24 * dn) continue
         val g = gs.lastOrNull()
         if (g != null && x - g.x < 26 * dn) { g.ts.add(t); g.x = (g.x * (g.ts.size - 1) + x) / g.ts.size } else gs.add(KGroup(x, mutableListOf(t)))

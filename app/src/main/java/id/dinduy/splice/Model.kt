@@ -215,27 +215,49 @@ fun upsertKf(c: Clip, k: String, t: Double, v: Double): Clip {
     return c.copy(kf = c.kf + (k to a))
 }
 
-/** Keyframe HANYA dibuat lewat tombol Keyframe di inspektur: pasang satu key di waktu ini untuk semua properti (tanpa key tersembunyi di detik 0). */
+/** Tombol Keyframe (pemicu manual): pasang satu key di waktu ini untuk semua properti (tanpa key tersembunyi di detik 0). Setelah ada key, klip "armed" dan perubahan berikutnya auto-key (lihat setPropAt). */
 fun keyAll(c0: Clip, tl2: Double): Clip {
     var c = c0; val t = r3(tl2.coerceIn(0.0, c.dur))
     keyedProps(c).forEach { k -> c = upsertKf(c, k, t, valOf(c, k, t)) }
     return c
 }
 
+/* ---------- auto-keyframe ---------- */
+
+/** "Armed" = klip punya >= 1 keyframe di properti keyable mana pun. Diturunkan dari data (tanpa state tersimpan): hapus key terakhir -> otomatis tidak armed. */
+fun isArmed(c: Clip): Boolean = keyedProps(c).any { !c.kf[it].isNullOrEmpty() }
+fun isKeyable(c: Clip, k: String): Boolean = k in keyedProps(c)
+
+/** true bila perubahan properti ini HARUS ditolak: klip armed, properti keyable, tetapi playhead di luar rentang klip. */
+fun autoKeyBlocked(c: Clip, k: String, tNow: Double): Boolean {
+    if (!isArmed(c) || !isKeyable(c, k)) return false
+    val tl = tNow - c.start
+    return tl < -.001 || tl > c.dur + .001
+}
+
+/** Pasang key "snapshot" di waktu lokal t untuk SEMUA properti yang belum punya key di t (nilai yang sedang berlaku). Key yang sudah ada tidak disentuh. */
+private fun snapshotKeys(c0: Clip, t: Double): Clip {
+    var c = c0
+    for (k in keyedProps(c0)) if (kfNear(c, k, t) < 0) c = upsertKf(c, k, t, valOf(c, k, t))
+    return c
+}
+
 /**
- * Ubah nilai properti TANPA menambah keyframe baru:
- *  - properti belum punya keyframe  -> ubah nilai dasar (base)
- *  - playhead tepat di sebuah key   -> ubah nilai key itu saja
- *  - playhead di antara key         -> geser seluruh animasi properti itu sebesar selisihnya (bentuk animasi tetap)
+ * SATU fungsi murni untuk semua jalur ubah-nilai (stage, inspektur, multi-select, group):
+ *  - properti non-keyable, atau klip belum armed (belum punya key sama sekali) -> ubah nilai dasar (base), tidak ada key;
+ *  - klip armed + properti keyable -> auto-keyframe di playhead:
+ *      sudah ada key di t (toleransi .04 dtk, sama dengan upsertKf) -> perbarui key itu;
+ *      belum ada -> buat snapshot di t untuk semua keyedProps (nilai yang berlaku), lalu terapkan perubahan.
+ *  - klip armed tapi playhead di luar rentang klip -> klip dikembalikan apa adanya (pemanggil memberi toast; lihat autoKeyBlocked).
+ * Satu gestur = satu key: update berikutnya di playhead yang sama menemukan key tadi dan hanya memperbaruinya.
  */
 fun setPropAt(c: Clip, k: String, v: Double, tNow: Double): Clip {
-    val tl2 = (tNow - c.start).coerceIn(0.0, c.dur)
-    val a = c.kf[k]
-    if (a.isNullOrEmpty()) return setBase(c, k, v)
-    val i = a.indexOfFirst { abs(it.t - tl2) < .04 }
-    if (i >= 0) return c.copy(kf = c.kf + (k to a.mapIndexed { j, q -> if (j == i) q.copy(v = v) else q }))
-    val d = v - evalProp(c, k, tl2)
-    return c.copy(kf = c.kf + (k to a.map { it.copy(v = it.v + d) }))
+    if (!isKeyable(c, k) || !isArmed(c)) return setBase(c, k, v)
+    val tl = tNow - c.start
+    if (tl < -.001 || tl > c.dur + .001) return c
+    val t = r3(tl.coerceIn(0.0, c.dur))
+    val base = if (kfNear(c, k, t) >= 0) c else snapshotKeys(c, t)
+    return upsertKf(base, k, t, v)
 }
 
 fun kfNear(c: Clip, k: String, tl: Double) = (c.kf[k] ?: emptyList()).indexOfFirst { abs(it.t - tl) < .04 }
@@ -259,7 +281,15 @@ fun keyHere(c0: Clip, tNow: Double): Clip {
     return keyAll(c0, t)
 }
 
+/** Semua waktu key (lokal klip), TERMASUK key yang jatuh di luar 0..dur (tersimpan setelah trim; muncul lagi bila klip dipanjangkan). */
 fun kfTimes(c: Clip): List<Double> = c.kf.values.flatten().map { r3(it.t) }.distinct().sorted()
+
+/** Hanya key yang terlihat (0..dur): untuk tampilan, hit-test, navigasi prev/next, dan drag. */
+fun kfTimesVisible(c: Clip): List<Double> = kfTimes(c).filter { it >= -.0015 && it <= c.dur + .0015 }
+
+/** Geser waktu lokal semua key sebesar d detik (urutan terjaga). Dipakai trim kiri: d = startLama - startBaru -> waktu ABSOLUT key tidak berubah. */
+fun shiftKf(kf: Map<String, List<Kf>>, d: Double): Map<String, List<Kf>> =
+    if (abs(d) < 1e-9) kf else kf.mapValues { (_, l) -> l.map { it.copy(t = r3(it.t + d)) } }
 
 /**
  * Batas geser aman untuk sekelompok key (waktu `ts`): tetap di dalam klip dan TIDAK melewati / menimpa key lain
@@ -268,7 +298,7 @@ fun kfTimes(c: Clip): List<Double> = c.kf.values.flatten().map { r3(it.t) }.dist
 fun clampKfDelta(c: Clip, ts: List<Double>, d: Double): Double {
     if (ts.isEmpty()) return 0.0
     val a = ts.min(); val z = ts.max()
-    val others = kfTimes(c).filter { o -> ts.none { abs(it - o) < .0015 } }
+    val others = kfTimesVisible(c).filter { o -> ts.none { abs(it - o) < .0015 } }
     val prev = others.lastOrNull { it < a - .0015 }; val next = others.firstOrNull { it > z + .0015 }
     val lo = (prev?.let { it + .05 } ?: 0.0) - a; val hi = (next?.let { it - .05 } ?: c.dur) - z
     return if (lo > hi) 0.0 else d.coerceIn(lo, hi)

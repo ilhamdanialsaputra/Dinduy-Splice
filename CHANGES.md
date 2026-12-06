@@ -34,3 +34,43 @@ Tidak ada toolchain di lingkungan penulisan: kode di-review manual sebagai compi
 - Kecepatan export 1080p30 2 layer; kemampuan decoder paralel di HP pemilik.
 - `PerformancePoint(w,h,fps)`/`covers()` dipakai untuk kapasitas decode (API 29).
 - Data proxy video lama (versi sebelumnya) tetap dipakai; format data proyek tidak berubah.
+
+
+---
+
+# Tugas 1: auto-keyframe + bug trim kiri
+
+## File diubah
+`Model.kt`, `Objects.kt`, `Editor.kt`, `Inspector.kt`, `ObjectsUI.kt`, `FEATURES.md`, `CHANGES.md`. Tidak ada file baru, tidak ada field data baru (format proyek lama tetap terbaca).
+
+## A. Auto-keyframe
+**Akar masalah.** `setPropAt` hanya mengubah base / key yang tepat di playhead / menggeser seluruh animasi; key hanya lahir dari `keyHere`/`keyAll` (tombol).
+**Perubahan.**
+- `Model.kt`: `isArmed(c)`, `isKeyable(c, k)`, `autoKeyBlocked(c, k, tNow)`, `snapshotKeys` (private), dan `setPropAt` ditulis ulang. Ini SATU-SATUNYA fungsi yang dilewati stage, inspektur, multi-select, dan group (`setObjProp` -> `setPropAt`), jadi group yang nanti menjadi klip (tugas 3) otomatis ikut.
+- Aturan `setPropAt`: non-keyable / belum armed -> `setBase`; armed -> bila properti k sudah punya key dalam .04 dtk dari playhead, perbarui key itu; bila belum, `snapshotKeys` memasang key di t untuk semua `keyedProps` yang belum punya key di t (nilai yang sedang berlaku, mis. hasil interpolasi), baru `upsertKf` menerapkan nilai. Armed + playhead di luar klip -> klip dikembalikan apa adanya.
+- Satu gestur = satu key: playhead tidak bergerak selama gestur, jadi update ke-2 dst. menemukan key yang dibuat update pertama (x dan y, atau s/r/x/y saat cubit, jatuh di key yang sama). Undo tetap satu langkah karena `commit()` hanya dipanggil di akhir gestur (tidak berubah).
+- `Editor.kt`: `setProp`/`setMulti` memanggil `autoGuard` (toast "Move the playhead inside this clip" dengan throttle 1,5 dtk; toast "Auto-keyframe on for this clip" sekali per klip per sesi) dan `isAuto(id)`. Multi-select: tiap klip dinilai sendiri lewat `setObjProp`.
+- `Inspector.kt` / `ObjectsUI.kt`: baris status kartu animasi menambah " · Auto" bila armed (klip dan group).
+- Tombol Keyframe manual (`keyHere`, `toggleKeyProp`) tidak diubah.
+**Alasan.** Armed diturunkan dari data (bukan flag) supaya menghapus key terakhir otomatis mengembalikan perilaku base, dan tidak ada field baru yang bisa tidak sinkron / merusak data lama.
+
+## B. Trim kiri menggeser keyframe
+**Akar masalah.** Waktu key lokal terhadap `Clip.start`; `trimMove` sisi kiri hanya mengubah `start`, `dur`, `inn`, sehingga waktu absolut semua key ikut bergeser.
+**Perubahan.**
+- `Model.kt`: `shiftKf(kf, d)` dan `kfTimesVisible(c)` (key di 0..dur).
+- `Editor.kt`: `trimInit` menyimpan `tKf0`; `trimMove` sisi 'l' menulis `kf = shiftKf(tKf0, startLama - startBaru)` dihitung dari key awal gestur (tanpa akumulasi pembulatan). `dur` kini `r3(endF - r3(ns))` supaya ujung kanan tetap persis.
+- Key di luar rentang TIDAK dihapus (waktu lokal boleh negatif / > dur). `evalProp` tetap benar (clamp ke key pertama/terakhir, interpolasi biasa).
+- Audit asumsi "key di 0..dur": `clampKfDelta` (key luar tidak lagi dianggap tetangga), `Editor.hit` Kd, `allKf` (prev/next + status), `ClipView`, `kGroups` (KeyScrub), `objKfTimes` kini memakai `kfTimesVisible`. `moveKfGroup` hanya menyentuh waktu yang diberikan (visible).
+- Operasi lain yang mengubah `start`: drag antar baris (`dropClip`), ripple `insertAtPlayhead`, `dupClip` memindahkan SELURUH klip (key ikut, relatif start) -> benar, tidak diubah. `splitClip` sudah benar. Ganti speed hanya mengubah `dur`, key tidak diskalakan (perilaku lama).
+
+## Asumsi
+- Group (waktu absolut, rentang tak terbatas) memakai fungsi yang sama: group yang sudah punya key ikut auto-key; tidak pernah kena toast "di luar klip".
+- Keyframe baru dari auto-key memakai easing default (sama seperti tombol).
+- Bila properti k sudah punya key di t tetapi properti lain tidak (setelah hapus key per-properti), hanya k yang diperbarui; tidak ada snapshot paksa.
+- Toast "Auto-keyframe on" muncul pada edit keyable pertama di klip armed, termasuk bila hanya memperbarui key yang ada.
+
+## Risiko
+- Perilaku lama "geser seluruh animasi bila di antara key" hilang total (diminta pemilik).
+- Gestur dengan playhead yang bergerak saat menyentuh (mis. autoscroll) bisa membuat >1 key; stage/dial tidak menggerakkan playhead.
+- Klip armed yang semua key-nya di luar rentang tetap armed: edit di klip itu membuat key baru (bukan mengubah base).
+- Belum dikompilasi di lingkungan ini (tanpa Kotlin/Android SDK).
