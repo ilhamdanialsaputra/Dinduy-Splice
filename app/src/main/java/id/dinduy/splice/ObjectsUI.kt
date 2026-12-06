@@ -72,7 +72,7 @@ fun openEdit(ed: EditorState, id: String) {
 fun openObjectPanel(ed: EditorState) {
     if (ed.selIds.isEmpty()) return
     if (ed.playing) ed.pause()
-    ed.openPanel(PanelSpec(.52f, onClose = { ed.commit() }, fromDock = true) { ObjectPanel(ed) })
+    ed.openPanel(PanelSpec(.44f, onClose = { ed.commit() }, fromDock = true) { ObjectPanel(ed) })
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {

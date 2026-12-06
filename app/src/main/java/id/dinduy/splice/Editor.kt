@@ -149,7 +149,8 @@ class DragUi(val id: String, val ox: Float, val oy: Float, val slot: Drop?)
 class SettleUi(val id: String, val dx: Float, val dy: Float)
 /** drag titik keyframe yang sedang berlangsung: `ts` = waktu-waktu awal (lokal klip), `delta` = geseran sekarang (dtk) */
 class KdUi(val id: String, val ts: List<Double>, val delta: Double)
-class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val content: @Composable () -> Unit)
+/** [dp] != null: tinggi sheet normal PERSIS sebesar itu (tanpa nav bar; ditambahkan otomatis), bukan pecahan layar. */
+class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val dp: Float? = null, val content: @Composable () -> Unit)
 /** `frac` != null: halaman sub memakai tinggi sheet sendiri (pecahan tinggi layar, bukan layar penuh) dan transisinya morph vertikal */
 class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val frac: Float?, val content: @Composable () -> Unit)
 
@@ -1663,7 +1664,11 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             }
             val spec = ed.panel ?: mounted
             val subFrac = ed.subs.lastOrNull()?.frac
-            val normal = if (spec != null) min(H.value * (subFrac ?: spec.frac), H.value - topH.value - 130f) else 0f
+            val navDp = navBottom().value
+            val normal = if (spec != null) {
+                val want = if (subFrac != null) H.value * subFrac else if (spec.dp != null) spec.dp + navDp else H.value * spec.frac
+                min(want, H.value - topH.value - 130f)
+            } else 0f
             val full = H.value - topH.value - 88f
             val live = ed.panelDragDp ?: if (ed.panelBig) full else normal
             val keep = remember { FloatArray(1) }

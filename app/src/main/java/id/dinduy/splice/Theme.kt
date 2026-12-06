@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
@@ -85,7 +87,10 @@ fun DinduyTheme(s: Settings, content: @Composable () -> Unit) {
     val typo = remember(font) { Typography().withFont(font) }
     val motion = remember { Motion("expressive") }
     val hap = remember(view) { Haptics(view) }.also { it.enabled = s.haptics }
-    CompositionLocalProvider(LocalMotion provides motion, LocalHaptics provides hap, LocalSettings provides s) {
+    // ambang geser lebih kecil untuk SEMUA gestur di app (horizontalScroll capsule clip, preset curva, swatch, penggaris, dll.): geser terasa langsung, bukan "telat"
+    val baseVc = LocalViewConfiguration.current
+    val fastVc = remember(baseVc) { object : ViewConfiguration by baseVc { override val touchSlop: Float get() = baseVc.touchSlop * .6f } }
+    CompositionLocalProvider(LocalViewConfiguration provides fastVc, LocalMotion provides motion, LocalHaptics provides hap, LocalSettings provides s) {
         MaterialTheme(colorScheme = cs, typography = typo) { CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSurface) { content() } }
     }
 }

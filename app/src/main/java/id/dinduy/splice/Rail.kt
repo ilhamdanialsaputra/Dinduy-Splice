@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -75,14 +76,15 @@ import kotlin.math.roundToInt
  *      slider  -> penggaris bertikat, garis tengah tetap, geser penggaris untuk mengubah nilai
  *      lainnya -> kontrol mini (teks, pilihan, warna, saklar, ...)
  *  - Ikon di kiri capsule berganti jadi ANGKA (warna primer) begitu nilainya bukan default.
- *  - Tombol kurva ada di pojok kanan bawah, di bawah rel, dan hanya muncul bila memang ada kurva.
+ *  - Tombol kurva ada DI DALAM capsule (kanan, sebelum "<"), hanya muncul bila posisi sekarang ada di antara dua keyframe;
+ *    penggaris menyempit halus memberi tempat. Tidak ada baris tambahan di bawah rel.
  * ===================================================================================== */
 
 internal class RailSlider(val value: () -> Double, val min: Double, val max: Double, val step: Double, val def: Double?, val onChange: (Double) -> Unit, val onEnd: () -> Unit, val text: () -> String)
 
 /**
  * Satu tombol rel. Salah satu: [slider] (penggaris) atau [control] (kontrol mini di dalam capsule, di dalam Row).
- * [curveSeg] / [onCurve]: bila curveSeg() >= 0, tombol kurva muncul di pojok kanan bawah rel.
+ * [curveSeg] / [onCurve]: bila curveSeg() >= 0, tombol kurva muncul di dalam capsule tombol ini.
  */
 internal class RailItem(
     val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false,
@@ -101,6 +103,34 @@ private const val DIV_W = 19f       // dp (titik pemisah + celah)
 private const val SIDE = 30f        // dp: sisa di kiri/kanan capsule aktif -> capsule tetangga nongol
 private const val PAGE_GAP = 8f     // dp
 private const val TICK_GAP = 9f     // dp antar tikungan penggaris
+
+/**
+ * Geser horizontal yang langsung responsif: ambang lebih kecil dari draggable bawaan, klaim begitu gerak dominan horizontal,
+ * lepas ke gestur lain bila dominan vertikal. Delta pertama membawa jarak ambang (tidak ada \"lag\" di awal geseran).
+ */
+@Composable
+private fun Modifier.hDrag(onStart: () -> Unit, onDrag: (Float) -> Unit, onEnd: (Float) -> Unit): Modifier {
+    val sS by rememberUpdatedState(onStart); val dS by rememberUpdatedState(onDrag); val eS by rememberUpdatedState(onEnd)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val slop = viewConfiguration.touchSlop * .6f
+            val vt = VelocityTracker(); vt.addPosition(down.uptimeMillis, down.position)
+            var started = false; var lastX = down.position.x
+            while (true) {
+                val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                vt.addPosition(ch.uptimeMillis, ch.position)
+                if (!ch.pressed) { if (started) eS(vt.calculateVelocity().x); break }
+                val dx = ch.position.x - down.position.x; val dy = ch.position.y - down.position.y
+                if (!started) {
+                    if (abs(dx) > slop && abs(dx) >= abs(dy) * .8f) { started = true; sS() }
+                    else if (abs(dy) > slop * 3f && abs(dy) > abs(dx) * 1.5f) break
+                }
+                if (started) { val mx = ch.position.x; dS(mx - lastX); lastX = mx; ch.consume() }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean, onOpen: (Boolean) -> Unit, onSel: (Int) -> Unit) {
@@ -153,7 +183,8 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
                 scJob = scope.launch { animate(sc, target, animationSpec = spring(1f, 300f)) { v, _ -> sc = v } }
             }
             // geser: mode capsule = pindah halaman (lewat nama di atas); mode kotak = gulir baris
-            val dragState = rememberDraggableState { dx ->
+            val dragFrom = remember { FloatArray(1) }
+            fun dragBy(dx: Float) {
                 if (openS) {
                     val p = (pos - dx / strideS).coerceIn(-.3f, (nS - 1) + .3f)
                     pos = p
@@ -163,9 +194,10 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
             }
             fun settle(vPx: Float) {
                 if (openS) {
-                    val vel = -vPx / strideS
-                    var t = (pos + vel * .12f).roundToInt()
-                    t = t.coerceIn(floor(pos).toInt(), ceil(pos).toInt()).coerceIn(0, (nS - 1).coerceAtLeast(0))
+                    // keputusan pindah: geser > 24dp ATAU lemparan cukup cepat (bukan harus melewati separuh layar)
+                    val vel = -vPx / strideS; val moved = pos - dragFrom[0]; val thr = 24f * dn / strideS
+                    val fwd = moved > thr || vel > .5f; val back = moved < -thr || vel < -.5f
+                    val t = (dragFrom[0].roundToInt() + (if (fwd && !back) 1 else if (back && !fwd) -1 else 0)).coerceIn(0, (nS - 1).coerceAtLeast(0))
                     if (t != selS) { hap.tick(); onSelS(t) }
                     tickPage = t
                     posJob?.cancel()
@@ -179,8 +211,7 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
                     }
                 }
             }
-            val dragMod = Modifier.draggable(dragState, Orientation.Horizontal, onDragStarted = { _ -> posJob?.cancel(); scJob?.cancel() }, onDragStopped = { v -> settle(v) })
-
+            val dragMod = Modifier.hDrag({ posJob?.cancel(); scJob?.cancel(); dragFrom[0] = pos }, { dragBy(it) }, { settle(it) })
             Box(Modifier.fillMaxSize().then(if (!open) dragMod else Modifier)) {
                 for (i in 0 until n) {
                     val item = items[i]
@@ -210,7 +241,6 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
                 if (open) Box(Modifier.fillMaxWidth().height(LABEL_H).then(dragMod))
             }
         }
-        RailCurveRow(items.getOrNull(sel), open)
     }
 }
 
@@ -236,6 +266,13 @@ private fun RailCell(
     val lab = lerp(cs.onSurfaceVariant, if (modified) cs.primary else cs.onSurface, prox)
     val peek by rememberUpdatedState(onPeek)
     val ring = cs.surfaceContainerHigh
+    val hap = LocalHaptics.current
+    // tombol kurva: hanya di capsule yang aktif, bila posisi sekarang ada di antara dua keyframe
+    val seg = if (selected && open) (item.curveSeg?.invoke() ?: -1) else -1
+    val lastSeg = remember { IntArray(1) }
+    if (seg >= 0) lastSeg[0] = seg
+    val curveCb by rememberUpdatedState(item.onCurve)
+    val curveW by animateDpAsState(if (seg >= 0) 46.dp else 0.dp, spring(.9f, 420f), label = "curve-w")
     Column(modifier.requiredWidth(w)) {
         Box(Modifier.fillMaxWidth().height(LABEL_H), Alignment.Center) {
             Text(item.label, Modifier.wrapContentWidth(unbounded = true), color = lab, fontSize = 12.sp, fontWeight = FontWeight(if (prox > .5f) 800 else 600), maxLines = 1, softWrap = false)
@@ -250,7 +287,7 @@ private fun RailCell(
             }
             // lapisan capsule: [ikon / angka] [penggaris atau kontrol mini] [<]
             if (showBody) Box(Modifier.requiredWidth(pageW).fillMaxHeight().align(Alignment.CenterStart).graphicsLayer { alpha = sstep(.4f, .95f, e) }) {
-                if (sl != null) RulerSlider(sl, Modifier.fillMaxSize(), 58.dp, 50.dp)
+                if (sl != null) RulerSlider(sl, Modifier.fillMaxSize(), 58.dp, 50.dp + curveW)
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(if (sl != null) 58.dp else 52.dp).fillMaxHeight(), Alignment.Center) {
                         if (sl != null) {
@@ -264,6 +301,14 @@ private fun RailCell(
                     if (sl != null) Spacer(Modifier.weight(1f))
                     else Row(Modifier.weight(1f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         item.control?.invoke(this)
+                    }
+                    if (sl != null && curveW.value > .5f) Box(Modifier.width(curveW).fillMaxHeight(), Alignment.Center) {
+                        val fa = (curveW / 46.dp).coerceIn(0f, 1f)
+                        Box(
+                            Modifier.requiredSize(40.dp).graphicsLayer { alpha = fa; scaleX = .6f + .4f * fa; scaleY = .6f + .4f * fa }
+                                .clip(CircleShape).background(cs.primaryContainer).clickable { hap.tick(); curveCb?.invoke(lastSeg[0]) },
+                            Alignment.Center,
+                        ) { Ic(Icons.Rounded.ShowChart, tint = cs.onPrimaryContainer, size = 22.dp) }
                     }
                     Box(
                         Modifier.padding(end = 6.dp).size(44.dp).clip(CircleShape).then(if (selected) Modifier.clickable(onClick = onCollapse) else Modifier),
@@ -352,28 +397,6 @@ private fun RulerSlider(sl: RailSlider, modifier: Modifier, leftPad: Dp, rightPa
             drawLine(col, Offset(x, cy - th / 2f), Offset(x, cy + th / 2f), (if (hl) 2.6f else if (major) 1.8f else 1.4f).dp.toPx(), StrokeCap.Round)
         }
         drawLine(if (modified) prim else line, Offset(cx, 0f), Offset(cx, h), 2.dp.toPx())
-    }
-}
-
-/* ---------- tombol kurva: pojok kanan bawah, hanya ada bila memang ada kurva ---------- */
-
-@Composable
-private fun RailCurveRow(item: RailItem?, open: Boolean) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    val seg = if (open && item != null) (item.curveSeg?.invoke() ?: -1) else -1
-    val last = remember { IntArray(1) }
-    if (seg >= 0) last[0] = seg
-    val cb by rememberUpdatedState(item?.onCurve)
-    Box(Modifier.fillMaxWidth().height(64.dp).padding(end = SIDE.dp, top = 8.dp), Alignment.CenterEnd) {
-        AnimatedVisibility(
-            seg >= 0,
-            enter = fadeIn(tween(160)) + scaleIn(tween(260, easing = RAIL_EASE), .6f),
-            exit = fadeOut(tween(110)) + scaleOut(tween(180, easing = RAIL_EASE), .6f),
-        ) {
-            Box(Modifier.size(76.dp, 52.dp).clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh).clickable { hap.tick(); cb?.invoke(last[0]) }, Alignment.Center) {
-                Ic(Icons.Rounded.ShowChart, tint = cs.onSurface, size = 24.dp)
-            }
-        }
     }
 }
 

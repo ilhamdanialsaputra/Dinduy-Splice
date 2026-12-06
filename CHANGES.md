@@ -183,3 +183,17 @@ File diubah: `Editor.kt`, `Inspector.kt`. Tidak ada perubahan data / engine. Bel
 - Tombol kurva pindah ke pojok kanan bawah rel, muncul/hilang dengan skala + fade.
 - `EditorState.railOpen`: capsule tetap terbuka saat kembali dari halaman Motion curve.
 - Anchor dipecah jadi dua penggaris (X, Y); Pivot objek juga.
+
+
+---
+
+# Inspektur lebih ringkas + geser lebih responsif
+
+## A. Sheet inspektur lebih pendek, tombol curva pindah ke dalam capsule
+- `Rail.kt`: baris `RailCurveRow` (64 dp, selalu memakan tempat) dihapus. Tombol curva sekarang ada DI DALAM capsule properti yang aktif, di kanan sebelum "<", hanya muncul bila playhead ada di antara dua keyframe (animasi melebar halus; penggaris menyempit memberi tempat). Di bawah rel tidak ada tombol lagi.
+- `Editor.kt`: `PanelSpec` punya `dp` opsional (tinggi normal pasti, nav bar ditambah otomatis). `Inspector.kt`: sheet inspektur `dp = 296` (handle 22 + header 48 + strip animasi 128 + rel 86 + napas 8) — sebelumnya 52% layar (~±416 dp). Header bottom padding 6 -> 4.
+- `ObjectsUI.kt`: panel objek ikut lebih pendek (.52 -> .44) karena baris kosong 64 dp itu hilang.
+
+## B. Geser kanan-kiri
+- `Theme.kt`: `LocalViewConfiguration` dengan `touchSlop` x0,6 untuk seluruh app -> capsule clip (dock), preset Motion curve, swatch/shape, dll. mulai bergulir lebih cepat.
+- `Rail.kt`: geser nama/rel pakai `hDrag` sendiri (ambang kecil, klaim saat dominan horizontal, jarak ambang ikut terhitung sehingga tidak ada lag awal) menggantikan `draggable`. Pindah tombol sekarang diputuskan dari geseran > 24 dp ATAU lemparan cepat; sebelumnya harus melewati separuh lebar layar (satu halaman = lebar layar) sehingga geseran pendek memantul balik dan terasa tidak responsif.
