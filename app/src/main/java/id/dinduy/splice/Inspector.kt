@@ -253,8 +253,8 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
     ed.railOpen = focus && ed.clipOf(id)?.type == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
     ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
-    // tinggi pas isi: handle 22 + header 48 + strip animasi 128 + rel 86 + napas bawah 22 (+ nav bar otomatis); tidak ada baris tombol lagi di bawah rel
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 314f) { InspectorPanel(ed, id, tab, focus) })
+    // tinggi pas isi: ruang atas 8 (tanpa pegangan) + header 48 + strip animasi 128 + rel 86 + napas bawah 22 (+ nav bar otomatis); tidak ada baris tombol lagi di bawah rel
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 300f, flat = true) { InspectorPanel(ed, id, tab, focus) })
     ed.lockId = id
 }
 

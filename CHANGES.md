@@ -200,3 +200,6 @@ File diubah: `Editor.kt`, `Inspector.kt`. Tidak ada perubahan data / engine. Bel
 
 ## Revisi: napas bawah inspektur
 Jarak rel ke tepi bawah 8 -> 22 dp, tinggi sheet inspektur 296 -> 314 dp (header/strip/rel tidak berubah).
+
+## Eksperimen: inspektur menyatu dengan editor
+`PanelSpec.flat`: latar sheet = `colorScheme.surface` (sama dengan latar editor), tanpa pegangan sheet (diganti ruang atas 8 dp, gestur drag-resize/tutup lewat pegangan nonaktif). Dipakai hanya oleh inspektur klip (`dp` 314 -> 300). Untuk membatalkan: hapus `flat = true` dan kembalikan `dp = 314f`.
