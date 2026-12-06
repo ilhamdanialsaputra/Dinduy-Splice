@@ -251,6 +251,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     if (ed.playing) ed.pause()
     ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
+    ed.railOpen = focus && ed.clipOf(id)?.type == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
     ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
     ed.openPanel(PanelSpec(.52f, onClose = { ed.lockId = null }, fromDock = fromDock) { InspectorPanel(ed, id, tab, focus) })
     ed.lockId = id
@@ -309,78 +310,6 @@ fun KfStatus(ed: EditorState, id: String) {
     val auto = isArmed(c)   // klip sudah punya key -> perubahan berikutnya auto-keyframe di playhead
     val base = if (times.isEmpty()) (if (auto) "Keys outside this clip" else "No keyframes yet") else if (at) "On keyframe $idx of ${times.size}" else if (times.size == 1) "1 keyframe" else "${times.size} keyframes"
     StatusLine(if (auto) "$base · Auto" else base, times.isNotEmpty(), at)
-}
-
-/* ---------- rel properti: satu baris chip yang memuai (morph) + satu panel kontrol di bawahnya ---------- */
-
-/** Slider yang tinggal DI DALAM capsule tombol rel (tanpa panel di bawah, tanpa tombol +/-/reset). */
-internal class RailSlider(val value: () -> Double, val min: Double, val max: Double, val step: Double, val def: Double?, val onChange: (Double) -> Unit, val onEnd: () -> Unit, val text: () -> String)
-
-internal class RailItem(val key: String, val label: String, val icon: ImageVector, val mark: Boolean = false, val slider: RailSlider? = null, val extra: (@Composable () -> Unit)? = null, val content: @Composable () -> Unit)
-
-private val RAIL_TW = 68.dp; private val RAIL_TH = 56.dp
-
-/** Satu tombol rel: kotak tumpul berisi ikon (label di atasnya). Terpilih -> MEMUAI ke samping jadi capsule; kalau punya slider, slider-nya tumbuh DI DALAM capsule itu. Tombol lain terdorong, label di atasnya ikut merenggang. */
-@Composable
-private fun RailTile(item: RailItem, on: Boolean, selW: Dp, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    val sl = item.slider
-    val w by animateDpAsState(if (on) selW else RAIL_TW, m.bounce(2), label = "rtw")
-    val r by animateDpAsState(if (on) 28.dp else 18.dp, m.bounce(2), label = "rtr")
-    val bg by animateColorAsState(if (on && sl == null) cs.primary else cs.surfaceContainerHigh, tween(220), label = "rtb")
-    val fg by animateColorAsState(if (on && sl == null) cs.onPrimary else cs.onSurface, tween(220), label = "rtf")
-    val lab by animateColorAsState(if (on) cs.onSurface else cs.onSurfaceVariant, tween(220), label = "rtl")
-    val sa by animateFloatAsState(if (on && sl != null) 1f else 0f, tween(if (on) 220 else 90, if (on) 110 else 0), label = "rts")
-    Column(Modifier.width(w.coerceAtLeast(RAIL_TW)), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(item.label, Modifier.padding(bottom = 5.dp).wrapContentWidth(unbounded = true), color = lab, fontSize = 12.sp, fontWeight = FontWeight(if (on) 800 else 600), maxLines = 1, softWrap = false)
-        Box(Modifier.fillMaxWidth().height(RAIL_TH).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(enabled = !on, onClick = onClick), Alignment.Center) {
-            Box(Modifier.graphicsLayer { alpha = 1f - sstep(0f, .5f, sa) }, Alignment.Center) {
-                Box(Modifier.size(24.dp), Alignment.Center) {
-                    Ic(item.icon, tint = fg, size = 24.dp)
-                    if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(9.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, if (on) cs.primary else cs.surfaceContainerHigh, CircleShape))
-                }
-            }
-            if (sl != null && sa > .01f) Row(Modifier.requiredWidth(selW).graphicsLayer { alpha = sstep(.35f, 1f, sa) }.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(24.dp), Alignment.Center) {
-                    Ic(item.icon, tint = cs.primary, size = 24.dp)
-                    if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(9.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, cs.surfaceContainerHigh, CircleShape))
-                }
-                CapsuleSlider(sl.value(), sl.min, sl.max, sl.step, sl.def, sl.onChange, sl.onEnd, Modifier.weight(1f), compact = true)
-                Text(sl.text(), Modifier.widthIn(min = 44.dp).padding(start = 2.dp), textAlign = TextAlign.End, fontSize = 15.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
-                item.extra?.invoke()
-            }
-        }
-    }
-}
-
-@Composable
-internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, onSel: (Int) -> Unit) {
-    val hap = LocalHaptics.current; val dn = LocalDensity.current.density
-    val ss = rememberScrollState()
-    var vw by remember { mutableIntStateOf(0) }
-    val fullW = if (vw > 0) (vw / dn).dp - 24.dp else 300.dp
-    fun selWOf(it: RailItem): Dp = if (it.slider != null) fullW else 124.dp
-    // rel menggulir halus sehingga tombol terpilih ada di tengah SELAMA ia memuai (lebar akhir dihitung, bukan diukur: ukuran masih bergerak)
-    LaunchedEffect(sel, items.size, vw) {
-        if (vw <= 0 || sel !in items.indices) return@LaunchedEffect
-        val lead = 12f * dn; val tw = RAIL_TW.value * dn; val gap = 6f * dn; val divW = (13f + 6f) * dn
-        val left = lead + sel * (tw + gap) + (if (split in 1..sel) divW else 0f)
-        val target = (left + selWOf(items[sel]).value * dn / 2f - vw / 2f)
-        var t0 = androidx.compose.runtime.withFrameNanos { it }; var now = t0
-        while (now - t0 < 700_000_000L) {
-            val cur = ss.value; val goal = target.toInt().coerceIn(0, ss.maxValue)
-            ss.scrollTo(cur + ((goal - cur) * .24f).toInt().let { d -> if (d == 0 && goal != cur) (if (goal > cur) 1 else -1) else d })
-            now = androidx.compose.runtime.withFrameNanos { it }
-        }
-    }
-    Box(Modifier.padding(top = 8.dp).fillMaxWidth().onGloballyPositioned { vw = it.size.width }) {
-        Row(Modifier.horizontalScroll(ss).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-            items.forEachIndexed { i, item ->
-                if (i == split && i > 0) Box(Modifier.padding(start = 5.dp, end = 5.dp, bottom = 1.dp * ((RAIL_TH.value - 18f) / 2f)).size(3.dp, 18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
-                RailTile(item, i == sel, selWOf(item)) { if (i != sel) { hap.tick(); onSel(i) } }
-            }
-        }
-    }
 }
 
 @Composable
@@ -490,41 +419,6 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
     }
 }
 
-/**
- * Geser kanan-kiri di area konten = pindah ke item sebelum / sesudahnya. Hanya bereaksi pada geseran yang BELUM
- * dikonsumsi anak (slider, daftar yang bisa discroll, dll. menang lebih dulu) dan dominan horizontal.
- * Selama menggeser, konten ikut jari sedikit (onNudge, dengan hambatan) lalu kembali dengan pegas.
- */
-@Composable
-internal fun Modifier.swipeSwitch(onNudge: (Float) -> Unit, onStep: (Int) -> Unit): Modifier {
-    val step by rememberUpdatedState(onStep); val nudge by rememberUpdatedState(onNudge)
-    return pointerInput(Unit) {
-        awaitEachGesture {
-            val d = awaitFirstDown(requireUnconsumed = true)
-            val slop = viewConfiguration.touchSlop; val th = 52f * density
-            val vt = VelocityTracker(); vt.addPointerInputChange(d)
-            var dx = 0f; var fired = false; var horiz = false
-            while (true) {
-                val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
-                if (!ch.pressed) break
-                if (ch.isConsumed) { horiz = false; break }
-                vt.addPointerInputChange(ch)
-                dx = ch.position.x - d.position.x; val dy = ch.position.y - d.position.y
-                if (!horiz && !fired) {
-                    if (abs(dy) > slop * 1.2f && abs(dy) > abs(dx) * 1.2f) break   // vertikal = milik scroll sheet
-                    if (abs(dx) > slop * 1.4f && abs(dx) > abs(dy) * 1.2f) horiz = true
-                }
-                if (horiz && !fired) {
-                    nudge((dx * .3f).coerceIn(-36f * density, 36f * density)); ch.consume()
-                    if (abs(dx) > th) { fired = true; step(if (dx < 0) 1 else -1) }
-                } else if (fired) ch.consume()
-            }
-            if (horiz && !fired && abs(dx) > 24f * density && abs(vt.calculateVelocity().x) > 900f) step(if (dx < 0) 1 else -1)
-            nudge(0f)
-        }
-    }
-}
-
 private val PDEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0)
 private val SHORT = mapOf("x" to "Left–right", "y" to "Up–down", "s" to "Size", "r" to "Rotate", "o" to "Opacity")
 
@@ -544,15 +438,13 @@ private fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailIte
     val a = c?.kf?.get(d.k) ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
     fun cur(): Double { val cc = ed.clipOf(id) ?: return d.min; return valOf(cc, d.k, (ed.t - cc.start).coerceIn(0.0, cc.dur)) }
     val sl = RailSlider({ cur() }, d.min, d.max, d.step, PDEF[d.k], { ed.setProp(id, d.k, it) }, { ed.commit() }, { d.f(cur()) })
-    // tombol kurva ikut muncul DI DALAM capsule bila posisi sekarang ada di antara dua keyframe
-    val extra: @Composable () -> Unit = {
-        val cc = ed.clipOf(id); val seg = if (cc == null) -1 else segAt(cc, d.k, ed.t - cc.start)
-        if (seg >= 0) IBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, d.k, seg) }, tonal = true, size = 40.dp)
-    }
-    return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving, sl, extra) {}
+    // tombol kurva muncul di pojok kanan bawah rel bila posisi sekarang ada di antara dua keyframe
+    return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving, sl,
+        curveSeg = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, d.k, ed.t - cc.start) },
+        onCurve = { seg -> openCurve(ed, id, d.k, seg) })
 }
 
-/** Badan inspektur: SATU baris chip (Arrange + gaya klip, dipisah titik) lalu satu panel kontrol. Tanpa tab bertingkat. */
+/** Badan inspektur: SATU rel tombol (Arrange + gaya klip + kelola, dipisah titik). Isi kontrol selalu di dalam capsule tombolnya. */
 @Composable
 private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, startTab: Int, focus: Boolean) {
     val c = ed.clipOf(id) ?: return
@@ -570,18 +462,19 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
             val t = c.tx!!
             listOf(
                 RailItem("text", "Text", Icons.Rounded.TextFields) {
-                    BasicTextField(tf.value, { tf.value = it }, Modifier.fillMaxWidth().focusRequester(fr).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 96.dp),
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary))
+                    BasicTextField(tf.value, { tf.value = it }, Modifier.weight(1f).focusRequester(fr),
+                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), maxLines = 2)
                 },
                 propItem(ed, id, XPD["ts"]!!, c), propItem(ed, id, XPD["tw"]!!, c),
                 RailItem("font", "Font", Icons.Rounded.Title) {
-                    PaneCard { Seg(listOf(SegOpt("sans", "Sans"), SegOpt("serif", "Serif"), SegOpt("mono", "Mono")), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, height = 48.dp) }
+                    RailSeg(listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono"), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, Modifier.weight(1f))
                 },
                 RailItem("color", "Color", Icons.Rounded.Palette) {
-                    PaneCard { SwatchRow(t.color, { col -> if (col != null) { ed.modify(id) { it.copy(tx = it.tx!!.copy(color = col)) }; ed.commit() } }) }
+                    RailSwatches(t.color, { col -> if (col != null) { ed.modify(id) { it.copy(tx = it.tx!!.copy(color = col)) }; ed.commit() } }, Modifier.weight(1f))
                 },
                 RailItem("bg", "Pill", Icons.Rounded.Category) {
-                    SwitchRow("Pill background", t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
+                    Text("Pill background", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+                    RailToggle(t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
                 },
             )
         }
@@ -589,24 +482,13 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
             val sh = c.sh!!
             listOf(
                 RailItem("shape", "Shape", Icons.Rounded.Category) {
-                    PaneCard {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SHAPES.keys.toList().forEach { k ->
-                                val on = sh.shape == k; val m = LocalMotion.current
-                                val r by animateDpAsState(if (on) 26.dp else 15.dp, m.bounce(1), label = "shr")
-                                Box(Modifier.size(52.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(if (on) cs.primary else cs.surfaceContainerHighest)
-                                    .clickable { hap.click(); ed.modify(id) { it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k)) }; ed.commit() }, Alignment.Center) {
-                                    ShapeIcon(k, if (on) cs.onPrimary else cs.onSurfaceVariant, Modifier.size(32.dp))
-                                }
-                            }
-                        }
-                    }
+                    RailShapes(SHAPES.keys.toList(), sh.shape, { k -> ed.modify(id) { it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k)) }; ed.commit() }, Modifier.weight(1f))
                 },
                 RailItem("fill", "Fill", Icons.Rounded.Palette) {
-                    PaneCard { SwatchRow(sh.fill, { col -> if (col != null) { ed.modify(id) { it.copy(sh = it.sh!!.copy(fill = col)) }; ed.commit() } }) }
+                    RailSwatches(sh.fill, { col -> if (col != null) { ed.modify(id) { it.copy(sh = it.sh!!.copy(fill = col)) }; ed.commit() } }, Modifier.weight(1f))
                 },
                 RailItem("stroke", "Outline", Icons.Rounded.Tune) {
-                    PaneCard { SwatchRow(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, none = true) }
+                    RailSwatches(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, Modifier.weight(1f), none = true)
                 },
                 propItem(ed, id, XPD["sw"]!!, c), propItem(ed, id, XPD["ss"]!!, c),
                 RailItem("asp", "Stretch", Icons.Rounded.OpenInFull, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
@@ -622,11 +504,11 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
                 ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
             }, { ed.commit() }, { "${ed.clipOf(id)?.speed ?: 1.0}x" })) {}
             items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
-                PaneCard { Seg(listOf(SegOpt("cover", "Fill", Icons.Rounded.FitScreen), SegOpt("contain", "Fit", Icons.Rounded.CropFree)), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, height = 48.dp) }
+                RailSeg(listOf("cover" to "Fill", "contain" to "Fit"), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, Modifier.weight(1f))
             }
             if (c.m?.kind == "sample") items += RailItem("tone", "Tone", Icons.Rounded.Palette) {
                 val hues = listOf(55, 205, 140, 335, 285, 28, 100, 235); val cols = hues.map { oklch(.7, .14, it.toDouble()) }
-                PaneCard { SwatchRow(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, list = cols) }
+                RailSwatches(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, Modifier.weight(1f), list = cols)
             }
             items
         }
@@ -636,19 +518,9 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
     // pilihan chip diingat di EditorState: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
     var selKey by remember(id) { mutableStateOf(ed.inspSel[id] ?: if (type == "text" && focus) "text" else if (startTab == 1) style.first().key else arrange.first().key) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
-    PropRail(all, idx, arrange.size) { selKey = all[it].key; ed.inspSel[id] = selKey }
-    var nudgeRaw by remember { mutableFloatStateOf(0f) }
-    val nudge by animateFloatAsState(nudgeRaw, if (nudgeRaw == 0f) spring(.62f, 420f) else spring(1f, 2400f), label = "nudge")
-    val idxS by rememberUpdatedState(idx)
-    Column(Modifier.weight(1f).fillMaxWidth()
-        .swipeSwitch({ nudgeRaw = it }) { dir -> val n = (idxS + dir).coerceIn(0, all.size - 1); if (n != idxS) { hap.tick(); selKey = all[n].key; ed.inspSel[id] = selKey } }
-        .verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp + navBottom())) {
-        AnimatedContent(idx, transitionSpec = {
-            val f = targetState > initialState
-            (slideInHorizontally(tween(280, easing = SmoothEase)) { if (f) it / 5 else -it / 5 } + fadeIn(tween(200, 40))) togetherWith
-                (slideOutHorizontally(tween(220, easing = SmoothEase)) { if (f) -it / 5 else it / 5 } + fadeOut(tween(100))) using
-                SizeTransform(clip = false) { _, _ -> tween(260, easing = SmoothEase) }
-        }, label = "pane", modifier = Modifier.graphicsLayer { translationX = nudge }) { n -> Box(Modifier.padding(horizontal = 12.dp)) { all.getOrNull(n)?.content?.invoke() } }
+    // semua kontrol tinggal DI DALAM capsule rel; tidak ada panel di bawahnya. Tombol kurva di pojok kanan bawah rel.
+    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp + navBottom()), Alignment.Center) {
+        PropRail(all, idx, arrange.size, ed.railOpen, { ed.railOpen = it }) { selKey = all[it].key; ed.inspSel[id] = selKey }
     }
 }
 

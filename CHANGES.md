@@ -173,3 +173,13 @@ File diubah: `Editor.kt`, `Inspector.kt`. Tidak ada perubahan data / engine. Bel
 - `Inspector.kt` — rel properti gaya Google Photos: tombol kotak tumpul + label di atas; yang dipilih memuai ke samping jadi capsule (ikon + nilai), tombol lain terdorong; rel menggulir mengikuti capsule yang memuai. Pilihan chip diingat di `EditorState.inspSel` (kembali dari Motion curve tetap di chip yang sama).
 - `Inspector.kt` — halaman Motion curve diringkas: hanya grafik (lebih tinggi) + preset (lebih kecil). Preview = tombol play/pause + persen di header grafik, scrub dengan geser/tap di grafik; handle tetap diseret; slider Bounce muncul hanya untuk preset Spring.
 - `Editor.kt` — Dock: pil Add benar-benar tumbuh jadi capsule alat (satu permukaan, warna ikut berubah) dan tombol centang tumbuh keluar dari ujung kanan; tombol centang kini kotak bersudut tumpul.
+
+## Rel inspektur gaya penggaris (Rail.kt)
+- `Rail.kt` baru: `PropRail`, `RailItem`, `RailSlider`, penggaris bertikat, kontrol mini (`RailSeg`, `RailSwatches`, `RailShapes`, `RailToggle`). Menggantikan `RailTile` / `PropRail` lama di `Inspector.kt`; `swipeSwitch` dan panel di bawah rel dihapus.
+- Ketuk satu kotak -> semua kotak memuai jadi capsule (satu penggerak `e`, pegas hampir kritis). Capsule aktif selebar layar - 60dp sehingga capsule kiri/kanan nongol. Tombol "<" mengerutkan kembali.
+- Pindah tombol = geser NAMA di atas capsule (nama terdekat ke tengah ter-highlight). Geser penggaris = ubah nilai.
+- SEMUA tombol (Text, Font, Color, Pill, Shape, Fill, Outline, Framing, Tone, Anchor X/Y, Time, Layer, Visible, Pivot, Name) isinya di dalam capsule, untuk semua jenis klip.
+- Ikon kiri capsule jadi angka (warna primer) saat nilai bukan default; tanpa tombol centang (swatch terpilih = cincin).
+- Tombol kurva pindah ke pojok kanan bawah rel, muncul/hilang dengan skala + fade.
+- `EditorState.railOpen`: capsule tetap terbuka saat kembali dari halaman Motion curve.
+- Anchor dipecah jadi dua penggaris (X, Y); Pivot objek juga.

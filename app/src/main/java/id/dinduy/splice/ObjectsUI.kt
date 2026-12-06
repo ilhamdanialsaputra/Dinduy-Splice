@@ -154,22 +154,22 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
             { if (single != null) ed.setProp(single, d.k, it) else ed.setMulti(ids, d.k, it) }, { ed.commit() }, { d.f(cur()) })) {}
     }
     val manage = mutableListOf<RailItem>()
-    manage += RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerPane(ed, ids) }
-    manage += RailItem("vis", "Visible", Icons.Rounded.Visibility) { VisLockPane(ed, ids) }
+    manage += RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerControl(ed) }
+    manage += RailItem("vis", "Visible", Icons.Rounded.Visibility) { VisLockControl(ed, ids) }
     if (single != null) {
-        manage += RailItem("pivot", "Pivot", Icons.Rounded.Anchor) { PivotPane(ed, single) }
-        manage += RailItem("name", "Name", Icons.Rounded.Tune) { NamePane(ed, single) }
+        manage += RailItem("pivx", "Pivot X", Icons.Rounded.Anchor, slider = RailSlider({ ed.project.group(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
+            { v -> ed.live(ed.project.mapGroup(single) { setGroupPivot(it, v, it.ay) }) }, { ed.commit() }, { (ed.project.group(single)?.ax ?: 0.0).roundToInt().toString() })) {}
+        manage += RailItem("pivy", "Pivot Y", Icons.Rounded.Anchor, slider = RailSlider({ ed.project.group(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
+            { v -> ed.live(ed.project.mapGroup(single) { setGroupPivot(it, it.ax, v) }) }, { ed.commit() }, { (ed.project.group(single)?.ay ?: 0.0).roundToInt().toString() })) {}
+        manage += RailItem("name", "Name", Icons.Rounded.Tune) { NameControl(ed, single) }
     }
     val all = arrange + manage
     var selKey by remember { mutableStateOf(arrange.first().key) }
+    var open by remember { mutableStateOf(false) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
-    PropRail(all, idx, arrange.size) { selKey = all[it].key }
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp + navBottom())) {
-        androidx.compose.animation.AnimatedContent(idx, transitionSpec = {
-            val f = targetState > initialState
-            (androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320)) { if (f) it / 6 else -it / 6 } + fadeIn(androidx.compose.animation.core.tween(220, 60))) togetherWith
-                (androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(260)) { if (f) -it / 6 else it / 6 } + fadeOut(androidx.compose.animation.core.tween(110)))
-        }, label = "objpane") { n -> Box(Modifier.padding(horizontal = 12.dp)) { all.getOrNull(n)?.content?.invoke() } }
+    // semua kontrol di dalam capsule rel (seragam dengan inspektur klip); tidak ada panel di bawahnya
+    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp + navBottom()), Alignment.Center) {
+        PropRail(all, idx, arrange.size, open, { open = it }) { selKey = all[it].key }
     }
 }
 
@@ -241,12 +241,47 @@ internal fun DurationPane(ed: EditorState, id: String) {
     DialPanel("Duration", Icons.Rounded.Timer, fmtKfTime(c.dur), c.dur.coerceIn(.2, mx), .2, max(.4, mx), .1, null, { ed.setDuration(id, it) }, { ed.commit() })
 }
 
-internal fun manageItems(ed: EditorState, id: String, c: Clip?): List<RailItem> = listOf(
-    RailItem("anchor", "Anchor", Icons.Rounded.Anchor, (c?.ax ?: 0.0) != 0.0 || (c?.ay ?: 0.0) != 0.0) { AnchorPane(ed, id) },
-    RailItem("time", "Time", Icons.Rounded.Timer) { DurationPane(ed, id) },
-    RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerPane(ed, listOf(id)) },
-    RailItem("vis", "Visible", Icons.Rounded.Visibility, c?.hidden == true || c?.locked == true) { VisLockPane(ed, listOf(id)) },
-)
+internal fun manageItems(ed: EditorState, id: String, c: Clip?): List<RailItem> {
+    val mx = if (c != null && c.type == "media") ((c.m!!.srcDur - c.inn) / c.speed).coerceIn(.2, 3600.0) else 600.0
+    return listOf(
+        RailItem("ax", "Anchor X", Icons.Rounded.Anchor, (c?.ax ?: 0.0) != 0.0, slider = RailSlider({ ed.clipOf(id)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, 0.0,
+            { v -> ed.setAnchorOf(id, v, ed.clipOf(id)?.ay ?: 0.0) }, { ed.commit() }, { (ed.clipOf(id)?.ax ?: 0.0).roundToInt().toString() })) {},
+        RailItem("ay", "Anchor Y", Icons.Rounded.Anchor, (c?.ay ?: 0.0) != 0.0, slider = RailSlider({ ed.clipOf(id)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, 0.0,
+            { v -> ed.setAnchorOf(id, ed.clipOf(id)?.ax ?: 0.0, v) }, { ed.commit() }, { (ed.clipOf(id)?.ay ?: 0.0).roundToInt().toString() })) {},
+        RailItem("time", "Time", Icons.Rounded.Timer, slider = RailSlider({ (ed.clipOf(id)?.dur ?: .2).coerceIn(.2, mx) }, .2, max(.4, mx), .1, null,
+            { v -> ed.setDuration(id, v) }, { ed.commit() }, { fmtKfTime(ed.clipOf(id)?.dur ?: .2) })) {},
+        RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerControl(ed) },
+        RailItem("vis", "Visible", Icons.Rounded.Visibility, c?.hidden == true || c?.locked == true) { VisLockControl(ed, listOf(id)) },
+    )
+}
+
+/* ---------- kontrol mini di dalam capsule rel: layer, visible & lock, nama ---------- */
+
+@Composable
+internal fun RowScope.LayerControl(ed: EditorState) {
+    IBtn(Icons.Rounded.FlipToFront, { ed.layer("front") }, tonal = true, size = 40.dp)
+    IBtn(Icons.Rounded.FlipToBack, { ed.layer("back") }, tonal = true, size = 40.dp)
+    IBtn(Icons.Rounded.ArrowUpward, { ed.layer("forward") }, tonal = true, size = 40.dp)
+    IBtn(Icons.Rounded.ArrowDownward, { ed.layer("backward") }, tonal = true, size = 40.dp)
+}
+
+@Composable
+internal fun RowScope.VisLockControl(ed: EditorState, ids: List<String>) {
+    val tops = ed.project.topLevel(ids)
+    val vis = tops.none { hiddenOf(ed, it) }; val lk = tops.all { lockedOf(ed, it) } && tops.isNotEmpty()
+    IBtn(if (vis) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, { ed.setHiddenSel(tops, vis) }, sel = vis, size = 44.dp)
+    IBtn(if (lk) Icons.Rounded.Lock else Icons.Rounded.LockOpen, { ed.setLockedSel(tops, !lk) }, sel = lk, size = 44.dp)
+}
+
+@Composable
+internal fun RowScope.NameControl(ed: EditorState, id: String) {
+    val cs = MaterialTheme.colorScheme
+    val cur = ed.project.group(id)?.name ?: ""
+    var name by remember(id) { mutableStateOf(cur) }
+    LaunchedEffect(name) { if (name.isNotBlank() && name != (ed.project.group(id)?.name ?: name)) { kotlinx.coroutines.delay(600); ed.renameObj(id, name) } }
+    BasicTextField(name, { name = it.take(32) }, Modifier.weight(1f),
+        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), singleLine = true)
+}
 
 /* ---------- hierarki objek: pohon group / klip, tersinkron dengan stage & timeline ---------- */
 

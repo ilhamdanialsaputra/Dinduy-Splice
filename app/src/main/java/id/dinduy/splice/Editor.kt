@@ -194,6 +194,8 @@ class EditorState(val app: AppState, first: Project) {
     var dockW by mutableFloatStateOf(0f)
     /** chip terpilih di inspektur per klip (id -> key); bertahan selama sub-halaman (Motion curve) dibuka lalu ditutup */
     val inspSel = HashMap<String, String>()
+    /** rel properti inspektur sedang memuai jadi capsule? (bertahan selama sub-halaman Motion curve dibuka lalu ditutup) */
+    var railOpen by mutableStateOf(false)
 
     val painter = Painter()
     val audio = AudioSync(app.ctx)
