@@ -743,8 +743,8 @@ private fun overshoots(e: Ease): Boolean {
 
 /** Geometri kanvas grafik: waktu 0..1 di sumbu x, nilai -0.6..1.6 di sumbu y (ruang untuk overshoot). Semua dalam px. */
 private class CGeo(w: Float, h: Float, dn: Float) {
-    val x0 = 38f * dn; val x1 = w - 20f * dn
-    val top = 14f * dn; val bot = h - 34f * dn
+    val x0 = 24f * dn; val x1 = w - 24f * dn
+    val top = 14f * dn; val bot = h - 14f * dn
     private val yMin = -.6; private val yMax = 1.6
     fun gx(v: Double): Float = (x0 + v * (x1 - x0)).toFloat()
     fun gy(v: Double): Float = (bot - (v - yMin) / (yMax - yMin) * (bot - top)).toFloat()
@@ -765,7 +765,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMiniEase(e: Eas
 
 fun openCurve(ed: EditorState, id: String, k: String, i: Int) {
     if (ed.playing) ed.pause(); val t0 = ed.t
-    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }, frac = .66f) { CurvePage(ed, id, k, i) }
+    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }, frac = .62f) { CurvePage(ed, id, k, i) }
 }
 
 @Composable
@@ -841,8 +841,6 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val tm = rememberTextMeasurer(cacheSize = 48)
     val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight(650)) }
     val zs = remember(cs.onTertiaryContainer) { TextStyle(color = cs.onTertiaryContainer, fontSize = 10.sp, fontWeight = FontWeight(700)) }
-    val over = remember(ease) { overshoots(ease) }
-    val name = PRESETS.firstOrNull { sameE(it.second, ease) }?.first ?: "Custom"
     // grafik "menggambar" dirinya saat halaman dibuka
     val intro = remember { Animatable(if (m.reduced) 1f else 0f) }
     LaunchedEffect(Unit) { if (!m.reduced) intro.animateTo(1f, tween(720, easing = SmoothEase)) }
@@ -859,27 +857,16 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
         // ---- header ringkas ----
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() }, size = 40.dp)
-            Column(Modifier.weight(1f).padding(start = 2.dp)) {
-                Text("Motion curve", fontSize = 19.sp, fontWeight = FontWeight(850), letterSpacing = (-.3).sp, maxLines = 1)
-                StatusLine((pm?.l ?: k) + " · " + fmtKfTime(a.t) + " → " + fmtKfTime(b.t), true, false)
-            }
+            Text(pm?.l ?: k, Modifier.weight(1f).padding(start = 6.dp), fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1)
             IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 40.dp)
             IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 40.dp)
             IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 40.dp)
         }
         // ---- grafik interaktif: mengisi sisa tinggi, jadi tidak ada scroll vertikal ----
-        Column(Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp).clip(RoundedCornerShape(36.dp)).background(cs.surfaceContainer)) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.clip(RoundedCornerShape(14.dp)).background(cs.primaryContainer).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    AnimatedContent(name, transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn(tween(140))) togetherWith (slideOutVertically(tween(160)) { -it } + fadeOut(tween(100))) }, label = "cname") { n ->
-                        Text(n, color = cs.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
-                    }
-                }
-                AnimatedVisibility(over, enter = scaleIn(m.bounce(2)) + fadeIn(), exit = scaleOut(m.bounce(2)) + fadeOut()) {
-                    Text("Overshoots", Modifier.clip(RoundedCornerShape(14.dp)).background(cs.tertiaryContainer).padding(horizontal = 12.dp, vertical = 6.dp), color = cs.onTertiaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
-                }
-                Spacer(Modifier.weight(1f))
+        Column(Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 CurvePct({ u }, { ease })
+                Spacer(Modifier.weight(1f))
                 IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 44.dp)
             }
             Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(id, i) {
@@ -968,10 +955,6 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
                     drawLine(cs.primary.copy(alpha = .45f), Offset(bp.x, g.bot), bp, 1.5f * dn, pathEffect = dash)
                     drawKfMarker(bp, 9f * dn * ((ip - .6f) / .4f).coerceIn(0f, 1f), 1f, 0f, cs.primary, cs.surface, cs.surface)
                 }
-                // etiket sumbu
-                fun put(t: String, x: Float, y: Float, end: Boolean) { val r = tm.measure(t, ts); drawTextSafe(tm, t, Offset(if (end) x - r.size.width else x, y - r.size.height / 2f), ts) }
-                put("100%", g.x0 - 6f * dn, y1, true); put("0%", g.x0 - 6f * dn, y0, true)
-                put(fmtKfTime(a.t), g.x0, g.bot + 18f * dn, false); put(fmtKfTime(b.t), g.x1, g.bot + 18f * dn, true)
             }
         }
         // ---- slider bounce hanya muncul untuk preset Spring ----
