@@ -811,6 +811,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     var u by remember { mutableFloatStateOf(0f) }
     val jobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     val sc = rememberScrollState()
+    var touching by remember { mutableStateOf(false) }
     val liftA by animateFloatAsState(if (dragIdx == 0) 1f else 0f, m.bounce(2), label = "la")
     val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
     fun write(e: Ease) { ed.modify(id) { cl -> cl.copy(kf = cl.kf + (k to (cl.kf[k] ?: emptyList()).mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q })) } }
@@ -818,7 +819,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     fun mark() { if (ease == saved) return; hist.add(saved); if (hist.size > 60) hist.removeAt(0); fut.clear(); saved = ease; ed.commit() }
     fun jump(e: Ease) { saved = e; set(e); ed.commit() }
     /** u = 0..1 progres segmen; playhead editor ikut (stage menampilkan gerak dengan kurva ini). */
-    fun seekU(x: Float) { u = x.coerceIn(0f, 1f); val cl = ed.clipOf(id) ?: return; ed.seekTo(cl.start + a.t + u * (b.t - a.t)) }
+    fun seekU(x: Float, push: Boolean = true) { u = x.coerceIn(0f, 1f); if (!push) return; val cl = ed.clipOf(id) ?: return; ed.seekTo(cl.start + a.t + u * (b.t - a.t)) }
     fun applyPreset(pe: Ease) {
         jobRef[0]?.cancel(); val from = ease.p
         if (ease.t == "bezier" && pe.t == "bezier" && !m.reduced) {
@@ -830,19 +831,24 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     }
     // loop preview (berhenti saat pause / scrub, lanjut dari posisi terakhir)
     val seg = (b.t - a.t).coerceIn(.8, 3.0)
-    LaunchedEffect(playing) {
-        if (!playing) return@LaunchedEffect
-        var last = androidx.compose.runtime.withFrameNanos { it }; var ph = u * seg
+    // `alive` false begitu halaman ini ditutup (selama animasi keluar isinya masih terpasang): loop berhenti supaya tidak menimpa seekTo(t0) saat tutup
+    val alive = ed.subs.isNotEmpty()
+    LaunchedEffect(playing, alive) {
+        if (!playing || !alive) return@LaunchedEffect
+        var last = androidx.compose.runtime.withFrameNanos { it }; var ph = u * seg; var lastPush = 0L
         while (true) {
             val now = androidx.compose.runtime.withFrameNanos { it }
-            // selama halaman di-scroll, loop pratinjau berhenti sejenak (render stage tiap frame membuat scroll berat)
-            if (sc.isScrollInProgress) { last = now; continue }
+            // jari menyentuh halaman (scroll / tap) -> pratinjau berhenti sejenak; render stage tiap frame membuat scroll berat.
+            // Menyeret handle kurva dikecualikan: stage tetap menampilkan gerak dengan kurva yang sedang diedit.
+            if (sc.isScrollInProgress || (touching && dragIdx < 0)) { last = now; continue }
             ph += (now - last) / 1e9; last = now
             val cyc = seg + .5; if (ph >= cyc) ph -= cyc
-            seekU((ph / seg).toFloat())
+            // marker grafik halus tiap frame; render stage (mahal) dibatasi ~30 fps
+            val push = now - lastPush >= 30_000_000L; if (push) lastPush = now
+            seekU((ph / seg).toFloat(), push)
         }
     }
-    val tm = rememberTextMeasurer()
+    val tm = rememberTextMeasurer(cacheSize = 48)
     val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight(650)) }
     val zs = remember(cs.onTertiaryContainer) { TextStyle(color = cs.onTertiaryContainer, fontSize = 10.sp, fontWeight = FontWeight(700)) }
     val tb = remember(cs.primary) { TextStyle(color = cs.primary, fontSize = 13.sp, fontWeight = FontWeight(850)) }
@@ -861,7 +867,15 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
             IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 44.dp)
             IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 44.dp)
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sc).padding(bottom = 24.dp + navBottom())) {
+        Column(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+            // hanya mengamati (pass Initial, tidak mengonsumsi): tahu kapan jari ada di halaman
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                touching = true
+                do { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial) } while (e.changes.any { it.pressed })
+                touching = false
+            }
+        }.verticalScroll(sc).padding(bottom = 24.dp + navBottom())) {
         // ---- grafik interaktif ----
         BoxWithConstraints(Modifier.padding(top = 4.dp).fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().height((maxWidth * .64f).coerceIn(190.dp, 270.dp)).clip(RoundedCornerShape(32.dp)).background(cs.surfaceContainer)) {

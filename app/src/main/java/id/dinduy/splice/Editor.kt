@@ -1726,22 +1726,23 @@ private fun PanelHost(ed: EditorState, spec: PanelSpec, reveal: Animatable<Float
             }) {
                 val tOrg = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
                 val ease = CubicBezierEasing(.2f, 0f, 0f, 1f)
-                AnimatedContent(Triple(spec, ed.subs.size, ed.subs.lastOrNull()?.frac), transitionSpec = {
-                    val compactSub = targetState.third != null || initialState.third != null
+                AnimatedContent(Triple(spec, ed.subs.size, ed.subs.lastOrNull()), transitionSpec = {
+                    val compactSub = targetState.third?.frac != null || initialState.third?.frac != null
                     if (targetState.first !== initialState.first) {
                         (fadeIn(tween(220, 90)) + androidx.compose.animation.scaleIn(tween(320, easing = ease), .95f, tOrg) + slideInVertically(tween(320, easing = ease)) { it / 16 }) togetherWith
                             (fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(200, easing = ease), .98f, tOrg))
                     } else if (compactSub) {
                         // halaman sub berukuran sendiri (mis. Motion curve): sheet memuai/menyusut dengan pegas, isi naik-turun + skala (morph)
                         val fwd = targetState.second > initialState.second
-                        (androidx.compose.animation.scaleIn(spring<Float>(.85f, 480f), if (fwd) .92f else 1.04f, tOrg) + slideInVertically(spring<IntOffset>(.9f, 480f)) { if (fwd) it / 8 else -it / 12 } + fadeIn(tween(160, 40))) togetherWith
-                            (androidx.compose.animation.scaleOut(tween(180, easing = ease), if (fwd) .96f else .92f, tOrg) + fadeOut(tween(90)))
+                        // maju: yang baru naik dari bawah, yang lama terangkat sedikit; mundur: kebalikannya (yang lama turun, yang baru turun dari atas)
+                        (androidx.compose.animation.scaleIn(spring<Float>(.85f, 480f), .94f, tOrg) + slideInVertically(spring<IntOffset>(.9f, 480f)) { if (fwd) it / 10 else -it / 14 } + fadeIn(tween(180, 40))) togetherWith
+                            (androidx.compose.animation.scaleOut(tween(200, easing = ease), .94f, tOrg) + androidx.compose.animation.slideOutVertically(tween(200, easing = ease)) { if (fwd) -it / 14 else it / 10 } + fadeOut(tween(100)))
                     } else {
                         val fwd = targetState.second > initialState.second
                         (androidx.compose.animation.slideInHorizontally(tween(300, easing = ease)) { if (fwd) it / 6 else -it / 6 } + fadeIn(tween(240, 60))) togetherWith
                             (androidx.compose.animation.slideOutHorizontally(tween(260, easing = ease)) { if (fwd) -it / 6 else it / 6 } + fadeOut(tween(110)))
                     }
-                }, label = "sub") { st -> if (st.second == 0) st.first.content() else ed.subs.getOrNull(st.second - 1)?.content?.invoke() }
+                }, label = "sub") { st -> if (st.second == 0) st.first.content() else st.third?.content?.invoke() }
             }
         }
       }
