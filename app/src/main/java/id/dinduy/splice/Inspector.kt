@@ -101,6 +101,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -743,9 +746,52 @@ private val PRESETS = listOf(
 )
 private fun sameE(p: Ease, q: Ease) = p.t == q.t && (p.t != "bezier" || p.p.zip(q.p).all { (a, b) -> abs(a - b) < .005 })
 
+/** Garis panduan magnet saat menyeret handle (nilai 0..1). */
+private val SNAPS = doubleArrayOf(0.0, .25, .5, .75, 1.0)
+
+/** true bila kurva melewati nilai akhir / awal (nilai > 1 atau < 0 di suatu titik waktu). */
+private fun overshoots(e: Ease): Boolean {
+    if (e.t == "hold") return false
+    for (q in 0..60) { val v = evalEase(e, q / 60.0); if (v > 1.004 || v < -.004) return true }
+    return false
+}
+
+/** Geometri kanvas grafik: waktu 0..1 di sumbu x, nilai -0.6..1.6 di sumbu y (ruang untuk overshoot). Semua dalam px. */
+private class CGeo(w: Float, h: Float, dn: Float) {
+    val x0 = 38f * dn; val x1 = w - 20f * dn
+    val top = 14f * dn; val bot = h - 34f * dn
+    private val yMin = -.6; private val yMax = 1.6
+    fun gx(v: Double): Float = (x0 + v * (x1 - x0)).toFloat()
+    fun gy(v: Double): Float = (bot - (v - yMin) / (yMax - yMin) * (bot - top)).toFloat()
+    fun ix(px: Float): Double = ((px - x0) / (x1 - x0)).toDouble()
+    fun iy(py: Float): Double = yMin + ((bot - py) / (bot - top)).toDouble() * (yMax - yMin)
+}
+
+/** Gambar mini sebuah kurva (untuk kartu preset) di seluruh DrawScope. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMiniEase(e: Ease, color: Color, sw: Float) {
+    val lo = -.3; val hi = 1.4; val n = 48; val path = Path()
+    for (q in 0..n) {
+        val u = q.toDouble() / n; val v = evalEase(e, u).coerceIn(lo, hi)
+        val x = (u * size.width).toFloat(); val y = ((1 - (v - lo) / (hi - lo)) * size.height).toFloat()
+        if (q == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    drawPath(path, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
 fun openCurve(ed: EditorState, id: String, k: String, i: Int) {
     if (ed.playing) ed.pause(); val t0 = ed.t
     ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }) { CurvePage(ed, id, k, i) }
+}
+
+@Composable
+private fun HandleReadout(label: String, x: Double, y: Double, modifier: Modifier, active: Boolean) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
+    val r by animateDpAsState(if (active) 14.dp else 24.dp, m.bounce(1), label = "hr")
+    val bg by animateColorAsState(if (active) cs.tertiaryContainer else cs.surfaceContainer, tween(200), label = "hb")
+    Column(modifier.clip(RoundedCornerShape(r)).background(bg).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
+        Text(String.format(java.util.Locale.US, "%.2f · %.2f", x, y), fontSize = 18.sp, fontWeight = FontWeight(800), maxLines = 1)
+    }
 }
 
 @Composable
@@ -754,101 +800,228 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val arr0 = c0?.kf?.get(k)
     if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.panelBack() }; return }
     val a = arr0[i]; val b = arr0[i + 1]; val pm = propDef(k)
-    val cs = MaterialTheme.colorScheme; val scope = rememberCoroutineScope(); val hap = LocalHaptics.current
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val scope = rememberCoroutineScope(); val hap = LocalHaptics.current
     var ease by remember { mutableStateOf(a.ease) }
     var saved by remember { mutableStateOf(a.ease) }
+    val orig = remember { a.ease }
     val hist = remember { mutableStateListOf<Ease>() }; val fut = remember { mutableStateListOf<Ease>() }
     var dragIdx by remember { mutableIntStateOf(-1) }
-    var ballU by remember { mutableFloatStateOf(0f) }
-    var animating by remember { mutableStateOf(false) }
+    var snapX by remember { mutableStateOf<Double?>(null) }; var snapY by remember { mutableStateOf<Double?>(null) }
+    var playing by remember { mutableStateOf(true) }
+    var u by remember { mutableFloatStateOf(0f) }
+    val jobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val liftA by animateFloatAsState(if (dragIdx == 0) 1f else 0f, m.bounce(2), label = "la")
+    val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
     fun write(e: Ease) { ed.modify(id) { cl -> cl.copy(kf = cl.kf + (k to (cl.kf[k] ?: emptyList()).mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q })) } }
     fun set(e: Ease) { ease = e; write(e) }
     fun mark() { if (ease == saved) return; hist.add(saved); if (hist.size > 60) hist.removeAt(0); fut.clear(); saved = ease; ed.commit() }
     fun jump(e: Ease) { saved = e; set(e); ed.commit() }
-    // loop preview
-    LaunchedEffect(Unit) {
-        var ph = 0.0; var last = androidx.compose.runtime.withFrameNanos { it }; val len = (b.t - a.t).coerceIn(.8, 3.0)
+    /** u = 0..1 progres segmen; playhead editor ikut (stage menampilkan gerak dengan kurva ini). */
+    fun seekU(x: Float) { u = x.coerceIn(0f, 1f); val cl = ed.clipOf(id) ?: return; ed.seekTo(cl.start + a.t + u * (b.t - a.t)) }
+    fun applyPreset(pe: Ease) {
+        jobRef[0]?.cancel(); val from = ease.p
+        if (ease.t == "bezier" && pe.t == "bezier" && !m.reduced) {
+            jobRef[0] = scope.launch {
+                Animatable(0f).animateTo(1f, spring(.9f, 240f)) { val mm = value; set(ease.copy(p = from.mapIndexed { j, v -> val x = v + (pe.p[j] - v) * mm; if (j % 2 == 1) x.coerceIn(-.5, 1.5) else x.coerceIn(0.0, 1.0) })) }
+                set(pe); mark()
+            }
+        } else { set(pe); mark() }
+    }
+    // loop preview (berhenti saat pause / scrub, lanjut dari posisi terakhir)
+    val seg = (b.t - a.t).coerceIn(.8, 3.0)
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        var last = androidx.compose.runtime.withFrameNanos { it }; var ph = u * seg
         while (true) {
             val now = androidx.compose.runtime.withFrameNanos { it }; ph += (now - last) / 1e9; last = now
-            val u = ((ph % (len + .5)) / len).coerceIn(0.0, 1.0)
-            ed.seekTo(ed.clipOf(id)!!.start + a.t + u * (b.t - a.t)); ballU = u.toFloat()
+            val cyc = seg + .5; if (ph >= cyc) ph -= cyc
+            seekU((ph / seg).toFloat())
         }
     }
-    val X0 = 30f; val X1 = 290f; val Y0 = 270f; val Y1 = 90f
-    fun gx(x: Double) = (X0 + x * (X1 - X0)).toFloat()
-fun gy(y: Double) = (Y0 - y * (Y0 - Y1)).toFloat()
-    val tm = rememberTextMeasurer(); val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(650)) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 24.dp + navBottom())) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() })
-            Text("Curve · " + (pm?.l ?: k), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight(800), maxLines = 1)
-            IBtn(Icons.AutoMirrored.Rounded.Undo, { if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty())
-            IBtn(Icons.AutoMirrored.Rounded.Redo, { if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty())
+    val tm = rememberTextMeasurer()
+    val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight(650)) }
+    val zs = remember(cs.onTertiaryContainer) { TextStyle(color = cs.onTertiaryContainer, fontSize = 10.sp, fontWeight = FontWeight(700)) }
+    val tb = remember(cs.primary) { TextStyle(color = cs.primary, fontSize = 13.sp, fontWeight = FontWeight(850)) }
+    val over = remember(ease) { overshoots(ease) }
+    val name = PRESETS.firstOrNull { sameE(it.second, ease) }?.first ?: "Custom"
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 24.dp + navBottom())) {
+        // ---- header ----
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() }, size = 44.dp)
+            Column(Modifier.weight(1f).padding(start = 2.dp)) {
+                Text("Motion curve", fontSize = 20.sp, fontWeight = FontWeight(850), letterSpacing = (-.3).sp, maxLines = 1)
+                StatusLine((pm?.l ?: k) + " · " + fmtKfTime(a.t) + " → " + fmtKfTime(b.t), true, false)
+            }
+            IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 44.dp)
+            IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 44.dp)
+            IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 44.dp)
         }
-        val boxH = 300.dp
-        Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(boxH).clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(10.dp)) {
-            Canvas(Modifier.fillMaxSize().pointerInput(id, i) {
+        // ---- grafik interaktif ----
+        BoxWithConstraints(Modifier.padding(top = 4.dp).fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().height(maxWidth * 1.08f).clip(RoundedCornerShape(32.dp)).background(cs.surfaceContainer)) {
+                Row(Modifier.padding(start = 14.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.clip(RoundedCornerShape(12.dp)).background(cs.primaryContainer).padding(horizontal = 10.dp, vertical = 5.dp), color = cs.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
+                    AnimatedVisibility(over, enter = scaleIn(m.bounce(2)), exit = scaleOut(m.bounce(2))) {
+                        Text("Overshoots", Modifier.clip(RoundedCornerShape(12.dp)).background(cs.tertiaryContainer).padding(horizontal = 10.dp, vertical = 5.dp), color = cs.onTertiaryContainer, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1)
+                    }
+                }
+                Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(id, i) {
+                    awaitEachGesture {
+                        val dn = awaitFirstDown(requireUnconsumed = false)
+                        if (ease.t != "bezier") return@awaitEachGesture
+                        val g = CGeo(size.width.toFloat(), size.height.toFloat(), density)
+                        val p0 = ease.p
+                        val h1 = Offset(g.gx(p0[0]), g.gy(p0[1])); val h2 = Offset(g.gx(p0[2]), g.gy(p0[3]))
+                        val d1 = (dn.position - h1).getDistance(); val d2 = (dn.position - h2).getDistance()
+                        if (min(d1, d2) > 52f * density) return@awaitEachGesture
+                        val which = if (d1 <= d2) 0 else 2
+                        val off = (if (which == 0) h1 else h2) - dn.position   // handle tidak melompat ke jari
+                        jobRef[0]?.cancel(); dragIdx = which; hap.tick(); dn.consume()
+                        var lastX = -1.0; var lastY = -1.0
+                        while (true) {
+                            val ev = awaitPointerEvent(); val ch = ev.changes.first()
+                            if (!ch.pressed) break
+                            val pos = ch.position + off
+                            var nx = g.ix(pos.x).coerceIn(0.0, 1.0); var ny = g.iy(pos.y).coerceIn(-.5, 1.5)
+                            var sx = -1.0; var sy = -1.0
+                            for (s in SNAPS) { if (abs(nx - s) < .025) { nx = s; sx = s }; if (abs(ny - s) < .03) { ny = s; sy = s } }
+                            if ((sx >= 0 && sx != lastX) || (sy >= 0 && sy != lastY)) hap.tick()
+                            lastX = sx; lastY = sy
+                            snapX = if (sx >= 0) sx else null; snapY = if (sy >= 0) sy else null
+                            val np = ease.p.toMutableList(); np[which] = r3(nx); np[which + 1] = r3(ny)
+                            set(ease.copy(p = np)); ch.consume()
+                        }
+                        dragIdx = -1; snapX = null; snapY = null; mark()
+                    }
+                }) {
+                    val dn = density; val g = CGeo(size.width, size.height, dn); val e = ease; val pw = g.x1 - g.x0
+                    val y1 = g.gy(1.0); val y0 = g.gy(0.0)
+                    // zona overshoot (tonal) + area 0..1
+                    drawRoundRect(cs.tertiaryContainer.copy(alpha = .4f), Offset(g.x0, g.top), Size(pw, g.bot - g.top), CornerRadius(14f * dn))
+                    drawRect(cs.surface, Offset(g.x0, y1), Size(pw, y0 - y1))
+                    drawTextSafe(tm, "Overshoot zone", Offset(g.x0 + 10f * dn, g.top + 8f * dn), zs)
+                    drawTextSafe(tm, "Overshoot zone", Offset(g.x0 + 10f * dn, y0 + 8f * dn), zs)
+                    // grid
+                    for (s in doubleArrayOf(.25, .5, .75)) {
+                        drawLine(cs.outlineVariant, Offset(g.gx(s), y1), Offset(g.gx(s), y0), 1f * dn)
+                        drawLine(cs.outlineVariant, Offset(g.x0, g.gy(s)), Offset(g.x1, g.gy(s)), 1f * dn)
+                    }
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(9f * dn, 7f * dn), 0f)
+                    drawLine(cs.outline, Offset(g.x0, y1), Offset(g.x1, y1), 1.5f * dn, pathEffect = dash)
+                    drawLine(cs.outline, Offset(g.x0, y0), Offset(g.x1, y0), 1.5f * dn, pathEffect = dash)
+                    snapX?.let { drawLine(cs.primary, Offset(g.gx(it), y1), Offset(g.gx(it), y0), 2.5f * dn) }
+                    snapY?.let { drawLine(cs.primary, Offset(g.x0, g.gy(it)), Offset(g.x1, g.gy(it)), 2.5f * dn) }
+                    // kurva (jalur penuh) + bagian yang sudah "dimainkan"
+                    val full = Path()
+                    if (e.t == "bezier") { val p = e.p; full.moveTo(g.gx(0.0), g.gy(0.0)); full.cubicTo(g.gx(p[0]), g.gy(p[1]), g.gx(p[2]), g.gy(p[3]), g.gx(1.0), g.gy(1.0)) }
+                    else for (q in 0..120) { val t = q / 120.0; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) full.moveTo(px, py) else full.lineTo(px, py) }
+                    drawPath(full, cs.primaryContainer, style = Stroke(9f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    val uu = u.toDouble(); val steps = max(2, (uu * 90).toInt()); val done = Path()
+                    for (q in 0..steps) { val t = uu * q / steps; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) done.moveTo(px, py) else done.lineTo(px, py) }
+                    drawPath(done, cs.primary, style = Stroke(5f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    // handle
+                    if (e.t == "bezier") {
+                        val p = e.p
+                        val o = Offset(g.gx(0.0), g.gy(0.0)); val z = Offset(g.gx(1.0), g.gy(1.0))
+                        val hs = listOf(Offset(g.gx(p[0]), g.gy(p[1])), Offset(g.gx(p[2]), g.gy(p[3]))); val ls = listOf(liftA, liftB)
+                        drawLine(cs.tertiary, o, hs[0], 3f * dn, StrokeCap.Round); drawLine(cs.tertiary, z, hs[1], 3f * dn, StrokeCap.Round)
+                        for (pt in listOf(o, z)) { drawCircle(cs.surface, 8f * dn, pt); drawCircle(cs.primary, 8f * dn, pt, style = Stroke(3f * dn)) }
+                        for (n in 0..1) {
+                            val l = ls[n]
+                            drawCircle(cs.tertiary.copy(alpha = .18f + .1f * l), (24f + 12f * l) * dn, hs[n])
+                            drawCircle(cs.tertiary, (13f + 4f * l) * dn, hs[n]); drawCircle(cs.onTertiary, 4f * dn, hs[n])
+                        }
+                    }
+                    // bola penanda (cookie, bahasa visual yang sama dengan keyframe)
+                    val bp = Offset(g.gx(uu), g.gy(evalEase(e, uu)))
+                    drawLine(cs.primary.copy(alpha = .45f), Offset(g.x0, bp.y), bp, 1.5f * dn, pathEffect = dash)
+                    drawLine(cs.primary.copy(alpha = .45f), Offset(bp.x, g.bot), bp, 1.5f * dn, pathEffect = dash)
+                    drawKfMarker(bp, 9f * dn, 1f, 0f, cs.primary, cs.surface, cs.surface)
+                    // etiket sumbu
+                    fun put(t: String, x: Float, y: Float, end: Boolean) { val r = tm.measure(t, ts); drawTextSafe(tm, t, Offset(if (end) x - r.size.width else x, y - r.size.height / 2f), ts) }
+                    put("100%", g.x0 - 6f * dn, y1, true); put("0%", g.x0 - 6f * dn, y0, true)
+                    put(fmtKfTime(a.t), g.x0, g.bot + 18f * dn, false); put(fmtKfTime(b.t), g.x1, g.bot + 18f * dn, true)
+                }
+            }
+        }
+        // ---- jalur pratinjau nilai + scrub waktu ----
+        Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh).padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing)
+                Canvas(Modifier.weight(1f).height(60.dp)) {
+                    val dn = density; val e = ease; val ev = evalEase(e, u.toDouble())
+                    val lo = -.3; val hi = 1.3; val xa = 14f * dn; val xb = size.width - 14f * dn; val cy = size.height * .4f
+                    fun lx(v: Double): Float = (xa + (v - lo) / (hi - lo) * (xb - xa)).toFloat()
+                    drawLine(cs.outlineVariant, Offset(xa, cy), Offset(xb, cy), 6f * dn, StrokeCap.Round)
+                    drawLine(cs.primaryContainer, Offset(lx(0.0), cy), Offset(lx(1.0), cy), 6f * dn, StrokeCap.Round)
+                    drawCircle(cs.primary, 6f * dn, Offset(lx(0.0), cy))
+                    drawCircle(cs.primary, 8f * dn, Offset(lx(1.0), cy), style = Stroke(3f * dn))
+                    drawKfMarker(Offset(lx(ev), cy), 10f * dn, 1f, 0f, cs.tertiary, cs.surface, cs.surface)
+                    fun put(t: String, x: Float, y: Float, st: TextStyle, mode: Int) { val r = tm.measure(t, st); val xx = if (mode == 0) x - r.size.width / 2f else x - r.size.width; drawTextSafe(tm, t, Offset(xx, y), st) }
+                    if (pm != null) { put(pm.f(a.v), lx(0.0), cy + 16f * dn, ts, 0); put(pm.f(b.v), lx(1.0), cy + 16f * dn, ts, 0) }
+                    put((ev * 100).roundToInt().toString() + "%", size.width - 2f * dn, 0f, tb, 1)
+                }
+            }
+            Canvas(Modifier.padding(top = 2.dp).fillMaxWidth().height(40.dp).pointerInput(id, i) {
                 awaitEachGesture {
-                    val dn = awaitFirstDown(requireUnconsumed = false)
-                    val sc = min(size.width / 320f, size.height / 360f); val ox = (size.width - 320f * sc) / 2; val oy = (size.height - 360f * sc) / 2
-                    fun vx(px: Float) = (px - ox) / sc
-fun vy(py: Float) = (py - oy) / sc
-                    if (ease.t != "bezier") return@awaitEachGesture
-                    val q = Offset(vx(dn.position.x), vy(dn.position.y)); val p = ease.p
-                    val d1 = hypot(q.x - gx(p[0]), q.y - gy(p[1])); val d2 = hypot(q.x - gx(p[2]), q.y - gy(p[3]))
-                    if (min(d1, d2) > 48f) return@awaitEachGesture
-                    dragIdx = if (d1 < d2) 0 else 2; hap.tick(); dn.consume()
+                    val d = awaitFirstDown(requireUnconsumed = false); playing = false; jobRef[0]?.cancel()
+                    val pad = 14f * density; val span = (size.width - 2 * pad).coerceAtLeast(1f)
+                    seekU((d.position.x - pad) / span); d.consume()
                     while (true) {
                         val ev = awaitPointerEvent(); val ch = ev.changes.first()
                         if (!ch.pressed) break
-                        val np = ease.p.toMutableList()
-                        np[dragIdx] = ((vx(ch.position.x) - X0) / (X1 - X0)).toDouble().coerceIn(0.0, 1.0)
-                        np[dragIdx + 1] = ((Y0 - vy(ch.position.y)) / (Y0 - Y1)).toDouble().coerceIn(-.5, 1.5)
-                        set(ease.copy(p = np)); ch.consume()
+                        seekU((ch.position.x - pad) / span); ch.consume()
                     }
-                    dragIdx = -1; mark()
                 }
             }) {
-                val sc = min(size.width / 320f, size.height / 360f); val ox = (size.width - 320f * sc) / 2; val oy = (size.height - 360f * sc) / 2
-                translate(ox, oy) { scale(sc, sc, Offset.Zero) {
-                    val e = ease
-                    drawLine(cs.outlineVariant, Offset(X0, Y1), Offset(X1, Y1), 1f); drawLine(cs.outlineVariant, Offset(X1, Y1), Offset(X1, Y0), 1f)
-                    drawLine(cs.outline, Offset(X0, Y0), Offset(X1, Y0), 1.5f); drawLine(cs.outline, Offset(X0, Y1), Offset(X0, Y0), 1.5f)
-                    val path = Path()
-                    if (e.t == "bezier") { val p = e.p; path.moveTo(gx(0.0), gy(0.0)); path.cubicTo(gx(p[0]), gy(p[1]), gx(p[2]), gy(p[3]), gx(1.0), gy(1.0)) }
-                    else for (q in 0..100) { val u = q / 100.0; val px = gx(u); val py = gy(evalEase(e, u)); if (q == 0) path.moveTo(px, py) else path.lineTo(px, py) }
-                    drawPath(path, cs.primary, style = Stroke(4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    if (e.t == "bezier") {
-                        val p = e.p
-                        drawLine(cs.tertiary, Offset(gx(0.0), gy(0.0)), Offset(gx(p[0]), gy(p[1])), 2.5f, StrokeCap.Round); drawLine(cs.tertiary, Offset(gx(1.0), gy(1.0)), Offset(gx(p[2]), gy(p[3])), 2.5f, StrokeCap.Round)
-                        drawCircle(cs.tertiary, if (dragIdx == 0) 22f else 16f, Offset(gx(p[0]), gy(p[1]))); drawCircle(cs.tertiary, if (dragIdx == 2) 22f else 16f, Offset(gx(p[2]), gy(p[3])))
+                val dn = density; val pad = 14f * dn; val cy = size.height / 2f; val xe = size.width - pad; val px = pad + u * (xe - pad)
+                drawLine(cs.surfaceContainerHighest, Offset(pad, cy), Offset(xe, cy), 8f * dn, StrokeCap.Round)
+                drawLine(cs.primary, Offset(pad, cy), Offset(px, cy), 8f * dn, StrokeCap.Round)
+                drawRoundRect(cs.primary, Offset(px - 2.5f * dn, cy - 15f * dn), Size(5f * dn, 30f * dn), CornerRadius(2.5f * dn))
+            }
+        }
+        // ---- preset: kartu dengan kurva mini; terpilih = bentuk memuai (morph) ----
+        MiniCap("Presets")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gap = 8.dp; val cell = (maxWidth - gap * 3) / 4
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                PRESETS.chunked(4).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEach { (n, pe) ->
+                            val on = sameE(pe, ease)
+                            val r by animateDpAsState(if (on) cell * .4f else 22.dp, m.bounce(1), label = "pr")
+                            val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainer, tween(250), label = "pb")
+                            val fg = if (on) cs.onPrimary else cs.onSurface; val line = if (on) cs.onPrimary else cs.primary
+                            Column(Modifier.size(cell, cell * .94f).clip(RoundedCornerShape(r)).background(bg).clickable { hap.click(); applyPreset(pe) }, Arrangement.Center, Alignment.CenterHorizontally) {
+                                Canvas(Modifier.size(38.dp).padding(3.dp)) { drawMiniEase(pe, line, 3.5f * density) }
+                                Spacer(Modifier.height(5.dp)); Text(n, color = fg, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1)
+                            }
+                        }
                     }
-                    drawCircle(cs.primary, 7f, Offset(gx(ballU.toDouble()), gy(evalEase(e, ballU.toDouble()))))
-                } }
-                // etiket (di luar transform supaya tajam)
-                fun put(t: String, vx: Float, vy: Float, end: Boolean) { val r = tm.measure(t, ts); val x = ox + vx * sc - (if (end) r.size.width else 0); drawTextSafe(tm, t, Offset(x, oy + vy * sc - r.size.height / 2f), ts) }
-                put("0", X0 - 8, Y0, true); put("1", X0 - 8, Y1, true); put(String.format("%.1fs", a.t), X0, Y0 + 22, false); put(String.format("%.1fs", b.t), X1, Y0 + 22, true)
+                }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PRESETS.forEach { (n, pe) ->
-                Chip(n, {
-                    hap.tick(); val from = ease.p
-                    if (ease.t == "bezier" && pe.t == "bezier") scope.launch {
-                        animating = true; Animatable(0f).animateTo(1f, spring(.9f, 240f)) { val mm = value; set(ease.copy(p = from.mapIndexed { j, v -> val x = v + (pe.p[j] - v) * mm; if (j % 2 == 1) x.coerceIn(-.5, 1.5) else x.coerceIn(0.0, 1.0) })) }
-                        animating = false; mark()
-                    } else { set(pe); mark() }
-                }, on = sameE(pe, ease), height = 44.dp)
-            }
-        }
+        // ---- detail sesuai tipe ----
         val e = ease
-        Text(if (e.t == "bezier") "cubic-bezier(" + e.p.joinToString(", ") { String.format("%.2f", it) } + ")" else if (e.t == "spring") "Spring · damping " + String.format("%.2f", e.z) else if (e.t == "bounce") "Bounce" else "Hold, then jump",
-            Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(700), fontSize = 14.sp)
-        Text("Drag the dots to shape the motion. Above the top line means overshoot.", Modifier.fillMaxWidth().padding(vertical = 14.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 14.sp)
-        if (e.t == "spring") Column(Modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(start = 18.dp, end = 8.dp, top = 10.dp)) {
-            Text("Bounciness (lower is bouncier)", fontWeight = FontWeight(650), fontSize = 15.sp)
+        if (e.t == "bezier") Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HandleReadout("Start handle", e.p[0], e.p[1], Modifier.weight(1f), dragIdx == 0)
+            HandleReadout("End handle", e.p[2], e.p[3], Modifier.weight(1f), dragIdx == 2)
+        }
+        if (e.t == "spring") Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(start = 18.dp, end = 8.dp, top = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Bounciness", Modifier.weight(1f), fontWeight = FontWeight(650), fontSize = 15.sp)
+                Text(String.format(java.util.Locale.US, "%.2f", e.z), Modifier.padding(end = 10.dp), fontWeight = FontWeight(750), fontSize = 15.sp)
+            }
             DSlider(e.z, .15, .9, { v -> set(ease.copy(z = v)) }, step = .01, onEnd = { mark() })
         }
+        val hint = when (e.t) {
+            "bezier" -> "Drag the dots. They snap to the guides, and going past the dashed lines makes the motion overshoot."
+            "spring" -> "Slide to choose how much the spring bounces before it settles. Lower is bouncier."
+            "bounce" -> "A fixed bouncing curve. Pick a smooth preset to edit the handles."
+            else -> "Holds the start value, then jumps at the end. Pick a smooth preset to edit the handles."
+        }
+        Text(hint, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp), textAlign = TextAlign.Center, color = cs.onSurfaceVariant, fontWeight = FontWeight(600), fontSize = 14.sp)
     }
 }
 

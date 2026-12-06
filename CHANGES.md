@@ -74,3 +74,25 @@ Tidak ada toolchain di lingkungan penulisan: kode di-review manual sebagai compi
 - Gestur dengan playhead yang bergerak saat menyentuh (mis. autoscroll) bisa membuat >1 key; stage/dial tidak menggerakkan playhead.
 - Klip armed yang semua key-nya di luar rentang tetap armed: edit di klip itu membuat key baru (bukan mengubah base).
 - Belum dikompilasi di lingkungan ini (tanpa Kotlin/Android SDK).
+
+
+---
+
+# Layar kurva (Motion curve) dirombak
+
+## File diubah
+`Inspector.kt` (hanya bagian "curve editor": `CurvePage` ditulis ulang, `PRESETS`/`sameE`/`openCurve` tetap), `CHANGES.md`, `FEATURES.md`. Data (`Ease`, `Kf`) tidak berubah.
+
+## Perubahan
+- Satu halaman penuh (sub-halaman panel yang sama, tanpa bottom sheet baru). Header: kembali, judul + status, Reset ke kurva awal, undo, redo.
+- Grafik besar dalam kartu: area 0..1 dan zona overshoot bernada tersier (atas/bawah garis putus-putus), grid, label 0%/100% dan waktu segmen. Pil nama kurva (preset yang cocok atau "Custom") + pil "Overshoots" yang muncul/hilang dengan skala pegas.
+- Handle lebih besar (area sentuh ~52 dp), tidak "melompat" ke jari, membesar + berhalo saat diseret, magnet ke garis 0/.25/.5/.75/1 dengan haptic tick dan garis panduan menyala.
+- Bagian kurva yang sudah "dimainkan" berwarna penuh; bola penanda memakai bentuk cookie yang sama dengan titik keyframe, plus garis bidik ke sumbu.
+- Kartu pratinjau: jalur nilai (nilai awal -> akhir sesuai satuan properti, bola bergerak dengan kurva ini, persen berjalan) + tombol Play/Pause + bilah waktu yang bisa digeser untuk scrub (menjeda loop; playhead stage ikut).
+- Preset: kartu dengan kurva mini (bukan chip teks), grid 4 kolom; yang terpilih memuai bentuk (morph). Pindah antar preset bezier tetap beranimasi pegas; ketukan berturut-turut membatalkan animasi sebelumnya.
+- Bawah: pembacaan Start/End handle (kartu menyala saat handle diseret); untuk Spring ada slider Bounciness + nilai; petunjuk singkat per tipe.
+
+## Alasan, asumsi, risiko
+- Semua tanpa gradient/emoji/blur/shadow; gerak pegas/morph/skala. Warna tonal memakai skema yang ada.
+- Rentang y grafik -0.6..1.6, seret dibatasi -0.5..1.5 seperti sebelumnya (preset Overshoot 1.56 tetap tampil).
+- Risiko build: import baru `PathEffect`, `scaleIn`, `scaleOut`; `drawLine(... pathEffect = ...)`; `Modifier.size(cell, cell * .94f)`. Belum dikompilasi di lingkungan ini.

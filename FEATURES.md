@@ -38,3 +38,13 @@
 - [x] Dock berubah bentuk antar-toolbar (Clip / Group / Multi) dengan pegas yang sama; haptik di seleksi, group, lock.
 - [ ] Belum dibuild (tanpa Android SDK di sesi ini). Logika murni (Objects.kt) diuji terpisah: group/ungroup (statis, beranimasi, bersarang), anchor, pivot, urutan layer, duplikat, hapus. Perlu dicek di perangkat: gestur stage multi/group, drag keyframe pada klip dalam group, dan tombol Multi di layar sempit (6 tombol x 52dp).
 - Catatan perilaku: anchor & pivot dikompensasi (tampilan tidak bergeser) hanya bila x/y/s/r tidak beranimasi; waktu keyframe group ABSOLUT timeline; ungroup group beranimasi menambah banyak key sampel.
+
+## Update: auto-keyframe & trim
+- [x] Auto-keyframe (CapCut / Alight Motion): tombol Keyframe tetap pemicu manual pertama. Klip "armed" (punya >= 1 key di properti keyable mana pun; diturunkan dari data, tanpa state tersimpan) -> SETIAP perubahan x, y, s, r, o (+ ts, tw teks; ss, sw shape) di playhead: ada key di t -> key itu diperbarui; belum ada -> snapshot semua properti di t lalu perubahan diterapkan. Satu gestur = paling banyak satu key = satu langkah undo.
+- [x] Klip tanpa key (atau semua key dihapus) -> ubah nilai dasar (base), tanpa key. Properti non-keyable (warna, isi teks, fit, speed, anchor, nama) tidak pernah membuat key.
+- [x] Aturan lama "di antara key = geser seluruh animasi" DIHAPUS. Armed + playhead di luar klip -> tidak mengubah apa pun, toast "Move the playhead inside this clip".
+- [x] Umpan balik: baris status kartu animasi bertambah "· Auto" (klip & group), toast "Auto-keyframe on for this clip" sekali per klip per sesi.
+- [x] Trim kiri tidak menggeser keyframe: waktu ABSOLUT key tetap. Key di luar rentang klip tetap tersimpan dan muncul lagi bila klip dipanjangkan; tampilan, hit-test, prev/next, dan drag hanya memakai key yang terlihat.
+
+## Update: layar Motion curve
+- [x] Grafik interaktif (handle besar + magnet + haptic, zona overshoot), pratinjau nilai dengan Play/Pause + scrub waktu, preset berupa kartu kurva mini, pembacaan handle, slider Spring, Reset/Undo/Redo.
