@@ -556,9 +556,14 @@ fun KeyScrub(ed: EditorState, id: String) {
             var pinch = false; var d0 = 1f; var moved = false; var kmode = false
             // menyentuh sebuah titik keyframe (di baris bawah strip) = bisa di-drag; di tempat lain = scrub playhead
             val grp = if (down.position.y > size.height - 42 * dn) kGroups(c0, t0, w, span, dn).firstOrNull { abs(it.x - x0) <= 26 * dn } else null
+            // titik keyframe baru "terangkat" (bisa di-drag) setelah ditahan KF_HOLD_MS tanpa bergeser; geser sebelum itu = scrub playhead
+            var armed = grp != null
             try {
                 while (true) {
-                    val ev = awaitPointerEvent(); val pr = ev.changes.filter { it.pressed }
+                    val holdLeft = KF_HOLD_MS - (android.os.SystemClock.uptimeMillis() - down.uptimeMillis)
+                    val ev = if (armed && !kmode) { if (holdLeft <= 0L) null else kotlinx.coroutines.withTimeoutOrNull(holdLeft) { awaitPointerEvent() } } else awaitPointerEvent()
+                    if (ev == null) { ed.kfBegin(id, grp!!.ts.toList()); kmode = ed.kd != null; moved = kmode; armed = false; continue }
+                    val pr = ev.changes.filter { it.pressed }
                     if (pr.size >= 2) {
                         if (kmode) { ed.kfEnd(); kmode = false }
                         val dd = abs(pr[0].position.x - pr[1].position.x).coerceAtLeast(1f)
@@ -580,13 +585,10 @@ fun KeyScrub(ed: EditorState, id: String) {
                         break
                     }
                     val dx = ch.position.x - x0; val dy = ch.position.y - down.position.y
-                    if (grp != null) {
-                        if (!kmode) {
-                            if (abs(dx) > 8 * dn) { ed.kfBegin(id, grp.ts.toList()); kmode = ed.kd != null; moved = true }
-                            else if (abs(dy) > 10 * dn && abs(dy) > abs(dx)) break   // geseran vertikal = milik scroll sheet
-                        }
-                        if (kmode) { ed.kfDrag((dx * span / w).toDouble(), (10f * dn * span / w).toDouble()); ch.consume() }
-                        continue
+                    if (kmode) { ed.kfDrag((dx * span / w).toDouble(), (10f * dn * span / w).toDouble()); ch.consume(); continue }
+                    if (armed) {
+                        if (abs(dy) > 10 * dn && abs(dy) > abs(dx)) break   // geseran vertikal = milik scroll sheet
+                        if (abs(dx) > 8 * dn) armed = false else continue    // geser sebelum tahan-lama = scrub, bukan drag key
                     }
                     // geseran vertikal = milik scroll sheet; jangan ditelan
                     if (!moved && abs(dy) > 10 * dn && abs(dy) > abs(dx)) break

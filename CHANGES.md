@@ -244,3 +244,28 @@ Mundur memakai durasi/delay/easing yang sama persis dengan maju (keluar 90 ms, m
 - Animasi masuk: klip lama langsung hilang dan isi group "dibuka" lewat lubang yang membesar (bukan snapshot klip lama).
 - Dock group: Open, Edit, Ungroup, Copy, Layer(maju satu), Delete; Rename lewat panel Edit > Name atau tahan chip breadcrumb.
 - Tidak dikompilasi di lingkungan penulisan; review manual saja.
+
+
+---
+
+# Peningkatan UI/UX (morph)
+
+Belum dikompilasi (tidak ada toolchain di sini). Kalau build gagal, kirim log `e:` ke sini.
+
+## File baru / diubah
+`Bloom.kt` (baru: `WindowShape`, `EllipseCornerShape`, `blend`), `Editor.kt`, `Inspector.kt`.
+
+1. **Sheet inspektur / edit object (dari dock)**: `PanelHost` sekarang satu jendela bertepi tumpul yang numbuh dari TENGAH
+   (lebar duluan, titik pusat naik ke tengah sheet, tinggi menyusul dengan pegas, radius 32 -> 28/0). Isi diam di tempat dan
+   terbuka dari tengah ke luar (skala .92 -> 1 dari pusat, tanpa geser vertikal). Menutup = kebalikan persis.
+   Sheet non-dock tumbuh dari pil di tengah wadah.
+2. **Inspektur -> Curva** (dan sub-sheet kompak lain): sheet memuai dengan pegas, isi berganti lewat fade-through berskala dari tengah
+   (maju: lama membesar & hilang, baru tumbuh dari .9; mundur: kebalikannya).
+3. **Buka/tutup group**: kapsul group = wadah yang benar-benar tumbuh jadi seluruh timeline (posisi, ukuran, radius, warna; isi
+   ikut terskala dari dalam kapsul). Klip level induk didorong menjauh memberi ruang. Keluar: isi group menyusut ke kapsulnya,
+   level induk ditarik kembali. Satu progres pegas (`ScopeAnim` kini membawa level lama + waktu/scroll-nya).
+4. **Keyframe**: titik harus ditahan `KF_HOLD_MS` (420 ms) tanpa bergeser baru "terangkat" dan bisa di-drag; geser sebelum itu = scrub.
+   Berlaku di timeline utama dan strip keyframe inspektur.
+5. **Ganti nama project (header)**: satu wadah yang berubah bentuk (warna, sudut, garis fokus); tombol back dan Chip/Export menyusut
+   ke tepi memberi ruang; kontrol edit (hapus, penghitung, centang) tumbuh dari kanan.
+6. **Tombol Objects (ikon hierarki) di samping "+ Add" dihapus.** `openHierarchy` masih ada di `ObjectsUI.kt` tapi belum punya pintu masuk.
