@@ -72,7 +72,9 @@ fun openEdit(ed: EditorState, id: String) {
 fun openObjectPanel(ed: EditorState) {
     if (ed.selIds.isEmpty()) return
     if (ed.playing) ed.pause()
-    ed.openPanel(PanelSpec(.44f, onClose = { ed.commit() }, fromDock = true) { ObjectPanel(ed) })
+    val single = ed.selIds.singleOrNull()?.let { ed.clipOf(it)?.isGroup == true } == true
+    // ringkas: tinggi mengikuti isi (multi: header + rel; group tunggal: + baris keyframe), sama gaya dengan inspektur klip
+    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 252f else 168f, flat = true) { ObjectPanel(ed) })
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {
@@ -91,7 +93,6 @@ fun ObjectPanel(ed: EditorState) {
     Column(Modifier.fillMaxSize()) {
         ObjHeader(ed, ids, single)
         if (single != null) GroupKeyStrip(ed, single)
-        else Box(Modifier.padding(horizontal = 18.dp)) { StatusLine(if (ids.size > 1) "Group them to animate together" else "Edit values for the selection", false, false) }
         ObjBody(ed, ids, single)
     }
 }
@@ -100,12 +101,12 @@ fun ObjectPanel(ed: EditorState) {
 private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?) {
     val cs = MaterialTheme.colorScheme
     val title = if (single != null) (ed.clipOf(single)?.name ?: "Group") else "${ids.size} objects"
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Layers, tint = cs.onPrimaryContainer, size = 22.dp) }
-        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Layers, tint = cs.onPrimaryContainer, size = 20.dp) }
+        Column(Modifier.weight(1f).padding(start = 6.dp)) {
+            Text(title, fontSize = 17.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val n = ids.sumOf { ed.clipOf(it)?.let { c -> if (c.isGroup) c.leafCount() else 1 } ?: 0 }
-            StatusLine(if (n == 1) "1 clip" else "$n clips", true, false)
+            StatusLine(if (ids.size > 1 && single == null) "$n clips · select Group to animate together" else if (n == 1) "1 clip" else "$n clips", true, false)
         }
         HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp))
         HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(7.dp, 20.dp, 20.dp, 7.dp))
@@ -168,7 +169,7 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     var open by remember { mutableStateOf(false) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol di dalam capsule rel (seragam dengan inspektur klip); tidak ada panel di bawahnya
-    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp + navBottom()), Alignment.Center) {
+    Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), Alignment.Center) {
         PropRail(all, idx, arrange.size, open, { open = it }) { selKey = all[it].key }
     }
 }

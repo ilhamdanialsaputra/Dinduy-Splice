@@ -1884,7 +1884,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                         Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
                             TimeText(ed, Modifier.align(Alignment.CenterStart))
                             Box(Modifier.align(Alignment.Center)) { PlayButton(ed.playing) { hap.click(); ed.toggle() } }
-                            Row(Modifier.align(Alignment.CenterEnd)) { IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo); IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo) }
+                            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) { IBtn(Icons.Rounded.AccountTree, { openHierarchy(ed) }, size = 40.dp); IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo); IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo) }
                         }
                         Breadcrumb(ed)
                         Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp))
@@ -2035,7 +2035,6 @@ private fun EditorTop(ed: EditorState, onBack: () -> Unit) {
         // saat mengetik nama, kontrol di kanan menyingkir (menyusut membal) supaya field punya ruang lega
         AnimatedVisibility(!editing, enter = fadeIn(tween(180, 60)) + expandHorizontally(m.spatial(2)), exit = fadeOut(tween(90)) + shrinkHorizontally(m.spatial(2))) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IBtn(Icons.Rounded.AccountTree, { openHierarchy(ed) }, tonal = true, size = 40.dp)
                 Chip(ed.project.canvas.rid, { openCanvasPanel(ed) }, icon = Icons.Rounded.AspectRatio)
                 Btn("Export", { openExportPanel(ed) }, size = BS.Sm)
             }
