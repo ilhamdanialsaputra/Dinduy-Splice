@@ -1773,6 +1773,12 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
             Spacer(Modifier.width(8.dp * bl))
             if (bl > .01f) DoneBox(nSel.takeIf { gs == 5 } ?: 0, bl, tool) { hap.confirm(); if (gs == 5) ed.exitMulti() else ed.sel = null }
         }
+        // tombol Objects: kotak tonal di kanan pil Add, hanya saat dock idle (muncul/hilang dengan skala pegas)
+        val objA by animateFloatAsState(if (s == 0) 1f else 0f, m.bounce(2), label = "objA")
+        if (objA > .01f) MorphSurface({ hap.tick(); openHierarchy(ed) }, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 14.dp + navBottom()).size(64.dp)
+            .graphicsLayer { scaleX = objA; scaleY = objA }, rest = 22.dp, pressed = 14.dp, scale = .92f, color = cs.surfaceContainerHigh) {
+            Ic(Icons.Rounded.AccountTree, tint = cs.onSurface, size = 26.dp)
+        }
     }
 }
 
@@ -1884,7 +1890,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                         Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
                             TimeText(ed, Modifier.align(Alignment.CenterStart))
                             Box(Modifier.align(Alignment.Center)) { PlayButton(ed.playing) { hap.click(); ed.toggle() } }
-                            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) { IBtn(Icons.Rounded.AccountTree, { openHierarchy(ed) }, size = 40.dp); IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo); IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo) }
+                            Row(Modifier.align(Alignment.CenterEnd)) { IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo); IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo) }
                         }
                         Breadcrumb(ed)
                         Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp))
