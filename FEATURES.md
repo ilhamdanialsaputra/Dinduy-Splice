@@ -58,3 +58,11 @@
 - [x] Auto-scroll vertikal saat drag mendekati tepi atas/bawah; haptik tick antar-target, confirm saat lepas.
 - [ ] Belum dibuild/diuji di perangkat: cek kalibrasi zona drop dan kenyamanan auto-scroll.
 - [x] Motion curve: sheet lebih pendek (0,6 tinggi layar), grafik lebih ringkas, morph tinggi + isi dengan pegas, header tetap, scroll lebih responsif (pratinjau jeda saat scroll).
+
+## Update: group = klip sungguhan (tugas 3)
+- [x] Group punya timeline sendiri (waktu anak relatif), tampil sebagai SATU kapsul di timeline (ikon, nama, jumlah anak, mini-bar anak); bisa di-trim, di-split, diberi transisi, di-keyframe seperti klip biasa; bersarang sampai 16 level.
+- [x] Masuk: ketuk dua kali kapsul/stage atau pill "Open"; keluar: chip breadcrumb, tombol keluar, Back sistem. Animasi container-transform, permukaan timeline tonal berbeda, jendela group bertepi + area luar berpola garis.
+- [x] Stage di dalam scope: hanya anak yang bisa disentuh, komposisi penuh tetap tampil; toggle Isolate.
+- [x] Render rekursif; efek tingkat group (iris/wipe/expand/spin/zoom, opacity bersama) lewat FBO di GL; audio di dalam group ikut jendela trim.
+- [x] Migrasi otomatis proyek lama (group struktur) saat dibuka.
+- [x] Hierarki objek berupa pohon bersarang; ketuk = masuk scope.

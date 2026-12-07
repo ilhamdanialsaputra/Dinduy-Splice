@@ -218,3 +218,29 @@ Jarak rel ke tepi bawah 8 -> 22 dp, tinggi sheet inspektur 296 -> 314 dp (header
 
 ## Revisi: transisi curva -> inspektur = cermin maju
 Mundur memakai durasi/delay/easing yang sama persis dengan maju (keluar 90 ms, masuk delay 90 + 240 ms, geser 360/260 ms); hanya arah geser yang dibalik (`dir`). Versi sebelumnya (fade-in delay 70 tanpa geser) terasa telat.
+## Tugas 3 — Group jadi klip sungguhan (compound clip)
+
+**Akar masalah.** Group lama = "group struktur" (`Project.groups` + `Clip.gid`): klip tetap di baris timeline-nya, transform group memakai waktu ABSOLUT, dan semua kode harus memeriksa rantai group. Group tak bisa di-trim/split/diberi transisi, tak punya timeline sendiri, dan efek tingkat group (iris dsb.) mustahil.
+
+**Perubahan.**
+- `Model.kt`: group = `Clip(type = "group")` dengan `children: List<Track>` (timeline dalam, waktu anak relatif; `tau = (t - start) + inn`). `Grp`, `Project.groups`, `Clip.gid` tinggal field LEGACY ber-default (JSON lama tidak error). `find` rekursif (`Found.path`), `mapClip`/`sortNorm` rekursif (group tanpa anak dibuang), `rowsAt/withRowsAt/groupAt`, `deepCopy` (id baru di semua level). `placeNew`, `splitClip`, `insertAtPlayhead`, `dupClip`, `dropClip` menerima `scope`. Split group = dua group, anak disalin dalam, `inn` bergeser, key transform group dipotong seperti klip biasa. Trim kiri group dibatasi `inn >= 0`, kanan tanpa batas.
+- `Objects.kt` (ditulis ulang): `leafClips()/leafRows()` (SATU helper, di-cache per instance Project; start/dur absolut, `inn`/`dur`/key dipangkas jendela semua group leluhur, hidden/locked terwarisi), `composeGroup` (`dunia = a + g.xy + s·R(r)·(q − a)`, opacity dikalikan), `scopeTime/scopeFrames/worldDeltaToLocal/worldPoint`, `groupObjects`, `ungroup` (bake transform group ke anak, waktu key group kini lokal; anak di luar jendela dibuang, yang terpotong memakai logika trim kiri; baris anak disisipkan di posisi baris group), `moveLayer/duplicateObjects/deleteObjects` sadar group, `migrateLegacyGroups` + `migrationDrift` (verifikasi lewat `renderFrame` di 5 sampel waktu; hanya Log.w bila menyimpang).
+- Migrasi dipanggil di `Repo.load` (sekali, lalu proyek disimpan dalam format baru) dan di aliran daftar proyek.
+- `Engine.kt`: `renderFrame` rekursif (satu-satunya sumber kebenaran). `Layer` membawa `path` (id group leluhur) dan `gfx` (efek tingkat group). z hierarkis lewat kunci leksikografis lalu diberi peringkat.
+- `GlCompositor.kt`: pre-komposisi ke FBO (satu per kedalaman group, dibuat hanya saat perlu) untuk group dengan transisi ber-clip/skala/rotasi (iris, wipe, expand, spin, zoom) atau opacity group dengan >= 2 anak. Kasus lain (slide/push, opacity 1 anak) dilipat ke jalur datar. Preview dan export memakai kode yang sama. Bila FBO gagal dibuat -> jalur datar.
+- `EngineAudio/EnginePreview/EngineExport/EngineProxy/Engine(verifyMedia)/GlCompositor.prune`: semua loop "semua klip" kini memakai `leafClips()`/`leafRows()`; audio di dalam group terdengar dan mengikuti jendela trim group (preview + export).
+- `Editor.kt`: `EditorState.scope`, `tc` (waktu container), `rows`, `enter/exit/exitTo/goTo`, `seekC/animC`. Semua operasi timeline (hit, drag, trim, split, snap, tambah, kf-drag) bekerja pada baris container scope. `GroupSel` dihapus (group = `ClipSel`). Stage: hanya layer di bawah scope yang bisa disentuh (`inScope/itemOf`), garis putus halus mengelilingi isi group, ketuk di luar anak TIDAK keluar scope, tombol "Isolate" (mengirim `isolatedProject` ke mesin). Breadcrumb (chip, scroll, tahan = rename, tombol keluar), pill "Open" pada kapsul group terpilih (hit-test di `hit()`), ketuk dua kali kapsul/stage = masuk, Back sistem = naik satu level, animasi container-transform (kurva spring) dengan Canvas overlay, permukaan timeline tonal berbeda + jendela group bertepi tegas dan area luar berpola garis. Undo yang menghapus scope -> naik ke leluhur + toast.
+- `ObjectsUI.kt`: hierarki berupa pohon bersarang, ketuk item = masuk scope item itu; `openRename`.
+- `Inspector.kt`: waktu container (`ed.tc`, `seekC`, `animC`), transisi memakai baris container.
+
+**Alasan.** Group sebagai klip membuat trim/split/transisi/keyframe/auto-keyframe berlaku otomatis tanpa kode khusus; satu `leafClips()` mencegah tiap subsistem mengulang logika group.
+
+**Asumsi.** `Clip.speed` group = 1. Pivot group = `ax, ay` di ruang anak (dipasang di rata-rata posisi anggota saat dibuat). Group baru menempati slot z baris anggota terdepan (anggota yang tadinya diselingi klip non-anggota kini berdempetan di slot itu). Scope TIDAK disimpan ke disk. Opacity group "saling menimpa" didekati dengan jumlah anak aktif >= 2 (tumpang tindih spasial tidak dihitung).
+
+**Risiko / batasan (dicatat).**
+- Jalur Painter/Canvas (fallback bila GL gagal) hanya flatten: efek tingkat group (clip/skala/putar/opacity bersama) tidak tampil; translasi (slide/push) dan opacity 1-anak tetap benar.
+- Efek FBO group berpusat di kanvas (bukan di pivot group) dan memakai resolusi layar viewport.
+- Isolate mengganti proyek di mesin render (audio non-scope ikut senyap selama Isolate aktif; decoder dibangun ulang sekali saat toggle). Masuk/keluar scope biasa memakai instance Project yang sama -> tidak ada rebuild decoder/mixer.
+- Animasi masuk: klip lama langsung hilang dan isi group "dibuka" lewat lubang yang membesar (bukan snapshot klip lama).
+- Dock group: Open, Edit, Ungroup, Copy, Layer(maju satu), Delete; Rename lewat panel Edit > Name atau tahan chip breadcrumb.
+- Tidak dikompilasi di lingkungan penulisan; review manual saja.

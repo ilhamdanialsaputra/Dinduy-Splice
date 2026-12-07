@@ -355,7 +355,7 @@ private class ExportSession(
     private fun renderAudio() {
         if (!projectHasAudioAny()) { Diag.exportLog("tanpa audio"); return }
         val paths = LinkedHashSet<String>()
-        for (tr in p.tracks) for (c in tr.clips) { val m = c.m ?: continue; if (c.type == "media" && (m.kind == "video" || m.kind == "audio")) m.path?.let { if (File(it).exists()) paths.add(it) } }
+        for (c in p.leafClips()) { val m = c.m ?: continue; if (c.type == "media" && (m.kind == "video" || m.kind == "audio")) m.path?.let { if (File(it).exists()) paths.add(it) } }
         var i = 0
         for (path in paths) {
             chk()
@@ -425,7 +425,7 @@ private class ExportSession(
     }
 
     private fun projectHasAudioAny(): Boolean {
-        for (tr in p.tracks) for (c in tr.clips) { val m = c.m ?: continue; if (c.type == "media" && (m.kind == "video" || m.kind == "audio") && m.path != null) return true }
+        for (c in p.leafClips()) { val m = c.m ?: continue; if (c.type == "media" && (m.kind == "video" || m.kind == "audio") && m.path != null) return true }
         return false
     }
 
@@ -525,7 +525,7 @@ private class ExportSession(
         var comp: GlCompositor? = null
         val chains = buildChains(p)
         val bad = HashSet<String>()
-        for (tr in p.tracks) for (c in tr.clips) { val m = c.m; val pth = m?.path; if (m != null && m.kind != "sample" && (pth == null || !File(pth).exists())) { if (pth != null) bad.add(pth) } }
+        for (c in p.leafClips()) { val m = c.m; val pth = m?.path; if (m != null && m.kind != "sample" && (pth == null || !File(pth).exists())) { if (pth != null) bad.add(pth) } }
         var curT = 0.0; var frameNo = 0
         val cw = p.canvas.w.toFloat(); val ch = p.canvas.h.toFloat()
         val env = object : CompEnv {

@@ -52,7 +52,7 @@ internal class PvChain(val head: String, val path: String, val segs: Array<PvSeg
 
 internal fun buildChains(p: Project): HashMap<String, PvChain> {
     val out = HashMap<String, PvChain>()
-    for (tr in p.tracks) {
+    for (rowClips in p.leafRows()) {
         var cur = ArrayList<Clip>()
         val flush = {
             if (cur.isNotEmpty()) {
@@ -68,7 +68,7 @@ internal fun buildChains(p: Project): HashMap<String, PvChain> {
             }
             Unit
         }
-        for (c in tr.clips) {
+        for (c in rowClips) {
             val m = c.m
             if (c.type != "media" || m == null || m.kind != "video" || m.path == null) { flush(); continue }
             if (cur.isNotEmpty()) {
@@ -424,7 +424,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     fun markMissing(path: String, ok: Boolean) { if (ok) missingSet.remove(path) else missingSet.add(path); requestRender() }
     fun ensureProxies(p: Project) {
         val keep = ArrayList<String>()
-        for (tr in p.tracks) for (c in tr.clips) {
+        for (c in p.leafClips()) {
             val m = c.m; val pth = m?.path
             if (m != null && pth != null && (m.kind == "video" || m.kind == "audio")) { ProxyStore.request(ctx, pth); keep.add(pth) }
         }
@@ -718,7 +718,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     private fun scanPreroll(p: Project, t: Double, now: Long) {
         val look = lookahead()
-        for (tr in p.tracks) for (c in tr.clips) {
+        for (c in p.leafClips()) {
             val m = c.m ?: continue
             if (c.type != "media" || m.kind != "video") continue
             var st = c.start; val ct = c.trans

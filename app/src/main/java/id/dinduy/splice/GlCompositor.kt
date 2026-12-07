@@ -62,6 +62,12 @@ internal class GlCompositor(private val env: CompEnv) {
     private var vw = 0; private var vh = 0
     private var curSt = GlStage(1f, 0f, 0f, 1000f, 1000f)
     private var ready = false
+    /** pre-komposisi efek tingkat group: satu FBO per kedalaman group (dibuat hanya saat dibutuhkan) */
+    private class Fbo { var fbo = 0; var tex = 0; var w = 0; var h = 0 }
+    private val fbos = ArrayList<Fbo>()
+    private var curFbo = 0
+    private val fxM = FloatArray(16)
+    private val fxClip = Clip("fx", "media", "fx", 0.0, 1.0)
     private val fp = object : FrameProvider {
         override fun frame(l: Layer): Bitmap? = null
         override fun missing(l: Layer): Boolean = env.isMissing(l)
@@ -81,11 +87,12 @@ internal class GlCompositor(private val env: CompEnv) {
     fun release() {
         if (!ready) return
         runCatching { clearCaches() }
+        runCatching { releaseFbos() }
         runCatching { pOes.delete(); p2d.delete(); quad.delete() }
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); freeTex.clear(); curProg = null }
+    fun resetState() { rasters.clear(); imgs.clear(); freeTex.clear(); fbos.clear(); curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -96,6 +103,7 @@ internal class GlCompositor(private val env: CompEnv) {
         frameNo++
         this.vw = vw; this.vh = vh; curSt = st
         curProg = null
+        run { val b = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, b, 0); curFbo = b[0] }
         GLES20.glViewport(0, 0, vw, vh)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -110,12 +118,78 @@ internal class GlCompositor(private val env: CompEnv) {
             GLES20.glClearColor(((bg shr 16) and 0xFF) / 255f * ba, ((bg shr 8) and 0xFF) / 255f * ba, (bg and 0xFF) / 255f * ba, ba)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             val ordered = if (layers.size > 1) layers.sortedWith(zCmp) else layers
-            for (l in ordered) drawLayer(l, W, H, st)
+            drawSeq(ordered, 0, W, H, st)
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         }
     }
 
     fun prune(p: Project) = pruneRasters(p)
+
+    private fun releaseFbos() {
+        for (f in fbos) {
+            if (f.fbo != 0) GLES20.glDeleteFramebuffers(1, intArrayOf(f.fbo), 0)
+            if (f.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(f.tex), 0)
+        }
+        fbos.clear()
+    }
+
+    private fun bindFbo(id: Int) { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, id); curFbo = id }
+
+    /** FBO untuk kedalaman group `depth`, seukuran viewport. null bila gagal -> pemanggil memakai jalur datar (tanpa efek group). */
+    private fun fboFor(depth: Int): Fbo? {
+        if (depth >= 6) return null
+        while (fbos.size <= depth) fbos.add(Fbo())
+        val f = fbos[depth]
+        if (f.fbo != 0 && f.w == vw && f.h == vh) return f
+        return try {
+            val ids = IntArray(1)
+            if (f.tex == 0) { GLES20.glGenTextures(1, ids, 0); f.tex = ids[0] }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, f.tex); glTexInit(GLES20.GL_TEXTURE_2D)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, vw, vh, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            if (f.fbo == 0) { GLES20.glGenFramebuffers(1, ids, 0); f.fbo = ids[0] }
+            val keep = curFbo
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f.fbo)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, f.tex, 0)
+            val ok = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, keep)
+            if (ok) { f.w = vw; f.h = vh; f } else null
+        } catch (e: Throwable) { null }
+    }
+
+    /** Gambar layer terurut z. Layer yang punya efek group di kedalaman `depth` dikelompokkan (anak group berdempetan) dan dirender sebagai SATU objek. */
+    private fun drawSeq(ls: List<Layer>, depth: Int, W: Float, H: Float, st: GlStage) {
+        var i = 0
+        while (i < ls.size) {
+            val l = ls[i]
+            if (l.gfx.size <= depth) { drawLayer(l, W, H, st); i++; continue }
+            val gid = l.gfx[depth].id; var j = i + 1
+            while (j < ls.size && ls[j].gfx.size > depth && ls[j].gfx[depth].id == gid) j++
+            drawGroup(ls.subList(i, j), l.gfx[depth], depth, W, H, st)
+            i = j
+        }
+    }
+
+    private fun drawGroup(run: List<Layer>, fx: GroupFx, depth: Int, W: Float, H: Float, st: GlStage) {
+        val f = fboFor(depth)
+        if (f == null) { drawSeq(run, depth + 1, W, H, st); return }
+        val parent = curFbo
+        bindFbo(f.fbo)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        drawSeq(run, depth + 1, W, H, st)
+        bindFbo(parent)
+        // komposit tekstur group ke kotak kanvas (efek group: geser/skala/putar/clip/opacity berlaku pada SELURUH isi)
+        val k = st.k
+        val sx0 = st.cx - W / 2f * k; val sx1 = st.cx + W / 2f * k; val sy0 = st.cy - H / 2f * k; val sy1 = st.cy + H / 2f * k
+        java.util.Arrays.fill(fxM, 0f)
+        fxM[0] = (sx1 - sx0) / vw; fxM[12] = sx0 / vw
+        fxM[5] = (sy1 - sy0) / vh; fxM[13] = 1f - sy1 / vh
+        fxM[10] = 1f; fxM[15] = 1f
+        val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, fx.dx, fx.dy, fx.dr, fx.sm, fx.clip, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        setMvp(ly, st)
+        issue(p2d, false, f.tex, fxM, -W / 2, -H / 2, W / 2, H / 2, 1f, 1f, 1f, fx.o.coerceIn(0.0, 1.0).toFloat(), W / 2, H / 2, ly, W, H)
+    }
 
 
     fun clearCaches() {
@@ -322,7 +396,7 @@ internal class GlCompositor(private val env: CompEnv) {
 
     private fun pruneRasters(p: Project) {
         val ids = HashSet<String>()
-        for (tr in p.tracks) for (c in tr.clips) ids.add(c.id)
+        for (c in p.leafClips()) ids.add(c.id)
         val it = rasters.entries.iterator()
         while (it.hasNext()) { val en = it.next(); if (en.key !in ids) { freeRaster(en.value); it.remove() } }
         while (rasters.size > 24) {

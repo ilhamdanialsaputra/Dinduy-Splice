@@ -65,7 +65,7 @@ import kotlin.math.*
 
 /** Ketukan ganda di stage / tombol Edit: klip -> inspektur klip, group -> panel objek. */
 fun openEdit(ed: EditorState, id: String) {
-    if (ed.project.isGroup(id)) { ed.selectIds(listOf(id)); openObjectPanel(ed) } else openInspector(ed, id)
+    if (ed.clipOf(id)?.isGroup == true) { ed.selectIds(listOf(id)); openObjectPanel(ed) } else openInspector(ed, id)
 }
 
 /** Panel kontekstual untuk group terpilih atau beberapa objek terpilih (properti bersama, urutan layer, visibility, lock). */
@@ -76,7 +76,7 @@ fun openObjectPanel(ed: EditorState) {
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {
-    if (ed.project.isGroup(id)) return Icons.Rounded.Layers
+    if (ed.clipOf(id)?.isGroup == true) return Icons.Rounded.Layers
     return when (ed.clipOf(id)?.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> if (ed.clipOf(id)?.m?.kind == "image") Icons.Rounded.Image else Icons.Rounded.Movie }
 }
 
@@ -87,7 +87,7 @@ private val OBJ_SHORT = mapOf("x" to "Left–right", "y" to "Up–down", "s" to 
 fun ObjectPanel(ed: EditorState) {
     val ids = ed.selIds
     if (ids.isEmpty()) { LaunchedEffect(Unit) { ed.closePanel() }; return }
-    val single = ids.singleOrNull()?.takeIf { ed.project.isGroup(it) }
+    val single = ids.singleOrNull()?.takeIf { ed.clipOf(it)?.isGroup == true }
     Column(Modifier.fillMaxSize()) {
         ObjHeader(ed, ids, single)
         if (single != null) GroupKeyStrip(ed, single)
@@ -99,12 +99,12 @@ fun ObjectPanel(ed: EditorState) {
 @Composable
 private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?) {
     val cs = MaterialTheme.colorScheme
-    val title = if (single != null) (ed.project.group(single)?.name ?: "Group") else "${ids.size} objects"
+    val title = if (single != null) (ed.clipOf(single)?.name ?: "Group") else "${ids.size} objects"
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Layers, tint = cs.onPrimaryContainer, size = 22.dp) }
         Column(Modifier.weight(1f).padding(start = 8.dp)) {
             Text(title, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val n = ed.project.expandClips(ids).size
+            val n = ids.sumOf { ed.clipOf(it)?.let { c -> if (c.isGroup) c.leafCount() else 1 } ?: 0 }
             StatusLine(if (n == 1) "1 clip" else "$n clips", true, false)
         }
         HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp))
@@ -117,18 +117,18 @@ private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?) {
 @Composable
 private fun GroupKeyStrip(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme
-    val times = ed.allKfObj(id); val prevT = times.lastOrNull { it < ed.t - .03 }; val nextT = times.firstOrNull { it > ed.t + .03 }
-    val at = !ed.playing && times.any { abs(it - ed.t) < .04 }
+    val times = ed.allKfObj(id); val prevT = times.lastOrNull { it < ed.tc - .03 }; val nextT = times.firstOrNull { it > ed.tc + .03 }
+    val at = !ed.playing && times.any { abs(it - ed.tc) < .04 }
     Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh).padding(start = 12.dp, end = 5.dp, top = 5.dp, bottom = 5.dp)) {
         val base = if (times.isEmpty()) "No keyframes yet" else if (at) "On keyframe" else "${times.size} keyframe" + (if (times.size > 1) "s" else "")
         StatusLine(if (ed.isAuto(id)) "$base · Auto" else base, times.isNotEmpty(), at)
         Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(22.dp, 8.dp, 8.dp, 22.dp), enabled = prevT != null) { prevT?.let { ed.animT(it) } }
+            BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(22.dp, 8.dp, 8.dp, 22.dp), enabled = prevT != null) { prevT?.let { ed.animC(it) } }
             BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(14.dp) else RoundedCornerShape(22.dp), w = if (ed.playing) 60.dp else 52.dp, primary = true) { ed.toggle() }
-            BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 22.dp, 22.dp, 8.dp), enabled = nextT != null) { nextT?.let { ed.animT(it) } }
+            BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 22.dp, 22.dp, 8.dp), enabled = nextT != null) { nextT?.let { ed.animC(it) } }
             KeyButton(at, Modifier.weight(1f).padding(start = 5.dp)) {
                 if (ed.playing) ed.pause(); ed.keyObj(id)
-                ed.allKfObj(id).any { abs(it - ed.t) < .04 }
+                ed.allKfObj(id).any { abs(it - ed.tc) < .04 }
             }
         }
     }
@@ -141,14 +141,14 @@ private fun ObjDial(ed: EditorState, ids: List<String>, single: String?, def: Pr
         { if (single != null) ed.setProp(single, def.k, it) else ed.setMulti(ids, def.k, it) }, { ed.commit() })
 }
 private fun project0(ed: EditorState, ids: List<String>, k: String): Double {
-    val tops = ed.project.topLevel(ids); return if (tops.isEmpty()) 0.0 else tops.map { ed.objVal(it, k) }.average()
+    val tops = ids.distinct(); return if (tops.isEmpty()) 0.0 else tops.map { ed.objVal(it, k) }.average()
 }
 
 @Composable
 private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: String?) {
     val cs = MaterialTheme.colorScheme
     val arrange = PROPS.map { d ->
-        val moving = single != null && (ed.project.group(single)?.kf?.get(d.k)?.let { a -> a.any { abs(it.v - a[0].v) > 1e-6 } } ?: false)
+        val moving = single != null && (ed.clipOf(single)?.kf?.get(d.k)?.let { a -> a.any { abs(it.v - a[0].v) > 1e-6 } } ?: false)
         fun cur() = if (single != null) ed.objVal(single, d.k) else project0(ed, ids, d.k)
         RailItem(d.k, OBJ_SHORT[d.k] ?: d.l, d.icon, moving, slider = RailSlider({ cur() }, d.min, d.max, d.step, OBJ_DEF[d.k],
             { if (single != null) ed.setProp(single, d.k, it) else ed.setMulti(ids, d.k, it) }, { ed.commit() }, { d.f(cur()) })) {}
@@ -157,10 +157,10 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     manage += RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerControl(ed) }
     manage += RailItem("vis", "Visible", Icons.Rounded.Visibility) { VisLockControl(ed, ids) }
     if (single != null) {
-        manage += RailItem("pivx", "Pivot X", Icons.Rounded.Anchor, slider = RailSlider({ ed.project.group(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
-            { v -> ed.live(ed.project.mapGroup(single) { setGroupPivot(it, v, it.ay) }) }, { ed.commit() }, { (ed.project.group(single)?.ax ?: 0.0).roundToInt().toString() })) {}
-        manage += RailItem("pivy", "Pivot Y", Icons.Rounded.Anchor, slider = RailSlider({ ed.project.group(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
-            { v -> ed.live(ed.project.mapGroup(single) { setGroupPivot(it, it.ax, v) }) }, { ed.commit() }, { (ed.project.group(single)?.ay ?: 0.0).roundToInt().toString() })) {}
+        manage += RailItem("pivx", "Pivot X", Icons.Rounded.Anchor, slider = RailSlider({ ed.clipOf(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
+            { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, v, it.ay, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ax ?: 0.0).roundToInt().toString() })) {}
+        manage += RailItem("pivy", "Pivot Y", Icons.Rounded.Anchor, slider = RailSlider({ ed.clipOf(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
+            { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, it.ax, v, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ay ?: 0.0).roundToInt().toString() })) {}
         manage += RailItem("name", "Name", Icons.Rounded.Tune) { NameControl(ed, single) }
     }
     val all = arrange + manage
@@ -177,7 +177,7 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
 
 @Composable
 internal fun LayerPane(ed: EditorState, ids: List<String>) {
-    val rank = ids.mapNotNull { layerRank(ed.project, it) }.minOrNull(); val total = ed.project.tracks.size
+    val rank = ids.mapNotNull { layerRank(ed.project, it, ed.scope) }.minOrNull(); val total = ed.rows.size
     PaneCard {
         Text(if (rank != null) "Layer $rank of $total" else "Layer order", Modifier.padding(start = 4.dp, bottom = 8.dp), fontSize = 12.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -191,12 +191,12 @@ internal fun LayerPane(ed: EditorState, ids: List<String>) {
     }
 }
 
-private fun hiddenOf(ed: EditorState, id: String) = ed.clipOf(id)?.hidden ?: ed.project.group(id)?.hidden ?: false
-private fun lockedOf(ed: EditorState, id: String) = ed.clipOf(id)?.locked ?: ed.project.group(id)?.locked ?: false
+private fun hiddenOf(ed: EditorState, id: String) = ed.clipOf(id)?.hidden ?: false
+private fun lockedOf(ed: EditorState, id: String) = ed.clipOf(id)?.locked ?: false
 
 @Composable
 internal fun VisLockPane(ed: EditorState, ids: List<String>) {
-    val tops = ed.project.topLevel(ids)
+    val tops = ids.distinct()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SwitchRow("Visible", tops.none { hiddenOf(ed, it) }) { v -> ed.setHiddenSel(tops, !v) }
         SwitchRow("Locked", tops.all { lockedOf(ed, it) } && tops.isNotEmpty()) { v -> ed.setLockedSel(tops, v) }
@@ -205,21 +205,21 @@ internal fun VisLockPane(ed: EditorState, ids: List<String>) {
 
 @Composable
 private fun PivotPane(ed: EditorState, id: String) {
-    val g = ed.project.group(id) ?: return
+    val g = ed.clipOf(id) ?: return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DialPanel("Pivot left–right", Icons.Rounded.Anchor, g.ax.roundToInt().toString(), g.ax, -700.0, 700.0, 1.0, null,
-            { v -> ed.live(ed.project.mapGroup(id) { setGroupPivot(it, v, it.ay) }) }, { ed.commit() })
+            { v -> ed.live(ed.project.mapClip(id) { setAnchor(it, v, it.ay, 0.0) }) }, { ed.commit() })
         DialPanel("Pivot up–down", Icons.Rounded.Anchor, g.ay.roundToInt().toString(), g.ay, -1000.0, 1000.0, 1.0, null,
-            { v -> ed.live(ed.project.mapGroup(id) { setGroupPivot(it, it.ax, v) }) }, { ed.commit() })
+            { v -> ed.live(ed.project.mapClip(id) { setAnchor(it, it.ax, v, 0.0) }) }, { ed.commit() })
     }
 }
 
 @Composable
 private fun NamePane(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme
-    val cur = ed.project.group(id)?.name ?: ""
+    val cur = ed.clipOf(id)?.name ?: ""
     var name by remember(id) { mutableStateOf(cur) }
-    LaunchedEffect(name) { if (name.isNotBlank() && name != (ed.project.group(id)?.name ?: name)) { kotlinx.coroutines.delay(600); ed.renameObj(id, name) } }
+    LaunchedEffect(name) { if (name.isNotBlank() && name != (ed.clipOf(id)?.name ?: name)) { kotlinx.coroutines.delay(600); ed.renameObj(id, name) } }
     BasicTextField(name, { name = it.take(32) }, Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(horizontal = 16.dp, vertical = 16.dp),
         textStyle = TextStyle(color = cs.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), singleLine = true)
 }
@@ -267,7 +267,7 @@ internal fun RowScope.LayerControl(ed: EditorState) {
 
 @Composable
 internal fun RowScope.VisLockControl(ed: EditorState, ids: List<String>) {
-    val tops = ed.project.topLevel(ids)
+    val tops = ids.distinct()
     val vis = tops.none { hiddenOf(ed, it) }; val lk = tops.all { lockedOf(ed, it) } && tops.isNotEmpty()
     IBtn(if (vis) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, { ed.setHiddenSel(tops, vis) }, sel = vis, size = 44.dp)
     IBtn(if (lk) Icons.Rounded.Lock else Icons.Rounded.LockOpen, { ed.setLockedSel(tops, !lk) }, sel = lk, size = 44.dp)
@@ -276,9 +276,9 @@ internal fun RowScope.VisLockControl(ed: EditorState, ids: List<String>) {
 @Composable
 internal fun RowScope.NameControl(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme
-    val cur = ed.project.group(id)?.name ?: ""
+    val cur = ed.clipOf(id)?.name ?: ""
     var name by remember(id) { mutableStateOf(cur) }
-    LaunchedEffect(name) { if (name.isNotBlank() && name != (ed.project.group(id)?.name ?: name)) { kotlinx.coroutines.delay(600); ed.renameObj(id, name) } }
+    LaunchedEffect(name) { if (name.isNotBlank() && name != (ed.clipOf(id)?.name ?: name)) { kotlinx.coroutines.delay(600); ed.renameObj(id, name) } }
     BasicTextField(name, { name = it.take(32) }, Modifier.weight(1f),
         textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), singleLine = true)
 }
@@ -304,25 +304,22 @@ fun HierarchyPanel(ed: EditorState) {
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp + navBottom()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val p = ed.project
-            if (p.tracks.isEmpty()) Text("Nothing here yet", Modifier.padding(16.dp), color = cs.onSurfaceVariant, fontWeight = FontWeight(650))
-            LevelRows(ed, null, 0, collapsed)
+            if (ed.rows.isEmpty()) Text("Nothing here yet", Modifier.padding(16.dp), color = cs.onSurfaceVariant, fontWeight = FontWeight(650))
+            LevelRows(ed, p.tracks, 0, collapsed)
         }
     }
 }
 
-/** Urutan tampil: yang paling depan (baris timeline teratas) di atas. */
-private fun orderKey(p: Project, id: String) = layerRank(p, id) ?: Int.MAX_VALUE
-
 @Composable
-private fun ColumnScope.LevelRows(ed: EditorState, parent: String?, depth: Int, collapsed: MutableList<String>) {
-    val p = ed.project
-    val kids = p.childIds(parent).sortedBy { orderKey(p, it) }
-    kids.forEach { id ->
+private fun ColumnScope.LevelRows(ed: EditorState, rows: List<Track>, depth: Int, collapsed: MutableList<String>) {
+    val kids = rows.flatMap { it.clips }.sortedBy { c -> rows.indexOfFirst { r -> r.clips.any { it.id == c.id } } }
+    kids.forEach { c ->
+        val id = c.id
         key(id) {
-            val isG = p.isGroup(id); val open = id !in collapsed
+            val isG = c.isGroup; val open = id !in collapsed
             ObjRow(ed, id, depth, isG, open) { if (open) collapsed.add(id) else collapsed.remove(id) }
-            if (isG) AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { LevelRows(ed, id, depth + 1, collapsed) }
+            if (isG) AnimatedVisibility(open, enter = expandVertically(), exit = shrinkVertically()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { LevelRows(ed, c.children, depth + 1, collapsed) }
             }
         }
     }
@@ -331,15 +328,14 @@ private fun ColumnScope.LevelRows(ed: EditorState, parent: String?, depth: Int, 
 @Composable
 private fun ObjRow(ed: EditorState, id: String, depth: Int, isGroup: Boolean, open: Boolean, onToggle: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    val picked = id in ed.selIds || (!isGroup && ed.isPicked(id))
+    val picked = id in ed.selIds
     val direct = id in ed.selIds
-    val name = ed.clipOf(id)?.let { c -> if (c.type == "text") c.tx!!.text.replace("\n", " ").ifBlank { "Text" } else c.name } ?: ed.project.group(id)?.name ?: ""
+    val name = ed.clipOf(id)?.let { c -> if (c.type == "text") c.tx!!.text.replace("\n", " ").ifBlank { "Text" } else c.name } ?: ""
     val hidden = hiddenOf(ed, id); val locked = lockedOf(ed, id)
     val rot by animateFloatAsState(if (open) 0f else -90f, m.bounce(1), label = "chev")
     val bg = if (direct) cs.primaryContainer else if (picked) cs.secondaryContainer else cs.surfaceContainer
     MorphSurface({
-        if (ed.multiActive) ed.toggleSel(id) else { ed.selectIds(listOf(id)); ed.hap.click() }
-        ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.animT(c.start + min(.2, c.dur / 2)) }
+        if (ed.multiActive) ed.toggleSel(id) else { ed.goTo(id); ed.hap.click() }
     }, Modifier.fillMaxWidth().padding(start = (depth * 18).dp).height(56.dp), rest = if (direct) 16.dp else 22.dp, pressed = 12.dp, scale = .97f, color = bg,
         onLongClick = { if (ed.multiActive) ed.toggleSel(id) else { ed.selectIds(listOf(id)); ed.enterMulti() } }, align = Alignment.CenterStart) {
         Row(Modifier.padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -354,3 +350,13 @@ private fun ObjRow(ed: EditorState, id: String, depth: Int, isGroup: Boolean, op
 }
 
 private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = this.then(Modifier.combinedClickable(interactionSource = null, indication = null, onClick = onClick))
+
+/** Rename group dari breadcrumb (tahan chip). */
+fun openRename(ed: EditorState, id: String) {
+    if (ed.playing) ed.pause()
+    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("Rename", fontSize = 18.sp, fontWeight = FontWeight(800)); Spacer(Modifier.height(12.dp)); NamePane(ed, id)
+        }
+    })
+}

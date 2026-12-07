@@ -110,7 +110,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     }
     fun duplicate(ids: List<String>) = scope.launch {
         projects.filter { it.id in ids }.forEach { p ->
-            repo.save(p.copy(id = uid("p"), name = p.name + " copy", ts = System.currentTimeMillis(), tracks = p.tracks.map { t -> t.copy(id = uid("t"), clips = t.clips.map { it.copy(id = uid("c")) }) }))
+            repo.save(p.copy(id = uid("p"), name = p.name + " copy", ts = System.currentTimeMillis(), tracks = p.tracks.map { t -> t.copy(id = uid("t"), clips = t.clips.map { deepCopy(it) }) }))
         }
     }
 }

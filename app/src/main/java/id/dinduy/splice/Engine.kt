@@ -65,15 +65,46 @@ import kotlin.math.*
  *    dan dari Surface input MediaCodec (lockHardwareCanvas).
  * ===================================================================================== */
 
+/** Efek tingkat group yang harus tampil sebagai SATU objek (pre-komposisi ke tekstur offscreen): transisi ber-clip/skala/rotasi, atau opacity group. */
+class GroupFx(val id: String, val dx: Double, val dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, val o: Double)
+
+/**
+ * Satu layer = satu klip DAUN. Transform sudah dikomposisi dengan semua group leluhur (jalur datar / flatten).
+ * `path` = id group leluhur dari luar ke dalam (untuk hit-test, bounds, seleksi). `gfx` = efek tingkat group (luar -> dalam) yang harus
+ * dirender lewat FBO oleh GlCompositor; jalur Painter/Canvas mengabaikannya (flatten tanpa efek group).
+ */
 class Layer(
-    val c: Clip, val x: Double, val y: Double, val s: Double, val r: Double, val o: Double,
-    val dx: Double, val dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, val z: Int,
+    val c: Clip, var x: Double, var y: Double, var s: Double, var r: Double, var o: Double,
+    var dx: Double, var dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, var z: Int,
     val tl: Double, val srcT: Double, val ts: Double, val tw: Double, val ss: Double, val sw: Double,
+    val path: List<String> = emptyList(), var gfx: List<GroupFx> = emptyList(),
 )
 
+private class RCtx(val cw: Double) { val out = ArrayList<Layer>(); val keys = ArrayList<IntArray>() }
+
+private fun cmpKey(a: IntArray, b: IntArray): Int {
+    val n = min(a.size, b.size)
+    for (i in 0 until n) { if (a[i] != b[i]) return a[i].compareTo(b[i]) }
+    return a.size.compareTo(b.size)
+}
+
+/**
+ * SATU-SATUNYA sumber kebenaran tampilan. Rekursif: klip group aktif di t (termasuk jendela transisi) memanggil dirinya untuk anak pada
+ * tau = (t - start) + inn, lalu menggabungkan transform group. Urutan z hierarkis (anak group berdempetan di slot z group).
+ */
 fun renderFrame(p: Project, t: Double): List<Layer> {
-    val out = ArrayList<Layer>(); val n = p.tracks.size; val cw = p.canvas.w.toDouble()
-    p.tracks.forEachIndexed { ti, tr ->
+    val ctx = RCtx(p.canvas.w.toDouble())
+    renderRows(ctx, p.tracks, t, emptyList(), IntArray(0), 0, emptyList())
+    val idx = ctx.out.indices.sortedWith { a, b -> cmpKey(ctx.keys[a], ctx.keys[b]) }
+    val res = ArrayList<Layer>(idx.size)
+    var rank = 0
+    for (i in idx) { val l = ctx.out[i]; l.z = rank++; res.add(l) }
+    return res
+}
+
+private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pair<Clip, Props>>, zpre: IntArray, depth: Int, path: List<String>) {
+    val n = rows.size; val cw = ctx.cw
+    rows.forEachIndexed { ti, tr ->
         tr.clips.forEachIndexed { ci, c ->
             val prev = tr.clips.getOrNull(ci - 1); val next = tr.clips.getOrNull(ci + 1)
             var v0 = c.start; var v1 = c.start + c.dur; var fi: Pair<String, Double>? = null; var fo: Pair<String, Double>? = null
@@ -86,19 +117,41 @@ fun renderFrame(p: Project, t: Double): List<Layer> {
                 val d = nt.dur; if (t >= next.start - d / 2 && t <= next.start + d / 2) fo = nt.type to (t - (next.start - d / 2)) / d; v1 += d / 2
             }
             if (!(t >= v0 && t < v1)) return@forEachIndexed
-            if (c.hidden || (c.gid != null && p.isHiddenClip(c))) return@forEachIndexed
-            val tl = (t - c.start).coerceIn(0.0, c.dur); val pr = worldProps(p, c, tl, propsAt(c, tl)) // group + anchor sudah dikomposisi
+            if (c.hidden) return@forEachIndexed
+            val tl = (t - c.start).coerceIn(0.0, c.dur)
             var dx = 0.0; var dy = 0.0; var dr = 0.0; var sm = 1.0; var clip: TrClip? = null
             for (k in 0..1) { val fx = if (k == 0) fi else fo
                 if (fx != null) { val r = trFx(fx.first, fx.second, if (k == 0) "in" else "out", cw); dx += r.dx; dy += r.dy; dr += r.dr; sm *= r.sm; if (r.clip != null) clip = r.clip }
             }
+            val key = zpre + intArrayOf((n - ti) * 10 + (if (fi != null) 2 else if (fo != null) 0 else 1))
+            if (c.type == GROUP) {
+                if (depth >= MAX_DEPTH) return@forEachIndexed
+                val gp = propsAt(c, tl)
+                val tau = tl.coerceIn(0.0, max(0.0, c.dur - 1e-4)) + c.inn
+                val start = ctx.out.size
+                renderRows(ctx, c.children, tau, parents + (c to gp), key, depth + 1, path + c.id)
+                val count = ctx.out.size - start
+                if (count > 0) {
+                    val needFx = clip != null || dr != 0.0 || sm != 1.0
+                    val viaFbo = needFx || (gp.o < .999 && count >= 2)
+                    val fx = if (viaFbo) GroupFx(c.id, dx, dy, dr, sm, clip, gp.o) else null
+                    for (i in start until ctx.out.size) {
+                        val l = ctx.out[i]
+                        if (fx != null) l.gfx = listOf(fx) + l.gfx
+                        else { l.o *= gp.o; l.dx += dx; l.dy += dy }
+                    }
+                }
+                return@forEachIndexed
+            }
+            var q = anchorFold(c, propsAt(c, tl))
+            for (k in parents.indices.reversed()) { val (g, gp) = parents[k]; val q2 = composeGroup(g, gp, q.x, q.y, q.s, q.r, q.o); q = Props(q2.x, q2.y, q2.s, q2.r, q.o) }
             val src = c.m?.let { min(it.srcDur, c.inn + tl * c.speed) } ?: 0.0
-            out.add(Layer(c, pr.x, pr.y, pr.s, pr.r, pr.o, dx, dy, dr, sm, clip, (n - ti) * 10 + (if (fi != null) 2 else if (fo != null) 0 else 1), tl, src,
+            ctx.out.add(Layer(c, q.x, q.y, q.s, q.r, q.o, dx, dy, dr, sm, clip, 0, tl, src,
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
-                if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0))
+                if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path))
+            ctx.keys.add(key)
         }
     }
-    return out
 }
 
 /* ================= frame providers ================= */
@@ -569,7 +622,7 @@ suspend fun importUri(ctx: Context, uri: Uri): Asset = withContext(Dispatchers.I
 /** Tandai klip yang file sumbernya hilang/rusak (app tidak crash). */
 fun verifyMedia(p: Project): Set<String> {
     val bad = HashSet<String>()
-    p.tracks.forEach { t -> t.clips.forEach { c -> val m = c.m; if (m != null && m.kind != "sample") { val f = m.path?.let(::File); if (f == null || !f.exists() || f.length() == 0L) bad.add(c.id) } } }
+    p.leafClips().forEach { c -> val m = c.m; if (m != null && m.kind != "sample") { val f = m.path?.let(::File); if (f == null || !f.exists() || f.length() == 0L) bad.add(c.id) } }
     return bad
 }
 

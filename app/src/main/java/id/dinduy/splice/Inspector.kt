@@ -249,7 +249,7 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
  */
 fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false, fromDock: Boolean = true) {
     if (ed.playing) ed.pause()
-    ed.clipOf(id)?.let { c -> if (ed.t < c.start || ed.t > c.start + c.dur) ed.seekTo(c.start + min(.5, c.dur / 2)) }
+    ed.clipOf(id)?.let { c -> if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2)) }
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
     ed.railOpen = focus && ed.clipOf(id)?.type == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
     ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
@@ -307,7 +307,7 @@ private fun KeyStrip(ed: EditorState, id: String) {
 @Composable
 fun KfStatus(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
-    val times = ed.allKf(c); val at = times.any { abs(it - ed.t) < .04 }; val idx = times.count { it <= ed.t + .04 }
+    val times = ed.allKf(c); val at = times.any { abs(it - ed.tc) < .04 }; val idx = times.count { it <= ed.tc + .04 }
     val auto = isArmed(c)   // klip sudah punya key -> perubahan berikutnya auto-keyframe di playhead
     val base = if (times.isEmpty()) (if (auto) "Keys outside this clip" else "No keyframes yet") else if (at) "On keyframe $idx of ${times.size}" else if (times.size == 1) "1 keyframe" else "${times.size} keyframes"
     StatusLine(if (auto) "$base · Auto" else base, times.isNotEmpty(), at)
@@ -426,7 +426,7 @@ private val SHORT = mapOf("x" to "Left–right", "y" to "Up–down", "s" to "Siz
 @Composable
 private fun PropDial(ed: EditorState, id: String, def: PropDef) {
     val c = ed.clipOf(id) ?: return
-    val tl = (ed.t - c.start).coerceIn(0.0, c.dur); val v = valOf(c, def.k, tl); val seg = segAt(c, def.k, ed.t - c.start)
+    val tl = (ed.tc - c.start).coerceIn(0.0, c.dur); val v = valOf(c, def.k, tl); val seg = segAt(c, def.k, ed.tc - c.start)
     DialPanel(def.l, def.icon, def.f(v), v, def.min, def.max, def.step, PDEF[def.k], { ed.setProp(id, def.k, it) }, { ed.commit() }) {
         // tombol kurva muncul / hilang dengan melebar halus, bukan loncat
         AnimatedVisibility(seg >= 0, enter = fadeIn(tween(160)) + expandHorizontally(tween(240, easing = SmoothEase)), exit = fadeOut(tween(100)) + shrinkHorizontally(tween(200, easing = SmoothEase))) {
@@ -437,11 +437,11 @@ private fun PropDial(ed: EditorState, id: String, def: PropDef) {
 
 private fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailItem {
     val a = c?.kf?.get(d.k) ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
-    fun cur(): Double { val cc = ed.clipOf(id) ?: return d.min; return valOf(cc, d.k, (ed.t - cc.start).coerceIn(0.0, cc.dur)) }
+    fun cur(): Double { val cc = ed.clipOf(id) ?: return d.min; return valOf(cc, d.k, (ed.tc - cc.start).coerceIn(0.0, cc.dur)) }
     val sl = RailSlider({ cur() }, d.min, d.max, d.step, PDEF[d.k], { ed.setProp(id, d.k, it) }, { ed.commit() }, { d.f(cur()) })
     // tombol kurva muncul di dalam capsule (kanan) bila posisi sekarang ada di antara dua keyframe
     return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving, sl,
-        curveSeg = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, d.k, ed.t - cc.start) },
+        curveSeg = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, d.k, ed.tc - cc.start) },
         onCurve = { seg -> openCurve(ed, id, d.k, seg) })
 }
 
@@ -499,7 +499,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
             val items = mutableListOf<RailItem>()
             items += RailItem("speed", "Speed", Icons.Rounded.Speed, slider = RailSlider({ ed.clipOf(id)?.speed ?: 1.0 }, .25, 4.0, .05, 1.0, { v ->
                 val c = ed.clipOf(id) ?: return@RailSlider
-                val f = ed.project.find(id); val next = f?.let { ed.project.tracks[it.ti].clips.getOrNull(it.ci + 1) }
+                val f = ed.project.find(id); val next = f?.let { ed.project.rowsAt(it.path).getOrNull(it.ti)?.clips?.getOrNull(it.ci + 1) }
                 val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
                 val sp = (v * 100).roundToInt() / 100.0
                 ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
@@ -552,7 +552,7 @@ fun KeyScrub(ed: EditorState, id: String) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false); ed.touchStart()
             val c0 = ed.clipOf(id) ?: return@awaitEachGesture
-            val w = size.width.toFloat(); val dn = density; val x0 = down.position.x; val t0 = (ed.t - c0.start).coerceIn(0.0, c0.dur); val s0 = span
+            val w = size.width.toFloat(); val dn = density; val x0 = down.position.x; val t0 = (ed.tc - c0.start).coerceIn(0.0, c0.dur); val s0 = span
             var pinch = false; var d0 = 1f; var moved = false; var kmode = false
             // menyentuh sebuah titik keyframe (di baris bawah strip) = bisa di-drag; di tempat lain = scrub playhead
             val grp = if (down.position.y > size.height - 42 * dn) kGroups(c0, t0, w, span, dn).firstOrNull { abs(it.x - x0) <= 26 * dn } else null
@@ -570,11 +570,11 @@ fun KeyScrub(ed: EditorState, id: String) {
                     if (!ch.pressed) {
                         if (kmode) { ed.kfEnd(); break }
                         if (!moved && ch.position.y > size.height - 34 * dn) {
-                            val cur = (ed.t - c0.start).coerceIn(0.0, c0.dur)
+                            val cur = (ed.tc - c0.start).coerceIn(0.0, c0.dur)
                             kGroups(c0, cur, w, span, dn).firstOrNull { abs(it.x - ch.position.x) <= 20 * dn }?.let { g ->
                                 val a = g.ts.first(); val z = g.ts.last()
                                 if (g.ts.size > 1) span = ((z - a) * 1.8).toFloat().coerceIn(.3f, max(.3f, c0.dur.toFloat()))
-                                ed.animT(c0.start + (a + z) / 2)
+                                ed.animC(c0.start + (a + z) / 2)
                             }
                         }
                         break
@@ -591,14 +591,14 @@ fun KeyScrub(ed: EditorState, id: String) {
                     // geseran vertikal = milik scroll sheet; jangan ditelan
                     if (!moved && abs(dy) > 10 * dn && abs(dy) > abs(dx)) break
                     if (abs(dx) > 8 * dn) moved = true
-                    if (moved) { ed.seekTo(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur)); ch.consume() }
+                    if (moved) { ed.seekC(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur)); ch.consume() }
                 }
             } finally { if (ed.kd != null) ed.kfEnd() }
         }
     }) {
         Canvas(Modifier.fillMaxSize()) {
             val c = ed.clipOf(id) ?: return@Canvas
-            val w = size.width; val half = w / 2; val cur = (ed.t - c.start).coerceIn(0.0, c.dur); val p = w / span
+            val w = size.width; val half = w / 2; val cur = (ed.tc - c.start).coerceIn(0.0, c.dur); val p = w / span
             val stp = doubleArrayOf(.1, .2, .5, 1.0, 2.0, 5.0, 10.0, 30.0).firstOrNull { it * (p / density) >= 60 } ?: 60.0
             var i = ceil((cur - half / p) / stp).toInt()
             while (i * stp <= cur + half / p) {
@@ -648,15 +648,15 @@ internal fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp,
 @Composable
 fun KeyBar(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
-    val times = ed.allKf(c); val prevT = times.lastOrNull { it < ed.t - .03 }; val nextT = times.firstOrNull { it > ed.t + .03 }
-    val at = !ed.playing && times.any { abs(it - ed.t) < .04 }
+    val times = ed.allKf(c); val prevT = times.lastOrNull { it < ed.tc - .03 }; val nextT = times.firstOrNull { it > ed.tc + .03 }
+    val at = !ed.playing && times.any { abs(it - ed.tc) < .04 }
     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(25.dp, 8.dp, 8.dp, 25.dp), w = 40.dp, enabled = prevT != null) { prevT?.let { ed.animT(it) } }
+        BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(25.dp, 8.dp, 8.dp, 25.dp), w = 40.dp, enabled = prevT != null) { prevT?.let { ed.animC(it) } }
         BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(15.dp) else RoundedCornerShape(25.dp), w = if (ed.playing) 64.dp else 56.dp, primary = true) { ed.toggle() }
-        BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 25.dp, 25.dp, 8.dp), w = 40.dp, enabled = nextT != null) { nextT?.let { ed.animT(it) } }
+        BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 25.dp, 25.dp, 8.dp), w = 40.dp, enabled = nextT != null) { nextT?.let { ed.animC(it) } }
         KeyButton(at, Modifier.weight(1f).padding(start = 5.dp)) {
             if (ed.playing) ed.pause(); ed.keyNow(id)
-            val cc = ed.clipOf(id); cc != null && ed.allKf(cc).any { abs(it - ed.t) < .04 }
+            val cc = ed.clipOf(id); cc != null && ed.allKf(cc).any { abs(it - ed.tc) < .04 }
         }
     }
 }
@@ -809,7 +809,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     fun mark() { if (ease == saved) return; hist.add(saved); if (hist.size > 60) hist.removeAt(0); fut.clear(); saved = ease; ed.commit() }
     fun jump(e: Ease) { saved = e; set(e); ed.commit() }
     /** u = 0..1 progres segmen; playhead editor ikut (stage menampilkan gerak dengan kurva ini). */
-    fun seekU(x: Float, push: Boolean = true) { u = x.coerceIn(0f, 1f); if (!push) return; val cl = ed.clipOf(id) ?: return; ed.seekTo(cl.start + a.t + u * (b.t - a.t)) }
+    fun seekU(x: Float, push: Boolean = true) { u = x.coerceIn(0f, 1f); if (!push) return; val cl = ed.clipOf(id) ?: return; ed.seekC(cl.start + a.t + u * (b.t - a.t)) }
     fun applyPreset(pe: Ease) {
         jobRef[0]?.cancel(); val from = ease.p
         if (ease.t == "bezier" && pe.t == "bezier" && !m.reduced) {
@@ -988,7 +988,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
 /* ================= transition panel ================= */
 
 fun openTransition(ed: EditorState, id: String) {
-    val f = ed.project.find(id) ?: return; val prev = ed.project.tracks[f.ti].clips.getOrNull(f.ci - 1) ?: return
+    val f = ed.project.find(id) ?: return; val prev = ed.project.rowsAt(f.path).getOrNull(f.ti)?.clips?.getOrNull(f.ci - 1) ?: return
     if (ed.playing) ed.pause(); val t0 = ed.t
     val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
     if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
@@ -1006,7 +1006,7 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
             val now = androidx.compose.runtime.withFrameNanos { it }; ph += (now - last) / 1e9; last = now
             val cl = ed.clipOf(id) ?: break; val d = cl.trans?.dur ?: .6
             val s0 = max(0.0, cl.start - d / 2 - .6); val s1 = cl.start + d / 2 + .6; val len = s1 - s0 + .4
-            ed.seekTo(min(s1, s0 + ph % len))
+            ed.seekC(min(s1, s0 + ph % len))
         }
     }
     Column(Modifier.fillMaxSize()) {

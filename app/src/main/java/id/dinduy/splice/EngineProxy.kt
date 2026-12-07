@@ -365,7 +365,7 @@ object ProxyStore {
     fun pendingFor(ctx: Context, p: Project): ProxyNeed {
         class Item(val c: Clip, val path: String, val pr: MediaProbe?)
         val items = ArrayList<Item>()
-        for (tr in p.tracks) for (c in tr.clips) {
+        for (c in p.leafClips()) {
             val m = c.m ?: continue
             if (c.type != "media" || (m.kind != "video" && m.kind != "audio")) continue
             val path = m.path ?: continue

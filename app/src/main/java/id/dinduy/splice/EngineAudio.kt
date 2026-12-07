@@ -289,7 +289,7 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
         java.util.Arrays.fill(acc, 0, frames * 2, 0f)
         val p = project
         if (p != null) {
-            for (tr in p.tracks) for (c in tr.clips) {
+            for (c in p.leafClips()) {
                 val m = c.m ?: continue
                 if (c.type != "media" || (m.kind != "video" && m.kind != "audio")) continue
                 val gs = Math.round((c.start - startT) * MIX_RATE)
@@ -329,7 +329,7 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
 
 /** Ada audio yang bisa diputar di proyek pada/sesudah t? (berdasarkan audio proxy yang siap) */
 internal fun projectHasAudio(p: Project, t: Double): Boolean {
-    for (tr in p.tracks) for (c in tr.clips) {
+    for (c in p.leafClips()) {
         val m = c.m ?: continue
         if (c.type != "media" || (m.kind != "video" && m.kind != "audio")) continue
         if (c.start + c.dur <= t) continue
@@ -522,7 +522,7 @@ internal class LegacyAudio(private val ctx: Context, private val clockOf: () -> 
             running = false; h.removeCallbacks(tickRun); pauseAll()
             val g = ++gen
             val list = ArrayList<Ap>()
-            for (tr in p.tracks) for (c in tr.clips) {
+            for (c in p.leafClips()) {
                 val end = c.start + c.dur
                 if (!((t >= c.start && t < end) || (c.start > t && c.start - t < 1.5))) continue
                 val ap = ensure(c) ?: continue
@@ -582,7 +582,7 @@ internal class LegacyAudio(private val ctx: Context, private val clockOf: () -> 
         val now = SystemClock.uptimeMillis()
         if (p != null && ck != null) {
             val t = ck.now()
-            for (tr in p.tracks) for (c in tr.clips) {
+            for (c in p.leafClips()) {
                 val m = c.m ?: continue
                 if (c.type != "media" || (m.kind != "video" && m.kind != "audio")) continue
                 val active = t >= c.start && t < c.start + c.dur
@@ -617,7 +617,7 @@ internal class LegacyAudio(private val ctx: Context, private val clockOf: () -> 
 
     private fun prune(p: Project, now: Long) {
         val ids = HashSet<String>()
-        for (tr in p.tracks) for (c in tr.clips) ids.add(c.id)
+        for (c in p.leafClips()) ids.add(c.id)
         val it = players.entries.iterator()
         while (it.hasNext()) {
             val en = it.next(); val a = en.value

@@ -35,16 +35,15 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val inn: Double = 0.0, val speed: Double = 1.0, val base: Base = Base(),
     val kf: Map<String, List<Kf>> = emptyMap(), val trans: Trans? = null,
     val m: MediaRef? = null, val tx: TextSpec? = null, val sh: ShapeSpec? = null,
-    /** id group induk (null = level teratas). Klip tetap berada di baris timeline-nya; group hanyalah struktur transform. */
+    /** LEGACY (format lama, hanya dibaca saat migrasi): id group induk. Selalu null di model hidup. */
     val gid: String? = null,
     val hidden: Boolean = false, val locked: Boolean = false,
-    /** anchor point (px, ruang lokal konten dari pusat): pusat rotasi & skala. Statis, tidak di-keyframe. */
+    /** anchor point (px, ruang lokal konten dari pusat): pusat rotasi & skala. Statis, tidak di-keyframe. Untuk group: pivot transform group. */
     val ax: Double = 0.0, val ay: Double = 0.0,
+    /** type == "group": timeline dalam. Waktu anak RELATIF ke awal timeline dalam; jendela group = [inn, inn + dur). Kosong untuk klip biasa. */
+    val children: List<Track> = emptyList(),
 )
-/**
- * Group = objek sungguhan: punya transform sendiri (base + keyframe, waktu ABSOLUT timeline), pivot (ax, ay) di ruang induknya,
- * visibility & lock. Anggotanya (klip / group lain) menyimpan properti aslinya sendiri; transform group dikomposisi saat render.
- */
+/** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
 @Serializable data class Grp(
     val id: String, val name: String, val parent: String? = null, val base: Base = Base(),
     val kf: Map<String, List<Kf>> = emptyMap(), val ax: Double = 0.0, val ay: Double = 0.0,
@@ -52,7 +51,7 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 )
 @Serializable data class Track(val id: String, val clips: List<Clip>)
 @Serializable data class CanvasSpec(val w: Int, val h: Int, val rid: String, val rw: Int, val rh: Int, val bg: Int = 0xFF101010.toInt())
-@Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long, val groups: List<Grp> = emptyList())
+@Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long, /** LEGACY: selalu kosong setelah migrasi */ val groups: List<Grp> = emptyList())
 @Serializable data class Asset(val id: String, val name: String, val kind: String, val path: String? = null, val thumb: String? = null, val dur: Double = 3.0, val w: Int = 0, val h: Int = 0, val hue: Int = 0)
 
 data class Settings(
@@ -61,6 +60,13 @@ data class Settings(
 )
 
 fun uid(p: String) = p + UUID.randomUUID().toString().take(6)
+
+const val GROUP = "group"
+/** guard kedalaman group bersarang */
+const val MAX_DEPTH = 16
+val Clip.isGroup: Boolean get() = type == GROUP
+/** panjang timeline dalam sebuah group = ujung anak terjauh */
+fun Clip.innerDur(): Double = children.maxOfOrNull { t -> t.clips.maxOfOrNull { it.start + it.dur } ?: 0.0 } ?: 0.0
 
 /* ================= colors (hanya untuk palet konten/sample, BUKAN tema) ================= */
 
@@ -343,30 +349,61 @@ fun trFx(type: String, p: Double, role: String, cw: Double): Fx {
 /* ================= project ops (pure) ================= */
 
 fun Project.dur(): Double = tracks.maxOfOrNull { t -> t.clips.maxOfOrNull { it.start + it.dur } ?: 0.0 } ?: 0.0
-data class Found(val ti: Int, val ci: Int, val c: Clip)
-fun Project.find(id: String): Found? {
-    tracks.forEachIndexed { ti, t -> val ci = t.clips.indexOfFirst { it.id == id }; if (ci >= 0) return Found(ti, ci, t.clips[ci]) }
+/** `ti`/`ci` = indeks di baris container; `path` = id group dari akar ke container klip ini (kosong = akar). */
+data class Found(val ti: Int, val ci: Int, val c: Clip, val path: List<String> = emptyList())
+
+private fun findIn(rows: List<Track>, id: String, path: List<String>): Found? {
+    for (ti in rows.indices) { val cl = rows[ti].clips; for (ci in cl.indices) if (cl[ci].id == id) return Found(ti, ci, cl[ci], path) }
+    if (path.size >= MAX_DEPTH) return null
+    for (t in rows) for (c in t.clips) if (c.type == GROUP) { val r = findIn(c.children, id, path + c.id); if (r != null) return r }
     return null
 }
-fun Project.mapClip(id: String, f: (Clip) -> Clip) = copy(tracks = tracks.map { t -> t.copy(clips = t.clips.map { if (it.id == id) f(it) else it }) })
+/** Cari klip (atau group) di level mana pun. */
+fun Project.find(id: String): Found? = findIn(tracks, id, emptyList())
+
+/** Baris container untuk scope (daftar id group dari akar). null bila ada group di scope yang sudah tidak ada. */
+fun Project.rowsAtOrNull(scope: List<String>): List<Track>? {
+    var rows = tracks
+    for (id in scope) { rows = rows.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id && it.type == GROUP } }?.children ?: return null }
+    return rows
+}
+fun Project.rowsAt(scope: List<String>): List<Track> = rowsAtOrNull(scope) ?: emptyList()
+/** Ganti baris container scope. Scope tak valid -> project apa adanya. */
+fun Project.withRowsAt(scope: List<String>, rows: List<Track>): Project {
+    if (scope.isEmpty()) return copy(tracks = rows)
+    fun go(cur: List<Track>, i: Int): List<Track> = cur.map { t -> t.copy(clips = t.clips.map { c ->
+        if (c.id == scope[i] && c.type == GROUP) (if (i == scope.size - 1) c.copy(children = rows) else c.copy(children = go(c.children, i + 1))) else c }) }
+    return copy(tracks = go(tracks, 0))
+}
+/** Group di scope (yang terdalam), atau null untuk akar. */
+fun Project.groupAt(scope: List<String>): Clip? = scope.lastOrNull()?.let { find(it)?.c }
+
+private fun mapRows(rows: List<Track>, id: String, f: (Clip) -> Clip): List<Track> = rows.map { t -> t.copy(clips = t.clips.map { c0 ->
+    val c = if (c0.id == id) f(c0) else c0
+    if (c.type == GROUP && c.children.isNotEmpty()) c.copy(children = mapRows(c.children, id, f)) else c
+}) }
+/** Ubah satu klip / group di level mana pun. */
+fun Project.mapClip(id: String, f: (Clip) -> Clip) = copy(tracks = mapRows(tracks, id, f))
 fun adj(a: Clip, b: Clip) = abs(a.start + a.dur - b.start) < .02
 
-fun sortNorm(p: Project): Project {
-    val tr = p.tracks.map { t ->
-        val cl = t.clips.sortedBy { it.start }
-        t.copy(clips = cl.mapIndexed { i, c -> if (c.trans != null && !(i > 0 && adj(cl[i - 1], c))) c.copy(trans = null) else c })
-    }.filter { it.clips.isNotEmpty() }
-    return p.copy(tracks = tr)
-}
+/** Normalisasi satu level (rekursif ke dalam group): urut start, transisi hanya pada sambungan, buang baris kosong & group tanpa anak. */
+fun normRows(rows: List<Track>, depth: Int = 0): List<Track> = rows.map { t ->
+    val cl0 = t.clips.map { c -> if (c.type == GROUP && depth < MAX_DEPTH) c.copy(children = normRows(c.children, depth + 1)) else c }
+        .filter { !(it.type == GROUP && it.children.isEmpty()) }.sortedBy { it.start }
+    t.copy(clips = cl0.mapIndexed { i, c -> if (c.trans != null && !(i > 0 && adj(cl0[i - 1], c))) c.copy(trans = null) else c })
+}.filter { it.clips.isNotEmpty() }
+
+fun sortNorm(p: Project): Project = p.copy(tracks = normRows(p.tracks))
 
 fun fitsIn(t: Track, c: Clip, s: Double) = t.clips.all { it.id == c.id || s + c.dur <= it.start + .001 || s >= it.start + it.dur - .001 }
 
-fun placeNew(p: Project, c: Clip, mode: String): Project {
-    val idx = p.tracks.indices.toList(); val order = if (mode == "overlay") idx else idx.reversed()
-    for (i in order) if (fitsIn(p.tracks[i], c, c.start)) {
-        return p.copy(tracks = p.tracks.mapIndexed { j, t -> if (j == i) t.copy(clips = t.clips + c) else t })
+fun placeNew(p: Project, c: Clip, mode: String, scope: List<String> = emptyList()): Project {
+    val rows = p.rowsAt(scope)
+    val idx = rows.indices.toList(); val order = if (mode == "overlay") idx else idx.reversed()
+    for (i in order) if (fitsIn(rows[i], c, c.start)) {
+        return p.withRowsAt(scope, rows.mapIndexed { j, t -> if (j == i) t.copy(clips = t.clips + c) else t })
     }
-    return p.copy(tracks = listOf(Track(uid("t"), listOf(c))) + p.tracks)
+    return p.withRowsAt(scope, listOf(Track(uid("t"), listOf(c))) + rows)
 }
 
 /* ================= drop klip antar-baris (murni, bekerja pada daftar baris generik) ================= */
@@ -475,14 +512,20 @@ fun applyDrop(rows: List<Track>, id: String, d: Drop): List<Track> {
     }
 }
 
-fun dropClip(p: Project, id: String, d: Drop): Project = p.copy(tracks = applyDrop(p.tracks, id, d))
+fun dropClip(p: Project, id: String, d: Drop, scope: List<String> = emptyList()): Project = p.withRowsAt(scope, applyDrop(p.rowsAt(scope), id, d))
 
-fun splitClip(p: Project, t: Double, selId: String?): Pair<Project, String>? {
+/** Salinan dalam: id baru untuk klip dan semua anak di semua level (baris dalam juga dapat id baru). */
+fun deepCopy(c: Clip): Clip = c.copy(id = uid("c"), children = c.children.map { t -> Track(uid("t"), t.clips.map { deepCopy(it) }) })
+
+/** `t` = waktu container (scope), bukan waktu global. */
+fun splitClip(p: Project, t: Double, selId: String?, scope: List<String> = emptyList()): Pair<Project, String>? {
+    val rows = p.rowsAtOrNull(scope) ?: return null
     fun ok(c: Clip) = t > c.start + .1 && t < c.start + c.dur - .1
-    var f = selId?.let { p.find(it) }?.takeIf { ok(it.c) }
-    if (f == null) for (ti in p.tracks.indices) { val ci = p.tracks[ti].clips.indexOfFirst { ok(it) }; if (ci >= 0) { f = Found(ti, ci, p.tracks[ti].clips[ci]); break } }
-    f ?: return null
-    val c = f.c; val cut = t - c.start; val nid = uid("c")
+    var fti = -1; var fci = -1
+    if (selId != null) for (ti in rows.indices) { val ci = rows[ti].clips.indexOfFirst { it.id == selId }; if (ci >= 0 && ok(rows[ti].clips[ci])) { fti = ti; fci = ci } }
+    if (fti < 0) for (ti in rows.indices) { val ci = rows[ti].clips.indexOfFirst { ok(it) }; if (ci >= 0) { fti = ti; fci = ci; break } }
+    if (fti < 0) return null
+    val c = rows[fti].clips[fci]; val cut = t - c.start
     val lk = mutableMapOf<String, List<Kf>>(); val rk = mutableMapOf<String, List<Kf>>()
     for ((k, arr) in c.kf) {
         if (arr.isEmpty()) { lk[k] = arr; rk[k] = arr; continue }
@@ -491,31 +534,36 @@ fun splitClip(p: Project, t: Double, selId: String?): Pair<Project, String>? {
         rk[k] = listOf(Kf(0.0, v, eC)) + arr.filter { it.t > cut + .001 }.map { it.copy(t = r3(it.t - cut)) }
     }
     val left = c.copy(dur = r3(cut), kf = lk)
-    val right = c.copy(id = nid, trans = null, start = r3(t), dur = r3(c.dur - cut), inn = if (c.type == "media") c.inn + cut * c.speed else c.inn, kf = rk)
-    val tr = p.tracks.mapIndexed { i, tk -> if (i != f.ti) tk else tk.copy(clips = tk.clips.flatMap { if (it.id == c.id) listOf(left, right) else listOf(it) }) }
-    return p.copy(tracks = tr) to nid
+    val base = if (c.type == GROUP) deepCopy(c) else c.copy(id = uid("c"))
+    val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = if (c.type == "media" || c.type == GROUP) c.inn + cut * c.speed else c.inn, kf = rk)
+    val nr = rows.mapIndexed { i, tk -> if (i != fti) tk else tk.copy(clips = tk.clips.flatMap { if (it.id == c.id) listOf(left, right) else listOf(it) }) }
+    return p.withRowsAt(scope, nr) to right.id
 }
 
-/** Sisipkan media tepat di playhead: klip di bawah playhead dibelah dua, media masuk di tengah, sisanya bergeser (ripple). */
-fun insertAtPlayhead(p: Project, list: List<Asset>, t0: Double): Pair<Project, String?> {
+/** Sisipkan media tepat di playhead (waktu container `t0`): klip di bawah playhead dibelah dua, media masuk di tengah, sisanya bergeser (ripple). */
+fun insertAtPlayhead(p: Project, list: List<Asset>, t0: Double, scope: List<String> = emptyList()): Pair<Project, String?> {
     if (list.isEmpty()) return p to null
     val t = r3(max(0.0, t0)); val clips = list.map { cMedia(it, 0.0) }; val total = clips.sumOf { it.dur }
     var pr = p; var ti = -1
-    for (i in p.tracks.indices.reversed()) {
-        val c = p.tracks[i].clips.firstOrNull { it.type == "media" && t > it.start + .1 && t < it.start + it.dur - .1 } ?: continue
-        val r = splitClip(pr, t, c.id); if (r != null) { pr = r.first; ti = i }; break
+    val rows0 = p.rowsAt(scope)
+    for (i in rows0.indices.reversed()) {
+        val c = rows0[i].clips.firstOrNull { it.type == "media" && t > it.start + .1 && t < it.start + it.dur - .1 } ?: continue
+        val r = splitClip(pr, t, c.id, scope); if (r != null) { pr = r.first; ti = i }; break
     }
-    if (ti < 0) ti = p.tracks.indices.lastOrNull { i -> p.tracks[i].clips.any { it.type == "media" } } ?: -1
+    if (ti < 0) ti = rows0.indices.lastOrNull { i -> rows0[i].clips.any { it.type == "media" } } ?: -1
     if (ti < 0) {
         var cur = t; var q = p; var lastId: String? = null
-        clips.forEach { c -> val cc = c.copy(start = r3(cur)); q = placeNew(q, cc, "main"); val pl = q.find(cc.id)!!.c; cur = pl.start + pl.dur; lastId = cc.id }
+        clips.forEach { c ->
+            val cc = c.copy(start = r3(cur)); q = placeNew(q, cc, "main", scope)
+            val pl = q.rowsAt(scope).flatMap { it.clips }.first { it.id == cc.id }; cur = pl.start + pl.dur; lastId = cc.id
+        }
         return q to lastId
     }
-    val tr = pr.tracks[ti]
+    val rows = pr.rowsAt(scope); val tr = rows[ti]
     val shift = tr.clips.any { it.start + it.dur > t + .001 && it.start < t + total - .001 }
     val moved = tr.clips.map { if (shift && it.start >= t - .001) it.copy(start = r3(it.start + total)) else it }
     var cursor = t; val placed = clips.map { c -> c.copy(start = r3(cursor)).also { cursor += c.dur } }
-    return sortNorm(pr.copy(tracks = pr.tracks.mapIndexed { i, k -> if (i == ti) k.copy(clips = moved + placed) else k })) to placed.last().id
+    return sortNorm(pr.withRowsAt(scope, rows.mapIndexed { i, k -> if (i == ti) k.copy(clips = moved + placed) else k })) to placed.last().id
 }
 
 fun fmtTc(t0: Double, fps: Int): String {
@@ -523,12 +571,14 @@ fun fmtTc(t0: Double, fps: Int): String {
     return pad2(s / 60) + ":" + pad2(s % 60) + ":" + pad2(n % f)
 }
 
-fun dupClip(p: Project, id: String): Pair<Project, String>? {
-    val f = p.find(id) ?: return null; val nid = uid("c"); val end = f.c.start + f.c.dur
-    val c = f.c.copy(id = nid, trans = null, start = end)
-    val tk = p.tracks[f.ti]
-    return if (!fitsIn(tk, c, end)) sortNorm(p.copy(tracks = listOf(Track(uid("t"), listOf(c.copy(start = f.c.start)))) + p.tracks)) to nid
-    else p.copy(tracks = p.tracks.mapIndexed { i, t -> if (i == f.ti) t.copy(clips = t.clips + c) else t }) to nid
+fun dupClip(p: Project, id: String, scope: List<String> = emptyList()): Pair<Project, String>? {
+    val rows = p.rowsAtOrNull(scope) ?: return null
+    val ti = rows.indexOfFirst { r -> r.clips.any { it.id == id } }; if (ti < 0) return null
+    val src = rows[ti].clips.first { it.id == id }; val end = src.start + src.dur
+    val c = deepCopy(src).copy(trans = null, start = end)
+    val nr = if (!fitsIn(rows[ti], c, end)) listOf(Track(uid("t"), listOf(c.copy(start = src.start)))) + rows
+    else rows.mapIndexed { i, t -> if (i == ti) t.copy(clips = t.clips + c) else t }
+    return sortNorm(p.withRowsAt(scope, nr)) to c.id
 }
 
 /* ================= factories & seeds ================= */
@@ -616,10 +666,19 @@ class Repo(val ctx: Context) {
     private val db = Room.databaseBuilder(ctx, Db::class.java, "ds.db").build()
     private val dao = db.dao()
 
-    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() } }.flowOn(Dispatchers.Default)
+    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { migrateLegacyGroups(json.decodeFromString<Project>(it.json)) }.getOrNull() } }.flowOn(Dispatchers.Default)
     val assets: Flow<List<Asset>> = dao.assets().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Asset>(it.json) }.getOrNull() } }.flowOn(Dispatchers.Default)
 
-    suspend fun load(id: String): Project? = dao.project(id)?.let { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() }
+    /** Muat proyek. Proyek format lama (Grp + gid) dimigrasi SEKALI ke klip group, diverifikasi lewat renderFrame, lalu disimpan dalam format baru. */
+    suspend fun load(id: String): Project? {
+        val p = dao.project(id)?.let { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() } ?: return null
+        if (!needsMigration(p)) return p
+        val m = withContext(Dispatchers.Default) { migrateLegacyGroups(p) }
+        val drift = runCatching { migrationDrift(p, m) }.getOrDefault(0)
+        if (drift > 0) android.util.Log.w("Splice", "migrasi group: $drift sampel menyimpang dari tampilan lama")
+        runCatching { save(m) }
+        return m
+    }
     suspend fun save(p: Project) { val j = withContext(Dispatchers.Default) { json.encodeToString(Project.serializer(), p) }; dao.upsert(ProjectEntity(p.id, j, p.ts)) }
     suspend fun delete(ids: List<String>) = dao.deleteProjects(ids)
     suspend fun deleteAssets(ids: List<String>) = dao.deleteAssets(ids)
