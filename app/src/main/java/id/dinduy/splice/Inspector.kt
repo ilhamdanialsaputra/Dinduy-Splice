@@ -561,7 +561,7 @@ fun KeyScrub(ed: EditorState, id: String) {
             try {
                 while (true) {
                     val holdLeft = KF_HOLD_MS - (android.os.SystemClock.uptimeMillis() - down.uptimeMillis)
-                    val ev = if (armed && !kmode) { if (holdLeft <= 0L) null else kotlinx.coroutines.withTimeoutOrNull(holdLeft) { awaitPointerEvent() } } else awaitPointerEvent()
+                    val ev = if (armed && !kmode) { if (holdLeft <= 0L) null else withTimeoutOrNull(holdLeft) { awaitPointerEvent() } } else awaitPointerEvent()
                     if (ev == null) { ed.kfBegin(id, grp!!.ts.toList()); kmode = ed.kd != null; moved = kmode; armed = false; continue }
                     val pr = ev.changes.filter { it.pressed }
                     if (pr.size >= 2) {
