@@ -254,7 +254,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     ed.railOpen = focus && ed.clipOf(id)?.type == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
     ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
     // tinggi pas isi: ruang atas 8 (tanpa pegangan) + header 48 + strip animasi 128 + rel 86 + napas bawah 22 (+ nav bar otomatis); tidak ada baris tombol lagi di bawah rel
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 300f, flat = true) { InspectorPanel(ed, id, tab, focus) })
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 300f, flat = true, morph = true) { InspectorPanel(ed, id, tab, focus) })
     ed.lockId = id
 }
 
@@ -283,15 +283,21 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
 private fun InspHeader(ed: EditorState, id: String, type: String, name: String) {
     val cs = MaterialTheme.colorScheme
     val icon = when (type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
+    val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(icon, tint = cs.onPrimaryContainer, size = 22.dp) }
-        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(name, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            KfStatus(ed, id)
-        }
-        HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp))
-        HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(7.dp, 20.dp, 20.dp, 7.dp))
-        DoneBtn(ed)
+        // tiap komponen header adalah pasangan morph: ikon klip <- tombol play, nama <- jam, undo/redo <- undo/redo idle, centang <- centang dock
+        MorphPart(sch, "tile", true) { MorphPart(bch, "tile", false) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(icon, tint = cs.onPrimaryContainer, size = 22.dp) }
+        } }
+        MorphPart(sch, "title", true, Modifier.weight(1f).padding(start = 8.dp)) { MorphPart(bch, "title", false) {
+            Column(Modifier.fillMaxWidth()) {
+                Text(name, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                KfStatus(ed, id)
+            }
+        } }
+        MorphPart(sch, "undo", true) { MorphPart(bch, "undo", false) { HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp)) } }
+        MorphPart(sch, "redo", true) { MorphPart(bch, "redo", false) { HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(7.dp, 20.dp, 20.dp, 7.dp)) } }
+        MorphPart(sch, "done", true) { MorphPart(bch, "done", false) { DoneBtn(ed) } }
     }
 }
 
@@ -299,8 +305,15 @@ private fun InspHeader(ed: EditorState, id: String, type: String, name: String) 
 @Composable
 private fun KeyStrip(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh).padding(6.dp)) {
-        KeyScrub(ed, id); KeyBar(ed, id)
+    val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
+    val bgc = { cs.surfaceContainerHigh }
+    // kartu ini = WADAH tujuan timeline (kanal sheet) dan WADAH asal grafik curva (kanal sub)
+    MorphPart(sch, "strip", true, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), bg = bgc, hasBg = true, radius = 28.dp) {
+        MorphPart(bch, "strip", false, bg = bgc, radius = 28.dp) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).morphBg(bgc, 28.dp, MorphRole(sch, "strip", true), MorphRole(bch, "strip", false)).padding(6.dp)) {
+                KeyScrub(ed, id); KeyBar(ed, id)
+            }
+        }
     }
 }
 
@@ -521,7 +534,10 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol (termasuk tombol kurva) tinggal DI DALAM capsule rel; tidak ada apa-apa di bawahnya.
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 22.dp + navBottom()), Alignment.Center) {
-        PropRail(all, idx, arrange.size, ed.railOpen, { ed.railOpen = it }) { selKey = all[it].key; ed.inspSel[id] = selKey }
+        val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
+        MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+            PropRail(all, idx, arrange.size, ed.railOpen, { ed.railOpen = it }) { selKey = all[it].key; ed.inspSel[id] = selKey }
+        } }
     }
 }
 
@@ -794,6 +810,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.panelBack() }; return }
     val a = arr0[i]; val b = arr0[i + 1]; val pm = propDef(k)
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val scope = rememberCoroutineScope(); val hap = LocalHaptics.current
+    val bch = LocalSubMorph.current
     var ease by remember { mutableStateOf(a.ease) }
     var saved by remember { mutableStateOf(a.ease) }
     val orig = remember { a.ease }
@@ -858,14 +875,15 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     }) {
         // ---- header ringkas ----
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() }, size = 40.dp)
-            Text(pm?.l ?: k, Modifier.weight(1f).padding(start = 6.dp), fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1)
-            IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 40.dp)
-            IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 40.dp)
-            IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 40.dp)
+            MorphPart(bch, "tile", true) { IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() }, size = 40.dp) }
+            MorphPart(bch, "title", true, Modifier.weight(1f).padding(start = 6.dp)) { Text(pm?.l ?: k, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1) }
+            MorphPart(bch, "refresh", true) { IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 40.dp) }
+            MorphPart(bch, "undo", true) { IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 40.dp) }
+            MorphPart(bch, "redo", true) { IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 40.dp) }
         }
         // ---- grafik interaktif: mengisi sisa tinggi, jadi tidak ada scroll vertikal ----
-        Column(Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp)) {
+        MorphPart(bch, "strip", true, Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp)) {
+        Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 CurvePct({ u }, { ease })
                 Spacer(Modifier.weight(1f))
@@ -959,9 +977,10 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
                 }
             }
         }
+        }
         // ---- slider bounce hanya muncul untuk preset Spring ----
         AnimatedVisibility(ease.t == "spring", enter = androidx.compose.animation.expandVertically(spring(.85f, 420f)) + fadeIn(tween(160)), exit = androidx.compose.animation.shrinkVertically(tween(180, easing = SmoothEase)) + fadeOut(tween(90))) {
-            Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.morphIn(bch).padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Bounce", fontWeight = FontWeight(750), fontSize = 13.sp, color = cs.onSurfaceVariant)
                 Text(String.format(java.util.Locale.US, "%.2f", ease.z), Modifier.padding(start = 8.dp), fontWeight = FontWeight(850), fontSize = 14.sp, color = cs.primary)
                 CapsuleSlider(ease.z, .15, .9, .01, .45, { v -> set(ease.copy(z = v)) }, { mark() }, Modifier.weight(1f), compact = true)
@@ -970,7 +989,8 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
         // ---- preset: satu-satunya kontrol di bawah grafik (ringkas) ----
         val ps = rememberScrollState(); val dnp = LocalDensity.current.density
         LaunchedEffect(Unit) { val i = PRESETS.indexOfFirst { sameE(it.second, ease) }; if (i > 2) ps.animateScrollTo(((i - 1) * 74 * dnp).toInt(), spring(.9f, 300f)) }
-        Row(Modifier.padding(top = 8.dp).fillMaxWidth().height(80.dp).horizontalScroll(ps).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        MorphPart(bch, "rail", true, Modifier.padding(top = 8.dp).fillMaxWidth().height(80.dp)) {
+        Row(Modifier.fillMaxSize().horizontalScroll(ps).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             PRESETS.forEach { (n, pe) ->
                 val on = sameE(pe, ease)
                 val r by animateDpAsState(if (on) 33.dp else 20.dp, m.bounce(1), label = "pr")
@@ -982,6 +1002,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
                     Spacer(Modifier.height(4.dp)); Text(n, color = fg, fontSize = 10.5.sp, fontWeight = FontWeight(700), maxLines = 1)
                 }
             }
+        }
         }
         Spacer(Modifier.height(10.dp + navBottom()))
     }

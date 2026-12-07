@@ -74,7 +74,7 @@ fun openObjectPanel(ed: EditorState) {
     if (ed.playing) ed.pause()
     val single = ed.selIds.singleOrNull()?.let { ed.clipOf(it)?.isGroup == true } == true
     // ringkas: tinggi mengikuti isi (multi: header + rel; group tunggal: + baris keyframe), sama gaya dengan inspektur klip
-    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 252f else 168f, flat = true) { ObjectPanel(ed) })
+    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 252f else 168f, flat = true, morph = true) { ObjectPanel(ed) })
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {
@@ -102,25 +102,32 @@ private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?) {
     val cs = MaterialTheme.colorScheme
     val title = if (single != null) (ed.clipOf(single)?.name ?: "Group") else "${ids.size} objects"
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Layers, tint = cs.onPrimaryContainer, size = 20.dp) }
-        Column(Modifier.weight(1f).padding(start = 6.dp)) {
+        val sch = LocalSheetMorph.current
+        MorphPart(sch, "tile", true) { Box(Modifier.size(36.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Layers, tint = cs.onPrimaryContainer, size = 20.dp) } }
+        MorphPart(sch, "title", true, Modifier.weight(1f).padding(start = 6.dp)) { Column(Modifier.fillMaxWidth()) {
             Text(title, fontSize = 17.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val n = ids.sumOf { ed.clipOf(it)?.let { c -> if (c.isGroup) c.leafCount() else 1 } ?: 0 }
             StatusLine(if (ids.size > 1 && single == null) "$n clips · select Group to animate together" else if (n == 1) "1 clip" else "$n clips", true, false)
-        }
-        HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp))
-        HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(7.dp, 20.dp, 20.dp, 7.dp))
-        DoneBtn(ed)
+        } }
+        MorphPart(sch, "undo", true) { HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp)) }
+        MorphPart(sch, "redo", true) { HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(7.dp, 20.dp, 20.dp, 7.dp)) }
+        MorphPart(sch, "done", true) { DoneBtn(ed) }
     }
 }
 
 /** Baris animasi untuk SATU group: prev / play / next / tombol keyframe (keyframe group memengaruhi seluruh anggotanya). */
 @Composable
 private fun GroupKeyStrip(ed: EditorState, id: String) {
+    val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
+    MorphPart(sch, "strip", true, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), bg = { cs.surfaceContainerHigh }, hasBg = true, radius = 26.dp) { GroupKeyStripBody(ed, id, sch) }
+}
+
+@Composable
+private fun GroupKeyStripBody(ed: EditorState, id: String, sch: MorphChannel?) {
     val cs = MaterialTheme.colorScheme
     val times = ed.allKfObj(id); val prevT = times.lastOrNull { it < ed.tc - .03 }; val nextT = times.firstOrNull { it > ed.tc + .03 }
     val at = !ed.playing && times.any { abs(it - ed.tc) < .04 }
-    Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh).padding(start = 12.dp, end = 5.dp, top = 5.dp, bottom = 5.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).morphBg({ cs.surfaceContainerHigh }, 26.dp, MorphRole(sch, "strip", true)).padding(start = 12.dp, end = 5.dp, top = 5.dp, bottom = 5.dp)) {
         val base = if (times.isEmpty()) "No keyframes yet" else if (at) "On keyframe" else "${times.size} keyframe" + (if (times.size > 1) "s" else "")
         StatusLine(if (ed.isAuto(id)) "$base · Auto" else base, times.isNotEmpty(), at)
         Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -170,7 +177,7 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol di dalam capsule rel (seragam dengan inspektur klip); tidak ada panel di bawahnya
     Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), Alignment.Center) {
-        PropRail(all, idx, arrange.size, open, { open = it }) { selKey = all[it].key }
+        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { PropRail(all, idx, arrange.size, open, { open = it }) { selKey = all[it].key } }
     }
 }
 

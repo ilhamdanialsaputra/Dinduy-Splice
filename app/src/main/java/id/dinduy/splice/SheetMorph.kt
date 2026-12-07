@@ -1,0 +1,201 @@
+package id.dinduy.splice
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.min
+
+/* =====================================================================================
+ * SheetMorph.kt — morph "elemen bersama" (shared element) antar-keadaan.
+ *
+ * Dua kanal memakai mesin yang sama:
+ *  - kanal SHEET : kontrol idle (timeline + dock + baris play) <-> inspektur / panel objek
+ *  - kanal SUB   : halaman inspektur <-> halaman Motion curve
+ *
+ * Tiap komponen punya PASANGAN (kunci yang sama) di sisi asal (A) dan sisi tujuan (B):
+ *   undo <-> undo, tombol play <-> ikon klip, jam <-> nama klip, centang dock <-> centang header,
+ *   timeline <-> key strip (wadah ikut tumbuh), capsule dock <-> rel properti (tiap tile tumbuh bergiliran).
+ * Pasangan bergerak dari posisi asal ke posisi tujuannya (translasi + skala SERAGAM, tidak ada
+ * peregangan), sisi asal memudar, sisi tujuan muncul. Wadah (kartu) digambar terpisah di belakang dan
+ * benar-benar berubah bentuk (rect, radius, warna) dari wadah asal ke wadah tujuan.
+ * Semua rect dibaca di koordinat wilayah (region) tiap frame, jadi tetap benar saat tinggi sheet berubah.
+ * ===================================================================================== */
+
+val LocalSheetMorph = staticCompositionLocalOf<MorphChannel?> { null }
+val LocalSubMorph = staticCompositionLocalOf<MorphChannel?> { null }
+
+class MorphPart {
+    var lc: LayoutCoordinates? = null
+    var bg: (() -> Color)? = null
+    var radius: Dp = 0.dp
+    var hasBg = false
+}
+
+private class MCfg(val delay: Float, val inA: Float, val inB: Float, val outA: Float, val outB: Float)
+
+private fun cfgOf(key: String): MCfg = when (key) {
+    "strip" -> MCfg(0f, .30f, .72f, 0f, .30f)
+    "rail" -> MCfg(.07f, .08f, .45f, 0f, .26f)
+    "title" -> MCfg(.03f, .28f, .78f, 0f, .34f)
+    "tile" -> MCfg(0f, .22f, .70f, 0f, .38f)
+    "done" -> MCfg(.05f, .22f, .70f, 0f, .34f)
+    "undo" -> MCfg(.04f, .24f, .72f, 0f, .34f)
+    "redo" -> MCfg(.07f, .24f, .72f, 0f, .34f)
+    else -> MCfg(0f, .35f, .80f, .05f, .45f)
+}
+
+private fun mlerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+class MorphChannel {
+    private val a = HashMap<String, MorphPart>()
+    private val b = HashMap<String, MorphPart>()
+    var region: LayoutCoordinates? = null
+    /** progres kanal: 0 = keadaan A, 1 = keadaan B (boleh sedikit melewati 1 karena pegas) */
+    var p: () -> Float = { 0f }
+
+    fun part(key: String, isB: Boolean): MorphPart {
+        val pt = MorphPart(); (if (isB) b else a)[key] = pt; return pt
+    }
+
+    fun drop(key: String, isB: Boolean, pt: MorphPart) {
+        val m = if (isB) b else a
+        if (m[key] === pt) m.remove(key)
+    }
+
+    private fun rectOf(pt: MorphPart?): Rect? {
+        val r = region ?: return null; val l = pt?.lc ?: return null
+        if (!r.isAttached || !l.isAttached) return null
+        val rc = r.localBoundingBoxOf(l, false)
+        return if (rc.width > 1f && rc.height > 1f) rc else null
+    }
+
+    /** progres per-kunci (tiap komponen punya jeda sendiri supaya bergiliran, bukan serentak) */
+    fun pk(key: String): Float {
+        val d = cfgOf(key).delay
+        return ((p() - d) / (1f - d)).coerceAtLeast(0f)
+    }
+
+    /** 0..1: seberapa "tumbuh" sebuah komponen tujuan (dipakai untuk menumbuhkan anak-anaknya bergiliran) */
+    fun grow(key: String): Float { val q = pk(key); return if (q >= 1f) 1f else q }
+
+    fun apply(s: GraphicsLayerScope, key: String, isB: Boolean) {
+        val q = pk(key); val cfg = cfgOf(key)
+        val ra = rectOf(a[key]); val rb = rectOf(b[key])
+        val ps = p()
+        if (ps >= .9995f && ps <= 1.0005f) { s.alpha = if (isB) 1f else 0f; return }
+        if (ra == null || rb == null) {
+            // tanpa pasangan: sisi asal menyusut halus & memudar, sisi tujuan tumbuh dari sedikit lebih kecil sambil naik
+            val qc = q.coerceIn(0f, 1.1f)
+            if (isB) {
+                val k = .93f + .07f * qc
+                s.alpha = sstep(.35f, .85f, qc); s.scaleX = k; s.scaleY = k
+                s.translationY = (1f - qc.coerceAtMost(1f)) * 14f * s.density
+            } else {
+                val k = 1f - .05f * qc.coerceAtMost(1f)
+                s.alpha = 1f - sstep(0f, .5f, qc); s.scaleX = k; s.scaleY = k
+            }
+            return
+        }
+        val cx = mlerp(ra.center.x, rb.center.x, q); val cy = mlerp(ra.center.y, rb.center.y, q)
+        if (isB) {
+            val k0 = min(ra.width / rb.width, ra.height / rb.height).coerceIn(.3f, 1.8f)
+            val sc = mlerp(k0, 1f, q)
+            s.translationX = cx - rb.center.x; s.translationY = cy - rb.center.y
+            s.scaleX = sc; s.scaleY = sc
+            s.alpha = sstep(cfg.inA, cfg.inB, q)
+        } else {
+            val k1 = min(rb.width / ra.width, rb.height / ra.height).coerceIn(.3f, 1.8f)
+            val sc = mlerp(1f, k1, q)
+            s.translationX = cx - ra.center.x; s.translationY = cy - ra.center.y
+            s.scaleX = sc; s.scaleY = sc
+            s.alpha = 1f - sstep(cfg.outA, cfg.outB, q)
+        }
+    }
+
+    /** wadah untuk kunci ini sedang digambar kanal (bukan komponen itu sendiri)? */
+    fun containerLive(key: String): Boolean {
+        val q = p(); if (q <= .0005f || q >= .9995f) return false
+        val pa = a[key] ?: return false
+        if (pa.bg == null) return false
+        return rectOf(pa) != null && rectOf(b[key]) != null
+    }
+
+    /** alpha latar sisi tujuan: kecil selama wadah kanal dipakai, penuh begitu wadah menyerahkan tempatnya */
+    fun bgInAlpha(key: String): Float = if (!containerLive(key)) 1f else sstep(.78f, 1f, pk(key))
+
+    /** gambar semua wadah yang sedang bermorph; dipanggil dari drawBehind wilayah (di belakang kedua sisi) */
+    fun drawContainers(scope: DrawScope) {
+        if (p() <= .0005f) return
+        for ((key, pa) in a) {
+            if (!containerLive(key)) continue
+            val ra = rectOf(pa) ?: continue; val pb = b[key]; val rb = rectOf(pb) ?: continue
+            val q = pk(key); val t = q.coerceIn(0f, 1.12f)
+            val l = mlerp(ra.left, rb.left, t); val tp = mlerp(ra.top, rb.top, t)
+            val r = mlerp(ra.right, rb.right, t); val bt = mlerp(ra.bottom, rb.bottom, t)
+            with(scope) {
+                val rad = mlerp(pa.radius.toPx(), (pb?.radius ?: pa.radius).toPx(), t.coerceIn(0f, 1f))
+                val ca = pa.bg!!.invoke()
+                val cb = if (pb?.hasBg == true && pb.bg != null) pb.bg!!.invoke() else ca
+                val col = lerp(ca, cb, sstep(0f, 1f, t))
+                val al = if (pb?.hasBg == true) 1f else 1f - sstep(.45f, .92f, q)
+                if (al > .004f && r - l > 1f && bt - tp > 1f)
+                    drawRoundRect(col.copy(alpha = col.alpha * al), Offset(l, tp), Size(r - l, bt - tp), CornerRadius(rad.coerceAtLeast(0f)))
+            }
+        }
+    }
+}
+
+/**
+ * Bungkus satu komponen sebagai bagian morph. [isB] = sisi tujuan (sheet / halaman baru); false = sisi asal.
+ * Bila [ch] null (di luar editor) isi digambar apa adanya.
+ * [bg] / [radius] / [hasBg] dipakai bila komponen ini adalah WADAH (kartu) yang ikut berubah bentuk.
+ */
+@Composable
+fun MorphPart(
+    ch: MorphChannel?, key: String, isB: Boolean, modifier: Modifier = Modifier,
+    bg: (() -> Color)? = null, hasBg: Boolean = false, radius: Dp = 0.dp, content: @Composable () -> Unit,
+) {
+    if (ch == null) { Box(modifier, propagateMinConstraints = true) { content() }; return }
+    val part = remember(ch, key, isB) { ch.part(key, isB) }
+    DisposableEffect(ch, key, isB) { onDispose { ch.drop(key, isB, part) } }
+    part.bg = bg; part.hasBg = hasBg; part.radius = radius
+    Box(modifier.onGloballyPositioned { part.lc = it }, propagateMinConstraints = true) {
+        Box(Modifier.graphicsLayer { ch.apply(this, key, isB) }, propagateMinConstraints = true) { content() }
+    }
+}
+
+class MorphRole(val ch: MorphChannel?, val key: String, val isB: Boolean)
+
+/** Latar kartu yang tahu kapan ia harus mengalah pada wadah kanal (selama morph) dan kapan menggambar sendiri. */
+fun Modifier.morphBg(color: () -> Color, radius: Dp, vararg roles: MorphRole): Modifier = drawBehind {
+    var al = 1f
+    for (r in roles) {
+        val ch = r.ch ?: continue
+        if (r.isB) al *= ch.bgInAlpha(r.key) else if (ch.containerLive(r.key)) al = 0f
+    }
+    if (al > .004f) { val c = color(); drawRoundRect(c.copy(alpha = c.alpha * al), Offset.Zero, size, CornerRadius(radius.toPx())) }
+}
+
+/** Komponen idle yang tidak punya pasangan: cukup memudar saat sheet naik. */
+fun Modifier.morphFade(ch: MorphChannel?): Modifier = if (ch == null) this else graphicsLayer { alpha = 1f - sstep(0f, .42f, ch.p()) }
+
+/** Komponen halaman tujuan tanpa pasangan: muncul (memudar masuk) seiring progres kanal. */
+fun Modifier.morphIn(ch: MorphChannel?): Modifier = if (ch == null) this else graphicsLayer { alpha = sstep(.4f, .9f, ch.p()) }

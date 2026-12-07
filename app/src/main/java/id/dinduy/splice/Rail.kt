@@ -134,6 +134,7 @@ private fun Modifier.hDrag(onStart: () -> Unit, onDrag: (Float) -> Unit, onEnd: 
 
 @Composable
 internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean, onOpen: (Boolean) -> Unit, onSel: (Int) -> Unit) {
+    val growCh = LocalSheetMorph.current
     val hap = LocalHaptics.current
     val scope = rememberCoroutineScope()
     val n = items.size
@@ -223,7 +224,11 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
                     val prox = (1f - abs(i - pos)).coerceIn(0f, 1f)
                     key(item.key) {
                         RailCell(
-                            item, Modifier.offset { IntOffset(x.roundToInt(), 0) }, (w / dn).dp, (pageW / dn).dp, e, prox,
+                            item, Modifier.offset { IntOffset(x.roundToInt(), 0) }.graphicsLayer {
+                                // tile tumbuh bergiliran dari capsule dock (hanya selama morph sheet)
+                                val gm = growCh?.grow("rail") ?: 1f
+                                if (gm < 1f) { val dly = minOf(i, 7) * .05f; val q = sstep(0f, 1f, ((gm - dly) / (1f - dly)).coerceIn(0f, 1f)); val k = .55f + .45f * q; scaleX = k; scaleY = k; alpha = q }
+                            }, (w / dn).dp, (pageW / dn).dp, e, prox,
                             open, i == sel, e > .1f && abs(i - pos) < 2.2f,
                             { openAt(i) }, { goPage(i) }, { collapse() },
                         )
