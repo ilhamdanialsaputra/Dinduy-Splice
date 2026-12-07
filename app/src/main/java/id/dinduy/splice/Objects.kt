@@ -139,8 +139,8 @@ fun objKfTimes(p: Project, id: String): List<Double> {
 }
 
 /** Locked / hidden EFEKTIF: termasuk yang diwarisi dari group leluhur. */
-fun Project.isLockedId(id: String): Boolean { val f = find(id) ?: return false; return f.c.locked || f.path.any { find(it)?.locked == true } }
-fun Project.isHiddenId(id: String): Boolean { val f = find(id) ?: return false; return f.c.hidden || f.path.any { find(it)?.hidden == true } }
+fun Project.isLockedId(id: String): Boolean { val f = find(id) ?: return false; return f.c.locked || f.path.any { find(it)?.c?.locked == true } }
+fun Project.isHiddenId(id: String): Boolean { val f = find(id) ?: return false; return f.c.hidden || f.path.any { find(it)?.c?.hidden == true } }
 
 fun setHidden(p: Project, ids: List<String>, v: Boolean): Project { var q = p; for (id in ids) q = q.mapClip(id) { it.copy(hidden = v) }; return q }
 fun setLocked(p: Project, ids: List<String>, v: Boolean): Project { var q = p; for (id in ids) q = q.mapClip(id) { it.copy(locked = v) }; return q }

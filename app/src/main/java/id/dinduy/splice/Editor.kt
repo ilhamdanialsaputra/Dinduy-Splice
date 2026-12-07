@@ -34,6 +34,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -957,7 +958,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val isoBg by androidx.compose.animation.animateColorAsState(if (on) c.primary else c.surfaceContainerHigh, spring(), label = "isoBg")
             val isoFg = if (on) c.onPrimary else c.onSurface
             Box(Modifier.align(Alignment.TopEnd).padding(10.dp).graphicsLayer { scaleX = isoA; scaleY = isoA }.height(34.dp).clip(RoundedCornerShape(17.dp)).background(isoBg)
-                .pointerInput(ed) { androidx.compose.foundation.gestures.detectTapGestures { ed.isolate = !ed.isolate; ed.hap.click() } }.padding(horizontal = 12.dp), Alignment.Center) {
+                .pointerInput(ed) { detectTapGestures { ed.isolate = !ed.isolate; ed.hap.click() } }.padding(horizontal = 12.dp), Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Ic(Icons.Rounded.Layers, tint = isoFg, size = 16.dp); Text("Isolate", fontSize = 12.sp, fontWeight = FontWeight(750), color = isoFg)
                 }
@@ -1685,7 +1686,7 @@ private fun Crumb(label: String, active: Boolean, onLong: (() -> Unit)?, onClick
     val bg by androidx.compose.animation.animateColorAsState(if (active) cs.primaryContainer else cs.surfaceContainerHigh, spring(), label = "crb")
     val up = rememberUpdatedState(onClick); val upL = rememberUpdatedState(onLong)
     Box(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(bg)
-        .pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures(onLongPress = { upL.value?.invoke() }, onTap = { up.value() }) }.padding(horizontal = 14.dp), Alignment.Center) {
+        .pointerInput(Unit) { detectTapGestures(onLongPress = { upL.value?.invoke() }, onTap = { up.value() }) }.padding(horizontal = 14.dp), Alignment.Center) {
         Text(label, fontSize = 13.sp, fontWeight = FontWeight(if (active) 800 else 650), color = if (active) cs.onPrimaryContainer else cs.onSurface, maxLines = 1, softWrap = false)
     }
 }
