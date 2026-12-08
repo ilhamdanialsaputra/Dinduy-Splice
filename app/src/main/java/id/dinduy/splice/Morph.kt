@@ -103,14 +103,14 @@ fun NewMorphOverlay(nm: NewMorph, frames: FrameProvider) {
         val es = nm.eStage.value
         val sb = nm.stageBox ?: nm.stage0
         val s = fixRect(lerpRect(nm.stage0, sb, es))
-        drawRoundRect(surfC.copy(alpha = a), s.topLeft, s.size, CornerRadius(lerpF(32f * dn, 28f * dn, es).coerceAtLeast(0f)))
+        drawRoundRect(surfC.copy(alpha = a), s.topLeft, s.size, CornerRadius(lerpF(32f * dn, stageShellRadius(nm.project.canvas.h.toFloat() / nm.project.canvas.w) * dn, es).coerceAtLeast(0f)))
 
         // 2) kotak rasio -> kanvas editor (warna ikut berubah ke warna kanvas, isi project muncul)
         val er = nm.eRatio.value
         val cr = nm.canvasRect ?: nm.ratio0
         val r = fixRect(lerpRect(nm.ratio0, cr, er))
         val r0 = min(44f, max(20f, min(nm.ratio0.width, nm.ratio0.height) / dn / 4f)) * dn
-        val rr = lerpF(r0, artboardRadius(cr.width, cr.height, dn), er.coerceIn(0f, 1f)).coerceAtLeast(0f)   // berakhir di radius kanvas editor (tanpa lompatan)
+        val rr = (r0 * (1f - er.coerceIn(0f, 1f))).coerceAtLeast(0f)
         drawRoundRect(lerp(primC, canvasBg, sstep(.05f, .55f, er)).copy(alpha = a), r.topLeft, r.size, CornerRadius(rr))
         val la = sstep(.3f, .8f, er) * a
         if (la > .01f) drawIntoCanvas { cv ->

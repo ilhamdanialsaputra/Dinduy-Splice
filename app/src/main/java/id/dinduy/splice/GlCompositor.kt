@@ -109,8 +109,7 @@ internal class GlCompositor(private val env: CompEnv) {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = st.k
-        // jendela kanvas = aw x ah APA ADANYA (bukan dijepit ke W x H): saat ganti rasio jendela ini beranimasi, jadi kanvas benar-benar morph
-        val hw = st.aw / 2f * k; val hh = st.ah / 2f * k
+        val hw = min(st.aw, W) / 2f * k; val hh = min(st.ah, H) / 2f * k
         val x0 = floor(st.cx - hw).toInt().coerceIn(0, vw); val x1 = ceil(st.cx + hw).toInt().coerceIn(0, vw)
         val y0 = floor(st.cy - hh).toInt().coerceIn(0, vh); val y1 = ceil(st.cy + hh).toInt().coerceIn(0, vh)
         if (x1 > x0 && y1 > y0) {
