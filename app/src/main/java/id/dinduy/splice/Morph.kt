@@ -110,7 +110,7 @@ fun NewMorphOverlay(nm: NewMorph, frames: FrameProvider) {
         val cr = nm.canvasRect ?: nm.ratio0
         val r = fixRect(lerpRect(nm.ratio0, cr, er))
         val r0 = min(44f, max(20f, min(nm.ratio0.width, nm.ratio0.height) / dn / 4f)) * dn
-        val rr = (r0 * (1f - er.coerceIn(0f, 1f))).coerceAtLeast(0f)
+        val rr = lerpF(r0, artboardRadius(cr.width, cr.height, dn), er.coerceIn(0f, 1f)).coerceAtLeast(0f)   // berakhir di radius kanvas editor (tanpa lompatan)
         drawRoundRect(lerp(primC, canvasBg, sstep(.05f, .55f, er)).copy(alpha = a), r.topLeft, r.size, CornerRadius(rr))
         val la = sstep(.3f, .8f, er) * a
         if (la > .01f) drawIntoCanvas { cv ->

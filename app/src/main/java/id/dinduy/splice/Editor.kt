@@ -1029,6 +1029,19 @@ class EditorState(val app: AppState, first: Project) {
         groupPivotWorld(project, scope, id, t) ?: layerOf(id)?.let { (it.x + it.dx) to (it.y + it.dy) }
 }
 
+/** k yang pas untuk jendela kanvas aw x ah (satuan kanvas) di dalam stage w x h. Dipakai saat rasio beranimasi: aw/ah berubah tiap frame, k ikut. */
+fun stageFit(aw: Float, ah: Float, w: Float, h: Float, pad: Float) = min((w - pad * 2) / aw.coerceAtLeast(1f), (h - pad * 2) / ah.coerceAtLeast(1f)).coerceAtLeast(1e-4f)
+
+/**
+ * Sudut kanvas ikut bentuknya: lanskap 16:9 paling rapat (14dp), persegi 22dp, potret 9:16 paling bulat (30dp) -- seperti layar ponsel.
+ * Karena dihitung dari ukuran layar yang SEDANG beranimasi, sudutnya ikut berubah mulus saat rasio diganti. wPx/hPx = ukuran kanvas di layar.
+ */
+fun artboardRadius(wPx: Float, hPx: Float, dn: Float): Float {
+    if (wPx <= 1f || hPx <= 1f) return 0f
+    val t = (ln(hPx / wPx) / 0.5754f).coerceIn(-1f, 1f)   // ln(16/9)
+    return ((22f + 8f * t) * dn).coerceAtMost(min(wPx, hPx) / 4f)
+}
+
 class StageGeo(val k: Float, val cx: Float, val cy: Float)
 fun stageGeo(p: Project, w: Float, h: Float, pad: Float) = StageGeo(min((w - pad * 2) / p.canvas.w, (h - pad * 2) / p.canvas.h).coerceAtLeast(1e-4f), w / 2, h / 2)
 
@@ -1038,8 +1051,12 @@ fun stageGeo(p: Project, w: Float, h: Float, pad: Float) = StageGeo(min((w - pad
 fun StageView(ed: EditorState, modifier: Modifier) {
     val c = MaterialTheme.colorScheme; val app = ed.app; val painter = ed.painter
     val cv = ed.project.canvas
-    val aw by animateFloatAsState(cv.w.toFloat(), tween(480, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "aw")
-    val ah by animateFloatAsState(cv.h.toFloat(), tween(480, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "ah")
+    // ganti rasio = pegas spasial expressive (sedikit melewati lalu mengendap), bukan tween datar
+    val aw by animateFloatAsState(cv.w.toFloat(), LocalMotion.current.spatial(3), label = "aw")
+    val ah by animateFloatAsState(cv.h.toFloat(), LocalMotion.current.spatial(3), label = "ah")
+    // 0..1: mode presisi (ada objek terpilih / crop) -> sudut kanvas mengecil supaya tepi kanvas terbaca jelas; 1 saat play -> halo bernuansa tersier
+    val prec by animateFloatAsState(if (ed.sel != null || ed.cropId != null) 1f else 0f, LocalMotion.current.bounce(2), label = "prec")
+    val playT by animateFloatAsState(if (ed.playing) 1f else 0f, LocalMotion.current.eff(3), label = "playT")
     val primary = c.primary; val tertiary = c.tertiary; val onPrimary = c.onPrimary
     val stageFrames = app.stageFrames
     val dn = LocalDensity.current.density
@@ -1052,8 +1069,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         launch { snapshotFlow { ed.cropId }.collect { ed.engine.setCropEdit(it) } }
         launch {
             snapshotFlow { StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
-                val gg = stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), 18f * dn)
-                ed.engine.setStage(gg.k, gg.cx, gg.cy, kk.aw, kk.ah)
+                ed.engine.setStage(stageFit(kk.aw, kk.ah, kk.w.toFloat(), kk.h.toFloat(), 18f * dn), kk.w / 2f, kk.h / 2f, kk.aw, kk.ah)
             }
         }
     }
@@ -1073,8 +1089,20 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer).onSizeChanged {
         box = it; if (it.height > fullH.intValue) fullH.intValue = it.height
         // sinkron dengan layout frame ini: GL & overlay memakai geometri yang sama persis, tidak tertinggal 1 frame
-        val gg = stageGeo(ed.project, it.width.toFloat(), it.height.toFloat(), 18f * dn); ed.engine.setStage(gg.k, gg.cx, gg.cy, aw, ah)
+        ed.engine.setStage(stageFit(aw, ah, it.width.toFloat(), it.height.toFloat(), 18f * dn), it.width / 2f, it.height / 2f, aw, ah)
     }) {
+        // latar kanvas: halo tonal konsentris (mengikuti bentuk kanvas yang sedang morph) + alas kanvas. Digambar DI BAWAH GL.
+        Canvas(Modifier.fillMaxSize()) {
+            val rv = MorphHub.stageAlpha(); if (rv <= .01f) return@Canvas
+            val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
+            val kA = stageFit(aw, ah, vw0, vh0, 18.dp.toPx())
+            val cw = aw * kA; val chh = ah * kA; val l = vw0 / 2f - cw / 2f; val tp = vh0 / 2f - chh / 2f
+            val rad = lerpF(artboardRadius(cw, chh, dn), 8.dp.toPx(), prec)
+            val gap = lerpF(11.dp.toPx(), 7.dp.toPx(), prec)
+            val halo = androidx.compose.ui.graphics.lerp(c.primaryContainer, c.tertiaryContainer, playT)
+            drawRoundRect(halo.copy(alpha = .42f * rv), Offset(l - gap, tp - gap), Size(cw + gap * 2, chh + gap * 2), CornerRadius(rad + gap))
+            drawRoundRect(c.surfaceContainerLowest.copy(alpha = rv), Offset(l, tp), Size(cw, chh), CornerRadius(rad))
+        }
         Box(Modifier.fillMaxWidth().layout { mea, cc ->
             val h = max(cc.maxHeight, fullH.intValue)
             val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed(cc.maxWidth, h))
@@ -1094,7 +1122,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val needScene = ed.glFailed || ed.selIds.isNotEmpty() || ed.scope.isNotEmpty() || ed.cropId != null
             val t = if (needScene) ed.t else 0.0
             val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
-            val g = stageGeo(p, vw0, vh0, 18.dp.toPx()); val k = g.k
+            val g = StageGeo(stageFit(aw, ah, vw0, vh0, 18.dp.toPx()), vw0 / 2f, vh0 / 2f); val k = g.k   // k ikut jendela kanvas yang beranimasi (sama dengan GL)
             val layers: List<Layer> = if (needScene) renderFrame(p, t) else emptyList()
             val cropLayer = ed.cropId?.let { cid -> layers.firstOrNull { it.c.id == cid } }
             val cropCp = cropLayer?.cp
@@ -1105,6 +1133,20 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 n.save(); n.translate(g.cx, g.cy); n.scale(k, k)
                 n.clipRect(-aw / 2, -ah / 2, aw / 2, ah / 2); n.translate(-W / 2, -H / 2)
                 painter.draw(n, p, t, stageFrames, layers = layers); n.restore(); n.restore()
+            }
+            // sudut kanvas membulat: GL menggambar persegi, jadi 4 sudutnya ditutup warna halo (sama persis dengan yang ada di sekelilingnya)
+            run {
+                val cw = aw * k; val chh = ah * k; val l = g.cx - cw / 2f; val tp = g.cy - chh / 2f
+                val rad = lerpF(artboardRadius(cw, chh, dn), 8.dp.toPx(), prec)
+                val haloBase = androidx.compose.ui.graphics.lerp(c.primaryContainer, c.tertiaryContainer, playT)
+                val haloSolid = androidx.compose.ui.graphics.lerp(c.surfaceContainer, haloBase, .42f)
+                val mask = Path().apply {
+                    fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                    addRect(androidx.compose.ui.geometry.Rect(l - 2f, tp - 2f, l + cw + 2f, tp + chh + 2f))
+                    addRoundRect(androidx.compose.ui.geometry.RoundRect(l, tp, l + cw, tp + chh, CornerRadius(rad)))
+                }
+                drawPath(mask, haloSolid.copy(alpha = rv))
+                drawRoundRect(c.outlineVariant.copy(alpha = .55f * rv), Offset(l, tp), Size(cw, chh), CornerRadius(rad), style = Stroke(1.dp.toPx()))
             }
             if (LocalSettingsGuides(app)) {
                 val gw = 2.dp.toPx()

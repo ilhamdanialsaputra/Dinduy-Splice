@@ -280,3 +280,21 @@ Belum dikompilasi (tidak ada toolchain di sini). Kalau build gagal, kirim log `e
 - **UI** (`Crop.kt`): tombol Crop di dock + chip Crop di inspektur. Mode crop: media utuh + scrim, seret tepi/sudut, geser bingkai, cubit dua jari, magnet + haptik, chip rasio (Free/Original/Canvas/rasio preset), slider Corners, strip keyframe + tombol kurva. Fit/Fill di inspektur kini mengatur skala/posisi bingkai terlihat.
 - Belum dibuild (tanpa kompiler di sesi ini). Cek: GL shader link, drag di layer berotasi, dan crop di dalam group.
 - Penanda: glyph permata->lingkaran (M3 Expressive) + ringkasan pil berisi jumlah saat zoom out (MkGroups, jarak < 20dp), garis tembus timeline hanya untuk penanda tunggal.
+
+
+---
+
+# Tugas UI: canvas stage lebih dinamis & Material 3 Expressive
+
+## File diubah
+`Editor.kt` (StageView + helper `stageFit`, `artboardRadius`), `GlCompositor.kt` (1 baris), `Morph.kt` (1 baris).
+
+## Perubahan
+- **Sudut kanvas membulat & ikut rasio.** `artboardRadius`: lanskap 16:9 = 14dp, persegi = 22dp, potret 9:16 = 30dp (kontinu, dihitung dari ukuran kanvas yang sedang beranimasi). GL tetap menggambar persegi; 4 sudutnya ditutup mask warna halo + outline 1dp. Export tidak berubah (frame penuh persegi).
+- **Halo tonal konsentris** di belakang kanvas (primaryContainer, jadi tertiaryContainer saat Play) + alas kanvas `surfaceContainerLowest`.
+- **Ganti rasio = morph sungguhan.** `aw/ah` memakai pegas `spatial(3)` (expressive), `k` dihitung ulang tiap frame dari `aw/ah` (`stageFit`), dan GL tidak lagi menjepit jendela ke `W x H` (`GlCompositor.render`). Sebelumnya: tween datar + `k` lompat.
+- **Mode presisi.** Ada objek terpilih / crop -> sudut mengecil ke 8dp & halo menipis, supaya tepi kanvas terbaca saat menggeser objek.
+- **Morph New project -> editor** berakhir di radius kanvas yang sama (tanpa lompatan).
+
+## Belum diuji (tidak ada toolchain)
+Build lewat GitHub Actions; kalau ada `e:` kirim balik. Yang perlu dilihat di perangkat: sudut tidak berkedip saat Play, tidak ada garis tipis GL di sudut (anti-alias mask), perpindahan 16:9 <-> 9:16 terasa mulus.
