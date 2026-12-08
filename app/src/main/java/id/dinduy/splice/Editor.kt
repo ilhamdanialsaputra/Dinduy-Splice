@@ -2202,13 +2202,12 @@ private fun ProjectName(ed: EditorState, modifier: Modifier, editing: Boolean, o
     }
     BackHandler(enabled = editing) { finish(false) }
     val bg by animateColorAsState(if (editing) cs.surfaceContainerHighest else cs.surfaceContainer, tween(260), label = "nbg")
-    val bdW by animateDpAsState(if (editing) 2.dp else 0.dp, m.bounce(1), label = "nbd")
     val rad by animateDpAsState(if (editing) 18.dp else 24.dp, m.bounce(1), label = "nrad")
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
     val press by animateFloatAsState(if (pr && !editing) .97f else 1f, m.bounce(1), label = "npr")
     val shape = RoundedCornerShape(rad.coerceAtLeast(0.dp))
     Row(
-        modifier.height(48.dp).graphicsLayer { scaleX = press; scaleY = press }.clip(shape).background(bg).border(bdW, cs.primary, shape)
+        modifier.height(48.dp).graphicsLayer { scaleX = press; scaleY = press }.clip(shape).background(bg)
             .clickable(src, null, enabled = !editing) { tf = TextFieldValue(name, TextRange(0, name.length)); onEditing(true); hap.tick() }
             .padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
