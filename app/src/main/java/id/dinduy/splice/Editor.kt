@@ -3,6 +3,7 @@
 package id.dinduy.splice
 
 import android.os.SystemClock
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -161,7 +162,7 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
 /** `frac` != null: halaman sub memakai tinggi sheet sendiri (pecahan tinggi layar, bukan layar penuh) dan transisinya morph vertikal */
 class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val frac: Float?, val content: @Composable () -> Unit)
 
-enum class HitKind { None, Ruler, Join, Handle, Kd, Clip, Open }
+enum class HitKind { None, Ruler, Head, Join, Handle, Kd, Clip, Open }
 class Hit(val kind: HitKind, val clip: Clip? = null, val side: Char = 'r', val kfT: Double = 0.0)
 
 class EditorState(val app: AppState, first: Project) {
@@ -181,6 +182,10 @@ class EditorState(val app: AppState, first: Project) {
     var canUndo by mutableStateOf(false); var canRedo by mutableStateOf(false)
     var missing by mutableStateOf<Set<String>>(emptySet())
     var snapLine by mutableStateOf<Double?>(null)
+    /** penanda (waktu global) yang sedang menahan playhead lewat magnet scrub; null = tidak ada */
+    var snapMark by mutableStateOf<Double?>(null)
+    /** naik tiap penanda dijatuhkan / dihapus: kepala playhead "berdenyut" */
+    var markTick by mutableIntStateOf(0)
     var drag by mutableStateOf<DragUi?>(null)
     var settle by mutableStateOf<SettleUi?>(null)
     /** kecepatan horizontal drag klip (px/event, diperhalus) -> klip miring sedikit mengikuti arah gerak */
@@ -246,7 +251,11 @@ class EditorState(val app: AppState, first: Project) {
     fun seekC(x: Double) = seekTo(toGlobal(x))
     fun animC(x: Double) = animT(toGlobal(x))
     /** proyek yang dikirim ke mesin render: sama dengan project, kecuali mode Isolate (hanya isi group aktif) */
-    val renderProject: Project get() = if (isolate && scope.isNotEmpty()) isolatedProject(project, scope) else project
+    val renderProject: Project get() {
+        // penanda tidak memengaruhi render: dibuang di sini supaya menjatuhkan penanda saat play TIDAK membangun ulang mesin preview
+        val p = if (project.markers.isEmpty()) project else project.copy(markers = emptyList())
+        return if (isolate && scope.isNotEmpty()) isolatedProject(p, scope) else p
+    }
     fun clipOf(id: String?): Clip? = id?.let { project.find(it)?.c }
     val selClip: Clip? get() = (sel as? ClipSel)?.let { clipOf(it.id) }
     private val st get() = app.settings
@@ -488,6 +497,13 @@ class EditorState(val app: AppState, first: Project) {
     fun fling(v0: Double) {
         if (abs(v0) < .15) return
         flingJob?.cancel()
+        // fling yang titik berhentinya jatuh dekat penanda "dibelokkan" ke penanda itu dengan pegas (membawa kecepatan awal): mendarat, bukan melewati
+        val land = t + v0 / 4.2
+        val mk = if (st.snap) project.markers.minByOrNull { abs(it - land) }?.takeIf { abs(it - land) <= 22.0 / pps.coerceAtLeast(1f) && abs(it - t) > .02 && it >= 0.0 && it <= dur() } else null
+        if (mk != null) {
+            flingJob = cscope.launch { Animatable(t.toFloat()).animateTo(mk.toFloat(), spring(1f, 150f), v0.toFloat()) { seekTo(value.toDouble()) }; seekTo(mk); hap.click() }
+            return
+        }
         flingJob = cscope.launch {
             var v = v0; var last = androidx.compose.runtime.withFrameNanos { it }
             while (true) {
@@ -610,9 +626,93 @@ class EditorState(val app: AppState, first: Project) {
     fun panelBack() { if (subs.isEmpty()) return; val r = subs.removeAt(subs.lastIndex); r.onClose(); panelBig = r.bigBefore; panelDragDp = null }
     fun back(): Boolean { if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel != null) { closePanel(); return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
 
+    /* ---------- penanda (marker) ---------- */
+    /** penanda dalam waktu container (scope aktif); di scope kosong sama dengan waktu global. Selisih container-global itu konstan. */
+    val markersLocal: List<Double> get() { val o = tc - t; return if (o == 0.0) project.markers else project.markers.map { it + o } }
+    /** titik navigasi tombol kiri/kanan inspektur: keyframe klip + penanda yang jatuh di dalam klip (waktu container) */
+    fun navPoints(c: Clip): List<Double> =
+        (allKf(c) + markersLocal.filter { it >= c.start - 1e-4 && it <= c.start + c.dur + 1e-4 }.map { r3(it) }).sorted()
+    private fun markTol() = .5 / project.fps.coerceAtLeast(1)
+    private fun markFrame(): Double { val f = project.fps.coerceAtLeast(1).toDouble(); return Math.round(t * f) / f }
+    /** Jatuhkan penanda di playhead TANPA commit (dipakai saat play: ketukan beat). null bila sudah ada penanda di frame itu. */
+    fun markLive(): Double? {
+        val g = markFrame()
+        if (project.markers.any { abs(it - g) <= markTol() + 1e-6 }) { hap.click(); return null }
+        project = project.copy(markers = (project.markers + g).sorted()); markTick++; hap.confirm(); return g
+    }
+    fun markLiveUndo(g: Double) { project = project.copy(markers = project.markers.filter { it != g }) }
+    fun markLiveCommit() { commit() }
+    /** Ketuk kepala playhead saat diam: ada penanda di playhead -> hapus, tidak ada -> tambah. */
+    fun markToggle() {
+        val g = markFrame(); val has = project.markers.firstOrNull { abs(it - g) <= markTol() + 1e-6 }
+        project = if (has != null) project.copy(markers = project.markers - has) else project.copy(markers = (project.markers + g).sorted())
+        commit(); markTick++; if (has != null) hap.click() else hap.confirm()
+    }
+
+    /* ---------- magnet penanda saat scrub: niat dibaca dari KECEPATAN jari ----------
+     *  - geser cepat = hanya menggeser: tidak ada tarikan sama sekali
+     *  - melambat / berhenti dekat penanda = membidik: playhead ditarik halus (peredam eksponensial, bukan loncat) + haptic
+     *  - histeresis: sekali tertahan, jari harus menjauh (> radius lepas) atau menyentik cepat untuk melepas
+     *  - penanda yang sudah dekat playhead sejak awal geseran (atau baru dilepas) DIABAIKAN sampai jari menjauh: geser sedikit tidak pernah "nyangkut"
+     *  - lepas jari saat tertahan = playhead mendarat tepat di penanda; fling yang berhenti dekat penanda dibelokkan ke sana (lihat fling) */
+    private var mgJob: Job? = null
+    private var mgRaw = 0.0; private var mgOff = 0.0; private var mgLock: Double? = null; private var mgIgnore: Double? = null
+    private var mgSpeed = 0f; private var mgEvt = 0L; private var mgPps = 80f; private var mgNs = 0L
+    private fun ss(a: Double, b: Double, x: Double): Double { val q = ((x - a) / (b - a)).coerceIn(0.0, 1.0); return q * q * (3 - 2 * q) }
+
+    /** ppsPx = piksel per detik pada permukaan scrub (timeline utama: pps*density; strip inspektur: lebar/span) */
+    fun magnetBegin(ppsPx: Float) {
+        mgJob?.cancel(); mgPps = ppsPx; mgRaw = t; mgOff = 0.0; mgLock = null; mgSpeed = 0f; mgEvt = SystemClock.uptimeMillis(); mgNs = 0L; snapMark = null
+        val rel = 26.0 * dens / ppsPx.coerceAtLeast(1f)
+        mgIgnore = project.markers.minByOrNull { abs(it - t) }?.takeIf { abs(it - t) <= rel }
+        mgJob = cscope.launch {
+            while (true) {
+                val ns = androidx.compose.runtime.withFrameNanos { it }
+                val dt = if (mgNs == 0L) 0.0 else min(.05, (ns - mgNs) / 1e9); mgNs = ns
+                magnetStep(dt)
+            }
+        }
+    }
+    /** raw = waktu GLOBAL yang diminta jari (belum ditarik); speedPxS = laju jari (piksel/dtk, boleh bertanda) */
+    fun magnetMove(raw: Double, ppsPx: Float, speedPxS: Float) {
+        mgRaw = raw; mgPps = ppsPx; mgSpeed = abs(speedPxS); mgEvt = SystemClock.uptimeMillis(); magnetStep(0.0)
+    }
+    private fun magnetStep(dt: Double) {
+        val pps = mgPps.toDouble().coerceAtLeast(1.0); val d = dens.toDouble().coerceAtLeast(.5)
+        val vDp = if (SystemClock.uptimeMillis() - mgEvt > 90L) 0.0 else mgSpeed / d     // dp/dtk; jari diam = 0
+        val capR = 14.0 * d / pps; val relR = 26.0 * d / pps                              // detik
+        val mk = project.markers
+        mgIgnore?.let { if (abs(it - mgRaw) > relR) mgIgnore = null }
+        var lock = mgLock
+        if (!st.snap || mk.isEmpty()) lock = null
+        else if (lock != null) {
+            if (abs(lock - mgRaw) > relR || vDp > 900.0 || lock !in mk) { mgIgnore = lock; lock = null }
+        } else {
+            val aim = 1.0 - ss(180.0, 620.0, vDp)
+            val near = mk.minByOrNull { abs(it - mgRaw) }
+            if (near != null && near != mgIgnore && aim > .35 && abs(near - mgRaw) <= capR * aim.coerceAtLeast(.6)) { lock = near; hap.click() }
+        }
+        if (lock != mgLock) { mgLock = lock; snapMark = lock }
+        val target = if (lock != null) lock - mgRaw else 0.0
+        mgOff = when {
+            abs(target - mgOff) < 1e-4 -> target
+            dt <= 0.0 -> mgOff
+            else -> mgOff + (target - mgOff) * (1 - exp(-dt / (if (lock != null) .045 else .08)))
+        }
+        seekFrame(mgRaw + mgOff)
+    }
+    /** jari diangkat: tertahan di penanda -> mendarat tepat di sana; selain itu fling biasa (yang juga bisa dibelokkan ke penanda) */
+    fun magnetEnd(flingV: Double) {
+        mgJob?.cancel(); mgJob = null
+        val lock = mgLock; mgLock = null; snapMark = null
+        if (lock != null) { if (abs(t - lock) > 1e-4) animT(lock); return }
+        fling(flingV)
+    }
+    fun magnetCancel() { mgJob?.cancel(); mgJob = null; mgLock = null; if (snapMark != null) snapMark = null }
+
     /* ---------- snapping ---------- */
     private fun snapPts(ex: String?): List<Double> {
-        val a = arrayListOf(tc, 0.0); rows.forEach { tr -> tr.clips.forEach { c -> if (c.id != ex) { a.add(c.start); a.add(c.start + c.dur) } } }; return a
+        val a = arrayListOf(tc, 0.0); a.addAll(markersLocal); rows.forEach { tr -> tr.clips.forEach { c -> if (c.id != ex) { a.add(c.start); a.add(c.start + c.dur) } } }; return a
     }
     private fun snapTime(ts: Double, c: Clip): Pair<Double, Double?> {
         if (!st.snap) return ts to null
@@ -636,7 +736,7 @@ class EditorState(val app: AppState, first: Project) {
     /** pergeseran baris (0 / 1) akibat celah yang terbuka untuk pratinjau NewRow; klip yang sedang diseret tidak ikut bergeser */
     fun rowShift(ti: Int): Float { val s = drag?.slot as? NewRow ?: return 0f; return if (ti >= s.at) 1f else 0f }
     fun hit(x: Float, y: Float, w: Float, d: Float): Hit {
-        if (y < 30f * d) return Hit(HitKind.Ruler)
+        if (y < 30f * d) return Hit(if (abs(x - w / 2) <= 40f * d) HitKind.Head else HitKind.Ruler)   // kepala playhead: ketuk = penanda
         val ppsPx = pps * d; val phX = w / 2
         fun xOf(time: Double) = phX + ((time - tc) * ppsPx).toFloat()
         val rs = rows
@@ -672,9 +772,16 @@ class EditorState(val app: AppState, first: Project) {
         return Hit(HitKind.None)
     }
     fun tap(h: Hit, x: Float, w: Float, d: Float) {
-        val lk = lockId; if (lk != null && h.kind != HitKind.Ruler && h.clip?.id != lk) return
+        val lk = lockId; if (lk != null && h.kind != HitKind.Ruler && h.kind != HitKind.Head && h.clip?.id != lk) return
         when (h.kind) {
-            HitKind.Ruler -> animT(t + (x - w / 2) / (pps * d))
+            HitKind.Head -> markToggle()
+            HitKind.Ruler -> {
+                // ketuk dekat sebuah penanda = playhead meluncur tepat ke penanda itu
+                val tx = t + (x - w / 2) / (pps * d)
+                val mk = project.markers.minByOrNull { abs(it - tx) }?.takeIf { abs(it - tx) * pps <= 22.0 }
+                if (mk != null) hap.click()
+                animT(mk ?: tx)
+            }
             HitKind.Kd -> { if (!multiActive) sel = ClipSel(h.clip!!.id); animC(h.clip!!.start + h.kfT) }
             HitKind.Open -> enter(h.clip!!.id)
             HitKind.Join -> { sel = JoinSel(h.clip!!.id); hap.click() }
@@ -778,7 +885,7 @@ class EditorState(val app: AppState, first: Project) {
         val b = kdBase ?: return; val u = kd ?: return; val ts = u.ts
         var delta = clampKfDelta(b, ts, raw); var line: Double? = null
         if (st.snap) {
-            val pts = doubleArrayOf(tc - b.start, 0.0, b.dur); var bd = th
+            val pts = (listOf(tc - b.start, 0.0, b.dur) + markersLocal.map { it - b.start }).toDoubleArray(); var bd = th
             for (k in ts) for (p in pts) { val dd = abs(k + delta - p); if (dd < bd) { bd = dd; delta = p - k; line = b.start + p } }
         }
         if (line == null) { val f = project.fps.coerceAtLeast(1).toDouble(); val k0 = ts.first(); delta = Math.round((k0 + delta) * f) / f - k0 }
@@ -877,7 +984,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     // tinggi terbesar yang pernah dipakai stage: TextureView/GL SELALU diukur sebesar ini, jadi tidak di-resize tiap frame saat sheet beranimasi
     val fullH = remember { mutableIntStateOf(0) }
     LaunchedEffect(ed) {
-        launch { snapshotFlow { ed.renderProject }.collect { ed.engine.setProject(it) } }
+        launch { snapshotFlow { ed.renderProject }.distinctUntilChanged().collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
         launch {
             snapshotFlow { StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
@@ -1226,8 +1333,20 @@ private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 private fun fmtLabel(t: Double, fps: Int): String = fmtTc(t, fps).let { if (it.startsWith("00:")) it.substring(3) else it }
 
+/**
+ * Glyph penanda (M3 Expressive): batang bulat tipis + kepala squircle kecil. Mendekati playhead ia menebal & kepalanya memuai jadi lingkaran;
+ * saat menahan playhead (magnet) warnanya berganti. [h] = tinggi batang dari y = 0.
+ */
+internal fun DrawScope.drawMarkerGlyph(x: Float, h: Float, near: Float, locked: Boolean, c: Color, cLock: Color) {
+    val u = 1.dp.toPx(); val col = if (locked) cLock else c; val lk = if (locked) 1f else 0f
+    val bw = (2.5f + 1.5f * near + lk) * u; val capR = (4.2f + 1.8f * near + 1.2f * lk) * u; val top = 2f * u
+    drawRoundRect(col, Offset(x - bw / 2f, top + capR), Size(bw, (h - top - capR - u).coerceAtLeast(1f)), CornerRadius(bw / 2f))
+    drawRoundRect(col, Offset(x - capR, top), Size(capR * 2f, capR * 2f), CornerRadius(capR * (.55f + .45f * near)))
+}
+
 @Composable
 fun Ruler(ed: EditorState, modifier: Modifier) {
+    val mkC = MaterialTheme.colorScheme.secondary; val mkLock = MaterialTheme.colorScheme.tertiary
     val c = MaterialTheme.colorScheme.onSurfaceVariant; val tm = rememberTextMeasurer()
     val style = remember(c) { TextStyle(color = c, fontSize = 10.sp, fontWeight = FontWeight(600)) }
     Canvas(modifier) {
@@ -1243,6 +1362,13 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
             drawLine(c, Offset(x, (if (major) 15 else 21).dp.toPx()), Offset(x, 26.dp.toPx()), sw)
             if (major) drawTextSafe(tm, fmtLabel(tt, fps), Offset(x + 4.dp.toPx(), 4.dp.toPx()), style)
             i++
+        }
+        // penanda: x = (waktu global marker - waktu global playhead); selisih container-global saling meniadakan
+        val lockM = ed.snapMark; val tg = ed.t
+        for (g in ed.project.markers) {
+            val x = phX + ((g - tg) * ppsPx).toFloat()
+            if (x < -12.dp.toPx() || x > w + 12.dp.toPx()) continue
+            drawMarkerGlyph(x, size.height, 1f - sstep(0f, 44.dp.toPx(), abs(x - phX)), lockM != null && lockM == g, mkC, mkLock)
         }
     }
 }
@@ -1523,6 +1649,8 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     val primary = cs.primary; val tertiary = cs.tertiary
     val playScale by animateFloatAsState(if (ed.playing) 1f else 0f, m.bounce(2), label = "pl")
     val scrubA by animateFloatAsState(if (ed.scrubbing) 1f else 0f, m.bounce(2), label = "scrub")
+    val pop = remember { Animatable(0f) }
+    LaunchedEffect(ed.markTick) { if (ed.markTick > 0) { pop.snapTo(1f); pop.animateTo(0f, spring<Float>(.45f, 300f)) } }
     val hotTi by remember { derivedStateOf { when (val sl = ed.drag?.slot) { is Free -> sl.ti; is Swap -> sl.ti; else -> -1 } } }
     val gapOpen by remember { derivedStateOf { ed.drag?.slot is NewRow } }
     val secondary = cs.secondary
@@ -1602,11 +1730,23 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         }
         // keluar group: isi group menyusut ke dalam kapsulnya (kapsul = wadah yang sama, mengecil), level induk kembali di bawahnya
         if (sa != null && !sa.enter) ScopeGhost(ed, sa, prog, above = true)
+        // garis putus-putus tipis penanda menembus semua baris (membantu membidik potongan di klip mana pun)
+        val mkLine = cs.secondary
+        Canvas(Modifier.fillMaxSize()) {
+            val mks = ed.project.markers; if (mks.isEmpty()) return@Canvas
+            val w = size.width; val phX = w / 2f; val ppsPx = ed.pps * density; val tg = ed.t; val top = 30.dp.toPx()
+            val dash = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+            for (g in mks) {
+                val x = phX + ((g - tg) * ppsPx).toFloat(); if (x < -4f || x > w + 4f) continue
+                val locked = ed.snapMark == g
+                drawLine(mkLine.copy(alpha = if (locked) .6f else .3f), Offset(x, top), Offset(x, size.height), (if (locked) 2.5f else 1.5f).dp.toPx(), pathEffect = dash)
+            }
+        }
         Ruler(ed, Modifier.fillMaxWidth().height(30.dp).background(tlBg))
         // playhead: batang + kepala. Saat scrub kepala melebar jadi pil berisi waktu; saat play ia menyempit & memanjang.
         Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(primary))
         val headW = (18f + 42f * scrubA).dp; val headH = (18f + 6f * scrubA).dp; val headR = (9f - 4f * playScale * (1f - scrubA) + 3f * scrubA).dp
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; scaleX = 1f - .3f * playScale * k; scaleY = 1f + .15f * playScale * k }
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; val pp = 1f + .45f * pop.value; scaleX = (1f - .3f * playScale * k) * pp; scaleY = (1f + .15f * playScale * k) * pp }
             .size(headW, headH).clip(RoundedCornerShape(headR.coerceAtLeast(0.dp))).background(primary), Alignment.Center) {
             if (scrubA > .25f) HeadTime(ed, ((scrubA - .25f) / .5f).coerceIn(0f, 1f))
         }
@@ -1744,11 +1884,15 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val dn = density; val w = size.width.toFloat()
-        ed.touchStart()
         val x0 = down.position.x; val y0 = down.position.y; val hit = ed.hit(x0, y0, w, dn); val slop = 8f * dn
-        var mode = if (hit.kind == HitKind.Handle) "trim" else "down"
+        // PAD ketuk: saat play, menyentuh ruler / kepala playhead menjatuhkan penanda di waktu sentuhan (tanpa menunggu lepas) dan play TIDAK putus
+        // (cocok menandai ketukan lagu). Digeser melebihi slop = ternyata mau scrub: penanda tadi dibatalkan, play dijeda.
+        val padMode = ed.playing && (hit.kind == HitKind.Ruler || hit.kind == HitKind.Head)
+        var live: Double? = null
+        if (padMode) live = ed.markLive() else ed.touchStart()
+        var mode = if (padMode) "pad" else if (hit.kind == HitKind.Handle) "trim" else "down"
         if (mode == "trim") ed.trimInit(hit.clip!!.id, hit.side)
-        val t0 = ed.t; val sy0 = ed.sy; val canLong = hit.kind == HitKind.Clip || hit.kind == HitKind.Kd
+        var t0 = ed.t; val sy0 = ed.sy; val canLong = hit.kind == HitKind.Clip || hit.kind == HitKind.Kd
         val holdMs = if (hit.kind == HitKind.Kd) KF_HOLD_MS else LONG_PRESS_MS
         var lastX = x0; var lastMs = down.uptimeMillis; var vel = 0f; var pinchD0 = 1f; var pps0 = ed.pps
         try {
@@ -1761,9 +1905,17 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                     continue
                 }
                 val pressed = ev.changes.filter { it.pressed }
+                if (mode == "pad") {
+                    val pc = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
+                    if (!pc.pressed) { ed.markLiveCommit(); break }
+                    if (pressed.size >= 2 || hypot(pc.position.x - x0, pc.position.y - y0) > slop * 1.5f) {
+                        live?.let { ed.markLiveUndo(it) }; ed.touchStart(); t0 = ed.t
+                        if (pressed.size >= 2) { mode = "down" } else { mode = "scrub"; ed.scrubbing = true; ed.magnetBegin(ed.pps * dn) }
+                    } else continue
+                }
                 if (pressed.size >= 2) {
                     val dd = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
-                    if (mode != "pinch") { if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); if (mode == "kd") ed.kfEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
+                    if (mode != "pinch") { if (mode == "scrub") ed.magnetCancel(); if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); if (mode == "kd") ed.kfEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
                     ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 2400f); ev.changes.forEach { it.consume() }; continue
                 }
                 if (mode == "pinch") { if (pressed.isEmpty()) break else continue }
@@ -1772,7 +1924,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 if (!ch.pressed) {
                     when (mode) {
                         "down" -> ed.tap(hit, x0, w, dn)
-                        "scrub" -> ed.fling(-vel / (ed.pps * dn).toDouble())
+                        "scrub" -> ed.magnetEnd(-vel / (ed.pps * dn).toDouble())
                         "drag" -> ed.dragEnd()
                         "trim" -> ed.trimEnd()
                         "kd" -> ed.kfEnd()
@@ -1786,10 +1938,10 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                         // Drag klip hanya lahir dari tahan-lama (timeout di atas) supaya klip terpilih tidak tergeser tanpa sengaja.
                         mode = if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
                     }
-                    if (mode == "scrub") ed.scrubbing = true
+                    if (mode == "scrub") { ed.scrubbing = true; ed.magnetBegin(ed.pps * dn) }
                 }
                 when (mode) {
-                    "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.seekFrame(t0 - dx / (ed.pps * dn)) }
+                    "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.magnetMove(t0 - dx / (ed.pps * dn), ed.pps * dn, vel) }
                     "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
                     "drag" -> ed.dragMove(px, py, w, dn)
                     "trim" -> ed.trimMove(dx, dn)
@@ -1798,7 +1950,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 if (mode != "down") ch.consume()
             }
         } finally {
-            ed.scrubbing = false
+            ed.scrubbing = false; ed.magnetCancel()
             if (ed.kd != null) ed.kfEnd()
         }
     }
