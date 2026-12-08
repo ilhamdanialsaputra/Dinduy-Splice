@@ -366,23 +366,50 @@ class EditorState(val app: AppState, first: Project) {
         val to = target.coerceIn(0.0, dur()).toFloat()
         animJob = cscope.launch { Animatable(t.toFloat()).animateTo(to, spring(.876f, 220f)) { seekTo(value.toDouble()) } }
     }
+    /**
+     * Rentang putar (waktu global) klip yang sedang dipilih / diinspeksi. Selama ada, Play hanya memutar di dalam
+     * klip itu (berhenti, atau mengulang bila "Loop playback" menyala, di ujung klip). null = putar seluruh proyek.
+     */
+    private fun playRange(): Pair<Double, Double>? {
+        val id = lockId ?: (sel as? ClipSel)?.id ?: return null
+        if (!exists(id)) return null
+        val c = clipOf(id) ?: return null
+        val a = toGlobal(c.start); val b = min(toGlobal(c.start + c.dur), dur())
+        return if (b - a > .05) a to b else null
+    }
+
+    /** Magnet klip: ketuk klip saat playhead di luarnya -> timeline meluncur ke tepi terdekat (awal bila playhead sebelum klip, akhir bila sesudah). Playhead di dalam klip = tidak ada tarikan. */
+    private fun magnet(c: Clip) {
+        val a = c.start; val b = c.start + c.dur; val x = tc
+        when { x < a - .005 -> animC(a); x > b + .005 -> animC(b) }
+    }
+
     fun play() {
         if (dur() <= 0.0) return
-        animJob?.cancel(); if (t >= dur() - .02) t = 0.0
+        animJob?.cancel()
+        val rg = playRange()
+        // klip terpilih: kalau playhead di luar klip atau sudah di ujungnya, timeline ditarik ke awal klip dulu (spring), lalu main
+        val pullTo: Double? = if (rg != null) { if (t < rg.first - .02 || t >= rg.second - .02) rg.first else null } else { if (t >= dur() - .02) t = 0.0; null }
         playing = true
         playJob?.cancel()
         playJob = cscope.launch {
+            if (pullTo != null) {
+                val from = t.toFloat()
+                if (abs(from - pullTo) > .03) Animatable(from).animateTo(pullTo.toFloat(), spring(.876f, 220f)) { seekTo(value.toDouble()) }
+                seekTo(pullTo)
+            }
             if (!awaitReady()) { playing = false; return@launch }
             if (!playing) return@launch
             engine.play(project, t)
+            val end = rg?.second ?: dur()
+            val begin = rg?.first ?: 0.0
             while (playing) {
                 // master clock: waktu dibaca dari clock engine (jam audio), bukan diakumulasi per frame
                 val nt = androidx.compose.runtime.withFrameNanos { ns -> if (engine.clock.running) engine.clock.now(ns) else -1.0 }
                 if (nt < 0.0) continue
-                val d = dur()
-                if (nt >= d) {
-                    if (st.loop && d > 0) { t = 0.0; engine.play(project, 0.0); continue }
-                    seekTo(d); pause(); break
+                if (nt >= end) {
+                    if (st.loop && end > begin) { seekTo(begin); engine.play(project, begin); continue }
+                    pause(); seekTo(end); break
                 }
                 seekTo(nt)
                 if (glFailed) app.preview.warm(project, nt + .1)
@@ -655,7 +682,7 @@ class EditorState(val app: AppState, first: Project) {
                 if (multiActive) toggleSel(itemFor(h.clip!!.id)) else {
                     val hc = h.clip!!; val now = SystemClock.uptimeMillis()
                     if (hc.type == GROUP && lastTapId == hc.id && now - lastTapMs < 350L) { lastTapId = null; enter(hc.id) }
-                    else { sel = ClipSel(hc.id); hap.click(); lastTapId = hc.id; lastTapMs = now }
+                    else { sel = ClipSel(hc.id); hap.click(); lastTapId = hc.id; lastTapMs = now; magnet(hc) }
                 }
             }
             HitKind.None -> if (!multiActive) sel = null
