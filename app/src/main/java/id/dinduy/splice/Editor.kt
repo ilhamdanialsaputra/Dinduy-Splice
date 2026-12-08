@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -215,6 +216,17 @@ class EditorState(val app: AppState, first: Project) {
     val inspSel = HashMap<String, String>()
     /** rel properti inspektur sedang memuai jadi capsule? (bertahan selama sub-halaman Motion curve dibuka lalu ditutup) */
     var railOpen by mutableStateOf(false)
+    /** mode crop: id klip media yang bingkainya sedang diedit. Non-null = stage hanya mengurus gestur bingkai (lihat Crop.kt). */
+    var cropId by mutableStateOf<String?>(null)
+    /** rasio kunci bingkai (lebar/tinggi piksel); null = bebas */
+    var cropAspect by mutableStateOf<Double?>(null)
+    var cropAspectKey by mutableStateOf("free")
+    /** jari sedang menyeret bingkai (grid aturan sepertiga muncul) */
+    var cropActive by mutableStateOf(false)
+    /** sisi bingkai yang sedang menempel (magnet): bit 1 kiri, 2 atas, 4 kanan, 8 bawah, 32 tengah-X, 64 tengah-Y */
+    var cropSnap by mutableIntStateOf(0)
+    /** buffer bingkai terlihat [kiri, atas, kanan, bawah, radius] untuk hit-test & gambar seleksi (hanya thread utama) */
+    val fr5 = FloatArray(5)
 
     val painter = Painter()
     val audio = AudioSync(app.ctx)
@@ -520,6 +532,51 @@ class EditorState(val app: AppState, first: Project) {
         if (project.isLockedId(id)) { lockedToast(); return }
         if (autoGuard(id, k)) return
         project = setObjProp(project, id, k, v, tc)
+    }
+    /**
+     * Tulis bingkai crop (inset kiri/atas/kanan/bawah, pecahan kotak media) dalam SATU mutasi: lewat setPropAt, jadi klip armed otomatis
+     * ter-keyframe di playhead (satu gestur = satu key = satu langkah undo), klip biasa mengubah nilai dasar.
+     */
+    fun setCrop(id: String, l: Double, t: Double, r: Double, b: Double) {
+        if (project.isLockedId(id)) { lockedToast(); return }
+        if (autoGuard(id, "cl")) return
+        val v = normCrop(l, t, r, b, 0.0); val now = tc
+        project = project.mapClip(id) { c0 ->
+            var c = setPropAt(c0, "cl", v[0], now); c = setPropAt(c, "ct", v[1], now); c = setPropAt(c, "cr", v[2], now); setPropAt(c, "cb", v[3], now)
+        }
+    }
+    /** Kembalikan crop (termasuk sudut) ke penuh; klip armed: jadi key di playhead. */
+    fun resetCrop(id: String) {
+        if (project.isLockedId(id)) { lockedToast(); return }
+        if (autoGuard(id, "cl")) return
+        val now = tc
+        project = project.mapClip(id) { c0 -> var c = c0; for (k in CK) c = setPropAt(c, k, 0.0, now); c }
+        hap.click(); commit()
+    }
+    /** Bingkai terbesar berasio `aspect` (lebar/tinggi piksel) di dalam kotak media, berpusat di pusat bingkai sekarang. */
+    fun fitCropAspect(id: String, aspect: Double) {
+        val c = clipOf(id) ?: return; val m = c.m ?: return
+        val (bw, bh) = mediaBox(m, project.canvas.w.toFloat(), project.canvas.h.toFloat())
+        val tl = (tc - c.start).coerceIn(0.0, c.dur)
+        val cp = normCrop(valOf(c, "cl", tl), valOf(c, "ct", tl), valOf(c, "cr", tl), valOf(c, "cb", tl), 0.0)
+        val cx = (cp[0] + 1 - cp[2]) / 2; val cy = (cp[1] + 1 - cp[3]) / 2
+        val af = aspect * bh / bw                       // lebar/tinggi dalam pecahan kotak
+        val fw = min(1.0, af); val fh = fw / af
+        val x = cx.coerceIn(fw / 2, 1 - fw / 2); val y = cy.coerceIn(fh / 2, 1 - fh / 2)
+        setCrop(id, x - fw / 2, y - fh / 2, 1 - (x + fw / 2), 1 - (y + fh / 2)); commit()
+    }
+    /** Fit / Fill: skala + posisi supaya BINGKAI TERLIHAT muat (fit) atau menutup (fill) kanvas, berpusat. */
+    fun fitMedia(id: String, fill: Boolean) {
+        val c = clipOf(id) ?: return; val m = c.m ?: return
+        if (project.isLockedId(id)) { lockedToast(); return }
+        val W = project.canvas.w.toFloat(); val H = project.canvas.h.toFloat(); val (bw, bh) = mediaBox(m, W, H)
+        val tl = (tc - c.start).coerceIn(0.0, c.dur); val cp = cropAt(c, tl)
+        val cl = cp?.get(0) ?: 0.0; val ct = cp?.get(1) ?: 0.0; val cr = cp?.get(2) ?: 0.0; val cb = cp?.get(3) ?: 0.0
+        val fw = bw * (1 - cl - cr); val fh = bh * (1 - ct - cb)
+        val s = (if (fill) max(W / fw, H / fh) else min(W / fw, H / fh)).coerceIn(.02, 30.0)
+        val ox = (cl - cr) / 2 * bw; val oy = (ct - cb) / 2 * bh; val r = Math.toRadians(valOf(c, "r", tl))
+        setProp(id, "s", s); setProp(id, "x", -(ox * cos(r) - oy * sin(r)) * s); setProp(id, "y", -(ox * sin(r) + oy * cos(r)) * s)
+        hap.click(); commit()
     }
     /* ---------- auto-keyframe: umpan balik ---------- */
     private val autoNoted = HashSet<String>(); private var outToastAt = 0L
@@ -935,11 +992,12 @@ class EditorState(val app: AppState, first: Project) {
             if (!inScope(l)) continue
             if (only != null && itemOf(l) != only) continue
             if (project.isLockedId(l.c.id) && only == null) { /* tetap bisa dipilih: aksi edit yang menolak */ }
-            val (bw, bh) = painter.boxOf(l, W, H)
+            painter.frameOf(l, W, H, fr5)   // bingkai terlihat (crop) — area yang terpotong tembus
             val x = lx0 - (l.x + l.dx).toFloat(); val y = ly0 - (l.y + l.dy).toFloat()
             val a = -Math.toRadians(l.r + l.dr); val cs = cos(a).toFloat(); val sn = sin(a).toFloat()
             val rx = x * cs - y * sn; val ry = x * sn + y * cs; val sc = (l.s * l.sm).toFloat().coerceAtLeast(1e-4f)
-            if (abs(rx / sc) <= bw / 2 && abs(ry / sc) <= bh / 2) return l
+            val ux = rx / sc; val uy = ry / sc
+            if (ux >= fr5[0] && ux <= fr5[2] && uy >= fr5[1] && uy <= fr5[3]) return l
         }
         return null
     }
@@ -951,10 +1009,10 @@ class EditorState(val app: AppState, first: Project) {
         var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE; var any = false
         for (l in renderFrame(project, t)) {
             if (!inScope(l) || itemOf(l) !in want) continue
-            val (bw, bh) = painter.boxOf(l, W, H); val sc = (l.s * l.sm).toFloat(); val th = Math.toRadians(l.r + l.dr); val cs = cos(th).toFloat(); val sn = sin(th).toFloat()
+            painter.frameOf(l, W, H, fr5); val sc = (l.s * l.sm).toFloat(); val th = Math.toRadians(l.r + l.dr); val cs = cos(th).toFloat(); val sn = sin(th).toFloat()
             val cx = (l.x + l.dx).toFloat(); val cy = (l.y + l.dy).toFloat()
             for (i in 0..3) {
-                val px = (if (i % 2 == 0) -bw else bw) / 2 * sc; val py = (if (i < 2) -bh else bh) / 2 * sc
+                val px = (if (i % 2 == 0) fr5[0] else fr5[2]) * sc; val py = (if (i < 2) fr5[1] else fr5[3]) * sc
                 val wx = cx + px * cs - py * sn; val wy = cy + px * sn + py * cs
                 x0 = min(x0, wx); y0 = min(y0, wy); x1 = max(x1, wx); y1 = max(y1, wy); any = true
             }
@@ -986,6 +1044,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     LaunchedEffect(ed) {
         launch { snapshotFlow { ed.renderProject }.distinctUntilChanged().collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
+        launch { snapshotFlow { ed.cropId }.collect { ed.engine.setCropEdit(it) } }
         launch {
             snapshotFlow { StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
                 val gg = stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), 18f * dn)
@@ -1027,11 +1086,15 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val rv = MorphHub.stageAlpha()
             val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
             val sid = (ed.sel as? ClipSel)?.id
-            val needScene = ed.glFailed || ed.selIds.isNotEmpty() || ed.scope.isNotEmpty()
+            val needScene = ed.glFailed || ed.selIds.isNotEmpty() || ed.scope.isNotEmpty() || ed.cropId != null
             val t = if (needScene) ed.t else 0.0
             val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
             val g = stageGeo(p, vw0, vh0, 18.dp.toPx()); val k = g.k
             val layers: List<Layer> = if (needScene) renderFrame(p, t) else emptyList()
+            val cropLayer = ed.cropId?.let { cid -> layers.firstOrNull { it.c.id == cid } }
+            val cropCp = cropLayer?.cp
+            // mode crop: media yang di-crop digambar UTUH (fallback CPU); overlay menggelapkan bagian di luar bingkai
+            if (cropLayer != null) cropLayer.cp = null
             if (ed.glFailed && rv > .01f) drawIntoCanvas { cvs ->
                 val n = cvs.nativeCanvas; if (rv < .999f) n.saveLayerAlpha(0f, 0f, size.width, size.height, (rv * 255).toInt()) else n.save()
                 n.save(); n.translate(g.cx, g.cy); n.scale(k, k)
@@ -1044,11 +1107,15 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 if (ed.guideH) drawRect(tertiary, Offset(g.cx - W * k / 2, g.cy - gw / 2), Size(W * k, gw))
             }
             val l = if (sid != null) layers.firstOrNull { it.c.id == sid } else null
-            if (l != null) {
-                val (bw, bh) = painter.boxOf(l, W, H); val ww = bw * l.s.toFloat() * k; val hh = bh * l.s.toFloat() * k
+            if (cropLayer != null) {
+                val (cbw, cbh) = painter.boxOf(cropLayer, W, H)
+                drawCropOverlay(cropLayer, cbw, cbh, g, cropCp, ed.cropActive, ed.cropSnap, primary, tertiary)
+            } else if (l != null) {
+                painter.frameOf(l, W, H, ed.fr5); val sk = l.s.toFloat() * k
+                val fx0 = ed.fr5[0] * sk; val fy0 = ed.fr5[1] * sk; val fx1 = ed.fr5[2] * sk; val fy1 = ed.fr5[3] * sk; val ww = fx1 - fx0; val hh = fy1 - fy0
                 withTransform({ translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); rotate(l.r.toFloat(), Offset.Zero) }) {
-                    drawRoundRect(primary, Offset(-ww / 2, -hh / 2), Size(ww, hh), CornerRadius(8.dp.toPx()), style = Stroke(2.5.dp.toPx()))
-                    val hc = Offset(ww / 2, hh / 2); drawCircle(primary, 17.dp.toPx(), hc)
+                    drawRoundRect(primary, Offset(fx0, fy0), Size(ww, hh), CornerRadius(8.dp.toPx()), style = Stroke(2.5.dp.toPx()))
+                    val hc = Offset(fx1, fy1); drawCircle(primary, 17.dp.toPx(), hc)
                     val a = 6.dp.toPx(); val sw = 2.dp.toPx()
                     drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(a, a), sw, StrokeCap.Round)
                     drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a - 5.dp.toPx(), a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a, a - 5.dp.toPx()), sw, StrokeCap.Round)
@@ -1125,6 +1192,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val dn = density; val vs = vis().let { if (it.width > 0 && it.height > 0) it else size }; val g = stageGeo(ed.project, vs.width.toFloat(), vs.height.toFloat(), 18f * dn); val k = g.k
+        if (ed.cropId != null) { cropGesture(ed, down, g, dn); return@awaitEachGesture }   // mode crop: semua gestur stage = bingkai
         val x0 = down.position.x; val y0 = down.position.y; val slop = 4f * dn
         val st = ed.app.settings
         val lock = ed.lockId
@@ -1155,8 +1223,8 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 if (isG) { hx = g.cx + bnd[2] * k; hy = g.cy + bnd[3] * k }
                 else {
                     val l = ed.layerOf(single)
-                    if (l != null) { val W = ed.project.canvas.w.toFloat(); val H = ed.project.canvas.h.toFloat(); val (bw, bh) = ed.painter.boxOf(l, W, H)
-                        val a = Math.toRadians(l.r); val lx = bw / 2 * l.s.toFloat() * k; val ly = bh / 2 * l.s.toFloat() * k
+                    if (l != null) { val W = ed.project.canvas.w.toFloat(); val H = ed.project.canvas.h.toFloat(); ed.painter.frameOf(l, W, H, ed.fr5)
+                        val a = Math.toRadians(l.r); val lx = ed.fr5[2] * l.s.toFloat() * k; val ly = ed.fr5[3] * l.s.toFloat() * k
                         hx = g.cx + l.x.toFloat() * k + (lx * cos(a) - ly * sin(a)).toFloat(); hy = g.cy + l.y.toFloat() * k + (lx * sin(a) + ly * cos(a)).toFloat()
                     } else { hx = -1e6f; hy = -1e6f }
                 }
@@ -2046,6 +2114,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
                             when (k) {
                                 2 -> ToolRow {
                                     DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
+                                    DockTool(Icons.Rounded.Crop, "Crop", enabled = ed.selClip?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
                                     DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
                                     DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }

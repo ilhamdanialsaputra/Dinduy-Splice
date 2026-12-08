@@ -57,6 +57,7 @@ internal class GlCompositor(private val env: CompEnv) {
     private val imgs = HashMap<String, PvImg>()
     private val mvp = FloatArray(16)
     private val sigTmp = DoubleArray(8)
+    private val cropTmp = FloatArray(5)
     private val zCmp = Comparator<Layer> { a, b -> a.z.compareTo(b.z) }
     private var frameNo = 0L
     private var vw = 0; private var vh = 0
@@ -251,6 +252,11 @@ internal class GlCompositor(private val env: CompEnv) {
             }
             null -> GLES20.glUniform1i(pr.clipT, 0)
         }
+        val cpv = ly.cp
+        if (cpv != null) {
+            cropLocalInto(cpv, bw, bh, cropTmp)
+            GLES20.glUniform1i(pr.cropOn, 1); GLES20.glUniform4f(pr.crop, cropTmp[0], cropTmp[1], cropTmp[2], cropTmp[3]); GLES20.glUniform1f(pr.cropRad, cropTmp[4])
+        } else GLES20.glUniform1i(pr.cropOn, 0)
         quad.draw()
     }
 
@@ -258,16 +264,17 @@ internal class GlCompositor(private val env: CompEnv) {
         val path = m.path
         if (path == null || env.isMissingPath(path)) { drawRaster(l, W, H, curSt, alpha); return }
         val s = env.videoFor(l)
+        val (mw, mh) = mediaBox(m, W, H)   // native: rasio asli; format lama / sample: kanvas
         if (s != null && s.hasFrame) {
             val sw = if (s.dispW > 0) s.dispW else m.w; val sh = if (s.dispH > 0) s.dispH else m.h
-            var hw = W / 2; var hh = H / 2
+            var hw = mw / 2; var hh = mh / 2
             if (sw > 0 && sh > 0) {
-                val kx = W / sw; val ky = H / sh; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
+                val kx = mw / sw; val ky = mh / sh; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
                 hw = sw * k / 2; hh = sh * k / 2
             }
-            issue(if (s.oes) pOes else p2d, s.oes, s.tex, s.texM, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, W / 2, H / 2, l, W, H)
+            issue(if (s.oes) pOes else p2d, s.oes, s.tex, s.texM, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, mw / 2, mh / 2, l, mw, mh)
         } else {
-            issue(p2d, false, white, GL_ID4, -W / 2, -H / 2, W / 2, H / 2, 0.106f, 0.106f, 0.106f, alpha, W / 2, H / 2, l, W, H)
+            issue(p2d, false, white, GL_ID4, -mw / 2, -mh / 2, mw / 2, mh / 2, 0.106f, 0.106f, 0.106f, alpha, mw / 2, mh / 2, l, mw, mh)
         }
     }
 
@@ -276,14 +283,15 @@ internal class GlCompositor(private val env: CompEnv) {
         if (path == null || env.isMissingPath(path)) { drawRaster(l, W, H, curSt, alpha); return }
         var im = imgs[path]
         if (im == null) { im = PvImg(); imgs[path] = im; startLoad(path, im) }
+        val (mw, mh) = mediaBox(m, W, H)
         if (im.state == 1) {
-            val kx = W / im.w; val ky = H / im.h; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
+            val kx = mw / im.w; val ky = mh / im.h; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
             val hw = im.w * k / 2; val hh = im.h * k / 2
-            issue(p2d, false, im.tex, GL_FLIP, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, W / 2, H / 2, l, W, H)
+            issue(p2d, false, im.tex, GL_FLIP, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, mw / 2, mh / 2, l, mw, mh)
         } else if (im.state == 2) {
             env.addMissing(path); drawRaster(l, W, H, curSt, alpha)
         } else {
-            issue(p2d, false, white, GL_ID4, -W / 2, -H / 2, W / 2, H / 2, 0.106f, 0.106f, 0.106f, alpha, W / 2, H / 2, l, W, H)
+            issue(p2d, false, white, GL_ID4, -mw / 2, -mh / 2, mw / 2, mh / 2, 0.106f, 0.106f, 0.106f, alpha, mw / 2, mh / 2, l, mw, mh)
         }
     }
 
@@ -367,8 +375,9 @@ internal class GlCompositor(private val env: CompEnv) {
                 left = min(x0, x1) - px; right = max(x0, x1) + px; top = min(y0, y1) - px; bottom = max(y0, y1) + px
             }
             else -> {
-                e.bw = W; e.bh = H; left = -W / 2; right = W / 2; top = -H / 2; bottom = H / 2
-                rs = 512.0 / max(W, H)
+                val mm = c.m; val (mw, mh) = if (mm != null) mediaBox(mm, W, H) else (W to H)
+                e.bw = mw; e.bh = mh; left = -mw / 2; right = mw / 2; top = -mh / 2; bottom = mh / 2
+                rs = 512.0 / max(mw, mh)
             }
         }
         val ew = max(1e-3f, right - left); val eh = max(1e-3f, bottom - top)

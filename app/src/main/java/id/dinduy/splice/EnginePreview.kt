@@ -420,6 +420,8 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     fun setProject(p: Project) { proj = p; audio.setProject(p); requestRender() }
     fun setPausedT(t: Double) { pausedT = t; if (!clock.running) { handler.post(wakeRun) } }
+    @Volatile private var cropEdit: String? = null
+    fun setCropEdit(id: String?) { cropEdit = id; requestRender() }
     fun setStage(k: Float, cx: Float, cy: Float, aw: Float, ah: Float) { stage = GlStage(k, cx, cy, aw, ah); requestRender() }
     fun markMissing(path: String, ok: Boolean) { if (ok) missingSet.remove(path) else missingSet.add(path); requestRender() }
     fun ensureProxies(p: Project) {
@@ -752,7 +754,12 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         for (i in 0 until srcList.size) srcList[i].prepare()
         val w = win
         if (w == null || vw <= 0 || vh <= 0) return
-        if (p != null) comp.render(p, renderFrame(p, t), stage, vw, vh)
+        if (p != null) {
+            val ls = renderFrame(p, t)
+            // mode edit crop: layer yang sedang di-crop digambar UTUH (overlay UI menggelapkan bagian di luar bingkai)
+            val ce = cropEdit; if (ce != null) for (l in ls) if (l.c.id == ce) l.cp = null
+            comp.render(p, ls, stage, vw, vh)
+        }
         else { GLES20.glViewport(0, 0, vw, vh); GLES20.glDisable(GLES20.GL_SCISSOR_TEST); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT) }
         if (!e.swap(w)) {
             val err = EGL14.eglGetError()

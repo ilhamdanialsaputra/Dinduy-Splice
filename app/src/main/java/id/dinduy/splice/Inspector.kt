@@ -67,6 +67,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.RoundedCorner
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
@@ -157,6 +159,11 @@ val XPD: Map<String, PropDef> = listOf(
     PropDef("tw", "Text weight", 100.0, 900.0, 50.0, Icons.Rounded.Tune) { it.roundToInt().toString() },
     PropDef("ss", "Shape size", 40.0, 1400.0, 5.0, Icons.Rounded.OpenInFull) { it.roundToInt().toString() + "px" },
     PropDef("sw", "Outline width", 0.0, 14.0, .5, Icons.Rounded.Tune) { String.format("%.1f", it) },
+    PropDef("cl", "Crop left", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("ct", "Crop top", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("cr", "Crop right", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("cb", "Crop bottom", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("cq", "Corners", 0.0, 1.0, .01, Icons.Rounded.RoundedCorner) { (it * 100).roundToInt().toString() + "%" },
 ).associateBy { it.k }
 fun propDef(k: String): PropDef? = PROPS.firstOrNull { it.k == k } ?: XPD[k]
 
@@ -258,7 +265,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     ed.lockId = id
 }
 
-private fun segAt(c: Clip, k: String, tl: Double): Int {
+internal fun segAt(c: Clip, k: String, tl: Double): Int {
     val a = c.kf[k] ?: return -1
     for (i in a.size - 2 downTo 0) if (tl >= a[i].t - .04) return if (abs(a[i + 1].v - a[i].v) > 1e-6) i else -1
     return -1
@@ -303,7 +310,7 @@ private fun InspHeader(ed: EditorState, id: String, type: String, name: String) 
 
 /** Satu kartu untuk semua kontrol animasi: garis waktu klip (scrub) + prev / play / next / keyframe. */
 @Composable
-private fun KeyStrip(ed: EditorState, id: String) {
+internal fun KeyStrip(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme
     val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
     val bgc = { cs.surfaceContainerHigh }
@@ -517,7 +524,21 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
                 val sp = (v * 100).roundToInt() / 100.0
                 ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
             }, { ed.commit() }, { "${ed.clipOf(id)?.speed ?: 1.0}x" })) {}
-            items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
+            if (c.type == "media" && c.m != null && c.m.kind != "audio") {
+                val cropped = cropAt(c, (ed.tc - c.start).coerceIn(0.0, c.dur)) != null
+                items += RailItem("crop", "Crop", Icons.Rounded.Crop, cropped) {
+                    Text(if (cropped) "Frame set" else "Full frame", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+                    IBtn(Icons.Rounded.Refresh, { ed.resetCrop(id) }, tonal = true, enabled = cropped, size = 40.dp)
+                    Spacer(Modifier.width(4.dp))
+                    IBtn(Icons.Rounded.Crop, { openCrop(ed, id) }, sel = true, size = 40.dp)
+                }
+            }
+            if (c.m != null && isNative(c.m)) {
+                items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
+                    Chip("Fit", { ed.fitMedia(id, false) }, Modifier.weight(1f))
+                    Chip("Fill", { ed.fitMedia(id, true) }, Modifier.weight(1f))
+                }
+            } else items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
                 RailSeg(listOf("cover" to "Fill", "contain" to "Fit"), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, Modifier.weight(1f))
             }
             if (c.m?.kind == "sample") items += RailItem("tone", "Tone", Icons.Rounded.Palette) {
@@ -866,7 +887,15 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     var touching by remember { mutableStateOf(false) }
     val liftA by animateFloatAsState(if (dragIdx == 0) 1f else 0f, m.bounce(2), label = "la")
     val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
-    fun write(e: Ease) { ed.modify(id) { cl -> cl.copy(kf = cl.kf + (k to (cl.kf[k] ?: emptyList()).mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q })) } }
+    // kurva crop dipakai bersama: semua properti crop yang punya key di waktu yang sama ikut berubah
+    fun write(e: Ease) {
+        val linked = if (k in CK) CK else listOf(k)
+        ed.modify(id) { cl -> cl.copy(kf = cl.kf.mapValues { (kk, list) ->
+            if (kk == k) list.mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q }
+            else if (kk in linked) list.map { q -> if (abs(q.t - a.t) < .0015) q.copy(ease = e) else q }
+            else list
+        }) }
+    }
     fun set(e: Ease) { ease = e; write(e) }
     fun mark() { if (ease == saved) return; hist.add(saved); if (hist.size > 60) hist.removeAt(0); fut.clear(); saved = ease; ed.commit() }
     fun jump(e: Ease) { saved = e; set(e); ed.commit() }

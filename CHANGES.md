@@ -269,3 +269,13 @@ Belum dikompilasi (tidak ada toolchain di sini). Kalau build gagal, kirim log `e
 5. **Ganti nama project (header)**: satu wadah yang berubah bentuk (warna, sudut, garis fokus); tombol back dan Chip/Export menyusut
    ke tepi memberi ruang; kontrol edit (hapus, penghitung, centang) tumbuh dari kanan.
 6. **Tombol Objects (ikon hierarki) di samping "+ Add" dihapus.** `openHierarchy` masih ada di `ObjectsUI.kt` tapi belum punya pintu masuk.
+
+---
+
+# Fitur: crop media (bingkai, keyframe-able) + media berasio asli
+
+- **Media independen**: kotak media = rasio file asli (`mediaBox`), muat di kanvas pada skala 100%. Ganti rasio kanvas tidak lagi memotong/meregangkan media. Proyek lama dimigrasi sekali saat dibuka (`migrateMediaNative`): tampilan identik (cover -> skala x f + crop simetris).
+- **Crop = 4 inset + sudut** (`cl, ct, cr, cb, cq` di `MediaRef`), semua *keyable*: ikut auto-keyframe, prev/next key, drag key, Motion curve (kurva dipakai bersama semua properti crop), undo. Konten diam, tepi bingkai bergerak.
+- **Render**: masker rounded-rect di fragment shader (`uCrop*`), jalur Painter ikut (`clipPath`). Tanpa pass/tekstur tambahan.
+- **UI** (`Crop.kt`): tombol Crop di dock + chip Crop di inspektur. Mode crop: media utuh + scrim, seret tepi/sudut, geser bingkai, cubit dua jari, magnet + haptik, chip rasio (Free/Original/Canvas/rasio preset), slider Corners, strip keyframe + tombol kurva. Fit/Fill di inspektur kini mengatur skala/posisi bingkai terlihat.
+- Belum dibuild (tanpa kompiler di sesi ini). Cek: GL shader link, drag di layer berotasi, dan crop di dalam group.

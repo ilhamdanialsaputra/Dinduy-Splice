@@ -26,7 +26,11 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 @Serializable data class Trans(val type: String, val dur: Double)
 @Serializable data class MediaRef(
     val kind: String, val path: String? = null, val thumb: String? = null, val hue: Int = 0, val label: String = "",
-    val srcDur: Double = 3600.0, val w: Int = 0, val h: Int = 0, val fit: String = "cover",
+    val srcDur: Double = 3600.0, val w: Int = 0, val h: Int = 0,
+    /** "native" = kotak media berasio ASLI (independen dari rasio kanvas). "cover"/"contain" = format lama (kotak = kanvas); dimigrasi saat proyek dibuka. */
+    val fit: String = "cover",
+    /** Crop bingkai: inset tiap sisi sbg pecahan kotak media (0..1) + kebulatan sudut (0..1). Semuanya keyable ("cl","ct","cr","cb","cq"). */
+    val cl: Double = 0.0, val ct: Double = 0.0, val cr: Double = 0.0, val cb: Double = 0.0, val cq: Double = 0.0,
 )
 @Serializable data class TextSpec(val text: String, val size: Double = 120.0, val weight: Double = 800.0, val color: Int = -1, val font: String = "sans", val bg: Boolean = false)
 @Serializable data class ShapeSpec(val shape: String, val fill: Int, val stroke: Int? = null, val sw: Double = 0.0, val size: Double = 300.0, val asp: Double = 1.0)
@@ -186,6 +190,7 @@ fun evalEase(e: Ease?, u0: Double): Double {
 fun baseOf(c: Clip, k: String): Double = when (k) {
     "x" -> c.base.x; "y" -> c.base.y; "s" -> c.base.s; "r" -> c.base.r; "o" -> c.base.o
     "ts" -> c.tx?.size ?: 0.0; "tw" -> c.tx?.weight ?: 0.0; "ss" -> c.sh?.size ?: 0.0; "sw" -> c.sh?.sw ?: 0.0
+    "cl" -> c.m?.cl ?: 0.0; "ct" -> c.m?.ct ?: 0.0; "cr" -> c.m?.cr ?: 0.0; "cb" -> c.m?.cb ?: 0.0; "cq" -> c.m?.cq ?: 0.0
     else -> 0.0
 }
 
@@ -202,7 +207,13 @@ data class Props(val x: Double, val y: Double, val s: Double, val r: Double, val
 fun propsAt(c: Clip, tl: Double) = Props(evalProp(c, "x", tl), evalProp(c, "y", tl), evalProp(c, "s", tl), evalProp(c, "r", tl), evalProp(c, "o", tl))
 
 val KP = listOf("x", "y", "s", "r", "o")
-fun xpFor(c: Clip) = when (c.type) { "text" -> listOf("ts", "tw"); "shape" -> listOf("ss", "sw"); else -> emptyList() }
+/** Properti crop (kiri, atas, kanan, bawah, sudut): keyable, jadi crop bisa dianimasikan seperti x/y/s/r/o. */
+val CK = listOf("cl", "ct", "cr", "cb", "cq")
+fun xpFor(c: Clip) = when (c.type) {
+    "text" -> listOf("ts", "tw"); "shape" -> listOf("ss", "sw")
+    "media" -> if (c.m != null && c.m.kind != "audio") CK else emptyList()
+    else -> emptyList()
+}
 fun keyedProps(c: Clip) = KP + xpFor(c)
 fun valOf(c: Clip, k: String, tl: Double) = evalProp(c, k, tl)
 
@@ -211,6 +222,8 @@ fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
     "s" -> c.copy(base = c.base.copy(s = v)); "r" -> c.copy(base = c.base.copy(r = v)); "o" -> c.copy(base = c.base.copy(o = v))
     "ts" -> c.copy(tx = c.tx?.copy(size = v)); "tw" -> c.copy(tx = c.tx?.copy(weight = v))
     "ss" -> c.copy(sh = c.sh?.copy(size = v)); "sw" -> c.copy(sh = c.sh?.copy(sw = v))
+    "cl" -> c.copy(m = c.m?.copy(cl = v)); "ct" -> c.copy(m = c.m?.copy(ct = v)); "cr" -> c.copy(m = c.m?.copy(cr = v))
+    "cb" -> c.copy(m = c.m?.copy(cb = v)); "cq" -> c.copy(m = c.m?.copy(cq = v))
     else -> c
 }
 
@@ -264,8 +277,20 @@ fun setPropAt(c: Clip, k: String, v: Double, tNow: Double): Clip {
     val tl = tNow - c.start
     if (tl < -.001 || tl > c.dur + .001) return c
     val t = r3(tl.coerceIn(0.0, c.dur))
-    val base = if (kfNear(c, k, t) >= 0) c else snapshotKeys(c, t)
+    val seeded = seedKeys(c, k)
+    val base = if (kfNear(seeded, k, t) >= 0) seeded else snapshotKeys(seeded, t)
     return upsertKf(base, k, t, v)
+}
+
+/**
+ * Klip armed (mis. proyek lama, atau properti baru seperti crop) yang properti `k`-nya belum punya key sama sekali: pasang key bernilai base di
+ * SEMUA waktu key yang sudah ada, supaya perubahan pertama di playhead menjadi animasi yang benar (bukan nilai tetap sejak detik 0).
+ */
+private fun seedKeys(c0: Clip, k: String): Clip {
+    if (!c0.kf[k].isNullOrEmpty()) return c0
+    val b = baseOf(c0, k); var c = c0
+    for (t in kfTimes(c0)) c = upsertKf(c, k, t, b)
+    return c
 }
 
 fun kfNear(c: Clip, k: String, tl: Double) = (c.kf[k] ?: emptyList()).indexOfFirst { abs(it.t - tl) < .04 }
@@ -396,6 +421,76 @@ fun normRows(rows: List<Track>, depth: Int = 0): List<Track> = rows.map { t ->
 }.filter { it.clips.isNotEmpty() }
 
 fun sortNorm(p: Project): Project = p.copy(tracks = normRows(p.tracks))
+
+/* ================= media: kotak berasio asli + crop ================= */
+
+/** Media berasio ASLI: kotak lokal = rasio file (bukan rasio kanvas). */
+fun isNative(m: MediaRef) = m.fit == "native" && m.w > 0 && m.h > 0
+
+/** Kotak lokal media (sebelum skala klip). Native: rasio asli, muat (contain) di kanvas pada skala 100%. Lainnya (sample / format lama): seukuran kanvas. */
+fun mediaBox(m: MediaRef, W: Float, H: Float): Pair<Float, Float> {
+    if (!isNative(m)) return W to H
+    val k = min(W / m.w, H / m.h); return (m.w * k) to (m.h * k)
+}
+
+/** Lebar / tinggi minimum bingkai crop (pecahan kotak media). */
+const val CROP_MIN = .04
+
+/** Jepit crop supaya bingkai selalu punya luas (kiri+kanan, atas+bawah <= 1 - CROP_MIN). Hasil: [l, t, r, b, q]. */
+fun normCrop(l: Double, t: Double, r: Double, b: Double, q: Double): DoubleArray {
+    var a = l.coerceIn(0.0, 1 - CROP_MIN); var c = r.coerceIn(0.0, 1 - CROP_MIN)
+    if (a + c > 1 - CROP_MIN) { val f = (1 - CROP_MIN) / (a + c); a *= f; c *= f }
+    var d = t.coerceIn(0.0, 1 - CROP_MIN); var e = b.coerceIn(0.0, 1 - CROP_MIN)
+    if (d + e > 1 - CROP_MIN) { val f = (1 - CROP_MIN) / (d + e); d *= f; e *= f }
+    return doubleArrayOf(a, d, c, e, q.coerceIn(0.0, 1.0))
+}
+
+/** Crop klip media di waktu lokal tl: [l, t, r, b, q], atau null bila tidak ada crop sama sekali (jalur cepat). */
+fun cropAt(c: Clip, tl: Double): DoubleArray? {
+    val m = c.m ?: return null; if (m.kind == "audio") return null
+    val l = evalProp(c, "cl", tl); val t = evalProp(c, "ct", tl); val r = evalProp(c, "cr", tl); val b = evalProp(c, "cb", tl); val q = evalProp(c, "cq", tl)
+    if (l < 1e-4 && t < 1e-4 && r < 1e-4 && b < 1e-4 && q < 1e-4) return null
+    return normCrop(l, t, r, b, q)
+}
+
+/** Bingkai crop di ruang lokal layer (pusat kotak = 0,0): out = [kiri, atas, kanan, bawah, radius sudut]. cp null = kotak penuh. */
+fun cropLocalInto(cp: DoubleArray?, bw: Float, bh: Float, out: FloatArray) {
+    if (cp == null) { out[0] = -bw / 2; out[1] = -bh / 2; out[2] = bw / 2; out[3] = bh / 2; out[4] = 0f; return }
+    out[0] = -bw / 2 + (cp[0] * bw).toFloat(); out[1] = -bh / 2 + (cp[1] * bh).toFloat()
+    out[2] = bw / 2 - (cp[2] * bw).toFloat(); out[3] = bh / 2 - (cp[3] * bh).toFloat()
+    out[4] = (cp[4] * min(out[2] - out[0], out[3] - out[1]) / 2).toFloat().coerceAtLeast(0f)
+}
+
+private fun anyClip(rows: List<Track>, f: (Clip) -> Boolean): Boolean = rows.any { t -> t.clips.any { c -> f(c) || (c.type == GROUP && anyClip(c.children, f)) } }
+private fun legacyMedia(c: Clip): Boolean { val m = c.m; return c.type == "media" && m != null && (m.fit == "cover" || m.fit == "contain") && m.w > 0 && m.h > 0 && m.kind != "sample" }
+fun needsMediaMigration(p: Project): Boolean = anyClip(p.tracks, ::legacyMedia)
+
+/**
+ * Migrasi sekali: media format lama (kotak = kanvas, fit cover / contain) jadi media berasio asli. Tampilan IDENTIK pada kanvas saat migrasi:
+ *  - contain: kotak native = isi, tanpa perubahan lain;
+ *  - cover: skala dikali f = kmax/kmin (base + semua key), bagian yang tadinya terpotong kanvas jadi crop simetris, anchor dibagi f.
+ */
+fun migrateMediaNative(p: Project): Project {
+    if (!needsMediaMigration(p)) return p
+    val W = p.canvas.w.toDouble(); val H = p.canvas.h.toDouble()
+    fun mig(c: Clip): Clip {
+        if (c.type == GROUP) return c.copy(children = c.children.map { t -> t.copy(clips = t.clips.map { mig(it) }) })
+        if (!legacyMedia(c)) return c
+        val m = c.m!!; val kx = W / m.w; val ky = H / m.h; val kmin = min(kx, ky); val kmax = max(kx, ky)
+        var out = c.copy(m = m.copy(fit = "native"))
+        if (m.fit == "cover" && kmax > kmin * 1.0005) {
+            val f = kmax / kmin
+            val cw = (1 - W / (m.w * kmax)).coerceAtLeast(0.0) / 2; val ch = (1 - H / (m.h * kmax)).coerceAtLeast(0.0) / 2
+            out = out.copy(
+                base = out.base.copy(s = out.base.s * f), ax = out.ax / f, ay = out.ay / f,
+                kf = if (out.kf.containsKey("s")) out.kf + ("s" to out.kf["s"]!!.map { it.copy(v = it.v * f) }) else out.kf,
+                m = out.m!!.copy(cl = cw, cr = cw, ct = ch, cb = ch),
+            )
+        }
+        return out
+    }
+    return p.copy(tracks = p.tracks.map { t -> t.copy(clips = t.clips.map { mig(it) }) })
+}
 
 fun fitsIn(t: Track, c: Clip, s: Double) = t.clips.all { it.id == c.id || s + c.dur <= it.start + .001 || s >= it.start + it.dur - .001 }
 
@@ -586,7 +681,8 @@ fun dupClip(p: Project, id: String, scope: List<String> = emptyList()): Pair<Pro
 /* ================= factories & seeds ================= */
 
 fun baseClip(type: String, name: String, start: Double, dur: Double) = Clip(uid("c"), type, name, start, dur)
-fun mediaOf(a: Asset) = MediaRef(a.kind, a.path, a.thumb, a.hue, a.name, if (a.kind == "image") 3600.0 else a.dur, a.w, a.h)
+fun mediaOf(a: Asset) = MediaRef(a.kind, a.path, a.thumb, a.hue, a.name, if (a.kind == "image") 3600.0 else a.dur, a.w, a.h,
+    fit = if (a.w > 0 && a.h > 0 && a.kind != "sample") "native" else "cover")
 fun cMedia(a: Asset, start: Double, dur: Double? = null) = baseClip("media", a.name, start, dur ?: a.dur).copy(m = mediaOf(a))
 fun cText(text: String, start: Double, dur: Double) = baseClip("text", "Text", start, dur).copy(tx = TextSpec(text))
 fun cShape(shape: String, start: Double, dur: Double) = baseClip("shape", SHAPES[shape]!!.name, start, dur).copy(sh = ShapeSpec(shape, PAL[5]))
@@ -668,16 +764,19 @@ class Repo(val ctx: Context) {
     private val db = Room.databaseBuilder(ctx, Db::class.java, "ds.db").build()
     private val dao = db.dao()
 
-    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { migrateLegacyGroups(json.decodeFromString<Project>(it.json)) }.getOrNull() } }.flowOn(Dispatchers.Default)
+    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { migrateMediaNative(migrateLegacyGroups(json.decodeFromString<Project>(it.json))) }.getOrNull() } }.flowOn(Dispatchers.Default)
     val assets: Flow<List<Asset>> = dao.assets().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Asset>(it.json) }.getOrNull() } }.flowOn(Dispatchers.Default)
 
     /** Muat proyek. Proyek format lama (Grp + gid) dimigrasi SEKALI ke klip group, diverifikasi lewat renderFrame, lalu disimpan dalam format baru. */
     suspend fun load(id: String): Project? {
         val p = dao.project(id)?.let { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() } ?: return null
-        if (!needsMigration(p)) return p
-        val m = withContext(Dispatchers.Default) { migrateLegacyGroups(p) }
-        val drift = runCatching { migrationDrift(p, m) }.getOrDefault(0)
-        if (drift > 0) android.util.Log.w("Splice", "migrasi group: $drift sampel menyimpang dari tampilan lama")
+        if (!needsMigration(p) && !needsMediaMigration(p)) return p
+        val g = withContext(Dispatchers.Default) { migrateLegacyGroups(p) }
+        if (needsMigration(p)) {
+            val drift = runCatching { migrationDrift(p, g) }.getOrDefault(0)
+            if (drift > 0) android.util.Log.w("Splice", "migrasi group: $drift sampel menyimpang dari tampilan lama")
+        }
+        val m = withContext(Dispatchers.Default) { migrateMediaNative(g) }
         runCatching { save(m) }
         return m
     }

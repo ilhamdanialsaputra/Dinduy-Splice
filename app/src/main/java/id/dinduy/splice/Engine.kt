@@ -78,6 +78,8 @@ class Layer(
     var dx: Double, var dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, var z: Int,
     val tl: Double, val srcT: Double, val ts: Double, val tw: Double, val ss: Double, val sw: Double,
     val path: List<String> = emptyList(), var gfx: List<GroupFx> = emptyList(),
+    /** crop bingkai media [l, t, r, b, q] (pecahan kotak media) atau null = tanpa crop. `var`: mode edit crop mematikannya di preview supaya bagian terpotong tetap terlihat. */
+    var cp: DoubleArray? = null,
 )
 
 private class RCtx(val cw: Double) { val out = ArrayList<Layer>(); val keys = ArrayList<IntArray>() }
@@ -148,7 +150,8 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
             val src = c.m?.let { min(it.srcDur, c.inn + tl * c.speed) } ?: 0.0
             ctx.out.add(Layer(c, q.x, q.y, q.s, q.r, q.o, dx, dy, dr, sm, clip, 0, tl, src,
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
-                if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path))
+                if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
+                cp = if (c.type == "media") cropAt(c, tl) else null))
             ctx.keys.add(key)
         }
     }
@@ -484,8 +487,11 @@ class Painter {
             val w = lines.maxOf { txt.measureText(it) } + if (t.bg) ls * .9f else 0f
             val h = lines.size * ls * 1.1f + if (t.bg) ls * .3f else 0f; w to h }
         "shape" -> l.ss.toFloat() to (l.ss * l.c.sh!!.asp).toFloat()
-        else -> W to H
+        else -> { val m = l.c.m; if (l.c.type == "media" && m != null) mediaBox(m, W, H) else W to H }
     }
+    private val cr5 = FloatArray(5)
+    /** Bingkai terlihat layer di ruang lokal [kiri, atas, kanan, bawah, radius]: crop untuk media, kotak penuh untuk lainnya. Dipakai hit-test & kotak seleksi. */
+    fun frameOf(l: Layer, W: Float, H: Float, out: FloatArray) { val (bw, bh) = boxOf(l, W, H); cropLocalInto(l.cp, bw, bh, out) }
     private fun setupText(l: Layer) { val t = l.c.tx!!; txt.textSize = l.ts.toFloat().coerceAtLeast(1f); txt.typeface = typeface(t.font, l.tw); txt.color = t.color }
 
     fun draw(cv: android.graphics.Canvas, p: Project, t: Double, fp: FrameProvider, thumb: Boolean = false, layers: List<Layer> = renderFrame(p, t)) {
@@ -509,6 +515,11 @@ class Painter {
                 cv.clipPath(tmp)
             }
             null -> {}
+        }
+        val cpv = l.cp
+        if (cpv != null) {
+            cropLocalInto(cpv, bw, bh, cr5); rect.set(cr5[0], cr5[1], cr5[2], cr5[3])
+            tmp.reset(); tmp.addRoundRect(rect, cr5[4], cr5[4], Path.Direction.CW); cv.clipPath(tmp)
         }
         drawContent(cv, l, bw, bh, fp, thumb)
         if (l.o < .999) cv.restore()
@@ -693,6 +704,9 @@ uniform vec2 uBox;
 uniform int uClipT;
 uniform vec4 uClipA;
 uniform vec2 uClipR;
+uniform int uCropOn;
+uniform vec4 uCrop;
+uniform float uCropRad;
 out vec4 oColor;
 float cvg(float d) {
     float w = max(fwidth(d), 0.0001);
@@ -724,6 +738,11 @@ void main() {
             cov *= cvg(d);
         }
     }
+    if (uCropOn == 1) {
+        vec2 chs = (uCrop.zw - uCrop.xy) * 0.5;
+        vec2 cq = abs(vLoc - (uCrop.xy + uCrop.zw) * 0.5) - (chs - vec2(uCropRad));
+        cov *= cvg(length(max(cq, 0.0)) + min(max(cq.x, cq.y), 0.0) - uCropRad);
+    }
     oColor = c * uTint * cov;
 }
 """
@@ -735,6 +754,7 @@ private fun glFs(oes: Boolean): String =
 internal class GlProg(oes: Boolean) {
     val id: Int
     val mvp: Int; val rect: Int; val texM: Int; val tex: Int; val tint: Int; val box: Int; val clipT: Int; val clipA: Int; val clipR: Int
+    val cropOn: Int; val crop: Int; val cropRad: Int
     init {
         val vs = glShader(GLES20.GL_VERTEX_SHADER, GL_VS); val fs = glShader(GLES20.GL_FRAGMENT_SHADER, glFs(oes))
         val p = GLES20.glCreateProgram(); GLES20.glAttachShader(p, vs); GLES20.glAttachShader(p, fs); GLES20.glLinkProgram(p)
@@ -745,6 +765,7 @@ internal class GlProg(oes: Boolean) {
         mvp = GLES20.glGetUniformLocation(p, "uMvp"); rect = GLES20.glGetUniformLocation(p, "uRect"); texM = GLES20.glGetUniformLocation(p, "uTexM")
         tex = GLES20.glGetUniformLocation(p, "uTex"); tint = GLES20.glGetUniformLocation(p, "uTint"); box = GLES20.glGetUniformLocation(p, "uBox")
         clipT = GLES20.glGetUniformLocation(p, "uClipT"); clipA = GLES20.glGetUniformLocation(p, "uClipA"); clipR = GLES20.glGetUniformLocation(p, "uClipR")
+        cropOn = GLES20.glGetUniformLocation(p, "uCropOn"); crop = GLES20.glGetUniformLocation(p, "uCrop"); cropRad = GLES20.glGetUniformLocation(p, "uCropRad")
     }
     fun delete() { GLES20.glDeleteProgram(id) }
 }
