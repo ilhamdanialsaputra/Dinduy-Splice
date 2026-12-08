@@ -630,9 +630,12 @@ class EditorState(val app: AppState, first: Project) {
     fun addText() { val c = cText("Your text", tc, 3.0); addClip(c, "overlay"); openInspector(this, c.id, tab = 1, focus = true, fromDock = false) }
     fun addShape() { val c = cShape("cookie", tc, 3.0).let { it.copy(sh = it.sh!!.copy(fill = PAL[(Math.random() * 8).toInt()])) }; addClip(c, "overlay") }
     fun addAssets(list: List<Asset>) {
-        val (np, lastId) = insertAtPlayhead(project, list, tc, scope)
+        // klip media yang dipilih user (dan playhead ada di / menempel pada klip itu) = target sisip; selain itu: baris baru paling atas, tanpa memotong apa pun
+        val sc = selClip?.takeIf { it.type == "media" && rows.any { r -> r.clips.any { c -> c.id == it.id } } && tc >= it.start - .06 && tc <= it.start + it.dur + .06 }
+        val (np, lastId) = insertAtPlayhead(project, list, tc, scope, sc?.id)
         project = np; commit(); lastId?.let { sel = ClipSel(it) }
-        Toasts.show(if (list.size > 1) "${list.size} clips inserted" else "Inserted at playhead"); hap.confirm(); checkMissing()
+        val what = if (list.size > 1) "${list.size} clips" else "Clip"
+        Toasts.show(if (sc != null) "$what inserted into the selected clip" else "$what added on top"); hap.confirm(); checkMissing()
     }
     fun split() {
         val r = splitClip(project, tc, (sel as? ClipSel)?.id, scope)

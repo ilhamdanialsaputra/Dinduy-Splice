@@ -637,26 +637,29 @@ fun splitClip(p: Project, t: Double, selId: String?, scope: List<String> = empty
     return p.withRowsAt(scope, nr) to right.id
 }
 
-/** Sisipkan media tepat di playhead (waktu container `t0`): klip di bawah playhead dibelah dua, media masuk di tengah, sisanya bergeser (ripple). */
-fun insertAtPlayhead(p: Project, list: List<Asset>, t0: Double, scope: List<String> = emptyList()): Pair<Project, String?> {
+/**
+ * Tambah media di playhead (waktu container `t0`).
+ *  - `targetId` null (tidak ada klip yang sengaja dipilih): media masuk ke BARIS BARU PALING ATAS, klip lain tidak disentuh.
+ *  - `targetId` = klip media yang dipilih user: media DISISIPKAN di baris klip itu. Playhead di dalam klip -> klip dibelah dua, media masuk di tengah;
+ *    playhead di tepi klip -> media masuk tepat di tepi itu. Klip sesudahnya bergeser (ripple) bila bertabrakan.
+ */
+fun insertAtPlayhead(p: Project, list: List<Asset>, t0: Double, scope: List<String> = emptyList(), targetId: String? = null): Pair<Project, String?> {
     if (list.isEmpty()) return p to null
-    val t = r3(max(0.0, t0)); val clips = list.map { cMedia(it, 0.0) }; val total = clips.sumOf { it.dur }
-    var pr = p; var ti = -1
+    var t = r3(max(0.0, t0)); val clips = list.map { cMedia(it, 0.0) }; val total = clips.sumOf { it.dur }
     val rows0 = p.rowsAt(scope)
-    for (i in rows0.indices.reversed()) {
-        val c = rows0[i].clips.firstOrNull { it.type == "media" && t > it.start + .1 && t < it.start + it.dur - .1 } ?: continue
-        val r = splitClip(pr, t, c.id, scope); if (r != null) { pr = r.first; ti = i }; break
+    val ti0 = if (targetId == null) -1 else rows0.indexOfFirst { r -> r.clips.any { it.id == targetId } }
+    val target = if (ti0 >= 0) rows0[ti0].clips.first { it.id == targetId } else null
+    if (target == null) {
+        var cursor = t
+        val placed = clips.map { c -> c.copy(start = r3(cursor)).also { cursor += c.dur } }
+        return p.withRowsAt(scope, listOf(Track(uid("t"), placed)) + rows0) to placed.last().id
     }
-    if (ti < 0) ti = rows0.indices.lastOrNull { i -> rows0[i].clips.any { it.type == "media" } } ?: -1
-    if (ti < 0) {
-        var cur = t; var q = p; var lastId: String? = null
-        clips.forEach { c ->
-            val cc = c.copy(start = r3(cur)); q = placeNew(q, cc, "main", scope)
-            val pl = q.rowsAt(scope).flatMap { it.clips }.first { it.id == cc.id }; cur = pl.start + pl.dur; lastId = cc.id
-        }
-        return q to lastId
-    }
-    val rows = pr.rowsAt(scope); val tr = rows[ti]
+    var pr = p
+    val end = target.start + target.dur
+    if (t > target.start + .1 && t < end - .1) { val r = splitClip(pr, t, target.id, scope); if (r != null) pr = r.first }
+    else t = r3(if (abs(t - target.start) <= abs(t - end)) target.start else end)
+    val rows = pr.rowsAt(scope); val ti = rows.indexOfFirst { r -> r.clips.any { it.id == target.id } }.takeIf { it >= 0 } ?: ti0
+    val tr = rows[ti]
     val shift = tr.clips.any { it.start + it.dur > t + .001 && it.start < t + total - .001 }
     val moved = tr.clips.map { if (shift && it.start >= t - .001) it.copy(start = r3(it.start + total)) else it }
     var cursor = t; val placed = clips.map { c -> c.copy(start = r3(cursor)).also { cursor += c.dur } }
