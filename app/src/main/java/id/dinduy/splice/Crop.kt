@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RoundedCorner
@@ -308,7 +309,7 @@ internal suspend fun AwaitPointerEventScope.cropGesture(ed: EditorState, down: P
 
 /* ---------------- panel ---------------- */
 
-/** Masuk mode crop untuk satu klip media: playhead masuk ke klip, stage dikunci ke klip ini, panel crop naik. */
+/** Masuk mode crop: playhead masuk ke klip, stage dikunci ke klip ini, sheet SAMA dengan inspektur (morph dari dock, header, strip keyframe, rel kapsul). */
 fun openCrop(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return; val m = c.m ?: return
     if (c.type != "media" || m.kind == "audio") return
@@ -316,60 +317,33 @@ fun openCrop(ed: EditorState, id: String) {
     if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2))
     ed.sel = ClipSel(id)
     ed.cropAspect = null; ed.cropAspectKey = "free"
+    ed.railOpen = false; ed.inspSel.remove(id + "#crop")
     ed.openPanel(PanelSpec(.40f, onClose = {
         ed.cropId = null; ed.cropAspect = null; ed.cropAspectKey = "free"; ed.cropActive = false; ed.cropSnap = 0; ed.lockId = null; ed.commit()
-    }, fromDock = false, dp = 316f, flat = true, morph = false) { CropPanel(ed, id) })
+    }, fromDock = true, dp = 316f, flat = true, morph = true) { CropPanel(ed, id) })
     ed.cropId = id; ed.lockId = id
-}
-
-private fun cropReadout(c: Clip, tl: Double): String {
-    val m = c.m ?: return "Crop"; val cp = cropAt(c, tl) ?: return "Crop"
-    if (m.w <= 0 || m.h <= 0) return "Crop"
-    return "Crop · ${((1 - cp[0] - cp[2]) * m.w).roundToInt()} × ${((1 - cp[1] - cp[3]) * m.h).roundToInt()}"
-}
-
-@Composable
-fun CropPanel(ed: EditorState, id: String) {
-    val exists by remember(id) { derivedStateOf { ed.clipOf(id)?.m != null } }
-    if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
-    Column(Modifier.fillMaxSize()) {
-        CropHeader(ed, id)
-        KeyStrip(ed, id)
-        CropPresets(ed, id)
-        CropCorners(ed, id)
-        Spacer(Modifier.height(8.dp + navBottom()))
-    }
-}
-
-@Composable
-private fun CropHeader(ed: EditorState, id: String) {
-    val cs = MaterialTheme.colorScheme
-    val c = ed.clipOf(id) ?: return
-    val tl = ed.tc - c.start; val tlc = tl.coerceIn(0.0, c.dur)
-    // tombol kurva: muncul bila playhead ada di antara dua key pada salah satu properti crop (kurva dipakai bersama semua properti crop)
-    val ck = CK.firstOrNull { segAt(c, it, tl) >= 0 }; val seg = ck?.let { segAt(c, it, tl) } ?: -1
-    val cropped = cropAt(c, tlc) != null
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Crop, tint = cs.onPrimaryContainer, size = 22.dp) }
-        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(cropReadout(c, tlc), fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1)
-            KfStatus(ed, id)
-        }
-        AnimatedVisibility(seg >= 0, enter = fadeIn(tween(160)) + expandHorizontally(tween(240)), exit = fadeOut(tween(100)) + shrinkHorizontally(tween(200))) {
-            HeadBtn(Icons.Rounded.ShowChart, { ck?.let { openCurve(ed, id, it, seg) } }, shape = RoundedCornerShape(16.dp), size = DpSize(40.dp, 40.dp))
-        }
-        HeadBtn(Icons.Rounded.Refresh, { ed.resetCrop(id) }, enabled = cropped, shape = RoundedCornerShape(16.dp), size = DpSize(40.dp, 40.dp))
-        DoneBtn(ed)
-    }
 }
 
 private class CropPreset(val key: String, val label: String, val aspect: Double?)
 
 @Composable
-private fun CropPresets(ed: EditorState, id: String) {
-    val m = ed.clipOf(id)?.m ?: return
+fun CropPanel(ed: EditorState, id: String) {
+    val exists by remember(id) { derivedStateOf { ed.clipOf(id)?.m != null } }
+    val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
+    if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
+    Column(Modifier.fillMaxSize()) {
+        InspHeader(ed, id, "media", cname, Icons.Rounded.Crop)
+        KeyStrip(ed, id)
+        CropBody(ed, id)
+    }
+}
+
+/** Rel kapsul yang sama dengan inspektur: Ratio (chip di dalam kapsul), lalu tepi + sudut (slider + tombol kurva di dalam kapsul), lalu Reset. */
+@Composable
+private fun ColumnScope.CropBody(ed: EditorState, id: String) {
+    val c = ed.clipOf(id) ?: return; val m = c.m ?: return
     val cv = ed.project.canvas
-    val list = remember(cv.w, cv.h, m.w, m.h) {
+    val presets = remember(cv.w, cv.h, m.w, m.h) {
         buildList {
             add(CropPreset("free", "Free", null))
             if (m.w > 0 && m.h > 0) add(CropPreset("orig", "Original", m.w.toDouble() / m.h))
@@ -377,23 +351,27 @@ private fun CropPresets(ed: EditorState, id: String) {
             RATIOS.forEach { add(CropPreset(it.id, it.id, it.w.toDouble() / it.h)) }
         }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        list.forEach { p ->
-            Chip(p.label, {
-                ed.cropAspectKey = p.key; ed.cropAspect = p.aspect; ed.hap.click()
-                p.aspect?.let { ed.fitCropAspect(id, it) }
-            }, on = ed.cropAspectKey == p.key)
+    val cropped = cropAt(c, (ed.tc - c.start).coerceIn(0.0, c.dur)) != null
+    val items = mutableListOf<RailItem>()
+    items += RailItem("ratio", "Ratio", Icons.Rounded.AspectRatio, ed.cropAspect != null) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            presets.forEach { p ->
+                Chip(p.label, { ed.cropAspectKey = p.key; ed.cropAspect = p.aspect; ed.hap.click(); p.aspect?.let { ed.fitCropAspect(id, it) } }, on = ed.cropAspectKey == p.key)
+            }
         }
     }
-}
-
-@Composable
-private fun CropCorners(ed: EditorState, id: String) {
-    val cs = MaterialTheme.colorScheme
-    val v = ed.objVal(id, "cq")
-    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Ic(Icons.Rounded.RoundedCorner, tint = if (v > .004) cs.primary else cs.onSurfaceVariant, size = 22.dp)
-        Text("Corners", Modifier.width(64.dp), fontSize = 13.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
-        CapsuleSlider(v, 0.0, 1.0, .01, 0.0, { ed.setProp(id, "cq", it) }, { ed.commit() }, Modifier.weight(1f), compact = true)
+    for (k in listOf("cl", "cr", "ct", "cb", "cq")) items += propItem(ed, id, XPD[k]!!, c)
+    items += RailItem("reset", "Reset", Icons.Rounded.Refresh, cropped) {
+        Text(if (cropped) "Back to full frame" else "Already full frame", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+        IBtn(Icons.Rounded.Refresh, { ed.resetCrop(id) }, sel = true, enabled = cropped, size = 40.dp)
+    }
+    val ik = id + "#crop"
+    var selKey by remember(id) { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
+    val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
+    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 22.dp + navBottom()), Alignment.Center) {
+        val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
+        MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+            PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
+        } }
     }
 }

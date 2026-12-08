@@ -287,9 +287,9 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
 
 /** Header satu baris: ikon jenis klip, nama + status keyframe, undo / redo / selesai. */
 @Composable
-private fun InspHeader(ed: EditorState, id: String, type: String, name: String) {
+internal fun InspHeader(ed: EditorState, id: String, type: String, name: String, iconOverride: ImageVector? = null) {
     val cs = MaterialTheme.colorScheme
-    val icon = when (type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
+    val icon = iconOverride ?: when (type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
     val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         // tiap komponen header adalah pasangan morph: ikon klip <- tombol play, nama <- jam, undo/redo <- undo/redo idle, centang <- centang dock
@@ -440,7 +440,7 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
     }
 }
 
-private val PDEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0)
+private val PDEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0, "cl" to 0.0, "ct" to 0.0, "cr" to 0.0, "cb" to 0.0, "cq" to 0.0)
 private val SHORT = mapOf("x" to "Left–right", "y" to "Up–down", "s" to "Size", "r" to "Rotate", "o" to "Opacity")
 
 @Composable
@@ -455,7 +455,7 @@ private fun PropDial(ed: EditorState, id: String, def: PropDef) {
     }
 }
 
-private fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailItem {
+internal fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailItem {
     val a = c?.kf?.get(d.k) ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
     fun cur(): Double { val cc = ed.clipOf(id) ?: return d.min; return valOf(cc, d.k, (ed.tc - cc.start).coerceIn(0.0, cc.dur)) }
     val sl = RailSlider({ cur() }, d.min, d.max, d.step, PDEF[d.k], { ed.setProp(id, d.k, it) }, { ed.commit() }, { d.f(cur()) })
@@ -524,15 +524,6 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
                 val sp = (v * 100).roundToInt() / 100.0
                 ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
             }, { ed.commit() }, { "${ed.clipOf(id)?.speed ?: 1.0}x" })) {}
-            if (c.type == "media" && c.m != null && c.m.kind != "audio") {
-                val cropped = cropAt(c, (ed.tc - c.start).coerceIn(0.0, c.dur)) != null
-                items += RailItem("crop", "Crop", Icons.Rounded.Crop, cropped) {
-                    Text(if (cropped) "Frame set" else "Full frame", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
-                    IBtn(Icons.Rounded.Refresh, { ed.resetCrop(id) }, tonal = true, enabled = cropped, size = 40.dp)
-                    Spacer(Modifier.width(4.dp))
-                    IBtn(Icons.Rounded.Crop, { openCrop(ed, id) }, sel = true, size = 40.dp)
-                }
-            }
             if (c.m != null && isNative(c.m)) {
                 items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
                     Chip("Fit", { ed.fitMedia(id, false) }, Modifier.weight(1f))
