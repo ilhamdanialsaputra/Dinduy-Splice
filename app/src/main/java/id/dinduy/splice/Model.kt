@@ -51,7 +51,9 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 )
 @Serializable data class Track(val id: String, val clips: List<Clip>)
 @Serializable data class CanvasSpec(val w: Int, val h: Int, val rid: String, val rw: Int, val rh: Int, val bg: Int = 0xFF101010.toInt())
-@Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long, /** LEGACY: selalu kosong setelah migrasi */ val groups: List<Grp> = emptyList())
+@Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long, /** LEGACY: selalu kosong setelah migrasi */ val groups: List<Grp> = emptyList(),
+    /** penanda timeline (waktu GLOBAL, dtk, terurut; selalu jatuh di batas frame). Tidak memengaruhi render / export. */
+    val markers: List<Double> = emptyList())
 @Serializable data class Asset(val id: String, val name: String, val kind: String, val path: String? = null, val thumb: String? = null, val dur: Double = 3.0, val w: Int = 0, val h: Int = 0, val hue: Int = 0)
 
 data class Settings(
