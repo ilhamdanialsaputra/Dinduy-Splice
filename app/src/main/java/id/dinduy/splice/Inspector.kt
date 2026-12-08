@@ -562,14 +562,21 @@ fun KeyScrub(ed: EditorState, id: String) {
     val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(700)) }
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
     val tipStyle = remember(cs.onTertiary) { TextStyle(color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
-    val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant
+    val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant; val sec = cs.secondary
     val kLift by animateFloatAsState(if (ed.kd?.id == id) 1f else 0f, m.bounce(2), label = "kslift")
     Box(Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false); ed.touchStart()
+            val down = awaitFirstDown(requireUnconsumed = false)
+            // saat play, strip ini jadi PAD ketuk: sentuhan menjatuhkan penanda di waktu itu dan play tidak putus (geser = batal, jadi scrub)
+            var padMode = ed.playing; var live: Double? = null
+            if (padMode) live = ed.markLive() else ed.touchStart()
             val c0 = ed.clipOf(id) ?: return@awaitEachGesture
-            val w = size.width.toFloat(); val dn = density; val x0 = down.position.x; val t0 = (ed.tc - c0.start).coerceIn(0.0, c0.dur); val s0 = span
+            val w = size.width.toFloat(); val dn = density; val x0 = down.position.x; var t0 = (ed.tc - c0.start).coerceIn(0.0, c0.dur); val s0 = span
             var pinch = false; var d0 = 1f; var moved = false; var kmode = false
+            var lastX = x0; var lastMs = down.uptimeMillis; var vel = 0f
+            // kepala playhead (pil kecil di atas batang): ketuk saat diam = tambah / hapus penanda
+            val isV = c0.type == "media" && c0.m?.kind == "video" && c0.m.path != null; val headTop = (if (isV) 2 else 28) * dn
+            val inHead = abs(x0 - w / 2f) <= 34 * dn && down.position.y >= headTop - 4 * dn && down.position.y <= headTop + 26 * dn
             // menyentuh sebuah titik keyframe (di baris bawah strip) = bisa di-drag; di tempat lain = scrub playhead
             val grp = if (down.position.y > size.height - 42 * dn) kGroups(c0, t0, w, span, dn).firstOrNull { abs(it.x - x0) <= 26 * dn } else null
             // titik keyframe baru "terangkat" (bisa di-drag) setelah ditahan KF_HOLD_MS tanpa bergeser; geser sebelum itu = scrub playhead
@@ -580,7 +587,15 @@ fun KeyScrub(ed: EditorState, id: String) {
                     val ev = if (armed && !kmode) { if (holdLeft <= 0L) null else withTimeoutOrNull(holdLeft) { awaitPointerEvent() } } else awaitPointerEvent()
                     if (ev == null) { ed.kfBegin(id, grp!!.ts.toList()); kmode = ed.kd != null; moved = kmode; armed = false; continue }
                     val pr = ev.changes.filter { it.pressed }
+                    if (padMode) {
+                        val pc = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
+                        if (!pc.pressed) { ed.markLiveCommit(); break }
+                        if (pr.size >= 2 || abs(pc.position.x - x0) > 8 * dn || abs(pc.position.y - down.position.y) > 10 * dn) {
+                            live?.let { ed.markLiveUndo(it) }; ed.touchStart(); t0 = (ed.tc - c0.start).coerceIn(0.0, c0.dur); padMode = false
+                        } else continue
+                    }
                     if (pr.size >= 2) {
+                        ed.magnetCancel()
                         if (kmode) { ed.kfEnd(); kmode = false }
                         val dd = abs(pr[0].position.x - pr[1].position.x).coerceAtLeast(1f)
                         if (!pinch) { pinch = true; d0 = dd }
@@ -590,6 +605,8 @@ fun KeyScrub(ed: EditorState, id: String) {
                     val ch = ev.changes.first()
                     if (!ch.pressed) {
                         if (kmode) { ed.kfEnd(); break }
+                        if (moved) ed.magnetEnd(0.0)
+                        if (!moved && inHead) ed.markToggle()
                         if (!moved && ch.position.y > size.height - 34 * dn) {
                             val cur = (ed.tc - c0.start).coerceIn(0.0, c0.dur)
                             kGroups(c0, cur, w, span, dn).firstOrNull { abs(it.x - ch.position.x) <= 20 * dn }?.let { g ->
@@ -608,10 +625,13 @@ fun KeyScrub(ed: EditorState, id: String) {
                     }
                     // geseran vertikal = milik scroll sheet; jangan ditelan
                     if (!moved && abs(dy) > 10 * dn && abs(dy) > abs(dx)) break
-                    if (abs(dx) > 8 * dn) moved = true
-                    if (moved) { ed.seekC(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur)); ch.consume() }
+                    if (!moved && abs(dx) > 8 * dn) { moved = true; ed.magnetBegin(w / span) }
+                    if (moved) {
+                        val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((ch.position.x - lastX) / max(1L, now - lastMs) * 1000f); lastX = ch.position.x; lastMs = now
+                        ed.magnetMove(ed.toGlobal(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur)), w / span, vel); ch.consume()
+                    }
                 }
-            } finally { if (ed.kd != null) ed.kfEnd() }
+            } finally { ed.magnetCancel(); if (ed.kd != null) ed.kfEnd() }
         }
     }) {
         Canvas(Modifier.fillMaxSize()) {
@@ -637,9 +657,18 @@ fun KeyScrub(ed: EditorState, id: String) {
                     i++
                 }
             }
+            // penanda di dalam klip (waktu penanda -> waktu lokal klip)
+            val lockM = ed.snapMark
+            for (g in ed.project.markers) {
+                val lt = g + (ed.tc - ed.t) - c.start
+                if (lt < -1e-4 || lt > c.dur + 1e-4) continue
+                val x = half + ((lt - cur) * p).toFloat(); if (x < -8.dp.toPx() || x > w + 8.dp.toPx()) continue
+                drawMarkerGlyph(x, size.height, 1f - sstep(0f, 44.dp.toPx(), abs(x - half)), lockM != null && lockM == g, sec, tert)
+            }
             val bh = size.height
             val pt = if (isVid) 2.dp.toPx() else 28.dp.toPx()
             drawRoundRect(tert, Offset(half - 2.5.dp.toPx(), pt), Size(5.dp.toPx(), bh - pt - 5.dp.toPx()), CornerRadius(2.5.dp.toPx()))
+            drawRoundRect(tert, Offset(half - 8.dp.toPx(), pt), Size(16.dp.toPx(), 9.dp.toPx()), CornerRadius(4.5.dp.toPx()))   // kepala: ketuk = penanda
             val cy = bh - 19.dp.toPx(); val reach = 30.dp.toPx(); val u = ed.kd
             val gs = kGroups(c, cur, w, span, density)
             // garis sambung dihitung dari SEMUA keyframe (bukan hanya yang terlihat): tidak putus saat zoom / geser, dan tetap melintang walau kedua ujungnya di luar layar
@@ -680,8 +709,8 @@ internal fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp,
 @Composable
 fun KeyBar(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
-    val times = ed.allKf(c); val prevT = times.lastOrNull { it < ed.tc - .03 }; val nextT = times.firstOrNull { it > ed.tc + .03 }
-    val at = !ed.playing && times.any { abs(it - ed.tc) < .04 }
+    val times = ed.navPoints(c); val prevT = times.lastOrNull { it < ed.tc - .03 }; val nextT = times.firstOrNull { it > ed.tc + .03 }
+    val at = !ed.playing && ed.allKf(c).any { abs(it - ed.tc) < .04 }   // tombol key hanya menyala untuk keyframe, bukan penanda
     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(25.dp, 8.dp, 8.dp, 25.dp), w = 40.dp, enabled = prevT != null) { prevT?.let { ed.animC(it) } }
         BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(15.dp) else RoundedCornerShape(25.dp), w = if (ed.playing) 64.dp else 56.dp, primary = true) { ed.toggle() }
