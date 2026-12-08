@@ -963,29 +963,50 @@ class EditorState(val app: AppState, first: Project) {
     private var tPrev: Clip? = null; private var tNext: Clip? = null
     /** key klip saat trim dimulai: trim kiri selalu menghitung ulang dari sini (tanpa akumulasi pembulatan) */
     private var tKf0: Map<String, List<Kf>> = emptyMap()
+    /** auto-scroll saat trim: waktu playhead saat mulai, posisi jari terakhir, dan apakah tepi sudah mentok (-1 bawah, +1 atas, 0 bebas) */
+    private var tTc0 = 0.0; private var trDx = 0f; private var trPx = 0f; private var trW = 0f; private var trD = 1f
+    private var trArmed = false; private var trOver = 0
     fun trimInit(id: String, side: Char) {
         if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
         val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf
+        tTc0 = tc; trDx = 0f; trPx = 0f; trW = 0f; trArmed = false; trOver = 0
         val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); hap.tick()
     }
-    fun trimMove(dxPx: Float, d: Float) {
-        val c = clipOf(tId) ?: return; val dt = dxPx / (pps * d)
+    fun trimMove(dxPx: Float, d: Float, px: Float = trPx, w: Float = trW) {
+        val c = clipOf(tId) ?: return
+        trDx = dxPx; trD = d; trPx = px; trW = w
+        // auto-scroll baru aktif setelah jari benar-benar menggeser gagang (menyentuh gagang di dekat tepi layar tidak langsung menggulung)
+        if (abs(dxPx) > 8f * d) trArmed = true
+        // jari diam di layar sementara timeline bergeser (auto-scroll): waktu di bawah jari = geseran jari + pergeseran playhead
+        val dt = dxPx / (pps * d) + (tc - tTc0)
         if (tSide == 'r') {
             val sn = snapEdge(tStart + tDur + dt, c); showSnap(sn.second); val nd = sn.first - tStart
             val mx = if (c.type == "media") (c.m!!.srcDur - c.inn) / c.speed else 3600.0
             val lim = tNext?.let { it.start - tStart } ?: Double.POSITIVE_INFINITY
             val hi = max(.2, min(mx, lim)); val nd2 = r3(min(max(nd, .2), hi))
+            trOver = if (nd > hi + 1e-6) 1 else if (nd < .2 - 1e-6) -1 else 0
             modify(tId) { it.copy(dur = nd2) }
         } else {
             val sn = snapEdge(tStart + dt, c); showSnap(sn.second)
             val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0; val bk = if (c.type == "media" || c.type == GROUP) tIn / c.speed else Double.POSITIVE_INFINITY
             val lo = min(max(minS, tStart - bk), endF - .2); val hi = endF - .2
             val ns = min(max(sn.first, lo), hi)
+            trOver = if (sn.first > hi + 1e-6) 1 else if (sn.first < lo - 1e-6) -1 else 0
             // key tersimpan dalam waktu LOKAL (relatif start): geser sebesar (startLama - startBaru) supaya waktu ABSOLUT-nya tetap.
             // Key di luar rentang baru tidak dihapus (waktu lokal boleh negatif / > dur) dan muncul lagi bila klip dipanjangkan.
             val ns2 = r3(ns)
             modify(tId) { it.copy(start = ns2, dur = r3(endF - ns2), inn = if (it.type == "media" || it.type == GROUP) max(0.0, tIn + (ns2 - tStart) * it.speed) else it.inn, kf = shiftKf(tKf0, tStart - ns2)) }
         }
+    }
+    /** dipanggil tiap frame selama trim: jari di dekat tepi kiri/kanan = timeline ikut bergulir (kecepatan proporsional), berhenti bila tepi klip sudah mentok */
+    fun trimAuto() {
+        if (trimming == null || !trArmed || trW <= 0f) return
+        val edge = 48f * trD; var dir = 0f
+        if (trPx < edge) dir = -(edge - trPx) / edge else if (trPx > trW - edge) dir = (trPx - (trW - edge)) / edge
+        if (dir == 0f || (dir > 0f && trOver > 0) || (dir < 0f && trOver < 0)) return
+        val before = t
+        seekTo(t + dir.coerceIn(-1.5f, 1.5f) * (420.0 / pps) / 60)
+        if (t != before) trimMove(trDx, trD)
     }
     fun trimEnd() { snapLine = null; trimming = null; commit() }
 
@@ -1794,6 +1815,8 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val d = LocalDensity.current.density
     val dragId by remember { derivedStateOf { ed.drag?.id } }
     LaunchedEffect(dragId) { if (dragId != null) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.dragAuto() } }
+    val trimOn by remember { derivedStateOf { ed.trimming != null } }
+    LaunchedEffect(trimOn) { if (trimOn) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.trimAuto() } }
     val kdOn by remember { derivedStateOf { ed.kd != null } }
     LaunchedEffect(kdOn) { if (kdOn) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.kfAuto() } }
     val primary = cs.primary; val tertiary = cs.tertiary
@@ -2108,7 +2131,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                     "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.magnetMove(t0 - dx / (ed.pps * dn), ed.pps * dn, vel) }
                     "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
                     "drag" -> ed.dragMove(px, py, w, dn)
-                    "trim" -> ed.trimMove(dx, dn)
+                    "trim" -> ed.trimMove(dx, dn, px, w)
                     "kd" -> ed.kfMoveTo(px, w, dn)
                 }
                 if (mode != "down") ch.consume()
