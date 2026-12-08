@@ -633,7 +633,12 @@ fun KeyScrub(ed: EditorState, id: String) {
             drawRoundRect(tert, Offset(half - 2.5.dp.toPx(), 28.dp.toPx()), Size(5.dp.toPx(), bh - 33.dp.toPx()), CornerRadius(2.5.dp.toPx()))
             val cy = bh - 19.dp.toPx(); val reach = 30.dp.toPx(); val u = ed.kd
             val gs = kGroups(c, cur, w, span, density)
-            for (k in 0 until gs.size - 1) drawLine(tert.copy(alpha = .35f), Offset(gs[k].x, cy), Offset(gs[k + 1].x, cy), 2.5.dp.toPx(), StrokeCap.Round)
+            // garis sambung dihitung dari SEMUA keyframe (bukan hanya yang terlihat): tidak putus saat zoom / geser, dan tetap melintang walau kedua ujungnya di luar layar
+            val ats = kfTimesVisible(c).sorted(); val lo = -40.dp.toPx(); val hi = w + 40.dp.toPx()
+            for (k in 0 until ats.size - 1) {
+                val xa = (half + ((ats[k] - cur) * p).toFloat()).coerceIn(lo, hi); val xb = (half + ((ats[k + 1] - cur) * p).toFloat()).coerceIn(lo, hi)
+                if (xb - xa > .5f) drawLine(tert.copy(alpha = .35f), Offset(xa, cy), Offset(xb, cy), 2.5.dp.toPx(), StrokeCap.Butt)
+            }
             for (g in gs) {
                 val isDrag = u != null && u.id == id && g.ts.any { gt -> u.ts.any { abs(it + u.delta - gt) < .0015 } }
                 val morph = if (isDrag) 1f else kfProximity(g.x, half, reach)
