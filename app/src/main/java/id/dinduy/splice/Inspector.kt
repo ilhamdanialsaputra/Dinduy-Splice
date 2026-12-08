@@ -637,7 +637,7 @@ fun KeyScrub(ed: EditorState, id: String) {
                     }
                     // geseran vertikal = milik scroll sheet; jangan ditelan
                     if (!moved && abs(dy) > 10 * dn && abs(dy) > abs(dx)) break
-                    if (!moved && abs(dx) > 8 * dn) { moved = true; ed.magnetBegin(w / span) }
+                    if (!moved && abs(dx) > 8 * dn) { moved = true; ed.magnetBegin(w / span, false) }
                     if (moved) {
                         val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((ch.position.x - lastX) / max(1L, now - lastMs) * 1000f); lastX = ch.position.x; lastMs = now
                         ed.magnetMove(ed.toGlobal(c0.start + (t0 - dx * span / w).coerceIn(0.0, c0.dur)), w / span, vel); ch.consume()

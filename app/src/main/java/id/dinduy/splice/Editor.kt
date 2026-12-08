@@ -506,12 +506,12 @@ class EditorState(val app: AppState, first: Project) {
     fun onBackground() { if (playing) pause(); engine.hold() }
     fun onForeground() { engine.unhold() }
     fun toggle() { if (playing) pause() else play() }
-    fun fling(v0: Double) {
+    fun fling(v0: Double, markers: Boolean = true) {
         if (abs(v0) < .15) return
         flingJob?.cancel()
         // fling yang titik berhentinya jatuh dekat penanda "dibelokkan" ke penanda itu dengan pegas (membawa kecepatan awal): mendarat, bukan melewati
         val land = t + v0 / 4.2
-        val mk = if (st.snap) project.markers.minByOrNull { abs(it - land) }?.takeIf { abs(it - land) <= 22.0 / pps.coerceAtLeast(1f) && abs(it - t) > .02 && it >= 0.0 && it <= dur() } else null
+        val mk = if (st.snap && markers) project.markers.minByOrNull { abs(it - land) }?.takeIf { abs(it - land) <= 22.0 / pps.coerceAtLeast(1f) && abs(it - t) > .02 && it >= 0.0 && it <= dur() } else null
         if (mk != null) {
             flingJob = cscope.launch { Animatable(t.toFloat()).animateTo(mk.toFloat(), spring(1f, 150f), v0.toFloat()) { seekTo(value.toDouble()) }; seekTo(mk); hap.click() }
             return
@@ -714,12 +714,14 @@ class EditorState(val app: AppState, first: Project) {
      *  - lepas jari saat tertahan = playhead mendarat tepat di penanda; fling yang berhenti dekat penanda dibelokkan ke sana (lihat fling) */
     private var mgJob: Job? = null
     private var mgRaw = 0.0; private var mgOff = 0.0; private var mgLock: Double? = null; private var mgIgnore: Double? = null
+    /** magnet penanda aktif untuk geseran ini? Timeline: hanya saat geser di penggaris. Strip inspektur: mati. */
+    private var mgOn = true
     private var mgSpeed = 0f; private var mgEvt = 0L; private var mgPps = 80f; private var mgNs = 0L
     private fun ss(a: Double, b: Double, x: Double): Double { val q = ((x - a) / (b - a)).coerceIn(0.0, 1.0); return q * q * (3 - 2 * q) }
 
     /** ppsPx = piksel per detik pada permukaan scrub (timeline utama: pps*density; strip inspektur: lebar/span) */
-    fun magnetBegin(ppsPx: Float) {
-        mgJob?.cancel(); mgPps = ppsPx; mgRaw = t; mgOff = 0.0; mgLock = null; mgSpeed = 0f; mgEvt = SystemClock.uptimeMillis(); mgNs = 0L; snapMark = null
+    fun magnetBegin(ppsPx: Float, on: Boolean = true) {
+        mgOn = on; mgJob?.cancel(); mgPps = ppsPx; mgRaw = t; mgOff = 0.0; mgLock = null; mgSpeed = 0f; mgEvt = SystemClock.uptimeMillis(); mgNs = 0L; snapMark = null
         val rel = 26.0 * dens / ppsPx.coerceAtLeast(1f)
         mgIgnore = project.markers.minByOrNull { abs(it - t) }?.takeIf { abs(it - t) <= rel }
         mgJob = cscope.launch {
@@ -741,7 +743,7 @@ class EditorState(val app: AppState, first: Project) {
         val mk = project.markers
         mgIgnore?.let { if (abs(it - mgRaw) > relR) mgIgnore = null }
         var lock = mgLock
-        if (!st.snap || mk.isEmpty()) lock = null
+        if (!st.snap || !mgOn || mk.isEmpty()) lock = null
         else if (lock != null) {
             if (abs(lock - mgRaw) > relR || vDp > 900.0 || lock !in mk) { mgIgnore = lock; lock = null }
         } else {
@@ -763,7 +765,7 @@ class EditorState(val app: AppState, first: Project) {
         mgJob?.cancel(); mgJob = null
         val lock = mgLock; mgLock = null; snapMark = null
         if (lock != null) { if (abs(t - lock) > 1e-4) animT(lock); return }
-        fling(flingV)
+        fling(flingV, mgOn)
     }
     fun magnetCancel() { mgJob?.cancel(); mgJob = null; mgLock = null; if (snapMark != null) snapMark = null }
 
@@ -1958,6 +1960,8 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
         val padMode = ed.playing && (hit.kind == HitKind.Ruler || hit.kind == HitKind.Head)
         var live: Double? = null
         if (padMode) live = ed.markLive() else ed.touchStart()
+        // magnet penanda hanya bila geseran dimulai di penggaris (ruler / kepala playhead); geser di area klip = bebas tanpa tarikan
+        val magnetOk = hit.kind == HitKind.Ruler || hit.kind == HitKind.Head
         var mode = if (padMode) "pad" else if (hit.kind == HitKind.Handle) "trim" else "down"
         if (mode == "trim") ed.trimInit(hit.clip!!.id, hit.side)
         var t0 = ed.t; val sy0 = ed.sy; val canLong = hit.kind == HitKind.Clip || hit.kind == HitKind.Kd
@@ -1978,7 +1982,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                     if (!pc.pressed) { ed.markLiveCommit(); break }
                     if (pressed.size >= 2 || hypot(pc.position.x - x0, pc.position.y - y0) > slop * 1.5f) {
                         live?.let { ed.markLiveUndo(it) }; ed.touchStart(); t0 = ed.t
-                        if (pressed.size >= 2) { mode = "down" } else { mode = "scrub"; ed.scrubbing = true; ed.magnetBegin(ed.pps * dn) }
+                        if (pressed.size >= 2) { mode = "down" } else { mode = "scrub"; ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, magnetOk) }
                     } else continue
                 }
                 if (pressed.size >= 2) {
@@ -2006,7 +2010,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                         // Drag klip hanya lahir dari tahan-lama (timeout di atas) supaya klip terpilih tidak tergeser tanpa sengaja.
                         mode = if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
                     }
-                    if (mode == "scrub") { ed.scrubbing = true; ed.magnetBegin(ed.pps * dn) }
+                    if (mode == "scrub") { ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, magnetOk) }
                 }
                 when (mode) {
                     "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.magnetMove(t0 - dx / (ed.pps * dn), ed.pps * dn, vel) }
