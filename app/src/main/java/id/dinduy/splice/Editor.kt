@@ -1116,7 +1116,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 painter.frameOf(l, W, H, ed.fr5); val sk = l.s.toFloat() * k
                 val fx0 = ed.fr5[0] * sk; val fy0 = ed.fr5[1] * sk; val fx1 = ed.fr5[2] * sk; val fy1 = ed.fr5[3] * sk; val ww = fx1 - fx0; val hh = fy1 - fy0
                 withTransform({ translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); rotate(l.r.toFloat(), Offset.Zero) }) {
-                    drawRoundRect(primary, Offset(fx0, fy0), Size(ww, hh), CornerRadius(8.dp.toPx()), style = Stroke(2.5.dp.toPx()))
+                    drawRect(primary, Offset(fx0, fy0), Size(ww, hh), style = Stroke(2.5.dp.toPx()))
                     val hc = Offset(fx1, fy1); drawCircle(primary, 17.dp.toPx(), hc)
                     val a = 6.dp.toPx(); val sw = 2.dp.toPx()
                     drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(a, a), sw, StrokeCap.Round)
@@ -1143,7 +1143,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                     val b = ed.boundsOf(listOf(id)) ?: continue
                     val col = if (ssel is MultiSel) tertiary else primary
                     val x0 = g.cx + b[0] * k - pad; val y0 = g.cy + b[1] * k - pad; val x1 = g.cx + b[2] * k + pad; val y1 = g.cy + b[3] * k + pad
-                    drawRoundRect(col, Offset(x0, y0), Size(x1 - x0, y1 - y0), CornerRadius(10.dp.toPx()), style = Stroke(sw2, pathEffect = if (ed.clipOf(id)?.isGroup == true) dash else null))
+                    drawRect(col, Offset(x0, y0), Size(x1 - x0, y1 - y0), style = Stroke(sw2, pathEffect = if (ed.clipOf(id)?.isGroup == true) dash else null))
                     if (ed.project.isLockedId(id)) drawCircle(col, 9.dp.toPx(), Offset(x1, y0))
                     if (selIsGroup) {
                         val pv = ed.pivotWorld(id)
@@ -1404,20 +1404,56 @@ private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
 private fun fmtLabel(t: Double, fps: Int): String = fmtTc(t, fps).let { if (it.startsWith("00:")) it.substring(3) else it }
 
 /**
- * Glyph penanda (M3 Expressive): batang bulat tipis + kepala squircle kecil. Mendekati playhead ia menebal & kepalanya memuai jadi lingkaran;
- * saat menahan playhead (magnet) warnanya berganti. [h] = tinggi batang dari y = 0.
+ * Glyph penanda (M3 Expressive): batang bulat + kepala "permata" (kotak membulat diputar 45°) yang MORPH jadi lingkaran saat mendekati playhead
+ * (memuai, titik terang di tengah). Saat menahan playhead (magnet): warna tertiary + halo lembut. [h] = tinggi batang dari y = 0.
  */
 internal fun DrawScope.drawMarkerGlyph(x: Float, h: Float, near: Float, locked: Boolean, c: Color, cLock: Color) {
     val u = 1.dp.toPx(); val col = if (locked) cLock else c; val lk = if (locked) 1f else 0f
-    val bw = (2.5f + 1.5f * near + lk) * u; val capR = (4.2f + 1.8f * near + 1.2f * lk) * u; val top = 2f * u
-    drawRoundRect(col, Offset(x - bw / 2f, top + capR), Size(bw, (h - top - capR - u).coerceAtLeast(1f)), CornerRadius(bw / 2f))
-    drawRoundRect(col, Offset(x - capR, top), Size(capR * 2f, capR * 2f), CornerRadius(capR * (.55f + .45f * near)))
+    val bw = (2f + 1.5f * near + 1f * lk) * u; val capR = (5f + 2.2f * near + 1.6f * lk) * u; val top = 2f * u
+    val cy = top + capR
+    drawRoundRect(col, Offset(x - bw / 2f, cy), Size(bw, (h - cy - u).coerceAtLeast(1f)), CornerRadius(bw / 2f))
+    if (lk > 0f) drawCircle(col.copy(alpha = .26f), capR * 1.9f, Offset(x, cy))
+    val side = capR * 1.52f
+    rotate(45f, Offset(x, cy)) { drawRoundRect(col, Offset(x - side / 2f, cy - side / 2f), Size(side, side), CornerRadius(side * (.42f + .08f * near))) }
+    drawCircle(Color.White.copy(alpha = .55f + .35f * near), capR * (.22f + .08f * near), Offset(x, cy))
+}
+
+/** Beberapa penanda yang terlalu rapat (zoom out) diringkas jadi SATU pil berisi jumlah: tumpukan kecil di belakang pil + batang tipis. */
+internal fun DrawScope.drawMarkerCluster(
+    x: Float, h: Float, count: Int, near: Float, locked: Boolean, c: Color, cLock: Color, onC: Color,
+    tm: androidx.compose.ui.text.TextMeasurer, style: androidx.compose.ui.text.TextStyle,
+) {
+    val u = 1.dp.toPx(); val col = if (locked) cLock else c
+    val txt = if (count > 99) "99+" else count.toString(); val r = tm.measure(txt, style)
+    val ph = (17f + 2f * near) * u; val pw = max(ph, r.size.width + 14f * u); val top = 2f * u
+    drawRoundRect(col.copy(alpha = .7f), Offset(x - 1f * u, top + ph), Size(2f * u, (h - top - ph - u).coerceAtLeast(1f)), CornerRadius(u))
+    drawRoundRect(col.copy(alpha = .32f), Offset(x - pw / 2f + 3.5f * u, top + 2.5f * u), Size(pw, ph), CornerRadius(ph / 2f))
+    drawRoundRect(col, Offset(x - pw / 2f, top), Size(pw, ph), CornerRadius(ph / 2f))
+    drawTextSafe(tm, txt, Offset(x - r.size.width / 2f, top + ph / 2f - r.size.height / 2f), style.copy(color = onC))
+}
+
+/** Pengelompokan penanda menurut jarak layar (dp): beda < MK_GAP_DP berantai jadi satu grup. Di-cache: dihitung ulang hanya bila daftar / zoom berubah. */
+internal const val MK_GAP_DP = 20f
+internal class MkGroups {
+    private var src: List<Double>? = null; private var pps = -1f
+    var starts = IntArray(0); var n = 0
+    fun get(mk: List<Double>, ppsDp: Float): MkGroups {
+        if (src === mk && pps == ppsDp) return this
+        src = mk; pps = ppsDp
+        if (starts.size < mk.size + 1) starts = IntArray(mk.size + 1)
+        n = 0
+        for (i in mk.indices) if (i == 0 || (mk[i] - mk[i - 1]) * ppsDp >= MK_GAP_DP) starts[n++] = i
+        return this
+    }
+    fun end(i: Int, size: Int) = if (i + 1 < n) starts[i + 1] else size
 }
 
 @Composable
 fun Ruler(ed: EditorState, modifier: Modifier) {
-    val mkC = MaterialTheme.colorScheme.secondary; val mkLock = MaterialTheme.colorScheme.tertiary
+    val mkC = MaterialTheme.colorScheme.secondary; val mkLock = MaterialTheme.colorScheme.tertiary; val mkOn = MaterialTheme.colorScheme.onSecondary
     val c = MaterialTheme.colorScheme.onSurfaceVariant; val tm = rememberTextMeasurer()
+    val mkStyle = remember { TextStyle(fontSize = 10.sp, fontWeight = FontWeight(800)) }
+    val groups = remember { MkGroups() }
     val style = remember(c) { TextStyle(color = c, fontSize = 10.sp, fontWeight = FontWeight(600)) }
     Canvas(modifier) {
         val w = size.width; val phX = w / 2; val ppsPx = ed.pps * density; val t = ed.tc; val fps = ed.project.fps.coerceAtLeast(1); val fr = 1.0 / fps
@@ -1434,11 +1470,17 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
             i++
         }
         // penanda: x = (waktu global marker - waktu global playhead); selisih container-global saling meniadakan
-        val lockM = ed.snapMark; val tg = ed.t
-        for (g in ed.project.markers) {
-            val x = phX + ((g - tg) * ppsPx).toFloat()
-            if (x < -12.dp.toPx() || x > w + 12.dp.toPx()) continue
-            drawMarkerGlyph(x, size.height, 1f - sstep(0f, 44.dp.toPx(), abs(x - phX)), lockM != null && lockM == g, mkC, mkLock)
+        val lockM = ed.snapMark; val tg = ed.t; val mks = ed.project.markers
+        val gr = groups.get(mks, ed.pps)
+        for (gi in 0 until gr.n) {
+            val a = gr.starts[gi]; val b = gr.end(gi, mks.size)
+            val gMid = (mks[a] + mks[b - 1]) / 2
+            val x = phX + ((gMid - tg) * ppsPx).toFloat()
+            if (x < -24.dp.toPx() || x > w + 24.dp.toPx()) continue
+            val near = 1f - sstep(0f, 44.dp.toPx(), abs(x - phX))
+            val lk = lockM != null && lockM >= mks[a] && lockM <= mks[b - 1]
+            if (b - a == 1) drawMarkerGlyph(x, size.height, near, lk, mkC, mkLock)
+            else drawMarkerCluster(x, size.height, b - a, near, lk, mkC, mkLock, mkOn, tm, mkStyle)
         }
     }
 }
@@ -1801,12 +1843,15 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         // keluar group: isi group menyusut ke dalam kapsulnya (kapsul = wadah yang sama, mengecil), level induk kembali di bawahnya
         if (sa != null && !sa.enter) ScopeGhost(ed, sa, prog, above = true)
         // garis putus-putus tipis penanda menembus semua baris (membantu membidik potongan di klip mana pun)
-        val mkLine = cs.secondary
+        val mkLine = cs.secondary; val lineGroups = remember { MkGroups() }
         Canvas(Modifier.fillMaxSize()) {
             val mks = ed.project.markers; if (mks.isEmpty()) return@Canvas
+            val gr = lineGroups.get(mks, ed.pps)
             val w = size.width; val phX = w / 2f; val ppsPx = ed.pps * density; val tg = ed.t; val top = 30.dp.toPx()
             val dash = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
-            for (g in mks) {
+            for (gi in 0 until gr.n) {
+                val a = gr.starts[gi]; if (gr.end(gi, mks.size) - a != 1) continue   // grup rapat: tanpa garis (rapi saat zoom out)
+                val g = mks[a]
                 val x = phX + ((g - tg) * ppsPx).toFloat(); if (x < -4f || x > w + 4f) continue
                 val locked = ed.snapMark == g
                 drawLine(mkLine.copy(alpha = if (locked) .6f else .3f), Offset(x, top), Offset(x, size.height), (if (locked) 2.5f else 1.5f).dp.toPx(), pathEffect = dash)

@@ -279,3 +279,4 @@ Belum dikompilasi (tidak ada toolchain di sini). Kalau build gagal, kirim log `e
 - **Render**: masker rounded-rect di fragment shader (`uCrop*`), jalur Painter ikut (`clipPath`). Tanpa pass/tekstur tambahan.
 - **UI** (`Crop.kt`): tombol Crop di dock + chip Crop di inspektur. Mode crop: media utuh + scrim, seret tepi/sudut, geser bingkai, cubit dua jari, magnet + haptik, chip rasio (Free/Original/Canvas/rasio preset), slider Corners, strip keyframe + tombol kurva. Fit/Fill di inspektur kini mengatur skala/posisi bingkai terlihat.
 - Belum dibuild (tanpa kompiler di sesi ini). Cek: GL shader link, drag di layer berotasi, dan crop di dalam group.
+- Penanda: glyph permata->lingkaran (M3 Expressive) + ringkasan pil berisi jumlah saat zoom out (MkGroups, jarak < 20dp), garis tembus timeline hanya untuk penanda tunggal.
