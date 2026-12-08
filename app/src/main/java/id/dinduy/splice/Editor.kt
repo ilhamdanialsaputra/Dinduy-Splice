@@ -1897,10 +1897,19 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         }
         Ruler(ed, Modifier.fillMaxWidth().height(30.dp).background(tlBg))
         // playhead: batang + kepala. Saat scrub kepala melebar jadi pil berisi waktu; saat play ia menyempit & memanjang.
-        Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(primary))
+        val beat = rememberBeat(ed)
+        Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().graphicsLayer { scaleX = 1f + 1.2f * beat().coerceAtLeast(0f) }.drawBehind {
+            drawRoundRect(androidx.compose.ui.graphics.lerp(primary, tertiary, beat().coerceIn(0f, 1f)), cornerRadius = CornerRadius(size.width / 2f))
+        })
         val headW = (18f + 42f * scrubA).dp; val headH = (18f + 6f * scrubA).dp; val headR = (9f - 4f * playScale * (1f - scrubA) + 3f * scrubA).dp
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; val pp = 1f + .45f * pop.value; scaleX = (1f - .3f * playScale * k) * pp; scaleY = (1f + .15f * playScale * k) * pp }
-            .size(headW, headH).clip(RoundedCornerShape(headR.coerceAtLeast(0.dp))).background(primary), Alignment.Center) {
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; val pp = 1f + .45f * pop.value; translationY = 4.dp.toPx() * beat().coerceAtLeast(0f); scaleX = (1f - .3f * playScale * k) * pp; scaleY = (1f + .15f * playScale * k) * pp }
+            .size(headW, headH).drawBehind {
+                val b = beat()
+                // bentuk diam: lingkaran; play / scrub: kotak membulat; beat: cookie
+                val round = ((9.dp - headR) / 4.dp).coerceIn(0f, 1f)
+                drawBeatHead(center, size.width / 2f, size.height / 2f, 2f + 2f * max(round, scrubA.coerceIn(0f, 1f)), b,
+                    androidx.compose.ui.graphics.lerp(primary, tertiary, b.coerceIn(0f, 1f)))
+            }, Alignment.Center) {
             if (scrubA > .25f) HeadTime(ed, ((scrubA - .25f) / .5f).coerceIn(0f, 1f))
         }
         // gelembung waktu saat titik keyframe di-drag

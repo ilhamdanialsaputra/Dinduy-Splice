@@ -575,6 +575,7 @@ fun KeyScrub(ed: EditorState, id: String) {
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
     val tipStyle = remember(cs.onTertiary) { TextStyle(color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
     val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant; val sec = cs.secondary
+    val beat = rememberBeat(ed)
     val kLift by animateFloatAsState(if (ed.kd?.id == id) 1f else 0f, m.bounce(2), label = "kslift")
     Box(Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
@@ -679,8 +680,10 @@ fun KeyScrub(ed: EditorState, id: String) {
             }
             val bh = size.height
             val pt = if (isVid) 2.dp.toPx() else 28.dp.toPx()
-            drawRoundRect(tert, Offset(half - 2.5.dp.toPx(), pt), Size(5.dp.toPx(), bh - pt - 5.dp.toPx()), CornerRadius(2.5.dp.toPx()))
-            drawRoundRect(tert, Offset(half - 8.dp.toPx(), pt), Size(16.dp.toPx(), 9.dp.toPx()), CornerRadius(4.5.dp.toPx()))   // kepala: ketuk = penanda
+            val b = beat(); val bc = androidx.compose.ui.graphics.lerp(tert, prim, b.coerceIn(0f, 1f))
+            val bw0 = (5f + 4f * b.coerceAtLeast(0f)).dp.toPx()
+            drawRoundRect(bc, Offset(half - bw0 / 2f, pt), Size(bw0, bh - pt - 5.dp.toPx()), CornerRadius(bw0 / 2f))
+            drawBeatHead(Offset(half, pt + 4.5.dp.toPx() + 3.dp.toPx() * b.coerceAtLeast(0f)), 8.dp.toPx(), (4.5f + 3.5f * b.coerceAtLeast(0f)).dp.toPx(), 4f - 2f * b.coerceIn(0f, 1f), b, bc)   // kepala: ketuk = penanda
             val cy = bh - 19.dp.toPx(); val reach = 30.dp.toPx(); val u = ed.kd
             val gs = kGroups(c, cur, w, span, density)
             // garis sambung dihitung dari SEMUA keyframe (bukan hanya yang terlihat): tidak putus saat zoom / geser, dan tetap melintang walau kedua ujungnya di luar layar
