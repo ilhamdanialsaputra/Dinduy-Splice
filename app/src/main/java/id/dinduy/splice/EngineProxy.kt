@@ -178,11 +178,17 @@ object ProxyStore {
     private const val LONG_SIDE = 720
     enum class VSt { NONE, QUEUED, BUILDING, READY, SKIP, FAILED }
     enum class ASt { NONE, QUEUED, BUILDING, READY, ABSENT, FAILED }
+    enum class FSt { NONE, BUILDING, READY }
 
     class Info(
         val path: String, val name: String, val v: VSt, val a: ASt, val progress: Float, val etaMs: Long,
         val msg: String, val attempts: Int, val heavy: Boolean, val reasons: String,
-    )
+        /** frame timeline (filmstrip) direncanakan untuk media ini? */ val fPlanned: Boolean = false,
+        /** frame timeline sedang dibangun? */ val fBuilding: Boolean = false,
+        /** frame timeline sudah siap (atau tidak diperlukan)? */ val fReady: Boolean = true,
+    ) {
+        val allDone: Boolean get() = v == VSt.READY && (a == ASt.READY || a == ASt.ABSENT) && fReady
+    }
 
     private class Rec(val path: String, val key: String) {
         @Volatile var v = VSt.NONE
@@ -202,6 +208,9 @@ object ProxyStore {
         @Volatile var reasons = ""
         @Volatile var lastUse = SystemClock.elapsedRealtime()
         @Volatile var probed = false
+        @Volatile var fr = FSt.NONE
+        @Volatile var fProg = 0f
+        @Volatile var fPlanned = false
         val audioLock = Any()
     }
 
@@ -224,7 +233,7 @@ object ProxyStore {
         val nd = File(ctx.applicationContext.filesDir, "proxy"); nd.mkdirs(); dir = nd; return nd
     }
     private fun key(f: File): String = f.nameWithoutExtension + "_" + f.length()
-    fun init(ctx: Context) { dirOf(ctx); Perf.init(ctx) }
+    fun init(ctx: Context) { dirOf(ctx); Perf.init(ctx); FilmStrip.init(ctx) }
 
     private fun publish(force: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
@@ -265,9 +274,12 @@ object ProxyStore {
     fun infoOf(path: String): Info? {
         val r = recs[path] ?: return null
         val now = SystemClock.elapsedRealtime()
-        val eta = if ((r.v == VSt.BUILDING || r.a == ASt.BUILDING) && r.progress > 0.03f && r.startedAt > 0)
-            ((now - r.startedAt) * (1f - r.progress) / r.progress).toLong() else -1L
-        return Info(path, File(path).name, r.v, r.a, r.progress, eta, r.msg, r.attempts, r.heavy, r.reasons)
+        val fBuilding = r.fr == FSt.BUILDING
+        // progres gabungan: audio / proxy video memakai 80% pertama, frame timeline 20% terakhir (tidak pernah mundur)
+        val prog = if (!r.fPlanned) r.progress else if (r.fr == FSt.READY) 1f else if (fBuilding) .8f + .2f * r.fProg else r.progress * .8f
+        val busy = r.v == VSt.BUILDING || r.a == ASt.BUILDING || fBuilding
+        val eta = if (busy && prog > 0.03f && r.startedAt > 0) ((now - r.startedAt) * (1f - prog) / prog).toLong() else -1L
+        return Info(path, File(path).name, r.v, r.a, prog, eta, r.msg, r.attempts, r.heavy, r.reasons, r.fPlanned, fBuilding, !r.fPlanned || r.fr == FSt.READY)
     }
 
     fun describe(): List<String> {
@@ -305,6 +317,7 @@ object ProxyStore {
         else if (skip.exists() && !r.force) r.v = VSt.SKIP
         if (pcm.exists() && pcm.length() > 0L) { r.a = ASt.READY; r.pcmPath = pcm.path }
         else if (noA.exists()) r.a = ASt.ABSENT
+        if (FilmStrip.isDone(r.path)) r.fr = FSt.READY
     }
 
     /** Idempoten: pastikan media ini dioptimalkan di latar. */
@@ -333,7 +346,8 @@ object ProxyStore {
             if (r.v == VSt.NONE && r.a == ASt.NONE) refreshFromDisk(r, d)
             val vDone = r.v == VSt.READY || r.v == VSt.SKIP
             val aDone = r.a == ASt.READY || r.a == ASt.ABSENT
-            if (vDone && aDone && !(r.force && r.v != VSt.READY)) return
+            val fDone = r.fr == FSt.READY || probes[path]?.hasVideo == false
+            if (vDone && aDone && fDone && !(r.force && r.v != VSt.READY)) return
             if (r.queued || r.v == VSt.BUILDING || r.a == ASt.BUILDING) return
             r.queued = true
             if (r.v == VSt.NONE || r.v == VSt.FAILED) r.v = VSt.QUEUED
@@ -352,6 +366,7 @@ object ProxyStore {
         if (r != null) { r.abort = true; synchronized(queue) { queue.remove(r) } }
         val k = r?.key ?: runCatching { key(File(path)) }.getOrNull() ?: return
         for (ext in arrayOf("mp4", "skip", "pcm", "noaudio", "probe", "tmp", "pcm.tmp")) File(d, "$k.$ext").delete()
+        FilmStrip.removeDisk(path)
         publish(true)
     }
 
@@ -397,7 +412,7 @@ object ProxyStore {
             }
         }
         // hanya yang belum siap
-        val needV = vids.filter { val r = recs[it]; r == null || r.v != VSt.READY }
+        val needV = vids.filter { val r = recs[it]; r == null || r.v != VSt.READY || r.fr != FSt.READY }
         for (it in items) {
             val r = recs[it.path]
             if (r != null && r.a != ASt.READY && r.a != ASt.ABSENT) auds.add(it.path)
@@ -483,6 +498,7 @@ object ProxyStore {
         val pr = probeOf(r.path) ?: throw IOException("Cannot read this media file")
         r.heavy = pr.heavy || r.force
         r.reasons = if (pr.heavy) pr.reasons().joinToString(", ") else if (r.force) "combined load" else ""
+        r.fPlanned = pr.hasVideo && r.fr != FSt.READY && !FilmStrip.isDone(r.path)   // dipasang SEBELUM audio/video supaya progres gabungan tidak mundur
         r.startedAt = SystemClock.elapsedRealtime(); r.progress = 0f
         val doAudio = r.a != ASt.READY && r.a != ASt.ABSENT
         val doVideo = pr.hasVideo && r.heavy && r.v != VSt.READY
@@ -492,7 +508,7 @@ object ProxyStore {
             r.progress = audioW; publish(true)
         }
         if (!pr.hasVideo) { r.v = VSt.SKIP; return }
-        if (!r.heavy) { File(d, r.key + ".skip").createNewFile(); r.v = VSt.SKIP; return }
+        if (!r.heavy) { File(d, r.key + ".skip").createNewFile(); r.v = VSt.SKIP; buildFrames(r, pr); return }
         if (doVideo) {
             r.v = VSt.BUILDING; r.msg = "Building preview proxy"; publish(true)
             val res = buildVideo(r, src, d, pr, if (doAudio) audioW else 0f)
@@ -500,6 +516,23 @@ object ProxyStore {
             r.v = VSt.READY; r.progress = 1f
             notifyReady(r.path)
         }
+        buildFrames(r, pr)
+    }
+
+    /** Frame timeline (filmstrip) ke disk: satu fase lagi di job yang sama, progresnya ikut tampil di layar "Optimizing media". */
+    private fun buildFrames(r: Rec, pr: MediaProbe) {
+        if (r.fr == FSt.READY) return
+        if (FilmStrip.isDone(r.path)) { r.fr = FSt.READY; return }
+        r.fr = FSt.BUILDING; r.fProg = 0f; r.fPlanned = true
+        if (r.startedAt == 0L) r.startedAt = SystemClock.elapsedRealtime()
+        r.msg = "Building timeline frames"; publish(true)
+        try {
+            FilmStrip.prefetch(r.path, pr.dispW, pr.dispH, pr.durUs / 1e6, { f -> r.fProg = f; publish() }) { checkpoint(r) }
+        } catch (e: RetryLater) { r.fr = FSt.NONE; throw e
+        } catch (e: Revoked) { r.fr = FSt.NONE; throw e
+        } catch (e: Throwable) { Diag.warn("frame timeline gagal ${File(r.path).name}", e) }   // tidak fatal: tile tetap diambil on-demand
+        r.fr = FSt.READY; r.fProg = 1f; r.msg = ""
+        FilmStrip.version.intValue++; publish(true)
     }
 
     /** Bangun audio proxy (sekali, aman dari dua thread: worker proxy dan export). */

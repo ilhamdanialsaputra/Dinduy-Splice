@@ -1,6 +1,10 @@
 package id.dinduy.splice
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.ImageBitmap
@@ -10,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentSkipListSet
 import java.util.concurrent.Executors
@@ -34,7 +39,8 @@ object FilmStrip {
     /** naik tiap ada frame baru -> gambar ulang (dibaca di draw scope) */
     val version = mutableIntStateOf(0)
 
-    class Want(val path: String, val ms: Long, val w: Int, val h: Int)
+    /** tolMs = selisih waktu yang masih dianggap "frame yang sama" (setengah langkah kuantisasi) */
+    class Want(val path: String, val ms: Long, val w: Int, val h: Int, val tolMs: Long)
 
     private const val LONG_SIDE = 256
     private val cache = object : LruCache<String, ImageBitmap>(32 * 1024 * 1024) {
@@ -66,10 +72,77 @@ object FilmStrip {
 
     /** Daftar frame yang diperlukan pemilik (satu klip / satu strip). Mengganti daftar lama (latest-wins). */
     fun want(owner: String, list: List<Want>) {
-        val need = list.filter { it.path !in bad && cache.get(key(it.path, it.ms)) == null }
+        val need = list.filter { it.path !in bad && cache.get(key(it.path, it.ms)) == null && !nearHave(it.path, it.ms, it.tolMs) }
         if (need.isEmpty()) { pending.remove(owner); return }
         pending[owner] = need
         kick()
+    }
+
+    /** sudah ada frame (di memori) dalam toleransi tol dari ms? */
+    private fun nearHave(path: String, ms: Long, tol: Long): Boolean {
+        val s = have[path] ?: return false
+        val lo = s.floor(ms); val hi = s.ceiling(ms)
+        return (lo != null && ms - lo <= tol) || (hi != null && hi - ms <= tol)
+    }
+
+    /* ---------- cache disk (dibangun saat "Optimizing media" lewat ProxyStore, dipakai sebagai alas instan) ---------- */
+    @Volatile private var root: File? = null
+    private class DiskIdx(val times: LongArray, val stamp: Long, val complete: Boolean)
+    private val disk = ConcurrentHashMap<String, DiskIdx>()
+    fun init(ctx: Context) { if (root == null) root = File(ctx.applicationContext.filesDir, "filmstrip").apply { mkdirs() } }
+    private fun diskDir(path: String): File? { val r = root ?: return null; val f = File(path); return File(r, f.nameWithoutExtension + "_" + f.length()) }
+    fun isDone(path: String): Boolean = diskDir(path)?.let { File(it, ".done").exists() } ?: false
+    fun removeDisk(path: String) { diskDir(path)?.deleteRecursively(); disk.remove(path) }
+
+    private fun diskIdx(path: String): DiskIdx? {
+        val dir = diskDir(path) ?: return null
+        val cur = disk[path]; val now = SystemClock.elapsedRealtime()
+        if (cur != null && (cur.complete || now - cur.stamp < 2000L)) return cur
+        val names = dir.list() ?: return null
+        val ts = names.mapNotNull { if (it.endsWith(".jpg")) it.removeSuffix(".jpg").toLongOrNull() else null }.sorted().toLongArray()
+        val idx = DiskIdx(ts, now, File(dir, ".done").exists()); disk[path] = idx; return idx
+    }
+    private fun nearestDisk(idx: DiskIdx, ms: Long): Long? {
+        val a = idx.times; if (a.isEmpty()) return null
+        var i = java.util.Arrays.binarySearch(a, ms); if (i >= 0) return a[i]
+        i = -i - 1
+        return when { i <= 0 -> a[0]; i >= a.size -> a[a.size - 1]; else -> if (ms - a[i - 1] <= a[i] - ms) a[i - 1] else a[i] }
+    }
+
+    /**
+     * Bangun frame cache di disk untuk SATU video (blok; dipanggil dari worker ProxyStore, jadi progresnya tampil di
+     * layar "Optimizing media"). Satu frame per sel waktu (>= 0,5 dtk, maks ~200 frame), disimpan JPEG kecil.
+     * Dapat dilanjutkan: file yang sudah ada dilewati. [check] boleh melempar untuk menjeda / membatalkan.
+     */
+    fun prefetch(path: String, w: Int, h: Int, durSec: Double, progress: (Float) -> Unit, check: () -> Unit) {
+        val dir = diskDir(path) ?: return
+        if (File(dir, ".done").exists()) return
+        dir.mkdirs()
+        val dms = (max(durSec, .1) * 1000.0).toLong()
+        val grid = max(500L, ((dms / 200L + 99L) / 100L) * 100L)
+        val n = (dms / grid).toInt() + 1
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(path)
+            val (dw, dh) = scaledDims(w, h, LONG_SIDE)
+            for (i in 0 until n) {
+                check()
+                val ms = min(i * grid + grid / 2, max(0L, dms - 1L))
+                val f = File(dir, "$ms.jpg")
+                if (!f.exists() || f.length() == 0L) {
+                    val b = if (dw > 0) r.getScaledFrameAtTime(ms * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, dw, dh) else r.getFrameAtTime(ms * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (b != null) {
+                        val tmp = File(dir, "$ms.tmp")
+                        tmp.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 72, it) }
+                        if (!tmp.renameTo(f)) tmp.delete()
+                        b.recycle()
+                    }
+                }
+                progress((i + 1f) / n)
+            }
+            File(dir, ".done").writeText(grid.toString())
+            disk.remove(path)
+        } finally { runCatching { r.release() } }
     }
 
     private fun kick() {
@@ -85,11 +158,25 @@ object FilmStrip {
             val e = pending.entries.firstOrNull() ?: return
             val owner = e.key; val list = e.value
             pending.remove(owner, list)
+            // lintasan 1: alas instan dari cache disk (frame terdekat), supaya tile tidak kosong sambil menunggu frame persis
+            for (w in list) {
+                if (w.path in bad || cache.get(key(w.path, w.ms)) != null) continue
+                try {
+                    val idx = diskIdx(w.path) ?: continue
+                    val g = nearestDisk(idx, w.ms) ?: continue
+                    if (cache.get(key(w.path, g)) != null) continue
+                    val bmp = BitmapFactory.decodeFile(File(diskDir(w.path)!!, "$g.jpg").path) ?: continue
+                    cache.put(key(w.path, g), bmp.asImageBitmap())
+                    have.getOrPut(w.path) { ConcurrentSkipListSet() }.add(g)
+                    version.intValue++
+                } catch (t: Throwable) { Diag.warn("FilmStrip disk gagal", t) }
+            }
+            // lintasan 2: frame persis lewat retriever, hanya yang belum tercakup frame terdekat dalam toleransi
             var first = true
             for (w in list) {
                 if (!first && (pending.containsKey(owner) || Perf.backgroundPaused())) break   // daftar baru menggantikan / mulai play
+                if (w.path in bad || cache.get(key(w.path, w.ms)) != null || nearHave(w.path, w.ms, w.tolMs)) continue
                 first = false
-                if (w.path in bad || cache.get(key(w.path, w.ms)) != null) continue
                 try {
                     val r = retr(w.path)
                     val (dw, dh) = scaledDims(w.w, w.h, LONG_SIDE)
@@ -119,7 +206,7 @@ object FilmStrip {
     /** Dipanggil saat editor ditutup. */
     fun release() {
         pending.clear()
-        exec.execute { rets.values.forEach { runCatching { it.release() } }; rets.clear(); cache.evictAll(); have.clear(); bad.clear() }
+        exec.execute { disk.clear(); rets.values.forEach { runCatching { it.release() } }; rets.clear(); cache.evictAll(); have.clear(); bad.clear() }
     }
 }
 
@@ -153,7 +240,7 @@ internal fun DrawScope.drawFilmStrip(owner: String, m: MediaRef, inn: Double, sp
             val xl = x0 + i * tw; val cx = xl + tw / 2f
             val srcT = (inn + ((cx - x0) / pxPerSec) * spd).coerceIn(0.0, srcMax)
             val ms = FilmStrip.bucketMs(srcT, step)
-            wants.add(abs(cx - mid) to FilmStrip.Want(path, ms, m.w, m.h))
+            wants.add(abs(cx - mid) to FilmStrip.Want(path, ms, m.w, m.h, (step * 500.0).toLong()))
             val bmp = FilmStrip.get(path, ms, gap) ?: continue
             val l = floor(xl).toInt(); val r = ceil(xl + tw).toInt()
             drawImage(bmp, dstOffset = IntOffset(l, 0), dstSize = IntSize(max(1, r - l), th.toInt().coerceAtLeast(1)))

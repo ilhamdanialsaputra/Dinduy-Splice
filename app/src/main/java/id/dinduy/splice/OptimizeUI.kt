@@ -81,8 +81,9 @@ fun PreparingPill(ed: EditorState, modifier: Modifier = Modifier) {
 private fun statusOf(i: ProxyStore.Info?): String {
     if (i == null) return "Waiting"
     if (i.v == ProxyStore.VSt.FAILED || i.a == ProxyStore.ASt.FAILED) return "Problem: " + i.msg
+    if (i.fBuilding) return "Building timeline frames " + (i.progress * 100).toInt() + "%"
     if (i.v == ProxyStore.VSt.BUILDING || i.a == ProxyStore.ASt.BUILDING) return (if (i.a == ProxyStore.ASt.BUILDING) "Extracting audio " else "Optimizing ") + (i.progress * 100).toInt() + "%"
-    if (i.v == ProxyStore.VSt.READY && (i.a == ProxyStore.ASt.READY || i.a == ProxyStore.ASt.ABSENT)) return "Ready"
+    if (i.allDone) return "Ready"
     if (i.msg.isNotEmpty()) return i.msg
     return "Waiting"
 }
@@ -109,7 +110,7 @@ private fun OptimizingPage(ed: EditorState) {
     var sum = 0f; var eta = 0L; var anyFail = false
     for ((_, i) in infos) {
         if (i == null) continue
-        val done = i.v == ProxyStore.VSt.READY && (i.a == ProxyStore.ASt.READY || i.a == ProxyStore.ASt.ABSENT)
+        val done = i.allDone
         sum += if (done) 1f else i.progress
         if (i.etaMs > 0) eta += i.etaMs
         if (i.v == ProxyStore.VSt.FAILED || i.a == ProxyStore.ASt.FAILED) anyFail = true
@@ -126,7 +127,7 @@ private fun OptimizingPage(ed: EditorState) {
             Text("Optimizing media", fontSize = 28.sp, fontWeight = FontWeight(800), letterSpacing = (-.6).sp)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Heavy clips are converted to a light preview copy so playback stays smooth. Your export always uses the original files at full quality.",
+                "Heavy clips are converted to a light preview copy and their timeline frames are prepared, so playback and the timeline stay smooth. Your export always uses the original files at full quality.",
                 color = c.onSurfaceVariant, fontSize = 14.sp,
             )
             Spacer(Modifier.height(24.dp))

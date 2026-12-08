@@ -254,7 +254,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     ed.railOpen = focus && ed.clipOf(id)?.type == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
     ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
     // tinggi pas isi: ruang atas 8 (tanpa pegangan) + header 48 + strip animasi 128 + rel 86 + napas bawah 22 (+ nav bar otomatis); tidak ada baris tombol lagi di bawah rel
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 300f, flat = true, morph = true) { InspectorPanel(ed, id, tab, focus) })
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 316f, flat = true, morph = true) { InspectorPanel(ed, id, tab, focus) })
     ed.lockId = id
 }
 
@@ -564,7 +564,7 @@ fun KeyScrub(ed: EditorState, id: String) {
     val tipStyle = remember(cs.onTertiary) { TextStyle(color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
     val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant
     val kLift by animateFloatAsState(if (ed.kd?.id == id) 1f else 0f, m.bounce(2), label = "kslift")
-    Box(Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
+    Box(Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false); ed.touchStart()
             val c0 = ed.clipOf(id) ?: return@awaitEachGesture
@@ -620,7 +620,7 @@ fun KeyScrub(ed: EditorState, id: String) {
             // klip video: frame demi frame MENGGANTIKAN ruler (frame asli di waktunya, ikut zoom/geser); klip lain tetap pakai ruler waktu
             val vm = c.m; val isVid = c.type == "media" && vm != null && vm.kind == "video" && vm.path != null
             if (isVid && vm != null) {
-                val top = 4.dp.toPx(); val th = 24.dp.toPx(); val x0 = half - (cur * p).toFloat(); val x1 = x0 + (c.dur * p).toFloat()
+                val top = 4.dp.toPx(); val th = 40.dp.toPx(); val x0 = half - (cur * p).toFloat(); val x1 = x0 + (c.dur * p).toFloat()
                 drawRoundRect(onV.copy(alpha = .12f), Offset(max(0f, x0), top), Size((min(w, x1) - max(0f, x0)).coerceAtLeast(0f), th), CornerRadius(4.dp.toPx()))
                 translate(0f, top) { drawFilmStrip("ks:$id", vm, c.inn, c.speed, x0, th, p, x0, x1, 0f, w) }
             } else {
