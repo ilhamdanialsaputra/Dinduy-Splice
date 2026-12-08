@@ -87,10 +87,22 @@ object FilmStrip {
 
     /* ---------- cache disk (dibangun saat "Optimizing media" lewat ProxyStore, dipakai sebagai alas instan) ---------- */
     @Volatile private var root: File? = null
+    private const val DISK_VER = "_f2"   // naik bila cara ambil frame berubah: cache lama (keyframe terdekat -> frame berulang) dibuang
+
+    /** Sumber dekode: proxy all-intra bila siap (tiap frame keyframe -> CLOSEST_SYNC sudah tepat & cepat), selain itu file asli. */
+    private class Src(val path: String, val mode: Int)
+    private fun srcOf(path: String): Src {
+        val px = runCatching { ProxyStore.lookup(path) }.getOrNull()
+        return if (px != null && File(px).exists()) Src(px, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        else Src(path, MediaMetadataRetriever.OPTION_CLOSEST)   // file asli bisa berkeyframe jarang (4-10 dtk): wajib frame akurat
+    }
     private class DiskIdx(val times: LongArray, val stamp: Long, val complete: Boolean)
     private val disk = ConcurrentHashMap<String, DiskIdx>()
-    fun init(ctx: Context) { if (root == null) root = File(ctx.applicationContext.filesDir, "filmstrip").apply { mkdirs() } }
-    private fun diskDir(path: String): File? { val r = root ?: return null; val f = File(path); return File(r, f.nameWithoutExtension + "_" + f.length()) }
+    fun init(ctx: Context) {
+        if (root == null) root = File(ctx.applicationContext.filesDir, "filmstrip").apply { mkdirs() }
+        runCatching { root?.listFiles()?.forEach { if (it.isDirectory && !it.name.endsWith(DISK_VER)) it.deleteRecursively() } }   // buang cache format lama
+    }
+    private fun diskDir(path: String): File? { val r = root ?: return null; val f = File(path); return File(r, f.nameWithoutExtension + "_" + f.length() + DISK_VER) }
     fun isDone(path: String): Boolean = diskDir(path)?.let { File(it, ".done").exists() } ?: false
     fun removeDisk(path: String) { diskDir(path)?.deleteRecursively(); disk.remove(path) }
 
@@ -123,14 +135,15 @@ object FilmStrip {
         val n = (dms / grid).toInt() + 1
         val r = MediaMetadataRetriever()
         try {
-            r.setDataSource(path)
+            val src = srcOf(path)
+            r.setDataSource(src.path)
             val (dw, dh) = scaledDims(w, h, LONG_SIDE)
             for (i in 0 until n) {
                 check()
                 val ms = min(i * grid + grid / 2, max(0L, dms - 1L))
                 val f = File(dir, "$ms.jpg")
                 if (!f.exists() || f.length() == 0L) {
-                    val b = if (dw > 0) r.getScaledFrameAtTime(ms * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, dw, dh) else r.getFrameAtTime(ms * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    val b = if (dw > 0) r.getScaledFrameAtTime(ms * 1000L, src.mode, dw, dh) else r.getFrameAtTime(ms * 1000L, src.mode)
                     if (b != null) {
                         val tmp = File(dir, "$ms.tmp")
                         tmp.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 72, it) }
@@ -154,8 +167,10 @@ object FilmStrip {
 
     private fun loop() {
         while (true) {
-            if (Perf.backgroundPaused()) { if (pending.isEmpty()) return; Thread.sleep(300); continue }
-            val e = pending.entries.firstOrNull() ?: return
+            // hanya play / export yang menghentikan; panas cukup memperlambat (dekode thumbnail kecil & murah, dulu thermal>=3 membuat tile tak pernah ter-update)
+            if (Perf.playing || Perf.exporting) { if (pending.isEmpty()) return; Thread.sleep(300); continue }
+            val e = pending.entries.firstOrNull { it.key.startsWith("ks:") } ?: pending.entries.firstOrNull() ?: return   // strip inspektur (yang sedang dibuka) didahulukan
+            if (Perf.hot()) Thread.sleep(60)
             val owner = e.key; val list = e.value
             pending.remove(owner, list)
             // lintasan 1: alas instan dari cache disk (frame terdekat), supaya tile tidak kosong sambil menunggu frame persis
@@ -174,21 +189,27 @@ object FilmStrip {
             // lintasan 2: frame persis lewat retriever, hanya yang belum tercakup frame terdekat dalam toleransi
             var first = true
             for (w in list) {
-                if (!first && (pending.containsKey(owner) || Perf.backgroundPaused())) break   // daftar baru menggantikan / mulai play
+                if (!first) {   // daftar baru yang beda sasaran menggantikan / mulai play
+                    if (Perf.playing || Perf.exporting) break
+                    val np = pending[owner]
+                    if (np != null && np.firstOrNull()?.let { h -> list.none { it.path == h.path && it.ms == h.ms } } == true) break
+                    if (Perf.hot()) Thread.sleep(40)
+                }
                 if (w.path in bad || cache.get(key(w.path, w.ms)) != null || nearHave(w.path, w.ms, w.tolMs)) continue
                 first = false
                 try {
-                    val r = retr(w.path)
+                    val src = srcOf(w.path)
+                    val r = retr(src.path)
                     val (dw, dh) = scaledDims(w.w, w.h, LONG_SIDE)
                     val us = w.ms * 1000L
-                    val b = if (dw > 0) r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, dw, dh) else r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    val b = if (dw > 0) r.getScaledFrameAtTime(us, src.mode, dw, dh) else r.getFrameAtTime(us, src.mode)
                     if (b != null) {
                         cache.put(key(w.path, w.ms), b.asImageBitmap())
                         have.getOrPut(w.path) { ConcurrentSkipListSet() }.add(w.ms)
                         version.intValue++
                     }
                 } catch (t: Throwable) {
-                    bad.add(w.path); rets.remove(w.path)?.let { runCatching { it.release() } }
+                    bad.add(w.path); rets.remove(srcOf(w.path).path)?.let { runCatching { it.release() } }; rets.remove(w.path)?.let { runCatching { it.release() } }
                     Diag.warn("FilmStrip dekode gagal: ${w.path}", t)
                 }
             }
