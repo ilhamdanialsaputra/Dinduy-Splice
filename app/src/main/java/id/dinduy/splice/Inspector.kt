@@ -617,27 +617,36 @@ fun KeyScrub(ed: EditorState, id: String) {
         Canvas(Modifier.fillMaxSize()) {
             val c = ed.clipOf(id) ?: return@Canvas
             val w = size.width; val half = w / 2; val cur = (ed.tc - c.start).coerceIn(0.0, c.dur); val p = w / span
+            // klip video: frame demi frame MENGGANTIKAN ruler (frame asli di waktunya, ikut zoom/geser); klip lain tetap pakai ruler waktu
+            val vm = c.m; val isVid = c.type == "media" && vm != null && vm.kind == "video" && vm.path != null
+            if (isVid && vm != null) {
+                val top = 4.dp.toPx(); val th = 24.dp.toPx(); val x0 = half - (cur * p).toFloat(); val x1 = x0 + (c.dur * p).toFloat()
+                drawRoundRect(onV.copy(alpha = .12f), Offset(max(0f, x0), top), Size((min(w, x1) - max(0f, x0)).coerceAtLeast(0f), th), CornerRadius(4.dp.toPx()))
+                translate(0f, top) { drawFilmStrip("ks:$id", vm, c.inn, c.speed, x0, th, p, x0, x1, 0f, w) }
+            } else {
             val stp = doubleArrayOf(.1, .2, .5, 1.0, 2.0, 5.0, 10.0, 30.0).firstOrNull { it * (p / density) >= 60 } ?: 60.0
-            var i = ceil((cur - half / p) / stp).toInt()
-            while (i * stp <= cur + half / p) {
-                val t = i * stp
-                if (t >= 0 && t <= c.dur + 1e-6) {
-                    val x = half + ((t - cur) * p).toFloat()
-                    drawCircle(onV.copy(alpha = .45f), 2.dp.toPx(), Offset(x, 6.dp.toPx()))
-                    val lbl = String.format(if (stp < 1) "%.1fs" else "%.0fs", t); val r = tm.measure(lbl, style)
-                    drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 10.dp.toPx()), style)
+                var i = ceil((cur - half / p) / stp).toInt()
+                while (i * stp <= cur + half / p) {
+                    val t = i * stp
+                    if (t >= 0 && t <= c.dur + 1e-6) {
+                        val x = half + ((t - cur) * p).toFloat()
+                        drawCircle(onV.copy(alpha = .45f), 2.dp.toPx(), Offset(x, 6.dp.toPx()))
+                        val lbl = String.format(if (stp < 1) "%.1fs" else "%.0fs", t); val r = tm.measure(lbl, style)
+                        drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 10.dp.toPx()), style)
+                    }
+                    i++
                 }
-                i++
             }
             val bh = size.height
-            drawRoundRect(tert, Offset(half - 2.5.dp.toPx(), 28.dp.toPx()), Size(5.dp.toPx(), bh - 33.dp.toPx()), CornerRadius(2.5.dp.toPx()))
+            val pt = if (isVid) 2.dp.toPx() else 28.dp.toPx()
+            drawRoundRect(tert, Offset(half - 2.5.dp.toPx(), pt), Size(5.dp.toPx(), bh - pt - 5.dp.toPx()), CornerRadius(2.5.dp.toPx()))
             val cy = bh - 19.dp.toPx(); val reach = 30.dp.toPx(); val u = ed.kd
             val gs = kGroups(c, cur, w, span, density)
             // garis sambung dihitung dari SEMUA keyframe (bukan hanya yang terlihat): tidak putus saat zoom / geser, dan tetap melintang walau kedua ujungnya di luar layar
             val ats = kfTimesVisible(c).sorted(); val lo = -40.dp.toPx(); val hi = w + 40.dp.toPx()
             for (k in 0 until ats.size - 1) {
                 val xa = (half + ((ats[k] - cur) * p).toFloat()).coerceIn(lo, hi); val xb = (half + ((ats[k + 1] - cur) * p).toFloat()).coerceIn(lo, hi)
-                if (xb - xa > .5f) drawLine(tert.copy(alpha = .35f), Offset(xa, cy), Offset(xb, cy), 2.5.dp.toPx(), StrokeCap.Butt)
+                if (xb - xa > .5f) drawLine(tert.copy(alpha = .6f), Offset(xa, cy), Offset(xb, cy), 2.5.dp.toPx(), StrokeCap.Butt)
             }
             for (g in gs) {
                 val isDrag = u != null && u.id == id && g.ts.any { gt -> u.ts.any { abs(it + u.delta - gt) < .0015 } }

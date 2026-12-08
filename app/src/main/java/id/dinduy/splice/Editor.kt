@@ -497,7 +497,7 @@ class EditorState(val app: AppState, first: Project) {
             }
         }
     }
-    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); stackJob?.cancel(); exportWatch?.cancel(); engine.onPreparing = null; audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders() }
+    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); stackJob?.cancel(); exportWatch?.cancel(); engine.onPreparing = null; audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders(); FilmStrip.release() }
 
     /* ---------- props / keyframes ---------- */
     fun setProp(id: String, k: String, v: Double) {
@@ -1337,6 +1337,11 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
                 var i = max(0, (viewL / tw).toInt() - 1); val last = min(((size.width / tw).toInt() + 1), (viewR / tw).toInt() + 1)
                 while (i <= last) { translate(i * tw, 0f) { with(painter) { draw(Size(tw, ih)) } }; i++ }
             }
+        }
+        // video: frame demi frame (tile = frame asli di waktu sumbernya; ikut zoom). Thumbnail tunggal di atas jadi alas selama frame belum siap.
+        if (mr != null && mr.kind == "video" && mr.path != null) Canvas(Modifier.fillMaxSize()) {
+            val viewL = ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff; val viewR = viewL + ed.tlWpx
+            drawFilmStrip(c.id, mr, c.inn, c.speed, -winOff.toFloat(), size.height, ed.pps * dn, 0f, size.width, viewL.toFloat(), viewR.toFloat())
         }
         if (bad) Box(Modifier.fillMaxSize().background(cs.errorContainer.copy(alpha = .75f)))
 
