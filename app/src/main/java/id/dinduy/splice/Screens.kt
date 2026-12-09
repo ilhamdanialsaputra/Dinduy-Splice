@@ -250,17 +250,22 @@ class Rubber {
 
     suspend fun run(to: Float, o: Rect, W: Float, H: Float, list: Boolean) {
         val open = to > .5f
-        val farL = o.left >= W - o.right; val farT = o.top >= H - o.bottom
+        // seberapa "jauh" tiap sisi dari tepi layar dibanding sisi lawannya (0 = sama / dekat, 1 = jelas lebih jauh).
+        // Dulu biner (left >= W - right): kartu yang tepat di TENGAH (carousel Continue) jatuh ke salah satu cabang cuma karena selisih pembulatan 1 px,
+        // jadi satu sisi pakai pegas lambat & sisi lawannya pegas cepat -> wadah miring ke kiri / kanan dan sisi yang telat "menyentak" di akhir.
+        // Sekarang kontinu: kartu di tengah = kedua sisi pegas identik (simetris); kartu jelas di satu sisi = sama seperti sebelumnya.
+        fun far(d: Float, other: Float) = sstep(0f, .3f, ((d - other) / max(max(d, other), 1f)).coerceIn(0f, 1f))
+        fun mix(a: Float, b: Float, f: Float) = a + (b - a) * f
         // sisi yang menempuh jarak jauh = berat & lembek: tertinggal, lalu tiba dengan kecepatan menurun halus (tidak menabrak tepi layar)
-        // lebih cepat (kekakuan naik ~1.6x) dan redaman lebih tinggi: nyaris tanpa overshoot di sisi tutup, jadi tidak ada gerak balik / patah di ujung
-        fun x(far: Boolean) = if (open) { if (far) sp(.95f, if (list) 330f else 350f) else sp(if (list) .7f else .84f, 600f) }
-            else { if (far) sp(.9f, 460f) else sp(.92f, 560f) }
-        fun y(far: Boolean) = if (open) { if (far) sp(.93f, if (list) 320f else 340f) else sp(.86f, 640f) }
-            else { if (far) sp(.9f, 450f) else sp(.92f, 540f) }
+        fun x(f: Float) = if (open) sp(mix(if (list) .7f else .84f, .95f, f), mix(600f, if (list) 330f else 350f, f))
+            else sp(mix(.92f, .9f, f), mix(560f, 460f, f))
+        fun y(f: Float) = if (open) sp(mix(.86f, .93f, f), mix(640f, if (list) 320f else 340f, f))
+            else sp(mix(.92f, .9f, f), mix(540f, 450f, f))
+        val dL = o.left; val dR = W - o.right; val dT = o.top; val dB = H - o.bottom
         kotlinx.coroutines.coroutineScope {
             launch { main.animateTo(to, if (open) sp(.82f, 400f) else sp(.92f, 520f)) }
-            launch { l.animateTo(to, x(farL)) }; launch { r.animateTo(to, x(!farL)) }
-            launch { t.animateTo(to, y(farT)) }; launch { b.animateTo(to, y(!farT)) }
+            launch { l.animateTo(to, x(far(dL, dR))) }; launch { r.animateTo(to, x(far(dR, dL))) }
+            launch { t.animateTo(to, y(far(dT, dB))) }; launch { b.animateTo(to, y(far(dB, dT))) }
         }
     }
 }
@@ -461,7 +466,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                 var b = bounds()
                 val sb = MorphHub.safeBottomFab   // tujuan: bebas FAB. Saat membuka (terlihat) pemicunya lebih longgar supaya kartu yang sudah jelas terlihat tidak ikut tergeser.
                 if (b != null && (b.bottom < MorphHub.safeTop || b.top > MorphHub.safeBottom)) jumped = true   // sepenuhnya di luar zona aman -> taruh di tengah
-                if (b != null && sb > MorphHub.safeTop && (jumped || !MorphHub.inSafe(b, strict = !animated))) {
+                if (b != null && sb > MorphHub.safeTop && (jumped || !MorphHub.inSafe(b, strict = true))) {
                     val zoneH = sb - MorphHub.safeTop
                     // loncat = taruh di tengah zona aman; hanya terpotong = geser sampai utuh (atas terpotong -> turun, bawah terpotong -> naik sampai lega dari FAB)
                     val dy = if (jumped) b.center.y - (MorphHub.safeTop + sb) / 2f
@@ -790,7 +795,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
                     onClick(cardB())
                 }
                 // kartu terpotong tepi atas / bawah / header: geser cepat dulu sampai penuh terlihat, baru buka (morph mulai dari kartu utuh)
-                if (MorphHub.inSafe(cardB())) go() else scope.launch { MorphHub.reveal?.invoke(p.id, true); go() }
+                if (MorphHub.inSafe(cardB(), strict = true)) go() else scope.launch { MorphHub.reveal?.invoke(p.id, true); go() }
             }
         })) {
         CardBody(kind, p, CardTone(bg, on), chk, { ratioA.value }, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) { ProjectThumb(app, p, Modifier.fillMaxSize()) }
