@@ -2454,7 +2454,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
     val view = androidx.compose.ui.platform.LocalView.current
     val sh = LocalConfiguration.current.screenHeightDp; val dnS = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawRect(cs.surface, alpha = MorphHub.surfaceAlpha()) }) {
-        val H = maxHeight; val topH = statusTop() + 62.dp
+        val H = maxHeight; val boxW = maxWidth; val topH = statusTop() + 62.dp
         Column(Modifier.fillMaxSize()) {
             // transisi dari New project: top bar turun, wadah stage menunggu wadah morph tiba
             Box(Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.05f, .6f, e); translationY = -(1f - e) * 56.dp.toPx() }) { EditorTop(ed, onBack) }
@@ -2518,7 +2518,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             // sheet morph tidak punya latar: bila kanvas pendek (mis. 16:9) ruang di bawahnya longgar, jadi sheet dipertinggi sebatas sisa ruang itu
             // dan isinya dibesarkan per komponen (sheetScale), bukan sekadar dipertinggi. Kanvas tinggi (9:16, 4:5) = ukuran dasar seperti biasa.
             val cvAsp = ed.project.canvas.h.toFloat() / ed.project.canvas.w
-            val room = H.value - topH.value - (maxWidth.value * cvAsp + 12f) - navDp
+            val room = H.value - topH.value - (boxW.value * cvAsp + 12f) - navDp
             val baseDp = spec?.dp ?: 0f
             val sheetScale = if (spec != null && spec.morph && baseDp > 0f) min(room / baseDp, (limDp - navDp) / baseDp).coerceIn(1f, 1.75f) else 1f
             val mainDp = if (spec != null) min(spec.dp?.let { it * sheetScale + navDp } ?: (H.value * spec.frac), limDp) else 0f
