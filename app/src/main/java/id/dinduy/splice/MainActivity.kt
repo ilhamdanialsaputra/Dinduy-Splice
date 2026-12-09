@@ -1,6 +1,9 @@
 package id.dinduy.splice
 
+import android.net.Uri
 import android.os.Bundle
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.spring
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
@@ -58,13 +61,18 @@ import kotlinx.coroutines.launch
 /** Navigasi = daftar halaman sederhana (tanpa library). Satu Activity. */
 sealed class Page(val origin: Rect?) {
     var closing by mutableStateOf(false)
+    /** progress of a slide page (0 = off-screen, 1 = in place): the layer below reads it for its parallax / dim / scale */
+    var slideP by mutableFloatStateOf(0f)
+    /** Settings & Diagnostics slide in horizontally over the page below instead of rising from the bottom */
+    val slide: Boolean get() = this is Prefs || this is Diagnostics
     val fromColor: androidx.compose.ui.graphics.Color? = MorphHub.takeColor()
     val fromRadius: Float = MorphHub.takeRadius()
     val ghost: (@Composable () -> Unit)? = MorphHub.takeGhost()
     val list: Boolean = MorphHub.takeList()
     val badge: (@Composable () -> Unit)? = MorphHub.takeBadge()
     val badgeRect: Rect? = MorphHub.takeBadgeRect()
-    class New(val assetIds: List<String>, origin: Rect?) : Page(origin)
+    /** New project: system photo picker already returned [uris]; the files are imported and optimized, then the editor opens. */
+    class New(val uris: List<Uri>) : Page(null)
     /** instant = langsung penuh tanpa animasi masuk (project baru: halaman "New project" sudah menutupi layar). */
     class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
@@ -121,14 +129,19 @@ private fun Root() {
             try { flow.collect { back.snapTo(it.progress) }; pages.lastOrNull()?.let { close(it) }; back.snapTo(0f) }
             catch (e: CancellationException) { back.animateTo(0f); throw e }
         }
+        // how far the layer at index i is pushed back by a slide page above it (-1 = home)
+        val under: (Int) -> Float = { i ->
+            val up = pages.getOrNull(i + 1)
+            if (up != null && up.slide) up.slideP * (1f - (if (i + 1 == pages.lastIndex) back.value else 0f) * .9f) else 0f
+        }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim)) {
-            Box(Modifier.fillMaxSize()) {
-                MainScreen(app, { p, r -> open(Page.Edit(p, r)) }, { ids, r -> open(Page.New(ids, r)) }, { open(Page.Prefs(null)) })
+            Box(Modifier.fillMaxSize().parallaxUnder { under(-1) }) {
+                MainScreen(app, { p, r -> open(Page.Edit(p, r)) }, { uris -> open(Page.New(uris)) }, { open(Page.Prefs(null)) })
             }
             pages.toList().forEachIndexed { idx, page ->
                 key(page) {
                     val isTop = idx == pages.lastIndex
-                    PageLayer(page, if (isTop) back.value else 0f, (page as? Page.Edit)?.let { e ->
+                    PageLayer(page, if (isTop) back.value else 0f, { under(idx) }, (page as? Page.Edit)?.let { e ->
                         // gambar terbang = persis gambar kartu: provider thumbnail yang sama (bukan frame preview) dan project TERKINI dari editor (bukan snapshot saat dibuka)
                         ThumbSpec({ editor?.takeIf { it.project.id == e.project.id }?.project ?: e.project }, app.thumbs, e.shared,
                             { MorphHub.cards[e.project.id]?.thumb?.invoke() }, { e.stage }, { editor?.takeIf { it.project.id == e.project.id }?.let { it.stageLive || it.glFailed } ?: true })
@@ -139,11 +152,8 @@ private fun Root() {
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
-                            // FAB -> langsung pilih media; rasio proyek ikut media pertama. Halaman pilih media TETAP ada di bawah sampai editor selesai tampil (lihat onHandoff)
-                            is Page.New -> NewMediaPage(app, { close(page) }) { np ->
-                                scope.launch { repo.save(np) }
-                                open(Page.Edit(np, null, null, true))
-                            }
+                            // FAB -> pemilih media Android -> layar optimize -> editor. Layar optimize TETAP ada di bawah sampai editor selesai tampil (lihat onHandoff)
+                            is Page.New -> PrepareScreen(app, page.uris, { page.closing }, { close(page) }) { np -> open(Page.Edit(np, null, null, true)) }
                             is Page.Edit -> {
                                 val ed = remember(page) { EditorState(app, page.project) }
                                 DisposableEffect(ed) { editor = ed; onDispose { ed.dispose() } }
@@ -173,6 +183,20 @@ private fun Root() {
     }
 }
 
+/** Layer di bawah halaman slide: bergeser ke kiri (parallax), mengecil sedikit, sudutnya membulat dan meredup selagi halaman baru menutupinya. */
+private fun Modifier.parallaxUnder(u: () -> Float): Modifier = this.graphicsLayer {
+    val q = u().coerceIn(0f, 1f)
+    if (q > 0f) {
+        translationX = -size.width * .26f * q
+        val k = 1f - .07f * q; scaleX = k; scaleY = k
+        shape = RoundedCornerShape((32f * q).dp); clip = true
+    }
+}.drawWithContent {
+    drawContent()
+    val q = u().coerceIn(0f, 1f)
+    if (q > 0f) drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = .34f * q))
+}
+
 /** Wadah morph dengan radius tiap sudut sendiri: sudut ikut melar/tertinggal bersama dua sisi yang membentuknya. */
 class RubberShape(val rc: Rect, val tl: Float, val tr: Float, val br: Float, val bl: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
@@ -192,7 +216,7 @@ class ThumbSpec(val project: () -> Project, val frames: FrameProvider, val share
  * Halaman yang dibuka tanpa kartu (project baru) tetap morph balik ke kartunya saat ditutup.
  */
 @Composable
-private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (Boolean) -> Unit, onGone: () -> Unit, content: @Composable () -> Unit) {
+private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: ThumbSpec?, onHandoff: (Boolean) -> Unit, onGone: () -> Unit, content: @Composable () -> Unit) {
     val m = LocalMotion.current; val dn = LocalDensity.current.density; val rb = MorphHub.rubber
     val edit = page as? Page.Edit
     val openMorph = page.origin?.let { it.width > 0f } == true
@@ -205,6 +229,9 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
     var badge by remember { mutableStateOf(page.badge) }
     var badgeSrc by remember { mutableStateOf(page.badgeRect) }
     val instant = edit?.instant == true
+    val slide = page.slide; val focus = page is Page.New
+    // slide: spring hampir kritis (nyaris tanpa overshoot, supaya tepi halaman tidak membuka celah); lainnya: pegas ekspresif bawaan
+    val spec: FiniteAnimationSpec<Float> = if (slide) remember { spring<Float>(.92f, 300f, .001f) } else m.spatial(3)
     val nm = edit?.fromNew
     val local = remember { Animatable(if (instant) 1f else 0f) }
     val enter = remember { Animatable(if (instant && nm == null) 0f else 1f) }
@@ -214,6 +241,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
     // sumber terkini: wadah selalu menuju/menguncup ke posisi kartu SEKARANG
     val liveO: () -> Rect? = { edit?.let { e -> MorphHub.live[e.project.id]?.takeIf { it.width > 1f && it.height > 1f } } ?: src }
 
+    LaunchedEffect(page) { snapshotFlow { local.value }.collect { page.slideP = it.coerceIn(0f, 1f) } }
     LaunchedEffect(Unit) {
         if (openMorph) {
             val s = snapshotFlow { win.value }.first { it.width > 0 }
@@ -226,7 +254,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
                 withTimeoutOrNull(700) { snapshotFlow { thumb?.live?.invoke() ?: true }.first { it } }
                 if (MorphHub.nm === nm) { nm.ovA.animateTo(0f, tween(180)); if (MorphHub.nm === nm) onHandoff(true) }
             } else { enter.animateTo(1f, m.eff(2)); if (!page.closing) onHandoff(true) }   // pilih media -> editor: setelah editor tampil penuh, halaman pilih media dilepas
-        } else local.animateTo(1f, m.spatial(3))
+        } else local.animateTo(1f, spec)
     }
     LaunchedEffect(page.closing) {
         if (!page.closing) return@LaunchedEffect
@@ -249,7 +277,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
             // mendarat: kartu asli tampil dulu di bawah wadah (identik), tunggu 2 frame, baru lepas halaman (pelepasan editor yang berat tidak lagi terlihat sebagai kedip)
             MorphHub.landed = true
             withFrameNanos { }; withFrameNanos { }
-        } else local.animateTo(0f, m.spatial(3))
+        } else local.animateTo(0f, spec)
         onGone()
     }
 
@@ -260,7 +288,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
         val oo = liveO()
         if (morph && oo != null) { val cr = rb.rect(oo, W, H); Triple(cr.center.x - W / 2f, cr.center.y - H / 2f, .84f + .16f * rb.main.value) } else Triple(0f, 0f, 1f)
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { win.value = it; MorphHub.winW = it.width.toFloat(); MorphHub.winH = it.height.toFloat() }) {
+    Box(Modifier.fillMaxSize().parallaxUnder(under).onSizeChanged { win.value = it; MorphHub.winW = it.width.toFloat(); MorphHub.winH = it.height.toFloat() }) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val W = size.width; val H = size.height; val bs = 1f - .1f * backP
             val oo = liveO()
@@ -269,6 +297,16 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
                 shape = RubberShape(cr, cornerR(fr, (rb.l.value + rb.t.value) / 2f) + bk, cornerR(fr, (rb.r.value + rb.t.value) / 2f) + bk,
                     cornerR(fr, (rb.r.value + rb.b.value) / 2f) + bk, cornerR(fr, (rb.l.value + rb.b.value) / 2f) + bk)
                 clip = true; scaleX = bs; scaleY = bs
+            } else if (slide) {
+                // geser horizontal dari tepi kanan; sudut depan membulat lalu meluruskan saat tiba
+                val q = local.value.coerceIn(0f, 1f); val rr = ((1f - q) * 44f).dp; val br = (backP * 32f).dp
+                translationX = (1f - q) * W + backP * W * .05f; scaleX = bs; scaleY = bs
+                clip = true; shape = RoundedCornerShape(topStart = rr, bottomStart = rr, topEnd = br, bottomEnd = br)
+            } else if (focus) {
+                // layar persiapan: tumbuh dari tengah (fade-through + sedikit membal), tanpa naik dari bawah
+                val q = local.value
+                alpha = (q * 1.6f).coerceIn(0f, 1f); val k = (.9f + .1f * q) * bs; scaleX = k; scaleY = k
+                clip = true; shape = RoundedCornerShape((((1f - q.coerceIn(0f, 1f)) * 40f) + backP * 28f).coerceAtLeast(0f).dp)
             } else {
                 val q = local.value
                 translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
@@ -278,6 +316,8 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 alpha = if (morph) sstep(.18f, .8f, rb.main.value) else enter.value
+                // isi halaman slide tertinggal sedikit di belakang tepinya: ada kedalaman, bukan satu papan datar
+                if (slide) translationX = (1f - local.value.coerceIn(0f, 1f)) * size.width * .16f
             }.drawWithContent {
                 val (dx, dy, s) = xf(size.width, size.height)
                 if (dx == 0f && dy == 0f && s == 1f) drawContent()

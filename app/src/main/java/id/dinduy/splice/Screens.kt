@@ -29,7 +29,14 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.ui.graphics.TransformOrigin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -98,6 +105,8 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     var settings by mutableStateOf(Settings())
     var loaded by mutableStateOf(false)
     var importing by mutableIntStateOf(0)
+    /** the first-launch reveal of the home screen has played: later scrolls must not replay it */
+    var homeIntroDone by mutableStateOf(false)
     val homeSel = mutableStateListOf<String>()
     var homeList by mutableStateOf(false)
     var homeSearch by mutableStateOf(false); var homeQuery by mutableStateOf("")
@@ -113,7 +122,22 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
             try { repo.saveAsset(importUri(ctx, u)) } catch (e: Throwable) { Toasts.show(if (e is java.io.IOException) friendly(e) else "Could not read that file") } finally { importing-- }
         }
     }
-    fun delete(ids: List<String>) = scope.launch { repo.delete(ids) }
+    /** Delete projects. Media that was imported only for them (not in the library, not used by another project) is removed with them. */
+    fun delete(ids: List<String>) = scope.launch {
+        val gone = projects.filter { it.id in ids }
+        repo.delete(ids)
+        val keep = HashSet<String>()
+        assets.forEach { a -> a.path?.let { keep.add(it) } }
+        projects.filter { it.id !in ids }.forEach { p -> p.leafClips().forEach { c -> c.m?.path?.let { keep.add(it) } } }
+        val root = ctx.filesDir.path
+        withContext(Dispatchers.IO) {
+            for (p in gone) for (c in p.leafClips()) {
+                val m = c.m ?: continue; val path = m.path ?: continue
+                if (path in keep || !path.startsWith(root)) continue
+                ProxyStore.remove(ctx, path); runCatching { File(path).delete() }; m.thumb?.let { runCatching { File(it).delete() } }
+            }
+        }
+    }
     /** Hapus aset media beserta file, proxy, dan cache-nya. */
     fun deleteAssets(ids: List<String>) = scope.launch {
         val gone = assets.filter { it.id in ids }
@@ -258,30 +282,12 @@ class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
 @Composable fun navBottom() = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 @Composable
-fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, modifier: Modifier = Modifier, onClick: (Rect) -> Unit) {
-    val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val dn = androidx.compose.ui.platform.LocalDensity.current.density; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val sc by animateFloatAsState(if (visible) 1f else 0f, m.bounce(2), label = "fabs")
     val rad by animateDpAsState(if (minimized) 32.dp else 22.dp, m.bounce(2), label = "fabr")
     CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
-        MorphSurface({
-            val r = holder[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero
-            MorphHub.color = c.primaryContainer; MorphHub.radius = rad.value * dn; MorphHub.fabOpen = true
-            MorphHub.ghost = {
-                CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
-                    Box(Modifier.fillMaxSize(), Alignment.Center) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Ic(icon, size = 28.dp)
-                            if (!minimized) Text(label, Modifier.padding(start = 12.dp), fontWeight = FontWeight(700), fontSize = 17.sp, maxLines = 1)
-                        }
-                    }
-                }
-            }
-            onClick(r)
-        }, modifier.graphicsLayer {
-                scaleX = sc; scaleY = sc; translationY = (1f - sc) * 28.dp.toPx()
-                // wadah morph menggambar tombol ini sendiri; tombol asli langsung disembunyikan supaya tidak ada dua lapisan bertumpuk
-                alpha = if (MorphHub.fabOpen) 0f else 1f
-            }.onGloballyPositioned { holder[0] = it }.height(64.dp).defaultMinSize(minWidth = 64.dp),
+        MorphSurface({ hap.click(); onClick() }, modifier.graphicsLayer { scaleX = sc; scaleY = sc; translationY = (1f - sc) * 28.dp.toPx() }.height(64.dp).defaultMinSize(minWidth = 64.dp),
             rest = rad, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
             Row(Modifier.animateContentSize(m.spatial(2)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(icon, transitionSpec = { scaleIn(m.bounce(2), .2f) togetherWith scaleOut(m.spatial(2), .2f) }, label = "fabi") { ic -> Ic(ic, size = 28.dp) }
@@ -293,21 +299,29 @@ fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, 
     }
 }
 
+/** Android photo picker (system UI). The picked files are copied into the new project by [PrepareScreen]; nothing is kept in a media library. */
+@Composable
+fun rememberNewPicker(onPicked: (List<Uri>) -> Unit): () -> Unit {
+    val cb by rememberUpdatedState(onPicked)
+    val l = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) cb(it) }
+    return { l.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+}
+
 /* ================= main (satu layar: Proyek + panel samping) ================= */
 
 @Composable
-fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<String>, Rect?) -> Unit, openSettings: () -> Unit) {
+fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<Uri>) -> Unit, openSettings: () -> Unit) {
     val scope = rememberCoroutineScope(); val c = MaterialTheme.colorScheme
     var fabMin by remember { mutableStateOf(false) }
-    val drawer = rememberDrawerState(DrawerValue.Closed); val pick = rememberPicker(app)
+    val drawer = rememberDrawerState(DrawerValue.Closed); val pickNew = rememberNewPicker(openNew)
     ModalNavigationDrawer(
-        drawerContent = { HomeDrawer(onClose = { scope.launch { drawer.close() } }, onImport = pick, onSettings = openSettings) },
+        drawerContent = { HomeDrawer(onClose = { scope.launch { drawer.close() } }, onImport = pickNew, onSettings = openSettings) },
         modifier = Modifier.fillMaxSize(), drawerState = drawer, gesturesEnabled = app.homeSel.isEmpty() && !app.homeSearch,
     ) {
         Box(Modifier.fillMaxSize().background(c.surface)) {
-            HomeTab(app, openEditor, openNew, { scope.launch { drawer.open() } }) { fabMin = it }
+            HomeTab(app, openEditor, pickNew, { scope.launch { drawer.open() } }) { fabMin = it }
             Fab(Icons.Rounded.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && MorphHub.openId == null, fabMin,
-                Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { r -> openNew(emptyList(), r) }
+                Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { pickNew() }
         }
     }
 }
@@ -351,7 +365,7 @@ private fun HomeDrawer(onClose: () -> Unit, onImport: () -> Unit, onSettings: ()
                 DrawerLabel("Folders")
                 DrawerItem(Icons.Rounded.Add, "New folder") { soon("Folders") }
                 DrawerDivider()
-                DrawerItem(Icons.Rounded.FileUpload, "Import media") { onClose(); onImport() }
+                DrawerItem(Icons.Rounded.FileUpload, "New from media") { onClose(); onImport() }
                 DrawerItem(Icons.Rounded.Archive, "Archive") { soon("Archive") }
                 DrawerItem(Icons.Rounded.Delete, "Trash") { soon("Trash") }
             }
@@ -379,10 +393,11 @@ enum class CardKind { Hero, Grid, Row, Pager }
 class CardTone(val bg: Color, val on: Color)
 
 @Composable
-fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<String>, Rect?) -> Unit, onMenu: () -> Unit, onFabMin: (Boolean) -> Unit) {
+fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Unit, onMenu: () -> Unit, onFabMin: (Boolean) -> Unit) {
     val st = rememberLazyStaggeredGridState(); val list = app.homeList; val mo = LocalMotion.current
     val c = MaterialTheme.colorScheme; val dn = LocalDensity.current.density
     TrackFab(st, onFabMin)
+    LaunchedEffect(Unit) { delay(1600); app.homeIntroDone = true }
     val all = app.projects; val q = app.homeQuery.trim(); val searching = app.homeSearch
     val found = if (q.isEmpty()) all else all.filter { it.name.contains(q, ignoreCase = true) }
     Box(Modifier.fillMaxSize()) {
@@ -392,24 +407,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<
             verticalItemSpacing = 12.dp, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!searching) {
                 item(key = "quick", span = StaggeredGridItemSpan.FullLine) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickTile(Icons.Rounded.MovieCreation, "New video", Modifier.weight(1f)) { r ->
-                            // tile ini membuka pemilih media sama seperti FAB, jadi halamannya tumbuh dari tile
-                            MorphHub.color = c.secondaryContainer; MorphHub.radius = 30f * dn
-                            MorphHub.ghost = {
-                                CompositionLocalProvider(LocalContentColor provides c.onSecondaryContainer) {
-                                    Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Ic(Icons.Rounded.MovieCreation, size = 30.dp); Text("New video", fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
-                                        }
-                                    }
-                                }
-                            }
-                            openNew(emptyList(), r)
-                        }
-                        QuickTile(Icons.Rounded.Layers, "Templates", Modifier.weight(1f)) { Toasts.show("Templates coming soon") }
-                        QuickTile(Icons.Rounded.FolderShared, "Shared files", Modifier.weight(1f)) { Toasts.show("Shared files coming soon") }
-                    }
+                    Reveal(0, play = !app.homeIntroDone) { QuickActions(onNew) }
                 }
                 if (app.loaded && all.isEmpty()) item(key = "empty", span = StaggeredGridItemSpan.FullLine) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -418,7 +416,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<
                         Text("Tap New project to start cutting.", fontSize = 14.sp, color = c.onSurfaceVariant)
                     }
                 }
-                if (all.isNotEmpty()) item(key = "resume", span = StaggeredGridItemSpan.FullLine) { ResumeSection(app, all.take(3), openEditor) }
+                if (all.isNotEmpty()) item(key = "resume", span = StaggeredGridItemSpan.FullLine) { Reveal(1, play = !app.homeIntroDone) { ResumeSection(app, all.take(3), openEditor) } }
                 // 3 proyek terbaru sudah ada di "Continue"; sisanya di bawah (satu proyek hanya punya satu kartu, supaya morph ke editor tidak bentrok)
                 val rest = all.drop(3)
                 if (rest.isNotEmpty()) {
@@ -452,28 +450,103 @@ private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, o
     }
 }
 
-/** "Continue": 3 proyek terbaru dalam carousel geser (kartu berikutnya mengintip dari kanan). */
+/**
+ * "Continue": the 3 most recent projects as a 9:16 focus carousel (Material 3 Expressive style).
+ * The centered card is full size; neighbours peek in, shrink, fade and fan out from their bottom edge as you drag.
+ * Tapping a neighbour glides it to the center first; tapping the centered card opens it. A stretchy pill indicator follows the pager.
+ */
 @Composable
 private fun ResumeSection(app: AppState, ps: List<Project>, openEditor: (Project, Rect?) -> Unit) {
-    val c = MaterialTheme.colorScheme
-    val cardW = (LocalConfiguration.current.screenWidthDp * .62f).dp
-    val lst = rememberLazyListState()
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val cfg = LocalConfiguration.current; val sel = app.homeSel
+    val cardW = minOf(cfg.screenWidthDp * .6f, 260f).dp
+    val inset = ((cfg.screenWidthDp - 32).dp - cardW) / 2
+    val pager = rememberPagerState { ps.size }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { hap.tick() } }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(40.dp)).background(c.surfaceContainerLow).padding(top = 24.dp, bottom = 20.dp)) {
-        Text("Continue", Modifier.padding(start = 26.dp, end = 24.dp, bottom = 18.dp), fontSize = 52.sp, fontWeight = FontWeight(800), letterSpacing = (-2).sp, maxLines = 1)
-        LazyRow(state = lst, flingBehavior = rememberSnapFlingBehavior(lst), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(ps, key = { it.id }) { p -> HomeCard(app, p, CardKind.Pager, Modifier.width(cardW), openEditor) }
+        Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 22.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Continue", Modifier.weight(1f), fontSize = 52.sp, fontWeight = FontWeight(800), letterSpacing = (-2).sp, maxLines = 1)
+            if (ps.size > 1) AnimatedContent(pager.currentPage + 1, label = "cnt",
+                transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { -it } + fadeOut()) }) { n ->
+                Text("$n / ${ps.size}", Modifier.clip(CircleShape).background(c.secondaryContainer).padding(horizontal = 14.dp, vertical = 7.dp),
+                    color = c.onSecondaryContainer, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
+            }
+        }
+        HorizontalPager(pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = inset), pageSize = PageSize.Fixed(cardW), pageSpacing = 12.dp,
+            beyondViewportPageCount = 1, snapPosition = SnapPosition.Center, key = { ps[it].id },
+            flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(1), snapAnimationSpec = m.spatial(3))) { i ->
+            val p = ps[i]
+            val fan = Modifier.graphicsLayer {
+                // o: 0 = centered, < 0 = card on the right, > 0 = card on the left (follows the finger while dragging)
+                val o = (pager.currentPage - i) + pager.currentPageOffsetFraction
+                val a = kotlin.math.abs(o).coerceIn(0f, 1f); val s2 = 1f - .13f * a
+                scaleX = s2; scaleY = s2; alpha = 1f - .5f * a
+                transformOrigin = TransformOrigin(.5f, 1f)
+                rotationZ = -o.coerceIn(-1f, 1f) * 3.5f
+                translationY = a * 18.dp.toPx()
+            }
+            ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != pager.currentPage, fan, onLong = { sel.add(p.id); hap.heavy() }) { r ->
+                if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) }
+                else if (r == null) { hap.tick(); scope.launch { pager.animateScrollToPage(i, animationSpec = m.spatial(3)) } }
+                else openEditor(p, r)
+            }
+        }
+        if (ps.size > 1) Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            repeat(ps.size) { i ->
+                val on = pager.targetPage == i
+                val w by animateDpAsState(if (on) 28.dp else 8.dp, m.bounce(2), label = "dw")
+                val col by androidx.compose.animation.animateColorAsState(if (on) c.primary else c.outlineVariant, tween(220), label = "dc")
+                Box(Modifier.padding(horizontal = 3.dp).height(8.dp).width(w.coerceAtLeast(8.dp)).clip(CircleShape).background(col).clickable { hap.tick(); scope.launch { pager.animateScrollToPage(i, animationSpec = m.spatial(3)) } })
+            }
+        }
+    }
+}
+
+/** First-launch reveal: fade + rise + scale with a spring, staggered by [index]. After the intro has played, content just appears (no replay while scrolling). */
+@Composable
+fun Reveal(index: Int, modifier: Modifier = Modifier, play: Boolean = true, content: @Composable () -> Unit) {
+    val m = LocalMotion.current
+    val a = remember { Animatable(if (play) 0f else 1f) }
+    LaunchedEffect(Unit) { if (a.value < 1f) { delay(110L + 70L * index); a.animateTo(1f, m.bounce(3)) } }
+    Box(modifier.graphicsLayer {
+        val q = a.value
+        alpha = (q * 1.8f).coerceIn(0f, 1f); translationY = (1f - q) * 36.dp.toPx()
+        val k = .94f + .06f * q; scaleX = k; scaleY = k
+    }) { content() }
+}
+
+/** Quick actions as an asymmetric bento: one big primary "New video" tile + two stacked tonal tiles (shape contrast, big targets). */
+@Composable
+private fun QuickActions(onNew: () -> Unit) {
+    val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    Row(Modifier.fillMaxWidth().height(176.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
+            MorphSurface({ hap.click(); onNew() }, Modifier.weight(1.3f).fillMaxHeight(), rest = 40.dp, pressed = 20.dp, scale = .96f, color = c.primaryContainer) {
+                Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                    Box(Modifier.size(56.dp).clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.MovieCreation, tint = c.onPrimary, size = 28.dp) }
+                    Column {
+                        Text("New video", fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1)
+                        Text("Pick from your gallery", Modifier.padding(top = 2.dp), fontSize = 13.sp, fontWeight = FontWeight(550), color = c.onPrimaryContainer.copy(alpha = .72f), maxLines = 1)
+                    }
+                }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickTile(Icons.Rounded.Layers, "Templates", c.secondaryContainer, c.onSecondaryContainer, Modifier.weight(1f)) { Toasts.show("Templates coming soon") }
+            QuickTile(Icons.Rounded.FolderShared, "Shared files", c.tertiaryContainer, c.onTertiaryContainer, Modifier.weight(1f)) { Toasts.show("Shared files coming soon") }
         }
     }
 }
 
 @Composable
-private fun QuickTile(icon: ImageVector, label: String, modifier: Modifier, onClick: (Rect) -> Unit) {
-    val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    CompositionLocalProvider(LocalContentColor provides c.onSecondaryContainer) {
-        MorphSurface({ hap.tick(); onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero) },
-            modifier.aspectRatio(1.1f).onGloballyPositioned { holder[0] = it }, rest = 30.dp, pressed = 16.dp, scale = .95f, color = c.secondaryContainer) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Ic(icon, size = 30.dp); Text(label, fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+private fun QuickTile(icon: ImageVector, label: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
+    val hap = LocalHaptics.current
+    CompositionLocalProvider(LocalContentColor provides fg) {
+        MorphSurface({ hap.tick(); onClick() }, modifier.fillMaxWidth(), rest = 28.dp, pressed = 14.dp, scale = .95f, color = bg, align = Alignment.CenterStart) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(fg.copy(alpha = .12f)), Alignment.Center) { Ic(icon, size = 22.dp) }
+                Text(label, fontSize = 15.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -670,7 +743,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
 
 /** Rasio kanvas project untuk well kartu. Grid (2 kolom): bebas mengikuti video; hero (lebar penuh): dibatasi supaya tidak raksasa. */
 fun cardRatio(p: Project, kind: CardKind): Float {
-    if (kind == CardKind.Pager) return .78f   // carousel "Continue": semua kartu sama tinggi; thumbnail dipasang utuh (letterbox) di dalamnya
+    if (kind == CardKind.Pager) return 9f / 16f   // carousel "Continue": semua kartu 9:16 (sama tinggi); thumbnail dipasang utuh (letterbox) di dalamnya
     val r = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()
     return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.45f, 2.2f)
 }
@@ -763,33 +836,41 @@ fun SettingsBody(app: AppState, onDiag: () -> Unit) {
     val s = app.settings
     val sub = @Composable { t: String -> Text(t, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp, top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     val grp = Modifier.padding(bottom = 20.dp)
-    sub("Appearance")
-    Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Li(Icons.Rounded.Contrast, "Theme", "Follows your system by default", 0, below = {
-            Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
-        })
-        Li(Icons.Rounded.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
-    }
-    sub("Editor")
-    Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Li(Icons.Rounded.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.updateSettings(s.copy(snap = it)) } })
-        Li(Icons.Rounded.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.updateSettings(s.copy(guides = it)) } })
-        Li(Icons.Rounded.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.updateSettings(s.copy(haptics = it)) } })
-        Li(Icons.Rounded.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.updateSettings(s.copy(loop = it)) } })
-        Li(Icons.Rounded.Speed, "Default frame rate", "Used for new projects", 2, below = {
-            Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.updateSettings(s.copy(fps = it)) })
-        })
-    }
-    sub("Performance")
-    Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Li(Icons.Rounded.Speed, "Diagnostics", "Playback, proxies and export report", 3, onTap = onDiag, trail = { Ic(Icons.Rounded.ChevronRight) })
-    }
-    sub("About")
-    Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Li(Icons.Rounded.Info, "Dinduy Splice", "Version 0.1 prototype. Open source video editor", 0)
-        Li(Icons.Rounded.Code, "Source code", "Contribute and read the license", 1, onTap = { Toasts.show("Repository link goes here") }, trail = { Ic(Icons.AutoMirrored.Rounded.OpenInNew) })
-        Li(Icons.Rounded.DeleteSweep, "Reset demo data", "Restore sample projects", 2, onTap = { app.scope.launch { app.repo.resetDemo() }; Toasts.show("Samples restored") }, trail = { Ic(Icons.Rounded.ChevronRight) })
-    }
+    Reveal(0) { Column {
+        sub("Appearance")
+        Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Li(Icons.Rounded.Contrast, "Theme", "Follows your system by default", 0, below = {
+                Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
+            })
+            Li(Icons.Rounded.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
+        }
+    } }
+    Reveal(1) { Column {
+        sub("Editor")
+        Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Li(Icons.Rounded.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.updateSettings(s.copy(snap = it)) } })
+            Li(Icons.Rounded.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.updateSettings(s.copy(guides = it)) } })
+            Li(Icons.Rounded.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.updateSettings(s.copy(haptics = it)) } })
+            Li(Icons.Rounded.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.updateSettings(s.copy(loop = it)) } })
+            Li(Icons.Rounded.Speed, "Default frame rate", "Used for new projects", 2, below = {
+                Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.updateSettings(s.copy(fps = it)) })
+            })
+        }
+    } }
+    Reveal(2) { Column {
+        sub("Performance")
+        Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Li(Icons.Rounded.Speed, "Diagnostics", "Playback, proxies and export report", 3, onTap = onDiag, trail = { Ic(Icons.Rounded.ChevronRight) })
+        }
+    } }
+    Reveal(3) { Column {
+        sub("About")
+        Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Li(Icons.Rounded.Info, "Dinduy Splice", "Version 0.1 prototype. Open source video editor", 0)
+            Li(Icons.Rounded.Code, "Source code", "Contribute and read the license", 1, onTap = { Toasts.show("Repository link goes here") }, trail = { Ic(Icons.AutoMirrored.Rounded.OpenInNew) })
+            Li(Icons.Rounded.DeleteSweep, "Reset demo data", "Restore sample projects", 2, onTap = { app.scope.launch { app.repo.resetDemo() }; Toasts.show("Samples restored") }, trail = { Ic(Icons.Rounded.ChevronRight) })
+        }
+    } }
 }
 
 @Composable
@@ -877,7 +958,7 @@ fun PageScaffold(title: String, onClose: () -> Unit, bottom: @Composable BoxScop
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 8.dp, end = 8.dp, top = statusTop() + 8.dp, bottom = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IBtn(Icons.Rounded.Close, onClose); Text(title, Modifier.padding(start = 6.dp), fontSize = 24.sp, fontWeight = FontWeight(750), letterSpacing = (-.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IBtn(Icons.AutoMirrored.Rounded.ArrowBack, onClose, tonal = true); Text(title, Modifier.padding(start = 8.dp), fontSize = 26.sp, fontWeight = FontWeight(800), letterSpacing = (-.6).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 140.dp), content = body)
         }
@@ -908,13 +989,6 @@ fun newProjectFrom(app: AppState, assets: List<Asset>): Project {
     if (assets.isNotEmpty()) { var cur = 0.0; val cl = assets.map { a -> cMedia(a, cur).also { cur += it.dur } }; p = p.copy(tracks = listOf(Track(uid("t"), cl))) }
     return p
 }
-
-/** FAB -> langsung pilih media. Tanpa pilih rasio / nama / fps: rasio ikut media pertama, fps dari Pengaturan. */
-@Composable
-fun NewMediaPage(app: AppState, onClose: () -> Unit, onCreate: (Project) -> Unit) =
-    MediaPickerPage(app, onClose, title = "Select media", subtitle = "The first one sets the project ratio",
-        cta = { "Create project" + if (it > 1) " ($it)" else "" }, ctaIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-        hint = { l -> val r = ratioOfPick(l); "Ratio ${r.rw}:${r.rh} · from first media" }) { list -> onCreate(newProjectFrom(app, list)) }
 
 @Composable
 fun MediaPickerPage(

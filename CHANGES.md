@@ -317,3 +317,11 @@ Murni UI. Tidak ada field data baru; format proyek lama tetap terbaca. Dikerjaka
 - **Pengaturan** jadi halaman (`Page.Prefs`) yang dibuka dari panel samping; isinya sama.
 - **Home.** Tile cepat (Video Baru berfungsi; Template & File Bersama hanya UI). Bagian **"Lanjutkan"** = carousel 3 proyek terbaru (kartu `CardKind.Pager`). Sisanya di "Proyek lainnya" (grid / list), jadi satu proyek hanya punya satu kartu supaya morph ke editor tidak bentrok. Saat mencari, hasil tampil di grid/list biasa.
 - Semua string UI bahasa Inggris. "Other projects" jadi judul besar di tengah.
+
+## Dashboard UI/UX pass (home, new-project flow, settings transition)
+- **FAB / "New video" → pemilih media bawaan Android** (`PickMultipleVisualMedia`), halaman "Select media" dihapus. Media TIDAK masuk pustaka: file disalin ke penyimpanan app hanya sebagai milik proyek (engine butuh path file), dan ikut dihapus saat proyek dihapus (`AppState.delete`, dengan pengecekan referensi). Batal di tengah jalan = semua file salinan dibersihkan.
+- **Layar Optimize (bahasa Inggris)** kini jadi gerbang sebelum editor: `PrepareUI.kt` (copy file → buat proyek → tunggu proxy ringan, progres nyata) memakai `OptimizingPage` yang dipakai ulang oleh gerbang di editor. Tampil minimal ~1,1 dtk supaya tidak berkedip.
+- **Transisi Home → Settings**: slide horizontal berpegas (nyaris kritis, tanpa celah di tepi), sudut depan membulat lalu meluruskan, isi halaman sedikit tertinggal (parallax), home di bawahnya bergeser ke kiri + mengecil + membulat + meredup, lalu grup pengaturan muncul berurutan (`Reveal`). Berlaku juga untuk Diagnostics. Tombol tutup jadi panah kembali.
+- **Kartu "Continue" 9:16** dalam carousel fokus (`HorizontalPager`, snap tengah): kartu tetangga mengecil, memudar, dan mengipas dari tepi bawah mengikuti jari; ketuk tetangga = geser ke tengah dulu, ketuk kartu tengah = buka; indikator pil melar + penghitung "n / 3" + haptic tiap pindah halaman.
+- **Home**: quick actions jadi bento asimetris (tile besar "New video" + dua tile tonal), reveal berpegas saat pertama kali tampil, FAB tidak lagi memorph ke halaman. Latar halaman tidak diubah, tidak ada shape dekoratif baru.
+- Belum dikompilasi (tidak ada toolchain di sini): kalau ada `e:` di log build, kirim balik.
