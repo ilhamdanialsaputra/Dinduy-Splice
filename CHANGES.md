@@ -348,3 +348,8 @@ Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: 
 - Kartu hanya tampil saat mendarat kalau dia instance yang terdaftar (`cards[id] === info`).
 
 - Crash `IndexOutOfBoundsException: Index 2 out of bounds for length 2`: jumlah halaman pager Continue (sekarang di-hoist ke `HomeTab`) memakai nilai `all` yang tertangkap, jadi saat proyek dihapus / berkurang pager masih mengira 3 halaman. Sekarang dibaca dari state terbaru (`allR`), dan `key` / isi halaman memakai `getOrNull`.
+
+## Lanjutan: kartu Continue ke-3, kartu terpotong bawah
+- Continue: `reveal` kini mengulang `scrollToPage` sampai kartu tujuan (jenis Pager) terdaftar dan tepat di tengah layar. Urutan pager bisa terlambat berlaku setelah kartu ke-3 pindah ke depan, jadi satu kali scroll kadang mendarat di kartu lain / tidak di tengah.
+- Sebelum morph menutup jalan, `reveal` menunggu layout benar-benar diam (posisi semua item grid + pager + kartu tujuan sama 3 frame berturut). Kalau susunan masih bergeser saat morph jalan, seluruh layar kelihatan kedip. Batas tunggu simpan/urut ulang naik 220 -> 600 ms.
+- Terpotong bawah: tujuan geser sekarang bebas dari FAB (`safeBottomFab` = nav + 100dp), bukan cuma 16dp dari tepi, jadi kartu tidak mepet dan overshoot wadah tidak keluar layar. Saat membuka, pemicunya tetap longgar (kartu yang sudah jelas terlihat tidak ikut bergeser), tapi bila terpicu, gesernya sampai lega.

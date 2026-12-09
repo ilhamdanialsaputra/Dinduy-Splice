@@ -182,9 +182,14 @@ object MorphHub {
     var pagesOpen by mutableIntStateOf(0)
     /** Zona aman (koordinat root) tempat kartu harus berada penuh supaya morph buka/tutup tidak terpotong tepi layar / header / FAB. Diisi HomeTab. */
     var safeTop = 0f; var safeBottom = 0f
+    /** batas bawah yang lebih ketat: bebas dari FAB (dipakai sebagai TUJUAN geser, supaya kartu tidak mepet / menempel di tepi bawah) */
+    var safeBottomFab = 0f
     /** Dipasang HomeTab: gulirkan home sampai kartu [id] terlihat penuh di zona aman. animated=false = instan (tak terlihat, dipakai saat editor masih menutupi layar). */
     var reveal: (suspend (String, Boolean) -> Unit)? = null
-    fun inSafe(b: Rect?) = b == null || safeBottom <= safeTop || (if (b.height >= safeBottom - safeTop) b.top >= safeTop - 1f && b.top <= safeTop + 1f else b.top >= safeTop - 1f && b.bottom <= safeBottom + 1f)
+    fun inSafe(b: Rect?, strict: Boolean = false): Boolean {
+        val sb = if (strict) safeBottomFab else safeBottom
+        return b == null || sb <= safeTop || (if (b.height >= sb - safeTop) b.top >= safeTop - 1f && b.top <= safeTop + 1f else b.top >= safeTop - 1f && b.bottom <= sb + 1f)
+    }
     suspend fun reset() { fabOpen = false; rubber.snap(0f) }
     /** serah-terima New project -> editor (null = tidak sedang berlangsung) */
     var nm by mutableStateOf<NewMorph?>(null)
@@ -424,28 +429,46 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
             // indeks item di grid: quick(0), resume(1), judul "Other"(2), lalu kartu lain (3+); mode cari: langsung daftar hasil
             val idx = if (searchR.value) foundR.value.indexOfFirst { it.id == id } else if (inResume) 1 else a.drop(3).indexOfFirst { it.id == id }.let { if (it < 0) -1 else 3 + it }
             if (idx >= 0) {
-                if (inResume) { pager.scrollToPage(pi, 0f); androidx.compose.runtime.withFrameNanos { } }   // kartu yang diedit jadi kartu tengah (ukuran penuh, tidak miring / memudar)
-                // item tujuan harus benar-benar ter-compose di grid (bukan sisa kartu lama yang masih menempel): cek lewat key
+                // 1) item tujuan harus benar-benar ter-compose di grid (bukan sisa kartu lama yang masih menempel): cek lewat key
                 val key: Any = if (inResume) "resume" else id
                 var jumped = false
                 if (st.layoutInfo.visibleItemsInfo.none { it.key == key }) { st.scrollToItem(idx); jumped = true; androidx.compose.runtime.withFrameNanos { } }
-                // tunggu kartu yang terdaftar memang jenis yang benar (Continue = Pager); kartu lama (Grid) bukan tujuan
-                var n = 0
-                while (n++ < 8 && (MorphHub.cards[id]?.kind == CardKind.Pager) != inResume) androidx.compose.runtime.withFrameNanos { }
+                // 2) Continue: pegang pager sampai kartu tujuan (jenis Pager) benar-benar terdaftar DAN tepat di tengah. Urutan pager baru bisa terlambat berlaku setelah urutan daftar berubah
+                //    (kartu ke-3 pindah ke depan), jadi satu kali scrollToPage tidak cukup: ulangi sampai posisinya benar.
+                if (inResume) {
+                    var k = 0
+                    while (k++ < 14) {
+                        pager.scrollToPage(pi, 0f); androidx.compose.runtime.withFrameNanos { }
+                        val ci = MorphHub.cards[id]; val cb = if (ci?.kind == CardKind.Pager) ci.bounds() else null
+                        if (cb != null && MorphHub.winW > 0f && kotlin.math.abs(cb.center.x - MorphHub.winW / 2f) < 3f) break
+                    }
+                } else {
+                    var n = 0
+                    while (n++ < 8 && MorphHub.cards[id]?.kind == CardKind.Pager) androidx.compose.runtime.withFrameNanos { }   // sisa kartu Continue lama
+                }
                 fun bounds() = MorphHub.cards[id]?.bounds?.invoke()?.takeIf { it.width > 1f && it.height > 1f }
                 var b = bounds()
+                val sb = MorphHub.safeBottomFab   // tujuan: bebas FAB. Saat membuka (terlihat) pemicunya lebih longgar supaya kartu yang sudah jelas terlihat tidak ikut tergeser.
                 if (b != null && (b.bottom < MorphHub.safeTop || b.top > MorphHub.safeBottom)) jumped = true   // sepenuhnya di luar zona aman -> taruh di tengah
-                if (b != null && MorphHub.safeBottom > MorphHub.safeTop && (jumped || !MorphHub.inSafe(b))) {
-                    val zoneH = MorphHub.safeBottom - MorphHub.safeTop
-                    // loncat = taruh di tengah zona aman; hanya terpotong sedikit = geser seperlunya (atas terpotong -> turun, bawah terpotong -> naik)
-                    val dy = if (jumped) b.center.y - (MorphHub.safeTop + MorphHub.safeBottom) / 2f
-                        else if (b.height >= zoneH || b.top < MorphHub.safeTop) b.top - MorphHub.safeTop else b.bottom - MorphHub.safeBottom
+                if (b != null && sb > MorphHub.safeTop && (jumped || !MorphHub.inSafe(b, strict = !animated))) {
+                    val zoneH = sb - MorphHub.safeTop
+                    // loncat = taruh di tengah zona aman; hanya terpotong = geser sampai utuh (atas terpotong -> turun, bawah terpotong -> naik sampai lega dari FAB)
+                    val dy = if (jumped) b.center.y - (MorphHub.safeTop + sb) / 2f
+                        else if (b.height >= zoneH || b.top < MorphHub.safeTop) b.top - MorphHub.safeTop else b.bottom - sb
                     if (kotlin.math.abs(dy) > .5f) {
-                        if (animated) st.animateScrollBy(dy, tween(170, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else st.scrollBy(dy)
+                        if (animated) st.animateScrollBy(dy, tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else st.scrollBy(dy)
                     }
                 }
-                // biarkan layout & posisi kartu settle sebelum wadah menutup membaca rect-nya
-                androidx.compose.runtime.withFrameNanos { }; androidx.compose.runtime.withFrameNanos { }
+                // 3) tunggu layout BENAR-BENAR diam (posisi semua item + pager + kartu tujuan sama selama 3 frame): kalau susunan masih bergeser saat morph jalan, seluruh layar terlihat kedip / loncat
+                if (!animated) {
+                    var last: List<Any?>? = null; var same = 0; var t = 0
+                    while (t++ < 30 && same < 3) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        val sig: List<Any?> = st.layoutInfo.visibleItemsInfo.map { it.key to it.offset } + listOf(pager.currentPage, pager.currentPageOffsetFraction, MorphHub.cards[id]?.bounds?.invoke())
+                        if (sig == last) same++ else same = 0
+                        last = sig
+                    }
+                } else androidx.compose.runtime.withFrameNanos { }
             }
         }
         onDispose { if (MorphHub.reveal != null) MorphHub.reveal = null }
@@ -455,6 +478,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
         val bb = it.boundsInRoot()
         MorphHub.safeTop = bb.top + (topInset + 80.dp).value * dnH
         MorphHub.safeBottom = bb.bottom - (botInset + 16.dp).value * dnH
+        MorphHub.safeBottomFab = bb.bottom - (botInset + 100.dp).value * dnH
     }) {
         // 2 kolom = staggered: tinggi kartu mengikuti rasio video, susunannya jadi dinamis / organik
         LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,

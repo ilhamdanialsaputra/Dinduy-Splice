@@ -152,7 +152,7 @@ private fun Root() {
                                     val ts = ed.project.ts; val stored = app.projects.firstOrNull { it.id == e.project.id }?.ts
                                     if (stored == null || stored < ts) {
                                         ed.flush()
-                                        withTimeoutOrNull(220) { snapshotFlow { app.projects.firstOrNull { it.id == e.project.id }?.ts ?: 0L }.first { it >= ts } }
+                                        withTimeoutOrNull(600) { snapshotFlow { app.projects.firstOrNull { it.id == e.project.id }?.ts ?: 0L }.first { it >= ts } }
                                         withFrameNanos { }
                                     }
                                 }
