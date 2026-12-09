@@ -57,6 +57,19 @@ class Haptics(private val view: View?) {
 }
 
 val LocalMotion = staticCompositionLocalOf { Motion("expressive") }
+
+/**
+ * Faktor pembesaran isi sheet morph (inspektur, panel group/objek, crop). 1 = ukuran dasar.
+ * Naik saat ruang di bawah kanvas longgar (mis. rasio 16:9): sheet jadi lebih tinggi DAN tiap tombol / kotak / teks di dalamnya ikut membesar,
+ * bukan sekadar dipertinggi. Di luar sheet morph nilainya 1, jadi komponen bersama tidak berubah.
+ */
+val LocalSheetScale = staticCompositionLocalOf { 1f }
+/** kotak / tombol: ikut penuh */
+@Composable fun sdp(v: Float): androidx.compose.ui.unit.Dp = (v * LocalSheetScale.current).dp
+/** ikon / glyph: membesar lebih pelan dari kotaknya */
+@Composable fun sicon(v: Float): androidx.compose.ui.unit.Dp = (v * (1f + (LocalSheetScale.current - 1f) * .55f)).dp
+/** teks: membesar paling pelan */
+@Composable fun ssp(v: Float): androidx.compose.ui.unit.TextUnit = (v * (1f + (LocalSheetScale.current - 1f) * .4f)).sp
 val LocalHaptics = staticCompositionLocalOf { Haptics(null) }
 val LocalSettings = compositionLocalOf { Settings() }
 

@@ -2515,7 +2515,13 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             }
             val sheetH: () -> Float = { ed.panelDragDp ?: if (ready[0]) hA.value else tgt }
             // ---- tinggi untuk sheet morph: halaman utama & sub-halaman (curva) punya tinggi tetap sendiri ----
-            val mainDp = if (spec != null) min(spec.dp?.let { it + navDp } ?: (H.value * spec.frac), limDp) else 0f
+            // sheet morph tidak punya latar: bila kanvas pendek (mis. 16:9) ruang di bawahnya longgar, jadi sheet dipertinggi sebatas sisa ruang itu
+            // dan isinya dibesarkan per komponen (sheetScale), bukan sekadar dipertinggi. Kanvas tinggi (9:16, 4:5) = ukuran dasar seperti biasa.
+            val cvAsp = ed.project.canvas.h.toFloat() / ed.project.canvas.w
+            val room = H.value - topH.value - (maxWidth.value * cvAsp + 12f) - navDp
+            val baseDp = spec?.dp ?: 0f
+            val sheetScale = if (spec != null && spec.morph && baseDp > 0f) min(room / baseDp, (limDp - navDp) / baseDp).coerceIn(1f, 1.75f) else 1f
+            val mainDp = if (spec != null) min(spec.dp?.let { it * sheetScale + navDp } ?: (H.value * spec.frac), limDp) else 0f
             val subHold = remember { FloatArray(1) { .62f } }
             if (subFrac != null) subHold[0] = subFrac
             val subDp = min(H.value * subHold[0], limDp)
@@ -2545,7 +2551,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                     },
                     sheet = {
                         if (spec != null) {
-                            if (spec.morph) MorphPanel(ed, spec, sub, mainDp, subDp)
+                            if (spec.morph) MorphPanel(ed, spec, sub, mainDp, subDp, sheetScale)
                             else SheetPanel(ed, spec, normal, full)
                         }
                     })
@@ -2604,7 +2610,7 @@ private fun SheetRegion(
  * perpindahan di antaranya memakai kanal morph sendiri (`sub`): header, key strip, dan rel tiap-tiap bermorph ke pasangan di halaman curva.
  */
 @Composable
-private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, mainDp: Float, subDp: Float) {
+private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, mainDp: Float, subDp: Float, scale: Float) {
     val subCh = remember { MorphChannel().also { it.p = { sub.value } } }
     val holder = remember { arrayOfNulls<SubSpec>(1) }
     val cur = ed.subs.lastOrNull(); if (cur != null) holder[0] = cur
@@ -2613,7 +2619,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
     val showSub by remember { derivedStateOf { ed.subs.isNotEmpty() || sub.value > .001f } }
     Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
         CompositionLocalProvider(LocalSubMorph provides subCh) {
-            if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { spec.content() }
+            if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { CompositionLocalProvider(LocalSheetScale provides scale) { spec.content() } }
             if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { subSpec.content() }
         }
     }

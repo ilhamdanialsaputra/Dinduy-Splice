@@ -183,16 +183,16 @@ fun StatusLine(text: String, has: Boolean, at: Boolean) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val sc by animateFloatAsState(if (at) 1.5f else 1f, m.bounce(1), label = "dot")
     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(8.dp).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).background(if (has) cs.tertiary else cs.outline))
-        Text(text, fontSize = 12.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
+        Box(Modifier.size(sdp(8f)).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).background(if (has) cs.tertiary else cs.outline))
+        Text(text, fontSize = ssp(12f), fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
     }
 }
 
 @Composable
 fun HeadBtn(icon: ImageVector, onClick: () -> Unit, enabled: Boolean = true, shape: RoundedCornerShape = RoundedCornerShape(12.dp), size: androidx.compose.ui.unit.DpSize = androidx.compose.ui.unit.DpSize(36.dp, 40.dp), done: Boolean = false) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    Box(Modifier.size(size).clip(shape).background(if (done) cs.primary else cs.surfaceContainerHighest).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
-        Ic(icon, tint = if (done) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = if (done) 26.dp else 22.dp)
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val ss = LocalSheetScale.current
+    Box(Modifier.size(size.width * ss, size.height * ss).clip(shape).background(if (done) cs.primary else cs.surfaceContainerHighest).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
+        Ic(icon, tint = if (done) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = sicon(if (done) 26f else 22f))
     }
 }
 
@@ -296,11 +296,11 @@ internal fun InspHeader(ed: EditorState, id: String, type: String, name: String,
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         // tiap komponen header adalah pasangan morph: ikon klip <- tombol play, nama <- jam, undo/redo <- undo/redo idle, centang <- centang dock
         MorphPart(sch, "tile", true) { MorphPart(bch, "tile", false) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(icon, tint = cs.onPrimaryContainer, size = 22.dp) }
+            Box(Modifier.size(sdp(40f)).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(icon, tint = cs.onPrimaryContainer, size = sicon(22f)) }
         } }
         MorphPart(sch, "title", true, Modifier.weight(1f).padding(start = 8.dp)) { MorphPart(bch, "title", false) {
             Column(Modifier.fillMaxWidth()) {
-                Text(name, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name, fontSize = ssp(18f), fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 KfStatus(ed, id)
             }
         } }
@@ -598,6 +598,7 @@ private fun kGroups(c: Clip, cur: Double, w: Float, span: Float, dn: Float): Lis
 fun KeyScrub(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme; val tm = rememberTextMeasurer(); val m = LocalMotion.current
     val dur0 = ed.clipOf(id)?.dur ?: 1.0
+    val ssc = LocalSheetScale.current
     var span by remember(id) { mutableFloatStateOf(min(dur0, 4.0).toFloat().coerceAtLeast(.2f)) }
     val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(700)) }
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
@@ -606,7 +607,7 @@ fun KeyScrub(ed: EditorState, id: String) {
     val beat = rememberBeat(ed)
     val kLift by animateFloatAsState(if (ed.kd?.id == id) 1f else 0f, m.bounce(2), label = "kslift")
     val peaks = rememberPeaks(ed.clipOf(id)?.takeIf { it.isAudioOnly }?.m?.path)
-    Box(Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
+    Box(Modifier.fillMaxWidth().height(sdp(78f)).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             // saat play, strip ini jadi PAD ketuk: sentuhan menjatuhkan penanda di waktu itu dan play tidak putus (geser = batal, jadi scrub)
@@ -682,26 +683,27 @@ fun KeyScrub(ed: EditorState, id: String) {
             // klip video: frame demi frame MENGGANTIKAN ruler (frame asli di waktunya, ikut zoom/geser); klip lain tetap pakai ruler waktu
             val vm = c.m; val isVid = c.type == "media" && vm != null && vm.kind == "video" && vm.path != null
             if (isVid && vm != null) {
-                val top = 4.dp.toPx(); val th = 40.dp.toPx(); val x0 = half - (cur * p).toFloat(); val x1 = x0 + (c.dur * p).toFloat()
+                val top = 4.dp.toPx(); val th = (40f * ssc).dp.toPx(); val x0 = half - (cur * p).toFloat(); val x1 = x0 + (c.dur * p).toFloat()
                 drawRoundRect(onV.copy(alpha = .12f), Offset(max(0f, x0), top), Size((min(w, x1) - max(0f, x0)).coerceAtLeast(0f), th), CornerRadius(4.dp.toPx()))
                 translate(0f, top) { drawFilmStrip("ks:$id", vm, c.inn, c.speed, x0, th, p, x0, x1, 0f, w) }
             } else {
+            val rdy = (78f * (ssc - 1f) / 2f).dp.toPx()   // strip lebih tinggi: penggaris waktu turun ke tengah ruang di atas baris keyframe
             val stp = doubleArrayOf(.1, .2, .5, 1.0, 2.0, 5.0, 10.0, 30.0).firstOrNull { it * (p / density) >= 60 } ?: 60.0
                 var i = ceil((cur - half / p) / stp).toInt()
                 while (i * stp <= cur + half / p) {
                     val t = i * stp
                     if (t >= 0 && t <= c.dur + 1e-6) {
                         val x = half + ((t - cur) * p).toFloat()
-                        drawCircle(onV.copy(alpha = .45f), 2.dp.toPx(), Offset(x, 6.dp.toPx()))
+                        drawCircle(onV.copy(alpha = .45f), 2.dp.toPx(), Offset(x, 6.dp.toPx() + rdy))
                         val lbl = String.format(if (stp < 1) "%.1fs" else "%.0fs", t); val r = tm.measure(lbl, style)
-                        drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 10.dp.toPx()), style)
+                        drawTextSafe(tm, lbl, Offset(x - r.size.width / 2f, 10.dp.toPx() + rdy), style)
                     }
                     i++
                 }
             }
             // klip audio: gelombang di strip (tinggi bar = gain nyata, jadi kurva volume / fade terlihat); keyframe volume duduk di atasnya
             if (c.isAudioOnly) {
-                val wTop = 24.dp.toPx(); val wH = 30.dp.toPx(); val wx0 = half - (cur * p).toFloat()
+                val wTop = 24.dp.toPx(); val wH = (30f * ssc).dp.toPx(); val wx0 = half - (cur * p).toFloat()
                 if (peaks != null) drawWaveform(peaks, c, p, wx0, wTop, wH, 0f, w, half, onV.copy(alpha = .5f), onV, tert, live = true)
                 else drawWaveSkeleton(c, p, wx0, wTop, wH, 0f, w, onV.copy(alpha = .38f))
             }
@@ -730,7 +732,7 @@ fun KeyScrub(ed: EditorState, id: String) {
             for (g in gs) {
                 val isDrag = u != null && u.id == id && g.ts.any { gt -> u.ts.any { abs(it + u.delta - gt) < .0015 } }
                 val morph = if (isDrag) 1f else kfProximity(g.x, half, reach)
-                drawKfMarker(Offset(g.x, cy), 8.dp.toPx(), morph, if (isDrag) kLift else 0f, tert, surf, surf)
+                drawKfMarker(Offset(g.x, cy), (8f * (1f + (ssc - 1f) * .4f)).dp.toPx(), morph, if (isDrag) kLift else 0f, tert, surf, surf)
                 if (g.ts.size > 1) {
                     val lbl = g.ts.size.toString(); val r = tm.measure(lbl, bStyle); val bw = max(18.dp.toPx(), r.size.width + 10.dp.toPx())
                     drawRoundRect(prim, Offset(g.x + 8.dp.toPx(), cy - 22.dp.toPx()), Size(bw, 16.dp.toPx()), CornerRadius(9.dp.toPx()))
@@ -750,9 +752,10 @@ fun KeyScrub(ed: EditorState, id: String) {
 @Composable
 internal fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    val ww by animateDpAsState(w, m.bounce(2), label = "bw")
-    Box(Modifier.size(ww, 50.dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
-        Ic(icon, tint = if (primary) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = if (primary) 26.dp else 22.dp)
+    val ss = LocalSheetScale.current
+    val ww by animateDpAsState(w * ss, m.bounce(2), label = "bw")
+    Box(Modifier.size(ww, (50f * ss).dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
+        Ic(icon, tint = if (primary) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = sicon(if (primary) 26f else 22f))
     }
 }
 
@@ -786,7 +789,7 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
     val burst = remember { Animatable(1f) }; var burstOn by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val pop = remember { Animatable(1f) }
-    Box(modifier.height(50.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(cs.primary).clickable {
+    Box(modifier.height(sdp(50f)).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(cs.primary).clickable {
         hap.confirm(); val v = onTap(); on = v
         if (!m.reduced) scope.launch {
             burstOn = v; burst.snapTo(0f); launch { burst.animateTo(1f, tween(m.d3)) }
@@ -797,7 +800,7 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
             val rr = prog.value.coerceIn(0f, 1f) * size.width * 1.5f
             if (rr > 0f) drawCircle(cs.tertiary, rr, Offset(25.dp.toPx(), size.height / 2))
         }
-        Box(Modifier.padding(horizontal = 9.dp, vertical = 9.dp).size(32.dp)) {
+        Box(Modifier.align(Alignment.CenterStart).padding(horizontal = 9.dp).size(32.dp)) {
             Canvas(Modifier.fillMaxSize()) {
                 val k = size.minDimension / 100f; val x = prog.value
                 val path = Path()
@@ -815,7 +818,7 @@ fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
         }
         Box(Modifier.matchParentSize().padding(start = 50.dp, end = 8.dp), Alignment.Center) {
             AnimatedContent(on, transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.bounce(2)) { -it } + fadeOut()) }, label = "kt") { o ->
-                Text(if (o) "Remove" else "Keyframe", color = if (o) cs.surface else cs.onPrimary, fontWeight = FontWeight(850), fontSize = 14.sp, maxLines = 1)
+                Text(if (o) "Remove" else "Keyframe", color = if (o) cs.surface else cs.onPrimary, fontWeight = FontWeight(850), fontSize = ssp(14f), maxLines = 1)
             }
         }
         Canvas(Modifier.matchParentSize()) {

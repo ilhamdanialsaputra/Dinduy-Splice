@@ -137,6 +137,7 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
     val growCh = LocalSheetMorph.current
     val hap = LocalHaptics.current
     val scope = rememberCoroutineScope()
+    val ss = LocalSheetScale.current; val labelH = LABEL_H * ss; val capH = CAP_H * ss
     val n = items.size
     // satu penggerak morph: 0 = kotak, 1 = capsule. Pegas hampir kritis: mulus, tidak memantul liar.
     val e by animateFloatAsState(if (open) 1f else 0f, spring(.88f, 280f), label = "rail-e")
@@ -153,10 +154,10 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
     LaunchedEffect(sel, n) { if (abs(pos - sel) > 1.5f) pos = sel.toFloat() }
 
     Column(Modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.fillMaxWidth().height(LABEL_H + CAP_H).clipToBounds()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(labelH + capH).clipToBounds()) {
             val dn = LocalDensity.current.density
             val vw = constraints.maxWidth.toFloat()
-            val tileW = TILE_W * dn; val tileGap = TILE_GAP * dn; val lead = LEAD * dn; val divW = DIV_W * dn
+            val tileW = TILE_W * ss * dn; val tileGap = TILE_GAP * dn; val lead = LEAD * dn; val divW = DIV_W * dn
             val side = SIDE * dn; val pgap = PAGE_GAP * dn
             val pageW = (vw - 2f * side).coerceAtLeast(tileW)
             val stride = pageW + pgap
@@ -237,13 +238,13 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
                 if (split in 1 until n && e < .34f) {
                     val dx = cX(split - 1) + tileW + 12.5f * dn - sc
                     Box(
-                        Modifier.offset { IntOffset((dx - 1.5f * dn).roundToInt(), ((LABEL_H.value + (CAP_H.value - 18f) / 2f) * dn).roundToInt()) }
+                        Modifier.offset { IntOffset((dx - 1.5f * dn).roundToInt(), ((labelH.value + (capH.value - 18f) / 2f) * dn).roundToInt()) }
                             .size(3.dp, 18.dp).graphicsLayer { alpha = (1f - e * 3f).coerceIn(0f, 1f) }
                             .clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant)
                     )
                 }
                 // area nama di atas capsule = kendali geser untuk pindah tombol
-                if (open) Box(Modifier.fillMaxWidth().height(LABEL_H).then(dragMod))
+                if (open) Box(Modifier.fillMaxWidth().height(labelH).then(dragMod))
             }
         }
     }
@@ -252,8 +253,8 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
 @Composable
 private fun RailIcon(item: RailItem, tint: Color, ring: Color) {
     val cs = MaterialTheme.colorScheme
-    Box(Modifier.size(24.dp), Alignment.Center) {
-        Ic(item.icon, tint = tint, size = 24.dp)
+    Box(Modifier.size(sicon(24f)), Alignment.Center) {
+        Ic(item.icon, tint = tint, size = sicon(24f))
         if (item.mark) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(9.dp).clip(CircleShape).background(cs.tertiary).border(1.5.dp, ring, CircleShape))
     }
 }
@@ -265,6 +266,7 @@ private fun RailCell(
     onTile: () -> Unit, onPeek: () -> Unit, onCollapse: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val ss = LocalSheetScale.current
     val sl = item.slider
     val v = sl?.value?.invoke() ?: 0.0
     val modified = if (sl != null) (sl.def != null && abs(v - sl.def) > 1e-9) else item.mark
@@ -277,13 +279,13 @@ private fun RailCell(
     val lastSeg = remember { IntArray(1) }
     if (seg >= 0) lastSeg[0] = seg
     val curveCb by rememberUpdatedState(item.onCurve)
-    val curveW by animateDpAsState(if (seg >= 0) 46.dp else 0.dp, spring(.9f, 420f), label = "curve-w")
+    val curveW by animateDpAsState(if (seg >= 0) sdp(46f) else 0.dp, spring(.9f, 420f), label = "curve-w")
     Column(modifier.requiredWidth(w)) {
-        Box(Modifier.fillMaxWidth().height(LABEL_H), Alignment.Center) {
-            Text(item.label, Modifier.wrapContentWidth(unbounded = true), color = lab, fontSize = 12.sp, fontWeight = FontWeight(if (prox > .5f) 800 else 600), maxLines = 1, softWrap = false)
+        Box(Modifier.fillMaxWidth().height(LABEL_H * ss), Alignment.Center) {
+            Text(item.label, Modifier.wrapContentWidth(unbounded = true), color = lab, fontSize = ssp(12f), fontWeight = FontWeight(if (prox > .5f) 800 else 600), maxLines = 1, softWrap = false)
         }
         Box(
-            Modifier.fillMaxWidth().height(CAP_H).clip(RoundedCornerShape((18f + 10f * e.coerceIn(0f, 1f)).dp)).background(ring)
+            Modifier.fillMaxWidth().height(CAP_H * ss).clip(RoundedCornerShape((18f + 10f * e.coerceIn(0f, 1f)).dp)).background(ring)
                 .then(if (!open) Modifier.clickable(onClick = onTile) else Modifier)
         ) {
             // lapisan kotak: ikon di tengah, memudar saat memuai
@@ -292,13 +294,13 @@ private fun RailCell(
             }
             // lapisan capsule: [ikon / angka] [penggaris atau kontrol mini] [<]
             if (showBody) Box(Modifier.requiredWidth(pageW).fillMaxHeight().align(Alignment.CenterStart).graphicsLayer { alpha = sstep(.4f, .95f, e) }) {
-                if (sl != null) RulerSlider(sl, Modifier.fillMaxSize(), 58.dp, 50.dp + curveW)
+                if (sl != null) RulerSlider(sl, Modifier.fillMaxSize(), 58.dp, sdp(44f) + 6.dp + curveW)
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(if (sl != null) 58.dp else 52.dp).fillMaxHeight(), Alignment.Center) {
                         if (sl != null) {
                             val showNum = sl.def == null || modified
                             Crossfade(showNum, animationSpec = tween(160), label = "lead") { num ->
-                                if (num) Text(sl.text(), color = if (modified) cs.primary else cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
+                                if (num) Text(sl.text(), color = if (modified) cs.primary else cs.onSurface, fontSize = ssp(15f), fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
                                 else RailIcon(item, cs.onSurface, ring)
                             }
                         } else RailIcon(item, if (modified) cs.primary else cs.onSurface, ring)
@@ -308,17 +310,17 @@ private fun RailCell(
                         item.control?.invoke(this)
                     }
                     if (sl != null && curveW.value > .5f) Box(Modifier.width(curveW).fillMaxHeight(), Alignment.Center) {
-                        val fa = (curveW / 46.dp).coerceIn(0f, 1f)
+                        val fa = (curveW / sdp(46f)).coerceIn(0f, 1f)
                         Box(
-                            Modifier.requiredSize(40.dp).graphicsLayer { alpha = fa; scaleX = .6f + .4f * fa; scaleY = .6f + .4f * fa }
+                            Modifier.requiredSize(sdp(40f)).graphicsLayer { alpha = fa; scaleX = .6f + .4f * fa; scaleY = .6f + .4f * fa }
                                 .clip(CircleShape).background(cs.primaryContainer).clickable { hap.tick(); curveCb?.invoke(lastSeg[0]) },
                             Alignment.Center,
-                        ) { Ic(Icons.Rounded.ShowChart, tint = cs.onPrimaryContainer, size = 22.dp) }
+                        ) { Ic(Icons.Rounded.ShowChart, tint = cs.onPrimaryContainer, size = sicon(22f)) }
                     }
                     Box(
-                        Modifier.padding(end = 6.dp).size(44.dp).clip(CircleShape).then(if (selected) Modifier.clickable(onClick = onCollapse) else Modifier),
+                        Modifier.padding(end = 6.dp).size(sdp(44f)).clip(CircleShape).then(if (selected) Modifier.clickable(onClick = onCollapse) else Modifier),
                         Alignment.Center,
-                    ) { Ic(Icons.Rounded.ChevronLeft, tint = cs.onSurface, size = 26.dp) }
+                    ) { Ic(Icons.Rounded.ChevronLeft, tint = cs.onSurface, size = sicon(26f)) }
                 }
             }
             // capsule tetangga yang nongol di tepi: ketuk = pilih (tidak menyentuh kontrol di dalamnya)
@@ -429,8 +431,8 @@ internal fun <T> RailSeg(opts: List<Pair<T, String>>, value: T, onSel: (T) -> Un
             val on = v == value
             val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHighest, tween(220), label = "sg-bg")
             val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "sg-fg")
-            Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(19.dp)).background(bg).clickable { if (!on) { hap.tick(); onSel(v) } }, Alignment.Center) {
-                Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight(650), maxLines = 1, softWrap = false)
+            Box(Modifier.weight(1f).height(sdp(38f)).clip(RoundedCornerShape(19.dp)).background(bg).clickable { if (!on) { hap.tick(); onSel(v) } }, Alignment.Center) {
+                Text(label, color = fg, fontSize = ssp(13f), fontWeight = FontWeight(650), maxLines = 1, softWrap = false)
             }
         }
     }
@@ -446,8 +448,8 @@ internal fun RailSwatches(cur: Int?, onPick: (Int?) -> Unit, modifier: Modifier 
             val on = cur == col
             val r by animateDpAsState(if (on) 10.dp else 15.dp, tween(220, easing = RAIL_EASE), label = "sw-r")
             val ringC by animateColorAsState(if (on) cs.primary else Color.Transparent, tween(200), label = "sw-ring")
-            Box(Modifier.size(42.dp).clip(CircleShape).border(2.dp, ringC, CircleShape).clickable { hap.tick(); onPick(col) }, Alignment.Center) {
-                Box(Modifier.size(30.dp).clip(RoundedCornerShape(r)).background(if (col == null) cs.surfaceContainerHighest else Color(col)), Alignment.Center) {
+            Box(Modifier.size(sicon(42f)).clip(CircleShape).border(2.dp, ringC, CircleShape).clickable { hap.tick(); onPick(col) }, Alignment.Center) {
+                Box(Modifier.size(sicon(30f)).clip(RoundedCornerShape(r)).background(if (col == null) cs.surfaceContainerHighest else Color(col)), Alignment.Center) {
                     if (col == null) Ic(Icons.Rounded.Block, tint = cs.onSurface, size = 18.dp)
                 }
             }
@@ -463,8 +465,8 @@ internal fun RailShapes(keys: List<String>, cur: String, onPick: (String) -> Uni
         keys.forEach { k ->
             val on = cur == k
             val r by animateDpAsState(if (on) 20.dp else 12.dp, tween(220, easing = RAIL_EASE), label = "sh-r")
-            Box(Modifier.size(42.dp).clip(RoundedCornerShape(r)).background(if (on) cs.primary else cs.surfaceContainerHighest).clickable { hap.click(); onPick(k) }, Alignment.Center) {
-                ShapeIcon(k, if (on) cs.onPrimary else cs.onSurfaceVariant, Modifier.size(26.dp))
+            Box(Modifier.size(sicon(42f)).clip(RoundedCornerShape(r)).background(if (on) cs.primary else cs.surfaceContainerHighest).clickable { hap.click(); onPick(k) }, Alignment.Center) {
+                ShapeIcon(k, if (on) cs.onPrimary else cs.onSurfaceVariant, Modifier.size(sicon(26f)))
             }
         }
     }

@@ -103,9 +103,9 @@ private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?) {
     val title = if (single != null) (ed.clipOf(single)?.name ?: "Group") else "${ids.size} objects"
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val sch = LocalSheetMorph.current
-        MorphPart(sch, "tile", true) { Box(Modifier.size(36.dp).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Layers, tint = cs.onPrimaryContainer, size = 20.dp) } }
+        MorphPart(sch, "tile", true) { Box(Modifier.size(sdp(36f)).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Layers, tint = cs.onPrimaryContainer, size = 20.dp) } }
         MorphPart(sch, "title", true, Modifier.weight(1f).padding(start = 6.dp)) { Column(Modifier.fillMaxWidth()) {
-            Text(title, fontSize = 17.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = ssp(17f), fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val n = ids.sumOf { ed.clipOf(it)?.let { c -> if (c.isGroup) c.leafCount() else 1 } ?: 0 }
             StatusLine(if (ids.size > 1 && single == null) "$n clips · select Group to animate together" else if (n == 1) "1 clip" else "$n clips", true, false)
         } }
