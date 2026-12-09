@@ -1052,29 +1052,50 @@ class EditorState(val app: AppState, first: Project) {
     private var tPrev: Clip? = null; private var tNext: Clip? = null
     /** key klip saat trim dimulai: trim kiri selalu menghitung ulang dari sini (tanpa akumulasi pembulatan) */
     private var tKf0: Map<String, List<Kf>> = emptyMap()
+    /** auto-scroll saat trim: waktu playhead saat mulai, posisi jari terakhir, dan apakah tepi sudah mentok (-1 bawah, +1 atas, 0 bebas) */
+    private var tTc0 = 0.0; private var trDx = 0f; private var trPx = 0f; private var trW = 0f; private var trD = 1f
+    private var trArmed = false; private var trOver = 0
     fun trimInit(id: String, side: Char) {
         if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
         val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf
+        tTc0 = tc; trDx = 0f; trPx = 0f; trW = 0f; trArmed = false; trOver = 0
         val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); hap.tick()
     }
-    fun trimMove(dxPx: Float, d: Float) {
-        val c = clipOf(tId) ?: return; val dt = dxPx / (pps * d)
+    fun trimMove(dxPx: Float, d: Float, px: Float = trPx, w: Float = trW) {
+        val c = clipOf(tId) ?: return
+        trDx = dxPx; trD = d; trPx = px; trW = w
+        // auto-scroll baru aktif setelah jari benar-benar menggeser gagang (menyentuh gagang di dekat tepi layar tidak langsung menggulung)
+        if (abs(dxPx) > 8f * d) trArmed = true
+        // jari diam di layar sementara timeline bergeser (auto-scroll): waktu di bawah jari = geseran jari + pergeseran playhead
+        val dt = dxPx / (pps * d) + (tc - tTc0)
         if (tSide == 'r') {
             val sn = snapEdge(tStart + tDur + dt, c); showSnap(sn.second); val nd = sn.first - tStart
             val mx = if (c.type == "media") (c.m!!.srcDur - c.inn) / c.speed else 3600.0
             val lim = tNext?.let { it.start - tStart } ?: Double.POSITIVE_INFINITY
             val hi = max(.2, min(mx, lim)); val nd2 = r3(min(max(nd, .2), hi))
+            trOver = if (nd > hi + 1e-6) 1 else if (nd < .2 - 1e-6) -1 else 0
             modify(tId) { it.copy(dur = nd2) }
         } else {
             val sn = snapEdge(tStart + dt, c); showSnap(sn.second)
             val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0; val bk = if (c.type == "media" || c.type == GROUP) tIn / c.speed else Double.POSITIVE_INFINITY
             val lo = min(max(minS, tStart - bk), endF - .2); val hi = endF - .2
             val ns = min(max(sn.first, lo), hi)
+            trOver = if (sn.first > hi + 1e-6) 1 else if (sn.first < lo - 1e-6) -1 else 0
             // key tersimpan dalam waktu LOKAL (relatif start): geser sebesar (startLama - startBaru) supaya waktu ABSOLUT-nya tetap.
             // Key di luar rentang baru tidak dihapus (waktu lokal boleh negatif / > dur) dan muncul lagi bila klip dipanjangkan.
             val ns2 = r3(ns)
             modify(tId) { it.copy(start = ns2, dur = r3(endF - ns2), inn = if (it.type == "media" || it.type == GROUP) max(0.0, tIn + (ns2 - tStart) * it.speed) else it.inn, kf = shiftKf(tKf0, tStart - ns2)) }
         }
+    }
+    /** dipanggil tiap frame selama trim: jari di dekat tepi kiri/kanan = timeline ikut bergulir (kecepatan proporsional), berhenti bila tepi klip sudah mentok */
+    fun trimAuto() {
+        if (trimming == null || !trArmed || trW <= 0f) return
+        val edge = 48f * trD; var dir = 0f
+        if (trPx < edge) dir = -(edge - trPx) / edge else if (trPx > trW - edge) dir = (trPx - (trW - edge)) / edge
+        if (dir == 0f || (dir > 0f && trOver > 0) || (dir < 0f && trOver < 0)) return
+        val before = t
+        seekTo(t + dir.coerceIn(-1.5f, 1.5f) * (420.0 / pps) / 60)
+        if (t != before) trimMove(trDx, trD)
     }
     fun trimEnd() { snapLine = null; trimming = null; commit() }
 
@@ -1123,6 +1144,21 @@ fun stageGeo(p: Project, w: Float, h: Float, pad: Float) = StageGeo(min((w - pad
 
 /* ================= stage ================= */
 
+/* Wadah stage: hanya LATAR yang berubah bentuk. Geometri preview (stageGeo) tidak disentuh. */
+
+/** jarak wadah dari tepi atas & bawah slot (px). aspect = tinggi/lebar kanvas; open 0 = ikut rasio, 1 = memenuhi slot. */
+fun stageShellInset(w: Float, h: Float, aspect: Float, dn: Float, open: Float): Float {
+    val pad = 18f * dn; val room = 56f * dn
+    val cw = (w - pad * 2).coerceAtLeast(0f)
+    val canvasH = min(cw * aspect, h - pad * 2).coerceAtLeast(0f)
+    val idle = (h - (cw * aspect + room * 2)) / 2f
+    val limit = ((h - canvasH) / 2f - pad).coerceAtLeast(0f)   // pegas boleh membal, preview tidak pernah keluar wadah
+    return (idle.coerceAtLeast(0f) * (1f - open)).coerceIn(0f, limit)
+}
+
+/** sudut wadah saat diam (dp): lebih bulat untuk kanvas lebar/persegi */
+fun stageShellRadius(aspect: Float): Float = if (aspect < 1.15f) 44f else 36f
+
 @Composable
 fun StageView(ed: EditorState, modifier: Modifier) {
     val c = MaterialTheme.colorScheme; val app = ed.app; val painter = ed.painter
@@ -1159,7 +1195,24 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         lc?.addObserver(obs)
         onDispose { lc?.removeObserver(obs) }
     }
-    Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer).onSizeChanged {
+    val mo = LocalMotion.current
+    val aspect = cv.h.toFloat() / cv.w
+    val shAsp by animateFloatAsState(aspect, mo.bounce(3), label = "shAsp")
+    val focus = ed.playing || ed.cropId != null
+    val shOpen by animateFloatAsState(if (focus) 1f else 0f, mo.bounce(3), label = "shOpen")
+    val shRad by animateFloatAsState(if (focus) 20f else stageShellRadius(aspect), mo.bounce(2), label = "shRad")
+    val shColor by animateColorAsState(
+        when {
+            ed.cropId != null -> c.surfaceContainerLowest
+            ed.playing -> androidx.compose.ui.graphics.lerp(c.surfaceContainer, c.tertiaryContainer, .22f)
+            ed.scope.isNotEmpty() -> androidx.compose.ui.graphics.lerp(c.surfaceContainer, c.secondaryContainer, .45f)
+            ed.sel != null -> c.surfaceContainerHigh
+            else -> c.surfaceContainer
+        }, mo.eff(2), label = "shColor")
+    Box(modifier.clipToBounds().drawBehind {
+        val inset = stageShellInset(size.width, size.height, shAsp, density, shOpen)
+        drawRoundRect(shColor, Offset(0f, inset), Size(size.width, size.height - inset * 2), CornerRadius(shRad.coerceAtLeast(0f).dp.toPx()))
+    }.onSizeChanged {
         box = it; if (it.height > fullH.intValue) fullH.intValue = it.height
         // sinkron dengan layout frame ini: GL & overlay memakai geometri yang sama persis, tidak tertinggal 1 frame
         val gg = stageGeo(ed.project, it.width.toFloat(), it.height.toFloat(), 18f * dn); ed.engine.setStage(gg.k, gg.cx, gg.cy, aw, ah)
@@ -1255,7 +1308,10 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val on = ed.isolate
             val isoBg by androidx.compose.animation.animateColorAsState(if (on) c.primary else c.surfaceContainerHigh, spring(), label = "isoBg")
             val isoFg = if (on) c.onPrimary else c.onSurface
-            Box(Modifier.align(Alignment.TopEnd).padding(10.dp).graphicsLayer { scaleX = isoA; scaleY = isoA }.height(34.dp).clip(RoundedCornerShape(17.dp)).background(isoBg)
+            Box(Modifier.align(Alignment.TopEnd).padding(10.dp).graphicsLayer {
+                scaleX = isoA; scaleY = isoA
+                translationY = stageShellInset(box.width.toFloat(), box.height.toFloat(), shAsp, density, shOpen)   // ikut tepi atas wadah
+            }.height(34.dp).clip(RoundedCornerShape(17.dp)).background(isoBg)
                 .pointerInput(ed) { detectTapGestures { ed.isolate = !ed.isolate; ed.hap.click() } }.padding(horizontal = 12.dp), Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Ic(Icons.Rounded.Layers, tint = isoFg, size = 16.dp); Text("Isolate", fontSize = 12.sp, fontWeight = FontWeight(750), color = isoFg)
@@ -1862,6 +1918,8 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val d = LocalDensity.current.density
     val dragId by remember { derivedStateOf { ed.drag?.id } }
     LaunchedEffect(dragId) { if (dragId != null) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.dragAuto() } }
+    val trimOn by remember { derivedStateOf { ed.trimming != null } }
+    LaunchedEffect(trimOn) { if (trimOn) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.trimAuto() } }
     val kdOn by remember { derivedStateOf { ed.kd != null } }
     LaunchedEffect(kdOn) { if (kdOn) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.kfAuto() } }
     val primary = cs.primary; val tertiary = cs.tertiary
@@ -1965,10 +2023,19 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         }
         Ruler(ed, Modifier.fillMaxWidth().height(30.dp).background(tlBg))
         // playhead: batang + kepala. Saat scrub kepala melebar jadi pil berisi waktu; saat play ia menyempit & memanjang.
-        Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(primary))
+        val beat = rememberBeat(ed)
+        Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().graphicsLayer { scaleX = 1f + 1.2f * beat().coerceAtLeast(0f) }.drawBehind {
+            drawRoundRect(androidx.compose.ui.graphics.lerp(primary, tertiary, beat().coerceIn(0f, 1f)), cornerRadius = CornerRadius(size.width / 2f))
+        })
         val headW = (18f + 42f * scrubA).dp; val headH = (18f + 6f * scrubA).dp; val headR = (9f - 4f * playScale * (1f - scrubA) + 3f * scrubA).dp
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; val pp = 1f + .45f * pop.value; scaleX = (1f - .3f * playScale * k) * pp; scaleY = (1f + .15f * playScale * k) * pp }
-            .size(headW, headH).clip(RoundedCornerShape(headR.coerceAtLeast(0.dp))).background(primary), Alignment.Center) {
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; val pp = 1f + .45f * pop.value; translationY = 4.dp.toPx() * beat().coerceAtLeast(0f); scaleX = (1f - .3f * playScale * k) * pp; scaleY = (1f + .15f * playScale * k) * pp }
+            .size(headW, headH).drawBehind {
+                val b = beat()
+                // bentuk diam: lingkaran; play / scrub: kotak membulat; beat: cookie
+                val round = ((9.dp - headR) / 4.dp).coerceIn(0f, 1f)
+                drawBeatHead(center, size.width / 2f, size.height / 2f, 2f + 2f * max(round, scrubA.coerceIn(0f, 1f)), b,
+                    androidx.compose.ui.graphics.lerp(primary, tertiary, b.coerceIn(0f, 1f)))
+            }, Alignment.Center) {
             if (scrubA > .25f) HeadTime(ed, ((scrubA - .25f) / .5f).coerceIn(0f, 1f))
         }
         // gelembung waktu saat titik keyframe di-drag
@@ -2167,7 +2234,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                     "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.magnetMove(t0 - dx / (ed.pps * dn), ed.pps * dn, vel) }
                     "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
                     "drag" -> ed.dragMove(px, py, w, dn)
-                    "trim" -> ed.trimMove(dx, dn)
+                    "trim" -> ed.trimMove(dx, dn, px, w)
                     "kd" -> ed.kfMoveTo(px, w, dn)
                 }
                 if (mode != "down") ch.consume()
@@ -2398,7 +2465,11 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 val b = lc.boundsInRoot(); val pr = ed.project; val g = stageGeo(pr, b.width, b.height, 18f * dnS)
                 val cw = pr.canvas.w * g.k; val chh = pr.canvas.h * g.k
                 val cvr = androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2)
-                onStage(cvr); MorphHub.nm?.let { it.stageBox = b; it.canvasRect = cvr }
+                onStage(cvr)
+                MorphHub.nm?.let {
+                    val inset = stageShellInset(b.width, b.height, pr.canvas.h.toFloat() / pr.canvas.w, dnS, 0f)
+                    it.stageBox = androidx.compose.ui.geometry.Rect(b.left, b.top + inset, b.right, b.bottom - inset); it.canvasRect = cvr
+                }
             })
             val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
             // progres pindah halaman di dalam sheet morph (inspektur -> Motion curve): 0 = halaman utama, 1 = sub-halaman
