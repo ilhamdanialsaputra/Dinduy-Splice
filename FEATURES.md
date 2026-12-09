@@ -80,3 +80,14 @@
 - [x] Ganti rasio kanvas beranimasi dengan pegas yang sama dengan sheet; kanvas dan isi melar mulus.
 - [x] Gagang skala/putar tetap terlihat dan bisa disentuh di tepi layar.
 - [ ] Belum dibuild. Cek di perangkat: gagang di sudut kanvas penuh, animasi ganti rasio saat sheet Canvas terbuka, transisi New project -> editor.
+
+## Update: Mask, Key, Warp (gambar PNG alpha, masking, chroma key, mesh warp)
+- [x] Gambar: PNG/WebP dengan alpha dirender dengan alpha asli (premultiplied, blend yang sama dengan video); thumbnail gambar beralpha disimpan PNG (tidak hitam); tekstur gambar memakai mipmap (tajam saat diperkecil).
+- [x] Tiga tombol baru di dock klip media (setelah Crop): **Mask**, **Key**, **Warp**. Masing-masing = mode edit dengan sheet yang sama dengan inspektur/Crop (header, strip keyframe, rel kapsul); preview terkunci ke klip; semua gestur stage menjadi gestur efek.
+- [x] **Mask** (shape): rect / ellipse / polygon (3–12 sisi) / bintang; geser = pindah, titik tepi = ubah lebar/tinggi (tepi seberang tetap), dua jari = skala + putar (snap 45°, magnet tengah). Feather, invert, sudut (rect), depth (bintang). Bagian yang terpotong tampil samar ("hantu") selama mode edit.
+- [x] **Mask** (pen / Bézier): ketuk = titik, tarik = kurva, ketuk jalur = sisipkan titik tanpa mengubah bentuk (de Casteljau), seret titik/gagang, Smooth/Sharp/Delete/Smooth all/Clear. Jalur otomatis tertutup mulai 3 titik. Feather memakai signed distance field (tepi halus tanpa blur kasar).
+- [x] **Key**: Color (warna terpilih), Hue range, Chroma (green/blue screen), Luma (rentang kecerahan). Aksi Remove / Keep only / Edit (edit area: geser hue, saturasi, terang hanya di area terpilih). **Spill suppression** (chroma/color/hue). Eyedropper: ketuk atau seret di gambar untuk memilih; membaca warna ASLI media (sebelum efek). Latar kotak-kotak untuk melihat transparansi.
+- [x] **Warp**: kisi 3×3 / 4×4 / 5×5, tarik titik (bikubik Catmull-Rom, melewati titik), "Pull" = tetangga ikut lembut, ketuk dua kali titik = kembali, preset Bulge/Pinch/Wave/Lean/Twist, Flatten. Mask dan crop ikut tertekuk (dihitung di ruang sumber).
+- [x] Keyframe: mask (mx my mw mh mr mq mf), key (kt ks kp kh kw kn ll lh lf ea es eb), dan SETIAP titik warp (w{i}x/w{i}y) animatable lewat strip keyframe, auto-keyframe, dan Motion curve (kurva warp berbagi satu kurva per waktu key). Daftar properti hanya yang relevan dengan efek yang menyala.
+- [x] Undo/redo (satu gestur = satu langkah), non-destruktif (data di `Clip.fx`, sumber tak berubah; null = proyek lama identik), preview dan export memakai shader yang sama (`GlCompositor`).
+- [ ] Belum dibuild / diuji di perangkat. Batasan yang diketahui: titik jalur pen statis (posisi/skala/putar/feather mask-nya yang beranimasi); jalur fallback Canvas (hanya bila GL gagal) mengabaikan mask/key/warp; ganti kepadatan kisi warp menghapus key warp.

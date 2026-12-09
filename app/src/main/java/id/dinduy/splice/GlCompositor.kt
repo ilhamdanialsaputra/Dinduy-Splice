@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.opengl.GLES30
 import android.opengl.GLUtils
 import kotlin.math.*
 
@@ -44,11 +45,20 @@ internal class PvRaster {
 
 internal class PvImg { var tex = 0; var w = 0; var h = 0; var state = 0 }
 
+/** SDF jalur pen (tekstur R16F) untuk satu klip */
+internal class PvPen { var tex = 0; var sig = 0; var tw = 0; var th = 0 }
+
 
 internal class GlCompositor(private val env: CompEnv) {
     private lateinit var pOes: GlProg
     private lateinit var p2d: GlProg
     private lateinit var quad: GlQuad
+    private lateinit var mesh: GlMesh
+    private val pens = HashMap<String, PvPen>()
+    /** mode edit preview: id klip yang digambar dengan 'hantu' (versi tanpa mask, samar) di belakangnya, dan latar kotak-kotak untuk melihat transparansi */
+    @Volatile var ghostId: String? = null
+    @Volatile var checker = false
+    private var patOn = false
     private var white = 0
     private var curProg: GlProg? = null
     private val painter = Painter()
@@ -76,7 +86,7 @@ internal class GlCompositor(private val env: CompEnv) {
 
     /** Harus dipanggil dengan konteks EGL sudah current. */
     fun init() {
-        pOes = GlProg(true); p2d = GlProg(false); quad = GlQuad()
+        pOes = GlProg(true); p2d = GlProg(false); quad = GlQuad(); mesh = GlMesh()
         white = newTex2d()
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, white)
         val bb = java.nio.ByteBuffer.allocateDirect(4); bb.put(byteArrayOf(-1, -1, -1, -1)); bb.position(0)
@@ -89,11 +99,11 @@ internal class GlCompositor(private val env: CompEnv) {
         if (!ready) return
         runCatching { clearCaches() }
         runCatching { releaseFbos() }
-        runCatching { pOes.delete(); p2d.delete(); quad.delete() }
+        runCatching { pOes.delete(); p2d.delete(); quad.delete(); mesh.delete() }
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); freeTex.clear(); fbos.clear(); curFbo = 0; curProg = null }
+    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -118,6 +128,13 @@ internal class GlCompositor(private val env: CompEnv) {
             val ba = ((bg ushr 24) and 0xFF) / 255f
             GLES20.glClearColor(((bg shr 16) and 0xFF) / 255f * ba, ((bg shr 8) and 0xFF) / 255f * ba, (bg and 0xFF) / 255f * ba, ba)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            if (checker) {
+                patOn = true
+                val dl = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, null, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                setMvp(dl, st)
+                issue(p2d, false, white, GL_ID4, -W / 2, -H / 2, W / 2, H / 2, 1f, 1f, 1f, 1f, W / 2, H / 2, dl, W, H)
+                patOn = false
+            }
             val ordered = if (layers.size > 1) layers.sortedWith(zCmp) else layers
             drawSeq(ordered, 0, W, H, st)
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -196,6 +213,8 @@ internal class GlCompositor(private val env: CompEnv) {
     fun clearCaches() {
         for (r in rasters.values) { r.bmp?.recycle(); r.bmp = null; r.valid = false; if (r.tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(r.tex), 0); r.tex = 0 } }
         rasters.clear()
+        for (pn in pens.values) { if (pn.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(pn.tex), 0) }
+        pens.clear()
         for (g in imgs.values) { if (g.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(g.tex), 0) }
         imgs.clear()
     }
@@ -209,7 +228,7 @@ internal class GlCompositor(private val env: CompEnv) {
 
 
     private fun useProg(p: GlProg) {
-        if (curProg !== p) { GLES20.glUseProgram(p.id); GLES20.glUniform1i(p.tex, 0); curProg = p }
+        if (curProg !== p) { GLES20.glUseProgram(p.id); GLES20.glUniform1i(p.tex, 0); GLES20.glUniform1i(p.maskTex, 1); curProg = p }
     }
 
 
@@ -226,6 +245,18 @@ internal class GlCompositor(private val env: CompEnv) {
     }
 
     private fun drawLayer(l: Layer, W: Float, H: Float, st: GlStage) {
+        val gid = ghostId; val fxl = l.fx
+        if (gid != null && fxl != null && fxl.mt != 0 && l.c.id == gid) {
+            // hantu: bagian yang tertutup mask tetap terlihat samar supaya jelas apa yang dipotong
+            val mt0 = fxl.mt; val o0 = l.o
+            fxl.mt = 0; l.o = o0 * .3
+            drawLayer0(l, W, H, st)
+            fxl.mt = mt0; l.o = o0
+        }
+        drawLayer0(l, W, H, st)
+    }
+
+    private fun drawLayer0(l: Layer, W: Float, H: Float, st: GlStage) {
         val c = l.c; val m = c.m
         val alpha = if (l.o < .999) l.o.coerceIn(0.0, 1.0).toFloat() else 1f
         setMvp(l, st)
@@ -257,7 +288,67 @@ internal class GlCompositor(private val env: CompEnv) {
             cropLocalInto(cpv, bw, bh, cropTmp)
             GLES20.glUniform1i(pr.cropOn, 1); GLES20.glUniform4f(pr.crop, cropTmp[0], cropTmp[1], cropTmp[2], cropTmp[3]); GLES20.glUniform1f(pr.cropRad, cropTmp[4])
         } else GLES20.glUniform1i(pr.cropOn, 0)
-        quad.draw()
+        GLES20.glUniform1i(pr.pat, if (patOn) 1 else 0)
+        val fx = ly.fx
+        setFx(pr, fx, ly.c.id, bw, bh)
+        val wp = fx?.warp
+        if (fx != null && wp != null) { GLES20.glUniform1i(pr.warpOn, 1); mesh.draw(wp, fx.wc) }
+        else { GLES20.glUniform1i(pr.warpOn, 0); quad.draw() }
+    }
+
+    private fun penTex(id: String, nodes: List<PenNode>, aspect: Float): PvPen? {
+        return try {
+            val dims = penSdfDims(aspect); val sig = nodes.hashCode() * 31 + dims[0] * 1000 + dims[1]
+            var e = pens[id]; if (e == null) { e = PvPen(); pens[id] = e }
+            if (e.tex == 0 || e.sig != sig) {
+                val data = buildPenSdf(nodes, dims[0], dims[1])
+                if (e.tex == 0) { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); e.tex = ids[0] }
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.tex); glTexInit(GLES20.GL_TEXTURE_2D)
+                val fb = java.nio.ByteBuffer.allocateDirect(data.size * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+                fb.put(data); fb.position(0)
+                GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_R16F, dims[0], dims[1], 0, GLES30.GL_RED, GLES20.GL_FLOAT, fb)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                e.sig = sig; e.tw = dims[0]; e.th = dims[1]
+            }
+            e
+        } catch (t: Throwable) { GLES20.glActiveTexture(GLES20.GL_TEXTURE0); null }
+    }
+
+    /** Kirim efek (mask / key / edit) ke shader. Selalu menulis semua uniform efek, jadi tidak ada sisa dari gambar sebelumnya. */
+    private fun setFx(pr: GlProg, fx: FxFrame?, clipId: String, bw: Float, bh: Float) {
+        if (fx == null) { GLES20.glUniform1i(pr.maskT, 0); GLES20.glUniform1i(pr.keyT, 0); return }
+        var mt = fx.mt
+        if (mt != 0) {
+            val minD = min(bw, bh)
+            val hw = fx.mw * bw / 2f; val hh = fx.mh * bh / 2f
+            val corner = fx.mq * min(hw, hh)
+            val feather = fx.mf * .3f * minD
+            if (mt == 5) {
+                val pt = fx.pen?.let { penTex(clipId, it, bw / max(bh, 1f)) }
+                if (pt == null) mt = 0
+                else {
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE1); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pt.tex); GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                    GLES20.glUniform4f(pr.maskD, 1f / (1.5f * bw), 1f / (1.5f * bh), 1.5f * bw / pt.tw, max(fx.mw, .01f))
+                    GLES20.glUniform2f(pr.maskE, pt.tw.toFloat(), pt.th.toFloat())
+                }
+            }
+            GLES20.glUniform1i(pr.maskT, mt)
+            if (mt != 0) {
+                GLES20.glUniform4f(pr.maskA, fx.mx * bw, fx.my * bh, hw, hh)
+                GLES20.glUniform4f(pr.maskB, Math.toRadians(fx.mr.toDouble()).toFloat(), corner, feather, if (fx.inv) 1f else 0f)
+                GLES20.glUniform4f(pr.maskC, fx.mn.toFloat(), fx.minner, 0f, 0f)
+            }
+        } else GLES20.glUniform1i(pr.maskT, 0)
+        GLES20.glUniform1i(pr.keyT, fx.kt)
+        if (fx.kt != 0) {
+            GLES20.glUniform1i(pr.keyAct, fx.act)
+            GLES20.glUniform4f(pr.keyA, fx.ka, fx.kb, fx.kc, 0f)
+            GLES20.glUniform4f(pr.keyB, fx.ksoft, fx.kspill, 0f, 0f)
+            val k = fx.kcol
+            GLES20.glUniform4f(pr.keyC, ((k shr 16) and 0xFF) / 255f, ((k shr 8) and 0xFF) / 255f, (k and 0xFF) / 255f, 1f)
+            GLES20.glUniform4f(pr.edit, Math.toRadians(fx.ea.toDouble()).toFloat(), fx.es, fx.eb, 0f)
+        }
     }
 
     private fun drawVideo(l: Layer, m: MediaRef, W: Float, H: Float, alpha: Float) {
@@ -303,6 +394,8 @@ internal class GlCompositor(private val env: CompEnv) {
                     val bb = if (b.config == Bitmap.Config.ARGB_8888) b else b.copy(Bitmap.Config.ARGB_8888, false)
                     val tex = newTex2d()
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bb, 0)
+                    GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
                     im.tex = tex; im.w = bb.width; im.h = bb.height; im.state = 1
                     if (bb !== b) bb.recycle()
                 } catch (e: Throwable) { im.state = 2 }
@@ -408,6 +501,8 @@ internal class GlCompositor(private val env: CompEnv) {
         for (c in p.leafClips()) ids.add(c.id)
         val it = rasters.entries.iterator()
         while (it.hasNext()) { val en = it.next(); if (en.key !in ids) { freeRaster(en.value); it.remove() } }
+        val pit = pens.entries.iterator()
+        while (pit.hasNext()) { val en = pit.next(); if (en.key !in ids) { if (en.value.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(en.value.tex), 0); pit.remove() } }
         while (rasters.size > 24) {
             var oldest: String? = null; var ou = Long.MAX_VALUE
             for ((k, v) in rasters) if (v.used < ou) { ou = v.used; oldest = k }

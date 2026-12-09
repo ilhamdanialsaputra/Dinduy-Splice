@@ -423,6 +423,35 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     fun setPausedT(t: Double) { pausedT = t; if (!clock.running) { handler.post(wakeRun) } }
     @Volatile private var cropEdit: String? = null
     fun setCropEdit(id: String?) { cropEdit = id; requestRender() }
+
+    /** mode edit efek: id klip + mode ("mask" | "key" | "warp") + latar kotak-kotak (key). Hanya memengaruhi PREVIEW; export tidak pernah memakainya. */
+    @Volatile private var fxEditId: String? = null
+    @Volatile private var fxEditMode = ""
+    @Volatile private var fxChecker = false
+    fun setFxEdit(id: String?, mode: String, checker: Boolean) { fxEditId = id; fxEditMode = mode; fxChecker = checker; requestRender() }
+
+    private class PickReq(val id: String, val x: Float, val y: Float, val cb: (Int?) -> Unit)
+    @Volatile private var pickReq: PickReq? = null
+    /** Eyedropper: warna ASLI media (sebelum key / mask / crop) di titik layar (x, y). Hasil di thread UI; null = transparan / di luar. Permintaan terbaru menang. */
+    fun pickColor(id: String, x: Float, y: Float, cb: (Int?) -> Unit) { pickReq = PickReq(id, x, y, cb); requestRender() }
+
+    private fun doPick(p: Project, ls: List<Layer>, q: PickReq): Int? {
+        val l = ls.firstOrNull { it.c.id == q.id } ?: return null
+        val kFx = l.fx; val kCp = l.cp; val kO = l.o
+        try {
+            l.fx = null; l.cp = null; l.o = 1.0
+            comp.render(p.copy(canvas = p.canvas.copy(bg = 0)), listOf(l), stage, vw, vh)
+            val cx = Math.round(q.x).coerceIn(1, max(2, vw - 2)); val cy = (vh - 1 - Math.round(q.y)).coerceIn(1, max(2, vh - 2))
+            val buf = java.nio.ByteBuffer.allocateDirect(3 * 3 * 4).order(java.nio.ByteOrder.nativeOrder())
+            GLES20.glReadPixels(cx - 1, cy - 1, 3, 3, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+            var r = 0; var g = 0; var b = 0; var a = 0
+            for (i in 0 until 9) { r += buf.get(i * 4).toInt() and 0xFF; g += buf.get(i * 4 + 1).toInt() and 0xFF; b += buf.get(i * 4 + 2).toInt() and 0xFF; a += buf.get(i * 4 + 3).toInt() and 0xFF }
+            if (a < 9 * 24) return null
+            val af = a / 9f / 255f
+            fun un(v: Int) = ((v / 9f) / 255f / af).coerceIn(0f, 1f)
+            return (0xFF shl 24) or ((un(r) * 255).toInt() shl 16) or ((un(g) * 255).toInt() shl 8) or (un(b) * 255).toInt()
+        } finally { l.fx = kFx; l.cp = kCp; l.o = kO }
+    }
     fun setStage(k: Float, cx: Float, cy: Float, aw: Float, ah: Float) { stage = GlStage(k, cx, cy, aw, ah, true); requestRender() }
     fun markMissing(path: String, ok: Boolean) { if (ok) missingSet.remove(path) else missingSet.add(path); requestRender() }
     fun ensureProxies(p: Project) {
@@ -759,6 +788,13 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             val ls = renderFrame(p, t)
             // mode edit crop: layer yang sedang di-crop digambar UTUH (overlay UI menggelapkan bagian di luar bingkai)
             val ce = cropEdit; if (ce != null) for (l in ls) if (l.c.id == ce) l.cp = null
+            val fid = fxEditId; val fmode = fxEditMode
+            // edit mask: warp dimatikan (overlay mask menggambar di ruang gambar asli); hantu menunjukkan bagian yang terpotong
+            if (fid != null && fmode == "mask") for (l in ls) if (l.c.id == fid) l.fx?.warp = null
+            comp.ghostId = if (fid != null && fmode == "mask") fid else null
+            comp.checker = fid != null && fmode == "key" && fxChecker
+            val pq = pickReq
+            if (pq != null) { pickReq = null; val argb = runCatching { doPick(p, ls, pq) }.getOrNull(); mainH.post { pq.cb(argb) } }
             comp.render(p, ls, stage, vw, vh)
         }
         else { GLES20.glViewport(0, 0, vw, vh); GLES20.glDisable(GLES20.GL_SCISSOR_TEST); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT) }

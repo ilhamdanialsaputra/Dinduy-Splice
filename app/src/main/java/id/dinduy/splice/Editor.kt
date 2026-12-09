@@ -60,6 +60,9 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Colorize
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -238,6 +241,21 @@ class EditorState(val app: AppState, first: Project) {
     var cropSnap by mutableIntStateOf(0)
     /** buffer bingkai terlihat [kiri, atas, kanan, bawah, radius] untuk hit-test & gambar seleksi (hanya thread utama) */
     val fr5 = FloatArray(5)
+    /** mode efek gambar (Mask / Key / Warp, lihat FxUI.kt): id klip yang diedit + mode. Non-null = stage hanya mengurus gestur efek. */
+    var fxId by mutableStateOf<String?>(null)
+    var fxMode by mutableStateOf("")
+    /** jari sedang bekerja di stage (overlay menonjolkan yang aktif) + bit magnet: 1 tengah-X, 2 tengah-Y, 4 sudut 0/45/90 */
+    var fxActive by mutableStateOf(false)
+    var fxSnap by mutableIntStateOf(0)
+    /** pen: indeks titik terpilih (-1 = tidak ada) */
+    var penSel by mutableIntStateOf(-1)
+    /** key: eyedropper menunggu ketukan; latar kotak-kotak untuk melihat transparansi */
+    var pickMode by mutableStateOf(false)
+    var fxChecker by mutableStateOf(true)
+    /** warp: tarik tetangga ikut (lembut), titik terpilih, tampilkan jaring */
+    var warpSoft by mutableStateOf(true)
+    var warpSel by mutableIntStateOf(-1)
+    var warpNet by mutableStateOf(true)
 
     val painter = Painter()
     val audio = AudioSync(app.ctx)
@@ -627,6 +645,14 @@ class EditorState(val app: AppState, first: Project) {
     fun keyObj(id: String) { if (project.isLockedId(id)) { lockedToast(); return }; project = keyObject(project, id, tc); hap.click(); commit() }
     fun allKfObj(id: String): List<Double> = objKfTimes(project, id).sorted()
     fun modify(id: String, f: (Clip) -> Clip) { project = project.mapClip(id, f) }
+    /** Tulis banyak properti keyable sekaligus (satu mutasi): klip armed -> auto-keyframe di playhead, sama seperti setProp. Dipakai gestur mask / warp. */
+    fun setProps(id: String, kv: List<Pair<String, Double>>) {
+        if (kv.isEmpty()) return
+        if (project.isLockedId(id)) { lockedToast(); return }
+        if (autoGuard(id, kv[0].first)) return
+        val now = tc
+        project = project.mapClip(id) { c0 -> var c = c0; for ((k, v) in kv) c = setPropAt(c, k, v, now); c }
+    }
     fun toggleKey(id: String, k: String) {
         val c = clipOf(id) ?: return; val tl2 = tc - c.start
         if (tl2 < -.001 || tl2 > c.dur + .001) { Toasts.show("Move the playhead inside this clip"); return }
@@ -1187,6 +1213,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         launch { snapshotFlow { ed.renderProject }.distinctUntilChanged().collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
         launch { snapshotFlow { ed.cropId }.collect { ed.engine.setCropEdit(it) } }
+        launch { snapshotFlow { Triple(ed.fxId, ed.fxMode, ed.fxChecker) }.collect { ed.engine.setFxEdit(it.first, it.second, it.third) } }
         launch {
             snapshotFlow { StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
                 val gg = stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), stagePad(dn), kk.aw, kk.ah)
@@ -1228,7 +1255,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val rv = MorphHub.stageAlpha()
             val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
             val sid = (ed.sel as? ClipSel)?.id
-            val needScene = ed.glFailed || ed.selIds.isNotEmpty() || ed.scope.isNotEmpty() || ed.cropId != null
+            val needScene = ed.glFailed || ed.selIds.isNotEmpty() || ed.scope.isNotEmpty() || ed.cropId != null || ed.fxId != null
             val t = if (needScene) ed.t else 0.0
             val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
             val g = stageGeo(p, vw0, vh0, stagePad(density), aw, ah); val k = g.k
@@ -1249,7 +1276,11 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 if (ed.guideH) drawRect(tertiary, Offset(g.cx - W * k / 2, g.cy - gw / 2), Size(W * k, gw))
             }
             val l = if (sid != null) layers.firstOrNull { it.c.id == sid } else null
-            if (cropLayer != null) {
+            val fxLayer = ed.fxId?.let { fid -> layers.firstOrNull { it.c.id == fid } }
+            if (fxLayer != null) {
+                val (fbw, fbh) = painter.boxOf(fxLayer, W, H)
+                drawFxOverlay(ed, fxLayer, fbw, fbh, g, primary, tertiary)
+            } else if (cropLayer != null) {
                 val (cbw, cbh) = painter.boxOf(cropLayer, W, H)
                 drawCropOverlay(cropLayer, cbw, cbh, g, cropCp, ed.cropActive, ed.cropSnap, primary, tertiary)
             } else if (l != null) {
@@ -1340,7 +1371,8 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val dn = density; val vs = vis().let { if (it.width > 0 && it.height > 0) it else size }; val g = stageGeo(ed.project, vs.width.toFloat(), vs.height.toFloat(), stagePad(dn)); val k = g.k
-        if (ed.cropId != null) { cropGesture(ed, down, g, dn); return@awaitEachGesture }   // mode crop: semua gestur stage = bingkai
+        if (ed.cropId != null) { cropGesture(ed, down, g, dn); return@awaitEachGesture }
+        if (ed.fxId != null) { fxGesture(ed, down, g, dn); return@awaitEachGesture }   // mode Mask / Key / Warp   // mode crop: semua gestur stage = bingkai
         val x0 = down.position.x; val y0 = down.position.y; val slop = 4f * dn
         val st = ed.app.settings
         val lock = ed.lockId
@@ -2345,6 +2377,12 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
                                     if (isAud) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, if (sc?.au?.mute == true) "Unmute" else "Mute") { ed.toggleMute() }
                                     else DockTool(Icons.Rounded.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
+                                    if (!isAud) {
+                                        val fxOk = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true
+                                        DockTool(Icons.Rounded.Gesture, "Mask", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "mask") } }
+                                        DockTool(Icons.Rounded.Colorize, "Key", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "key") } }
+                                        DockTool(Icons.Rounded.GridOn, "Warp", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "warp") } }
+                                    }
                                     if (isVid) DockTool(AIcons.Wave, "Extract") { ed.extractSelAudio() }
                                     DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }

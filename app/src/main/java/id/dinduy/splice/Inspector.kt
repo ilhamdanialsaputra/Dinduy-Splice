@@ -165,7 +165,7 @@ val XPD: Map<String, PropDef> = listOf(
     PropDef("cb", "Crop bottom", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
     PropDef("cq", "Corners", 0.0, 1.0, .01, Icons.Rounded.RoundedCorner) { (it * 100).roundToInt().toString() + "%" },
     PropDef("v", "Volume", 0.0, 2.0, .01, AIcons.VolUp) { (it * 100).roundToInt().toString() + "%" },
-).associateBy { it.k }
+) .plus(FX_PROPS).associateBy { it.k }
 fun propDef(k: String): PropDef? = PROPS.firstOrNull { it.k == k } ?: XPD[k]
 
 val TRANS_ICONS: Map<String, ImageVector> = mapOf(
@@ -442,7 +442,7 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
     }
 }
 
-private val PDEF = mapOf("v" to 1.0, "x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0, "cl" to 0.0, "ct" to 0.0, "cr" to 0.0, "cb" to 0.0, "cq" to 0.0)
+private val PDEF = FX_DEFAULTS + mapOf("v" to 1.0, "x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0, "cl" to 0.0, "ct" to 0.0, "cr" to 0.0, "cb" to 0.0, "cq" to 0.0)
 private val SHORT = mapOf("v" to "Volume", "x" to "Left–right", "y" to "Up–down", "s" to "Size", "r" to "Rotate", "o" to "Opacity")
 
 @Composable
@@ -921,7 +921,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
     // kurva crop dipakai bersama: semua properti crop yang punya key di waktu yang sama ikut berubah
     fun write(e: Ease) {
-        val linked = if (k in CK) CK else listOf(k)
+        val linked = if (k in CK) CK else if (isWarpKey(k)) WKEYS.toList() else listOf(k)
         ed.modify(id) { cl -> cl.copy(kf = cl.kf.mapValues { (kk, list) ->
             if (kk == k) list.mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q }
             else if (kk in linked) list.map { q -> if (abs(q.t - a.t) < .0015) q.copy(ease = e) else q }

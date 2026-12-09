@@ -80,6 +80,8 @@ class Layer(
     val path: List<String> = emptyList(), var gfx: List<GroupFx> = emptyList(),
     /** crop bingkai media [l, t, r, b, q] (pecahan kotak media) atau null = tanpa crop. `var`: mode edit crop mematikannya di preview supaya bagian terpotong tetap terlihat. */
     var cp: DoubleArray? = null,
+    /** efek gambar (mask / key / warp) yang sudah dievaluasi, atau null. `var`: mode edit preview mematikan sebagian (lihat PreviewEngine). */
+    var fx: FxFrame? = null,
 )
 
 private class RCtx(val cw: Double) { val out = ArrayList<Layer>(); val keys = ArrayList<IntArray>() }
@@ -151,7 +153,7 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
             ctx.out.add(Layer(c, q.x, q.y, q.s, q.r, q.o, dx, dy, dr, sm, clip, 0, tl, src,
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
-                cp = if (c.type == "media") cropAt(c, tl) else null))
+                cp = if (c.type == "media") cropAt(c, tl) else null, fx = if (c.type == "media") fxAt(c, tl) else null))
             ctx.keys.add(key)
         }
     }
@@ -605,8 +607,11 @@ suspend fun importUri(ctx: Context, uri: Uri): Asset = withContext(Dispatchers.I
         if (mime.startsWith("image")) {
             val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE; d.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / 240)) }
-            tf.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 75, it) }
-            Asset(id, name, "image", f.path, tf.path, 3.0, bmp.width, bmp.height)
+            // gambar dengan alpha (PNG / WebP / ...) disimpan sebagai PNG supaya transparansinya tidak jadi hitam di thumbnail
+            val hasA = bmp.hasAlpha() && runCatching { var any = false; val px = IntArray(bmp.width); for (y in 0 until bmp.height step 4) { bmp.getPixels(px, 0, bmp.width, 0, y, bmp.width, 1); if (px.any { (it ushr 24) < 250 }) { any = true; break } }; any }.getOrDefault(false)
+            val tfa = if (hasA) File(tdir, "$id.png") else tf
+            tfa.outputStream().use { if (hasA) bmp.compress(Bitmap.CompressFormat.PNG, 100, it) else bmp.compress(Bitmap.CompressFormat.JPEG, 75, it) }
+            Asset(id, name, "image", f.path, tfa.path, 3.0, bmp.width, bmp.height)
         } else {
             val r = MediaMetadataRetriever()
             try {
@@ -684,16 +689,20 @@ internal fun glTexInit(target: Int) {
 
 private const val GL_VS = """#version 300 es
 layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aWarp;
 uniform mat4 uMvp;
 uniform vec4 uRect;
 uniform mat4 uTexM;
+uniform int uWarpOn;
 out vec2 vUv;
 out vec2 vLoc;
 void main() {
     vec2 loc = vec2(mix(uRect.x, uRect.z, aPos.x), mix(uRect.y, uRect.w, aPos.y));
     vLoc = loc;
     vUv = (uTexM * vec4(aPos.x, 1.0 - aPos.y, 0.0, 1.0)).xy;
-    gl_Position = uMvp * vec4(loc, 0.0, 1.0);
+    vec2 q = uWarpOn == 1 ? aWarp : aPos;
+    vec2 wl = vec2(mix(uRect.x, uRect.z, q.x), mix(uRect.y, uRect.w, q.y));
+    gl_Position = uMvp * vec4(wl, 0.0, 1.0);
 }
 """
 
@@ -707,10 +716,111 @@ uniform vec2 uClipR;
 uniform int uCropOn;
 uniform vec4 uCrop;
 uniform float uCropRad;
+uniform sampler2D uMaskTex;
+uniform int uMaskT;
+uniform vec4 uMaskA;
+uniform vec4 uMaskB;
+uniform vec4 uMaskC;
+uniform vec4 uMaskD;
+uniform vec2 uMaskE;
+uniform int uKeyT;
+uniform int uKeyAct;
+uniform vec4 uKeyA;
+uniform vec4 uKeyB;
+uniform vec4 uKeyC;
+uniform vec4 uEdit;
+uniform int uPat;
 out vec4 oColor;
 float cvg(float d) {
     float w = max(fwidth(d), 0.0001);
     return clamp(0.5 - d / w, 0.0, 1.0);
+}
+vec2 cbcr(vec3 c) { return vec2(-0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b, 0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b); }
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec3 ycc2rgb(float y, vec2 cc) { return vec3(y + 1.402 * cc.y, y - 0.344136 * cc.x - 0.714136 * cc.y, y + 1.772 * cc.x); }
+vec3 rgb2hsv(vec3 c) {
+    vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+    float d = q.x - min(q.w, q.y);
+    float e = 1.0e-10;
+    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+vec3 hueRot(vec3 c, float a) {
+    vec3 k = vec3(0.57735);
+    float cs = cos(a); float sn = sin(a);
+    return c * cs + cross(k, c) * sn + k * dot(k, c) * (1.0 - cs);
+}
+float sdStarQ(vec2 q, float n, float rho) {
+    float an = 3.14159265 / n;
+    float a = atan(q.x, q.y);
+    float bn = mod(a + an, 2.0 * an) - an;
+    vec2 p = length(q) * vec2(sin(abs(bn)), cos(bn));
+    vec2 A = vec2(0.0, 1.0);
+    vec2 B = rho * vec2(sin(an), cos(an));
+    vec2 e = B - A; vec2 w = p - A;
+    vec2 d = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+    float s = e.x * w.y - e.y * w.x;
+    return length(d) * (s > 0.0 ? 1.0 : -1.0);
+}
+float sdPolyQ(vec2 q, float n) {
+    float an = 3.14159265 / n;
+    float a = atan(q.x, q.y);
+    float bn = mod(a, 2.0 * an) - an;
+    return length(q) * cos(bn) - cos(an);
+}
+float maskDist() {
+    vec2 p = vLoc - uMaskA.xy;
+    float cs = cos(uMaskB.x); float sn = sin(uMaskB.x);
+    p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y);
+    if (uMaskT == 1) {
+        vec2 h = uMaskA.zw;
+        float r = min(uMaskB.y, min(h.x, h.y));
+        vec2 q = abs(p) - h + r;
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
+    if (uMaskT == 2) {
+        vec2 h = max(uMaskA.zw, vec2(0.001));
+        float k0 = length(p / h);
+        float k1 = length(p / (h * h));
+        return k1 > 1.0e-6 ? k0 * (k0 - 1.0) / k1 : -min(h.x, h.y);
+    }
+    if (uMaskT == 3 || uMaskT == 4) {
+        vec2 h = max(uMaskA.zw, vec2(0.001));
+        vec2 q = p / h; q.y = -q.y;
+        float d = uMaskT == 3 ? sdPolyQ(q, uMaskC.x) : sdStarQ(q, uMaskC.x, uMaskC.y);
+        return d * min(h.x, h.y);
+    }
+    float sc = max(uMaskD.w, 0.001);
+    vec2 pf = p / sc;
+    vec2 uv = pf * uMaskD.xy + 0.5;
+    vec2 ex = max(abs(uv - 0.5) - 0.5, 0.0);
+    float d = texture(uMaskTex, clamp(uv, 0.0, 1.0)).r;
+    d += length(ex * uMaskE);
+    return d * uMaskD.z * sc;
+}
+float keySel(vec3 rgb) {
+    if (uKeyT == 1) {
+        vec2 d2 = cbcr(rgb) - cbcr(uKeyC.rgb);
+        float dy = luma(rgb) - luma(uKeyC.rgb);
+        float d = length(vec3(d2, dy * 0.5));
+        return 1.0 - smoothstep(uKeyA.x, uKeyA.x + max(uKeyB.x, 0.001), d);
+    }
+    if (uKeyT == 3) {
+        float d = distance(cbcr(rgb), cbcr(uKeyC.rgb));
+        return 1.0 - smoothstep(uKeyA.x, uKeyA.x + max(uKeyB.x, 0.001), d);
+    }
+    if (uKeyT == 2) {
+        vec3 hsv = rgb2hsv(rgb);
+        float dh = abs(mod(hsv.x * 360.0 - uKeyA.x + 180.0, 360.0) - 180.0);
+        float sh = 1.0 - smoothstep(uKeyA.y, uKeyA.y + max(uKeyB.x, 0.5), dh);
+        float ss = smoothstep(uKeyA.z - 0.06, uKeyA.z + 0.06, hsv.y);
+        float sv = smoothstep(0.02, 0.1, hsv.z);
+        return sh * ss * sv;
+    }
+    float L = luma(rgb);
+    float s = max(uKeyB.x, 0.002);
+    return smoothstep(uKeyA.x - s, uKeyA.x, L) * (1.0 - smoothstep(uKeyA.y, uKeyA.y + s, L));
 }
 void main() {
     vec4 c = texture(uTex, vUv);
@@ -743,6 +853,46 @@ void main() {
         vec2 cq = abs(vLoc - (uCrop.xy + uCrop.zw) * 0.5) - (chs - vec2(uCropRad));
         cov *= cvg(length(max(cq, 0.0)) + min(max(cq.x, cq.y), 0.0) - uCropRad);
     }
+    if (uMaskT != 0) {
+        float md = maskDist();
+        float w = max(uMaskB.z, fwidth(md));
+        float a = clamp(0.5 - md / max(w, 0.0001), 0.0, 1.0);
+        a = a * a * (3.0 - 2.0 * a);
+        if (uMaskB.w > 0.5) a = 1.0 - a;
+        cov *= a;
+    }
+    if (uKeyT != 0) {
+        float a0 = c.a;
+        vec3 rgb = a0 > 0.0001 ? clamp(c.rgb / a0, 0.0, 1.0) : vec3(0.0);
+        float sel = keySel(rgb);
+        float ka = 1.0;
+        if (uKeyAct == 0) { ka = 1.0 - sel; }
+        else if (uKeyAct == 1) { ka = sel; }
+        else {
+            vec3 e = hueRot(rgb, uEdit.x);
+            float g = luma(e);
+            e = mix(vec3(g), e, uEdit.y) + uEdit.z;
+            rgb = mix(rgb, clamp(e, 0.0, 1.0), sel);
+        }
+        if (uKeyB.y > 0.0) {
+            vec2 pc = cbcr(rgb); vec2 kc = cbcr(uKeyC.rgb);
+            float kl = length(kc);
+            if (kl > 0.001) {
+                vec2 kd = kc / kl;
+                float comp = max(dot(pc, kd), 0.0);
+                float near = 1.0 - smoothstep(0.0, 0.55, distance(pc, kc));
+                pc -= kd * comp * uKeyB.y * near;
+                rgb = clamp(ycc2rgb(luma(rgb), pc), 0.0, 1.0);
+            }
+        }
+        float na = a0 * ka;
+        c = vec4(rgb * na, na);
+    }
+    if (uPat == 1) {
+        vec2 g = floor(vLoc / 26.0);
+        float ch = mod(g.x + g.y, 2.0);
+        c = vec4(vec3(mix(0.74, 0.88, ch)), 1.0);
+    }
     oColor = c * uTint * cov;
 }
 """
@@ -755,6 +905,8 @@ internal class GlProg(oes: Boolean) {
     val id: Int
     val mvp: Int; val rect: Int; val texM: Int; val tex: Int; val tint: Int; val box: Int; val clipT: Int; val clipA: Int; val clipR: Int
     val cropOn: Int; val crop: Int; val cropRad: Int
+    val maskTex: Int; val maskT: Int; val maskA: Int; val maskB: Int; val maskC: Int; val maskD: Int; val maskE: Int
+    val keyT: Int; val keyAct: Int; val keyA: Int; val keyB: Int; val keyC: Int; val edit: Int; val pat: Int; val warpOn: Int
     init {
         val vs = glShader(GLES20.GL_VERTEX_SHADER, GL_VS); val fs = glShader(GLES20.GL_FRAGMENT_SHADER, glFs(oes))
         val p = GLES20.glCreateProgram(); GLES20.glAttachShader(p, vs); GLES20.glAttachShader(p, fs); GLES20.glLinkProgram(p)
@@ -762,12 +914,55 @@ internal class GlProg(oes: Boolean) {
         if (ok[0] == 0) { val log = GLES20.glGetProgramInfoLog(p); GLES20.glDeleteProgram(p); throw IllegalStateException("link: $log") }
         GLES20.glDeleteShader(vs); GLES20.glDeleteShader(fs)
         id = p
-        mvp = GLES20.glGetUniformLocation(p, "uMvp"); rect = GLES20.glGetUniformLocation(p, "uRect"); texM = GLES20.glGetUniformLocation(p, "uTexM")
-        tex = GLES20.glGetUniformLocation(p, "uTex"); tint = GLES20.glGetUniformLocation(p, "uTint"); box = GLES20.glGetUniformLocation(p, "uBox")
-        clipT = GLES20.glGetUniformLocation(p, "uClipT"); clipA = GLES20.glGetUniformLocation(p, "uClipA"); clipR = GLES20.glGetUniformLocation(p, "uClipR")
-        cropOn = GLES20.glGetUniformLocation(p, "uCropOn"); crop = GLES20.glGetUniformLocation(p, "uCrop"); cropRad = GLES20.glGetUniformLocation(p, "uCropRad")
+        fun u(n: String) = GLES20.glGetUniformLocation(p, n)
+        mvp = u("uMvp"); rect = u("uRect"); texM = u("uTexM"); tex = u("uTex"); tint = u("uTint"); box = u("uBox")
+        clipT = u("uClipT"); clipA = u("uClipA"); clipR = u("uClipR")
+        cropOn = u("uCropOn"); crop = u("uCrop"); cropRad = u("uCropRad")
+        maskTex = u("uMaskTex"); maskT = u("uMaskT"); maskA = u("uMaskA"); maskB = u("uMaskB"); maskC = u("uMaskC"); maskD = u("uMaskD"); maskE = u("uMaskE")
+        keyT = u("uKeyT"); keyAct = u("uKeyAct"); keyA = u("uKeyA"); keyB = u("uKeyB"); keyC = u("uKeyC"); edit = u("uEdit"); pat = u("uPat"); warpOn = u("uWarpOn")
     }
     fun delete() { GLES20.glDeleteProgram(id) }
+}
+
+/** Mesh warp: kisi (c-1)*WARP_SUB+1 vertex per sisi, vertex = [u, v, u+dx, v+dy]. Buffer di-upload tiap gambar (dinamis). */
+internal class GlMesh {
+    private val bufs = IntArray(2)
+    private var cfg = -1; private var idxCount = 0
+    private var verts = FloatArray(0)
+    private var fb: java.nio.FloatBuffer? = null
+    init { GLES20.glGenBuffers(2, bufs, 0) }
+    private fun ensure(c: Int) {
+        if (cfg == c) return
+        val g = warpGridN(c); val n = (g - 1) * (g - 1) * 6
+        val sb = java.nio.ByteBuffer.allocateDirect(n * 2).order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
+        for (j in 0 until g - 1) for (i in 0 until g - 1) {
+            val a = (j * g + i).toShort(); val b = (j * g + i + 1).toShort(); val d = ((j + 1) * g + i).toShort(); val e = ((j + 1) * g + i + 1).toShort()
+            sb.put(a); sb.put(d); sb.put(b); sb.put(b); sb.put(d); sb.put(e)
+        }
+        sb.position(0)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, bufs[1])
+        GLES20.glBufferData(GLES20.GL_ELEMENT_ARRAY_BUFFER, n * 2, sb, GLES20.GL_STATIC_DRAW)
+        idxCount = n
+        verts = FloatArray(g * g * 4)
+        fb = java.nio.ByteBuffer.allocateDirect(g * g * 16).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+        cfg = c
+    }
+    fun draw(off: FloatArray, c: Int) {
+        ensure(c)
+        buildWarpMesh(off, c, WARP_SUB, verts)
+        val f = fb ?: return
+        f.position(0); f.put(verts, 0, verts.size); f.position(0)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, bufs[0])
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, verts.size * 4, f, GLES20.GL_DYNAMIC_DRAW)
+        GLES20.glEnableVertexAttribArray(0); GLES20.glEnableVertexAttribArray(1)
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 16, 0)
+        GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 16, 8)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, bufs[1])
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, idxCount, GLES20.GL_UNSIGNED_SHORT, 0)
+        GLES20.glDisableVertexAttribArray(1)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
+    }
+    fun delete() { GLES20.glDeleteBuffers(2, bufs, 0) }
 }
 
 internal class GlQuad {

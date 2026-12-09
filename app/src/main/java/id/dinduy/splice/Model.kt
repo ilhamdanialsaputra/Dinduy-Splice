@@ -57,6 +57,8 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val children: List<Track> = emptyList(),
     /** suara klip (volume, fade, nada, mute). Hanya bermakna untuk media video / audio. */
     val au: AudioSpec = AudioSpec(),
+    /** efek gambar non-destruktif (mask, key warna, mesh warp). null = tidak ada efek (lihat Fx.kt). Hanya bermakna untuk media gambar / video. */
+    val fx: FxSpec? = null,
 )
 /** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
 @Serializable data class Grp(
@@ -229,7 +231,7 @@ fun baseOf(c: Clip, k: String): Double = when (k) {
     "ts" -> c.tx?.size ?: 0.0; "tw" -> c.tx?.weight ?: 0.0; "ss" -> c.sh?.size ?: 0.0; "sw" -> c.sh?.sw ?: 0.0
     "cl" -> c.m?.cl ?: 0.0; "ct" -> c.m?.ct ?: 0.0; "cr" -> c.m?.cr ?: 0.0; "cb" -> c.m?.cb ?: 0.0; "cq" -> c.m?.cq ?: 0.0
     "v" -> c.au.vol
-    else -> 0.0
+    else -> fxBase(c, k)
 }
 
 fun evalProp(c: Clip, k: String, tl: Double): Double {
@@ -249,7 +251,7 @@ val KP = listOf("x", "y", "s", "r", "o")
 val CK = listOf("cl", "ct", "cr", "cb", "cq")
 fun xpFor(c: Clip) = when (c.type) {
     "text" -> listOf("ts", "tw"); "shape" -> listOf("ss", "sw")
-    "media" -> when (c.m?.kind) { null -> emptyList(); "audio" -> listOf("v"); "video" -> CK + "v"; else -> CK }
+    "media" -> when (c.m?.kind) { null -> emptyList(); "audio" -> listOf("v"); "video" -> CK + fxKeys(c) + "v"; else -> CK + fxKeys(c) }
     else -> emptyList()
 }
 /** Klip audio murni hanya punya satu properti animasi: volume ("v"). Klip lain: transform + ekstra (+ volume untuk video). */
@@ -264,7 +266,7 @@ fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
     "cl" -> c.copy(m = c.m?.copy(cl = v)); "ct" -> c.copy(m = c.m?.copy(ct = v)); "cr" -> c.copy(m = c.m?.copy(cr = v))
     "cb" -> c.copy(m = c.m?.copy(cb = v)); "cq" -> c.copy(m = c.m?.copy(cq = v))
     "v" -> c.copy(au = c.au.copy(vol = v))
-    else -> c
+    else -> fxSetBase(c, k, v)
 }
 
 fun r3(v: Double) = (v * 1000).roundToInt() / 1000.0
@@ -744,7 +746,7 @@ fun extractAudio(p: Project, id: String): Pair<Project, String>? {
     if (src.type != "media" || m.kind != "video" || m.path == null) return null
     val a = src.copy(
         id = uid("c"), name = src.name.ifBlank { "Clip" } + " · Audio", trans = null, base = Base(), ax = 0.0, ay = 0.0, hidden = false, locked = false,
-        kf = src.kf.filterKeys { it == "v" }, au = src.au.copy(mute = false),
+        kf = src.kf.filterKeys { it == "v" }, au = src.au.copy(mute = false), fx = null,
         m = m.copy(kind = "audio", thumb = null, w = 0, h = 0, fit = "cover", cl = 0.0, ct = 0.0, cr = 0.0, cb = 0.0, cq = 0.0),
     )
     val q = p.mapClip(id) { it.copy(au = it.au.copy(mute = true)) }

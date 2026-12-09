@@ -395,3 +395,30 @@ Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: 
 - Carousel buatan sendiri (`CarouselState`): jari menggeser satu posisi kontinu; lepas jari = satu kurva kubik Hermite dengan kecepatan awal = kecepatan jari dan kecepatan akhir 0 (tanpa pegas, tanpa overshoot, tanpa sambungan fling lalu snap). Tarikan di ujung berkaret. Ketuk kartu tetangga / indikator = geser mulus ke sana.
 - Wadah tetap membungkus tetapi **kartu bebas keluar dari wadah sampai tepi layar** (viewport carousel selebar layar). Warna wadah lebih kontras di mode terang dan gelap (surfaceContainerHighest dicampur primaryContainer).
 - Semua kartu sama besar; preview memakai rasio aslinya di tengah kartu (9:16, 2:3, 3:4, 1:1, 16:9 semua utuh). Indikator pil kontinu mengikuti posisi.
+
+
+---
+
+# Mask / Key / Warp
+
+## File baru
+- `Fx.kt` — model (`FxSpec` = `MaskSpec` + `KeySpec` + `WarpSpec`, `PenNode`), properti keyable (`fxKeys`, `fxBase`, `fxSetBase`), evaluasi per frame (`fxAt` -> `FxFrame`), signed distance field jalur pen (`buildPenSdf`), de Casteljau (`penSplit`), mesh warp (`warpAt` Catmull-Rom, `buildWarpMesh`, preset, resample).
+- `FxUI.kt` — `openFx`, panel (rel kapsul), overlay stage, gestur (shape / pen / eyedropper / warp).
+
+## File diubah
+- `Model.kt`: `Clip.fx` (nullable, default null -> proyek lama terbaca apa adanya); `baseOf`/`setBase` jatuh ke `fxBase`/`fxSetBase`; `xpFor` memuat `fxKeys(c)` untuk media. `extractAudio` membuang fx.
+- `Engine.kt`: `Layer.fx`; shader: vertex menerima `aWarp` (posisi tertekuk, UV tetap di ruang sumber); fragment menambah key (color/range/chroma/luma), spill, edit area, mask (rect/ellipse/poly/star/SDF) + feather; `GlProg` uniform baru; `GlMesh`; thumbnail PNG untuk gambar beralpha.
+- `GlCompositor.kt`: uniform efek di `issue()`, mesh warp, tekstur SDF R16F per klip (di-cache per signature, dibuang di `prune`), hantu mask, latar kotak-kotak, mipmap gambar.
+- `EnginePreview.kt`: `setFxEdit`, `pickColor` (baca piksel GL dari render solo layer tanpa efek).
+- `EngineProxy.kt`: `uMaskTex` diikat ke unit 1 (hindari konflik tipe sampler pada program OES).
+- `Editor.kt`: state mode efek, `setProps` (banyak properti, satu mutasi, auto-keyframe), tombol dock, overlay & gestur stage. `Inspector.kt`: definisi properti, default, tautan kurva warp.
+
+## Keputusan desain
+1. Urutan per piksel: key -> crop -> mask -> opacity; warp di tahap geometri sehingga mask/crop ikut tertekuk. Satu shader dipakai preview dan export.
+2. Properti keyable DINAMIS (hanya yang relevan dengan efek menyala) supaya auto-keyframe tidak membuat puluhan key tak berguna. Masuk Warp membuat data kosong sementara; keluar tanpa perubahan membuangnya lagi.
+3. Pen: SDF dihitung CPU (jarak persis ke segmen + winding) 160 texel sisi panjang, di-upload R16F; feather/invert/skala/putar gratis tanpa hitung ulang.
+4. Eyedropper membaca piksel GL, bukan bitmap, supaya cocok untuk video dan jalur yang sama dengan render.
+
+## Belum bisa dipastikan tanpa build/perangkat
+- Tidak ada kompiler di sesi ini: kode di-review manual. Jalankan build; kalau ada `e:` di log, kirim balik.
+- Cek di perangkat: waktu bangun SDF pen saat menyeret titik (target < 30 ms), kenyamanan hit-radius titik, kinerja mesh 5×5 pada 3+ layer, ikon yang dipakai (Gesture, Colorize, GridOn, BlurOn, Tonality, Brightness6, InvertColors, AutoFixHigh) ada di material-icons-extended versi proyek.

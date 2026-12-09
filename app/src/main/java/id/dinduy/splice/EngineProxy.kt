@@ -164,7 +164,7 @@ private class ProxyGl(private val core: EglCore, private val win: EGLSurface, pr
         GLES20.glViewport(0, 0, ow, oh)
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glUseProgram(prog.id)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, tex); GLES20.glUniform1i(prog.tex, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, tex); GLES20.glUniform1i(prog.tex, 0); GLES20.glUniform1i(prog.maskTex, 1)
         GLES20.glUniformMatrix4fv(prog.mvp, 1, false, GL_ID4, 0); GLES20.glUniformMatrix4fv(prog.texM, 1, false, texM, 0)
         GLES20.glUniform4f(prog.rect, -1f, 1f, 1f, -1f); GLES20.glUniform4f(prog.tint, 1f, 1f, 1f, 1f)
         GLES20.glUniform2f(prog.box, 0f, 0f); GLES20.glUniform1i(prog.clipT, 0)
