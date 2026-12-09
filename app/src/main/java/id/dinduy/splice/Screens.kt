@@ -18,6 +18,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
@@ -38,7 +41,6 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -78,6 +80,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -182,6 +185,8 @@ object MorphHub {
     val live = HashMap<String, Rect>()
     val cards = HashMap<String, CardInfo>()
     var pagesOpen by mutableIntStateOf(0)
+    /** kartu sedang disiapkan untuk dibuka (auto-scroll ke zona aman): FAB jangan berubah ukuran di tengah proses ini */
+    var busy = false
     /** Zona aman (koordinat root) tempat kartu harus berada penuh supaya morph buka/tutup tidak terpotong tepi layar / header / FAB. Diisi HomeTab. */
     var safeTop = 0f; var safeBottom = 0f
     /** batas bawah yang lebih ketat: bebas dari FAB (dipakai sebagai TUJUAN geser, supaya kartu tidak mepet / menempel di tepi bawah) */
@@ -217,6 +222,10 @@ class CardInfo {
     /** ghost untuk menutup: sama persis, tapi thumbnail kartu ikut digambar, jadi kartu tidak pernah kosong selama wadah mendarat */
     var ghostT: @Composable () -> Unit = {}
     var thumb: () -> Rect? = { null }
+    /** rect well preview di kartu (tanpa skala tekan): asal & tujuan preview terbang. Radius & warna well ikut dipakai supaya preview terasa bagian dari kartu. */
+    var well: () -> Rect? = { null }
+    var wellR: () -> Float = { 0f }
+    var wellColor: () -> Color = { Color.Unspecified }
     /** rect kartu SEKARANG (segar, dibaca dari koordinat layout), null kalau belum/tidak terpasang */
     var bounds: () -> Rect? = { null }
     var kind: CardKind = CardKind.Grid
@@ -313,7 +322,7 @@ fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, 
     val sc by animateFloatAsState(if (visible) 1f else 0f, m.bounce(2), label = "fabs")
     val rad by animateDpAsState(if (minimized) 32.dp else 22.dp, m.bounce(2), label = "fabr")
     CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
-        MorphSurface({ hap.click(); onClick() }, modifier.graphicsLayer { scaleX = sc; scaleY = sc; translationY = (1f - sc) * 28.dp.toPx() }.height(64.dp).defaultMinSize(minWidth = 64.dp),
+        MorphSurface({ hap.click(); onClick() }, modifier.graphicsLayer { val z = sc.coerceAtLeast(0f); scaleX = z; scaleY = z; translationY = (1f - z) * 28.dp.toPx() }.height(64.dp).defaultMinSize(minWidth = 64.dp),
             rest = rad, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
             Row(Modifier.animateContentSize(m.spatial(2)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(icon, transitionSpec = { scaleIn(m.bounce(2), .2f) togetherWith scaleOut(m.spatial(2), .2f) }, label = "fabi") { ic -> Ic(ic, size = 28.dp) }
@@ -338,18 +347,31 @@ fun rememberNewPicker(onPicked: (List<Uri>) -> Unit): () -> Unit {
 @Composable
 fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<Uri>) -> Unit, openSettings: () -> Unit) {
     val scope = rememberCoroutineScope(); val c = MaterialTheme.colorScheme
-    var fabMin by remember { mutableStateOf(false) }
+    val fabMin = remember { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed); val pickNew = rememberNewPicker(openNew)
     ModalNavigationDrawer(
         drawerContent = { HomeDrawer(onClose = { scope.launch { drawer.close() } }, onImport = pickNew, onSettings = openSettings) },
         modifier = Modifier.fillMaxSize(), drawerState = drawer, gesturesEnabled = app.homeSel.isEmpty() && !app.homeSearch,
     ) {
         Box(Modifier.fillMaxSize().background(c.surface)) {
-            HomeTab(app, openEditor, pickNew, { scope.launch { drawer.open() } }) { fabMin = it }
-            Fab(Icons.Rounded.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && MorphHub.openId == null, fabMin,
-                Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { pickNew() }
+            HomeTab(app, openEditor, pickNew, { scope.launch { drawer.open() } }) { fabMin.value = it }
+            HomeFab(app, fabMin, pickNew)
         }
     }
+}
+
+/**
+ * FAB beranda. Dipisah dari MainScreen supaya perubahan MorphHub.openId (kartu dibuka / halaman dilepas) hanya merekomposisi FAB ini,
+ * bukan seluruh beranda. Kemunculan kembali FAB juga ditunda sebentar sampai halaman editor benar-benar lepas, jadi animasinya tidak
+ * jatuh di frame yang sama dengan pelepasan editor (frame terberat) yang sebelumnya terlihat sebagai kedip layar.
+ */
+@Composable
+private fun BoxScope.HomeFab(app: AppState, fabMin: State<Boolean>, onNew: () -> Unit) {
+    var settled by remember { mutableStateOf(true) }
+    val open = MorphHub.openId != null
+    LaunchedEffect(open) { if (open) settled = false else { delay(160); settled = true } }
+    Fab(Icons.Rounded.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && !open && settled, fabMin.value,
+        Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { onNew() }
 }
 
 /* ---------- panel samping (hamburger) ---------- */
@@ -409,7 +431,7 @@ fun TrackFab(st: LazyStaggeredGridState, onMin: (Boolean) -> Unit) {
         var last = 0
         snapshotFlow { st.firstVisibleItemIndex * 100000 + st.firstVisibleItemScrollOffset }.collectLatest { v ->
             // auto-scroll tak terlihat saat halaman (editor) masih terbuka / menutup: jangan ubah ukuran FAB di tengah morph (itu ikut memicu relayout & kedip)
-            if (MorphHub.pagesOpen > 0) { last = v; return@collectLatest }
+            if (MorphHub.pagesOpen > 0 || MorphHub.busy) { last = v; return@collectLatest }
             if (v > last + 3 && v > 70) onMin(true) else if (v < last - 3 || v < 20) onMin(false); last = v
         }
     }
@@ -429,9 +451,10 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
     val all = app.projects; val q = app.homeQuery.trim(); val searching = app.homeSearch
     val found = if (q.isEmpty()) all else all.filter { it.name.contains(q, ignoreCase = true) }
     val allR = rememberUpdatedState(all); val foundR = rememberUpdatedState(found); val searchR = rememberUpdatedState(searching)
-    // jumlah halaman dibaca dari state TERBARU (bukan nilai `all` yang tertangkap): kalau tidak, saat proyek dihapus pager masih mengira 3 halaman sementara daftar tinggal 2 -> IndexOutOfBounds
-    val pager = rememberPagerState { allR.value.take(3).size }
-    DisposableEffect(st, pager) {
+    // jumlah halaman dibaca dari state TERBARU; posisi carousel dijepit kalau proyek berkurang
+    val car = remember { CarouselState() }
+    SideEffect { car.count = all.take(3).size; car.clamp() }
+    DisposableEffect(st, car) {
         MorphHub.reveal = { id, animated ->
             // 0) saat menutup: urutan proyek baru (kartu yang diedit pindah ke depan) bisa terlambat sampai ke komposisi. Kalau reveal memakai daftar lama, pager Continue
             //    baru menyusun ulang kartu SAAT morph sudah jalan (kartu ke-3 loncat di akhir, kartu ke-2 menumpuk / nama telat muncul). Tunggu sampai HomeTab benar-benar memakai daftar terbaru.
@@ -441,8 +464,8 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
             }
             val a = app.projects; val pi = a.take(3).indexOfFirst { it.id == id }
             val inResume = !searchR.value && pi >= 0
-            // indeks item di grid: quick(0), resume(1), judul "Other"(2), lalu kartu lain (3+); mode cari: langsung daftar hasil
-            val idx = if (searchR.value) foundR.value.indexOfFirst { it.id == id } else if (inResume) 1 else a.drop(3).indexOfFirst { it.id == id }.let { if (it < 0) -1 else 3 + it }
+            // indeks item di grid: resume(0), judul "Other"(1), lalu kartu lain (2+); mode cari: langsung daftar hasil
+            val idx = if (searchR.value) foundR.value.indexOfFirst { it.id == id } else if (inResume) 0 else a.drop(3).indexOfFirst { it.id == id }.let { if (it < 0) -1 else 2 + it }
             if (idx >= 0) {
                 // 1) item tujuan harus benar-benar ter-compose di grid (bukan sisa kartu lama yang masih menempel): cek lewat key
                 val key: Any = if (inResume) "resume" else id
@@ -453,10 +476,10 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                 if (inResume) {
                     var k = 0
                     while (k++ < 14) {
-                        pager.scrollToPage(pi, 0f); androidx.compose.runtime.withFrameNanos { }
+                        car.jump(pi); androidx.compose.runtime.withFrameNanos { }
                         val ci = MorphHub.cards[id]; val cb = if (ci?.kind == CardKind.Pager) ci.bounds() else null
-                        // harus benar-benar di halaman tujuan (bukan cuma kebetulan di tengah karena pager mengikuti key kartu yang pindah urutan)
-                        val pageOk = pager.currentPage == pi && kotlin.math.abs(pager.currentPageOffsetFraction) < .002f
+                        // harus benar-benar di halaman tujuan (bukan cuma kebetulan di tengah karena kartu pindah urutan)
+                        val pageOk = kotlin.math.abs(car.pos - pi) < .002f
                         if (pageOk && cb != null && MorphHub.winW > 0f && kotlin.math.abs(cb.center.x - MorphHub.winW / 2f) < 3f) break
                     }
                 } else {
@@ -481,7 +504,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                     var last: List<Any?>? = null; var same = 0; var t = 0
                     while (t++ < 30 && same < 3) {
                         androidx.compose.runtime.withFrameNanos { }
-                        val sig: List<Any?> = st.layoutInfo.visibleItemsInfo.map { it.key to it.offset } + listOf(pager.currentPage, pager.currentPageOffsetFraction, MorphHub.cards[id]?.bounds?.invoke())
+                        val sig: List<Any?> = st.layoutInfo.visibleItemsInfo.map { it.key to it.offset } + listOf(car.pos, MorphHub.cards[id]?.bounds?.invoke())
                         if (sig == last) same++ else same = 0
                         last = sig
                     }
@@ -499,12 +522,9 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
     }) {
         // 2 kolom = staggered: tinggi kartu mengikuti rasio video, susunannya jadi dinamis / organik
         LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
-            contentPadding = PaddingValues(start = HomePad, end = HomePad, top = statusTop() + 84.dp, bottom = 160.dp + navBottom()),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop() + 80.dp, bottom = 160.dp + navBottom()),
             verticalItemSpacing = 12.dp, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!searching) {
-                item(key = "quick", span = StaggeredGridItemSpan.FullLine) {
-                    Reveal(0, play = !app.homeIntroDone) { QuickActions(onNew) }
-                }
                 if (app.loaded && all.isEmpty()) item(key = "empty", span = StaggeredGridItemSpan.FullLine) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         ShapeIcon("cookie", c.primaryContainer, Modifier.size(120.dp))
@@ -512,12 +532,12 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                         Text("Tap New project to start cutting.", fontSize = 14.sp, color = c.onSurfaceVariant)
                     }
                 }
-                if (all.isNotEmpty()) item(key = "resume", span = StaggeredGridItemSpan.FullLine) { Reveal(1, play = !app.homeIntroDone) { ResumeSection(app, all.take(3), pager, openEditor) } }
+                if (all.isNotEmpty()) item(key = "resume", span = StaggeredGridItemSpan.FullLine) { Reveal(0, play = !app.homeIntroDone) { ResumeSection(app, all.take(3), car, openEditor) } }
                 // 3 proyek terbaru sudah ada di "Continue"; sisanya di bawah (satu proyek hanya punya satu kartu, supaya morph ke editor tidak bentrok)
                 val rest = all.drop(3)
                 if (rest.isNotEmpty()) {
                     item(key = "rest", span = StaggeredGridItemSpan.FullLine) {
-                        Column(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.fillMaxWidth().padding(top = 36.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Other", fontSize = 64.sp, lineHeight = 64.sp, fontWeight = FontWeight(800), letterSpacing = (-2.5).sp, maxLines = 1)
                             Text("projects", fontSize = 20.sp, fontWeight = FontWeight(450), color = c.onSurfaceVariant, maxLines = 1)
                         }
@@ -551,110 +571,124 @@ private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, o
     }
 }
 
-/** Jarak tepi layar -> tepi konten grid home. Carousel "Continue" menembus jarak ini (full-bleed) sampai ke tepi layar. */
-private val HomePad = 16.dp
-
-/** Pegas kritis (tanpa overshoot): geser carousel meluncur halus dan berhenti tepat di tengah, tidak memantul. */
-private val Glide = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 340f)
-
 /**
- * Perlebar area ukur sebesar [edge] di kiri & kanan, tapi tetap melapor selebar aslinya ke induk.
- * Isinya (pager) jadi menggambar sampai tepi layar, melewati bingkai yang tetap selebar kolom grid.
+ * Posisi carousel Continue: satu angka kontinu `pos` (0 = kartu pertama di tengah). Jari menggeser `pos` 1:1, lepas jari = SATU
+ * animasi kubik Hermite yang kecepatan awalnya sama dengan kecepatan jari dan kecepatan akhirnya 0 (tanpa pegas, tanpa overshoot,
+ * tanpa sambungan "fling lalu snap" yang dulu terasa tersendat di antara dua kartu).
  */
-private fun Modifier.bleed(edge: Dp): Modifier = layout { m, c ->
-    val e = edge.roundToPx(); val w = c.maxWidth + 2 * e
+class CarouselState {
+    var pos by mutableFloatStateOf(0f)
+    var count by mutableIntStateOf(0)
+    var job: Job? = null
+    private val hi get() = (count - 1).coerceAtLeast(0).toFloat()
+
+    fun jump(page: Int) { job?.cancel(); pos = page.toFloat() }
+    fun clamp() { if (pos > hi) pos = hi; if (pos < 0f) pos = 0f }
+    /** d dalam satuan halaman; di luar ujung gerak melambat (karet) */
+    fun drag(d: Float) {
+        val out = (pos <= 0f && d < 0f) || (pos >= hi && d > 0f)
+        pos = (pos + if (out) d * .35f else d).coerceIn(-.4f, hi + .4f)
+    }
+    /** v = kecepatan dalam halaman / detik; [to] = halaman tujuan pasti (ketuk), null = dihitung dari posisi + kecepatan */
+    suspend fun settle(v: Float, to: Int? = null) {
+        val x0 = pos
+        val target = (to ?: (x0 + v * .16f).roundToInt()).coerceIn(0, hi.toInt()).toFloat()
+        val d = target - x0
+        if (abs(d) < .0005f) { pos = target; return }
+        // kecepatan yang melawan arah tujuan dibuang (tidak mundur dulu); durasi dibatasi supaya kurva tetap monoton (tanpa overshoot)
+        val v0 = if (v * d > 0f) v.coerceIn(-14f, 14f) else 0f
+        var t = (.30f + .16f * abs(d)).coerceIn(.26f, .56f)
+        if (abs(v0) > .01f) t = minOf(t, 3f * abs(d) / abs(v0)).coerceAtLeast(.18f)
+        androidx.compose.animation.core.animate(0f, 1f, animationSpec = tween((t * 1000).toInt(), easing = androidx.compose.animation.core.LinearEasing)) { u, _ ->
+            val u2 = u * u; val u3 = u2 * u
+            pos = (2f * u3 - 3f * u2 + 1f) * x0 + (u3 - 2f * u2 + u) * t * v0 + (-2f * u3 + 3f * u2) * target
+        }
+        pos = target
+    }
+}
+
+/** Lebar penuh sampai tepi layar: mengabaikan padding horizontal [h] dari induk (kartu carousel boleh keluar dari wadah). */
+private fun Modifier.bleed(h: Dp): Modifier = layout { m, c ->
+    val e = h.roundToPx(); val w = c.maxWidth + 2 * e
     val p = m.measure(c.copy(minWidth = w, maxWidth = w))
     layout(c.maxWidth, p.height) { p.place(-e, 0) }
 }
 
+/** Kotak yang selalu pas (contain) di ruang yang tersedia dengan rasio [ratio] (dibaca di fase layout: animasi rasio tidak merekomposisi). */
+private fun Modifier.fitRatio(ratio: () -> Float): Modifier = layout { m, c ->
+    val r = ratio().coerceAtLeast(.1f)
+    var w = c.maxWidth; var h = (w / r).roundToInt()
+    if (h > c.maxHeight) { h = c.maxHeight; w = (h * r).roundToInt() }
+    w = w.coerceAtLeast(1); h = h.coerceAtLeast(1)
+    val p = m.measure(Constraints.fixed(w, h)); layout(w, h) { p.place(0, 0) }
+}
+
 /**
- * "Continue": 3 proyek terbaru sebagai carousel fokus 9:16 (Material 3 Expressive).
- * Bingkai (tetap ada, kontras) membungkus judul, kartu, dan indikator, tetapi kartu TIDAK terkurung: carousel menembus bingkai sampai tepi layar.
- * Kartu tengah penuh; tetangga mengintip, mengecil, memudar, dan mengipas dari tepi bawahnya mengikuti jari (kontinu, tanpa lompatan).
- * Semua gerak berpegas kritis (tanpa pantulan). Ketuk tetangga = meluncur ke tengah dulu; ketuk kartu tengah = buka (morph sama dengan "Other projects").
+ * "Continue": 3 proyek terbaru sebagai carousel fokus (Material 3 Expressive).
+ * Wadah (bingkai) tetap membungkus, tetapi kartu TIDAK dikurung di dalamnya: kartu tetangga keluar dari wadah sampai tepi layar.
+ * Kartu tengah penuh, tetangga mengecil dan meredup mengikuti jari. Ketuk tetangga = geser ke tengah, ketuk kartu tengah = buka.
  */
 @Composable
-private fun ResumeSection(app: AppState, ps: List<Project>, pager: androidx.compose.foundation.pager.PagerState, openEditor: (Project, Rect?) -> Unit) {
+private fun ResumeSection(app: AppState, ps: List<Project>, car: CarouselState, openEditor: (Project, Rect?) -> Unit) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    val cfg = LocalConfiguration.current; val sel = app.homeSel
-    val cardW = minOf(cfg.screenWidthDp * .6f, 260f).dp
+    val cfg = LocalConfiguration.current; val sel = app.homeSel; val dn = LocalDensity.current.density
     val scope = rememberCoroutineScope()
-    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { hap.tick() } }
-    // bingkai: dulu surfaceContainerLow (nyaris tak terlihat di mode terang). Sekarang lebih gelap & sedikit berwarna supaya jelas terpisah dari halaman dan dari kartu
-    val light = c.surface.luminance() > .5f
-    val frame = androidx.compose.ui.graphics.lerp(c.surfaceContainerHighest, c.secondaryContainer, if (light) .55f else .3f)
-    val frameShape = RoundedCornerShape(40.dp)
-    Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.matchParentSize().clip(frameShape).background(frame).border(1.dp, c.outline.copy(alpha = if (light) .22f else .3f), frameShape))
-        Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 22.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Continue", fontSize = 52.sp, lineHeight = 54.sp, fontWeight = FontWeight(800), letterSpacing = (-2).sp, maxLines = 1)
-                    Text("Pick up where you left off", Modifier.padding(start = 2.dp), fontSize = 14.sp, fontWeight = FontWeight(550), color = c.onSurfaceVariant, maxLines = 1)
-                }
-                if (ps.size > 1) AnimatedContent(pager.currentPage + 1, label = "cnt",
-                    transitionSpec = {
-                        // arah mengikuti arah geser: maju = angka naik dari bawah, mundur = turun dari atas
-                        val up = targetState > initialState
-                        (slideInVertically(m.eff(2)) { if (up) it / 2 else -it / 2 } + fadeIn(tween(180))) togetherWith
-                            (slideOutVertically(m.eff(2)) { if (up) -it / 2 else it / 2 } + fadeOut(tween(110)))
-                    }) { n ->
-                    Text("$n / ${ps.size}", Modifier.clip(CircleShape).background(c.surface).padding(horizontal = 14.dp, vertical = 7.dp),
-                        color = c.onSurface, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
-                }
+    val cardW = minOf(cfg.screenWidthDp * .66f, 280f).dp
+    val cardH = minOf(cardW.value * 1.7f, cfg.screenHeightDp * .5f).dp
+    val stepPx = (cardW.value * (1f + .86f) / 2f + 12f) * dn
+    // bingkai: lebih gelap / kontras daripada permukaan halaman di mode terang, lebih terang di mode gelap, dengan sedikit warna tema
+    val frame = androidx.compose.ui.graphics.lerp(c.surfaceContainerHighest, c.primaryContainer, .38f)
+    val last = (ps.size - 1).coerceAtLeast(0)
+    val page by remember(ps.size) { derivedStateOf { car.pos.roundToInt().coerceIn(0, last) } }
+    LaunchedEffect(car) { snapshotFlow { car.pos.roundToInt() }.drop(1).collect { hap.tick() } }
+    Column(Modifier.fillMaxWidth().background(frame, RoundedCornerShape(40.dp)).padding(top = 22.dp, bottom = 18.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 22.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Continue", Modifier.weight(1f), fontSize = 44.sp, fontWeight = FontWeight(800), letterSpacing = (-1.6).sp, maxLines = 1)
+            if (ps.size > 1) AnimatedContent(page + 1, label = "cnt",
+                transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { -it } + fadeOut()) }) { n ->
+                Text("$n / ${ps.size}", Modifier.clip(CircleShape).background(c.surface).padding(horizontal = 14.dp, vertical = 7.dp),
+                    color = c.onSurface, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
             }
-            // pager selebar LAYAR (menembus bingkai): kartu tengah tetap persis di tengah layar
-            Box(Modifier.fillMaxWidth().bleed(HomePad)) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val inset = ((maxWidth - cardW) / 2).coerceAtLeast(0.dp)
-                    HorizontalPager(pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = inset), pageSize = PageSize.Fixed(cardW), pageSpacing = 12.dp,
-                        beyondViewportPageCount = 2, snapPosition = SnapPosition.Center, key = { ps.getOrNull(it)?.id ?: it },
-                        flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(1), snapAnimationSpec = Glide, snapPositionalThreshold = .3f)) { i ->
-                        val p = ps.getOrNull(i) ?: return@HorizontalPager
-                        val fan = Modifier.graphicsLayer {
-                            // o: 0 = di tengah, < 0 = kartu di kanan, > 0 = kartu di kiri (kontinu mengikuti jari)
-                            val o = (pager.currentPage - i) + pager.currentPageOffsetFraction
-                            val a = kotlin.math.abs(o).coerceIn(0f, 1f)
-                            val e = a * a * (3f - 2f * a)   // smoothstep: kartu tengah "mengunci" halus, tidak ada patahan di titik tengah
-                            val s2 = 1f - .12f * e
-                            scaleX = s2; scaleY = s2; alpha = 1f - .4f * e
-                            transformOrigin = TransformOrigin(.5f, 1f)
-                            val d = o.coerceIn(-1f, 1f)
-                            rotationZ = -d * 4f
-                            translationX = d * 12.dp.toPx()          // tetangga sedikit merapat ke tengah
-                            translationY = a * 14.dp.toPx()
-                        }
-                        ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != pager.currentPage, fan, onLong = { sel.add(p.id); hap.heavy() }) { r ->
-                            if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) }
-                            else if (r == null) { hap.tick(); scope.launch { pager.animateScrollToPage(i, animationSpec = Glide) } }
-                            else openEditor(p, r)
-                        }
+        }
+        Box(Modifier.fillMaxWidth().height(cardH + 20.dp).bleed(16.dp)
+            .draggable(rememberDraggableState { d -> car.drag(-d / stepPx) }, Orientation.Horizontal,
+                onDragStarted = { car.job?.cancel() },
+                onDragStopped = { v -> car.job?.cancel(); car.job = scope.launch { car.settle(-v / stepPx) } }),
+            Alignment.Center) {
+            ps.forEachIndexed { i, p ->
+                key(p.id) {
+                    val fan = Modifier.width(cardW).height(cardH).graphicsLayer {
+                        // o: 0 = di tengah, > 0 = kartu di kanan, < 0 = di kiri. Semua kartu ditaruh di pusat, lalu digeser lewat layer (tanpa layout ulang tiap frame)
+                        val o = i - car.pos
+                        val a = abs(o).coerceIn(0f, 1f); val s2 = 1f - .14f * a
+                        translationX = o * stepPx; translationY = a * 14.dp.toPx()
+                        scaleX = s2; scaleY = s2; alpha = 1f - .3f * a
+                    }
+                    ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != page, fan, onLong = { sel.add(p.id); hap.heavy() }) { r ->
+                        if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) }
+                        else if (r == null) { hap.tick(); car.job?.cancel(); car.job = scope.launch { car.settle(0f, i) } }
+                        else openEditor(p, r)
                     }
                 }
             }
-            if (ps.size > 1) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                repeat(ps.size) { i -> PagerDot(pager, i) { hap.tick(); scope.launch { pager.animateScrollToPage(i, animationSpec = Glide) } } }
+        }
+        if (ps.size > 1) Canvas(Modifier.fillMaxWidth().padding(top = 14.dp).height(18.dp)
+            .pointerInput(ps.size) {
+                androidx.compose.foundation.gestures.detectTapGestures { off ->
+                    val slot = 24.dp.toPx(); val x0 = (size.width - slot * ps.size) / 2f
+                    val i = ((off.x - x0) / slot).toInt().coerceIn(0, ps.size - 1)
+                    hap.tick(); car.job?.cancel(); car.job = scope.launch { car.settle(0f, i) }
+                }
+            }) {
+            // indikator kontinu: pil memanjang mengikuti posisi carousel (bukan lompat per halaman)
+            val slot = 24.dp.toPx(); val x0 = (size.width - slot * ps.size) / 2f; val h = 8.dp.toPx(); val cy = size.height / 2f
+            for (i in ps.indices) {
+                val f = (1f - abs(car.pos - i)).coerceIn(0f, 1f); val w = 8.dp.toPx() + 16.dp.toPx() * f
+                drawRoundRect(androidx.compose.ui.graphics.lerp(c.outline.copy(alpha = .55f), c.primary, f),
+                    Offset(x0 + slot * i + (slot - w) / 2f, cy - h / 2f), androidx.compose.ui.geometry.Size(w, h), androidx.compose.ui.geometry.CornerRadius(h / 2f))
             }
         }
     }
-}
-
-/** Titik indikator: lebar & warna dihitung dari posisi pager (kontinu, di fase layout/gambar), jadi kapsul aktif melar & berpindah persis mengikuti jari tanpa rekomposisi. */
-@Composable
-private fun PagerDot(pager: androidx.compose.foundation.pager.PagerState, i: Int, onClick: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    val on = c.primary; val off = c.onSurfaceVariant.copy(alpha = .34f)
-    Box(Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onClick).padding(horizontal = 3.dp, vertical = 8.dp)
-        .layout { m, _ ->
-            val o = kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - i).coerceIn(0f, 1f)
-            val w = (8.dp.toPx() + 20.dp.toPx() * (1f - o)).roundToInt(); val h = 8.dp.roundToPx()
-            val p = m.measure(Constraints.fixed(w, h)); layout(w, h) { p.place(0, 0) }
-        }
-        .clip(CircleShape)
-        .drawBehind {
-            val o = kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - i).coerceIn(0f, 1f)
-            drawRect(androidx.compose.ui.graphics.lerp(on, off, o))
-        })
 }
 
 /** First-launch reveal: fade + rise + scale with a spring, staggered by [index]. After the intro has played, content just appears (no replay while scrolling). */
@@ -668,42 +702,6 @@ fun Reveal(index: Int, modifier: Modifier = Modifier, play: Boolean = true, cont
         alpha = (q * 1.8f).coerceIn(0f, 1f); translationY = (1f - q) * 36.dp.toPx()
         val k = .94f + .06f * q; scaleX = k; scaleY = k
     }) { content() }
-}
-
-/** Quick actions as an asymmetric bento: one big primary "New video" tile + two stacked tonal tiles (shape contrast, big targets). */
-@Composable
-private fun QuickActions(onNew: () -> Unit) {
-    val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    Row(Modifier.fillMaxWidth().height(176.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
-            MorphSurface({ hap.click(); onNew() }, Modifier.weight(1.3f).fillMaxHeight(), rest = 40.dp, pressed = 20.dp, scale = .96f, color = c.primaryContainer) {
-                Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                    Box(Modifier.size(56.dp).clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.MovieCreation, tint = c.onPrimary, size = 28.dp) }
-                    Column {
-                        Text("New video", fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1)
-                        Text("Pick from your gallery", Modifier.padding(top = 2.dp), fontSize = 13.sp, fontWeight = FontWeight(550), color = c.onPrimaryContainer.copy(alpha = .72f), maxLines = 1)
-                    }
-                }
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickTile(Icons.Rounded.Layers, "Templates", c.secondaryContainer, c.onSecondaryContainer, Modifier.weight(1f)) { Toasts.show("Templates coming soon") }
-            QuickTile(Icons.Rounded.FolderShared, "Shared files", c.tertiaryContainer, c.onTertiaryContainer, Modifier.weight(1f)) { Toasts.show("Shared files coming soon") }
-        }
-    }
-}
-
-@Composable
-private fun QuickTile(icon: ImageVector, label: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
-    val hap = LocalHaptics.current
-    CompositionLocalProvider(LocalContentColor provides fg) {
-        MorphSurface({ hap.tick(); onClick() }, modifier.fillMaxWidth(), rest = 28.dp, pressed = 14.dp, scale = .95f, color = bg, align = Alignment.CenterStart) {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(fg.copy(alpha = .12f)), Alignment.Center) { Ic(icon, size = 22.dp) }
-                Text(label, fontSize = 15.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
 }
 
 /* ---------- header: hamburger + kapsul pencarian (morphing) ---------- */
@@ -774,7 +772,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val dn = LocalDensity.current.density
     val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val badgeH = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val rest = if (kind == CardKind.Hero) 36f else 32f
+    val rest = if (kind == CardKind.Hero || kind == CardKind.Pager) 36f else 32f
     val r by animateFloatAsState(if (selected) 22f else if (pr) 16f else rest, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected || pr) .97f else 1f, m.bounce(1), label = "sc")
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
@@ -782,7 +780,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val ratioA = animateFloatAsState(cardRatio(p, kind), m.spatial(2), label = "ratio")
     val tone0 = when {
         kind == CardKind.Hero -> CardTone(c.primaryContainer, c.onPrimaryContainer)
-        kind == CardKind.Pager -> CardTone(c.surfaceContainerLowest, c.onSurface)
+        kind == CardKind.Pager -> CardTone(c.surface, c.onSurface)
         (p.id.hashCode() and 0x7fffffff) % 3 == 0 -> CardTone(c.secondaryContainer, c.onSecondaryContainer)
         (p.id.hashCode() and 0x7fffffff) % 3 == 1 -> CardTone(c.tertiaryContainer, c.onTertiaryContainer)
         else -> CardTone(c.surfaceContainerHigh, c.onSurface)
@@ -801,7 +799,8 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         val cx = cb.center.x; val cy = cb.center.y
         return Rect(cx + (b.left - cx) * k, cy + (b.top - cy) * k, cx + (b.right - cx) * k, cy + (b.bottom - cy) * k)
     }
-    val wellDp = when (kind) { CardKind.Hero -> 26f; else -> 24f }
+    val wellDp = when (kind) { CardKind.Hero -> 26f; CardKind.Pager -> 26f; else -> 24f }
+    val wellColor = if (kind == CardKind.Pager) c.surfaceContainerHigh else androidx.compose.ui.graphics.lerp(bg, c.surface, .55f)
     // info terkini untuk morph balik (mis. project baru yang ditutup dari editor)
     val info = remember { CardInfo() }
     info.color = { bg }; info.radius = { (if (selected) 22f else rest) * dn }; info.list = kind == CardKind.Row
@@ -812,9 +811,12 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     }
     // badge durasi digambar di LAPISAN ATAS preview yang terbang (bukan di dalam ghost), supaya urutan lapisannya sama dengan saat diam
     val badgeC: @Composable () -> Unit = { ChipPill(fmtS(p.dur()), Modifier, c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface) }
-    info.badge = if (kind == CardKind.Row || kind == CardKind.Pager) null else badgeC
+    info.badge = if (kind == CardKind.Row) null else badgeC
+    info.well = { unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()) }
+    info.wellR = { wellDp * dn }; info.wellColor = { wellColor }
     info.badgeRect = { unp(badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot()) }
-    info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) {} }
+    // ghost = hanya "chrome" kartu (teks, tombol): well & preview digambar oleh lapisan preview terbang, jadi tidak ada dua lapisan yang bertumpuk
+    info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false, ghost = true) {} }
     info.ghostT = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) { ProjectThumb(app, p, Modifier.fillMaxSize()) } }
     info.thumb = { unp(thumbRect(thumbH[0], p, 0f)) }
     androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { if (MorphHub.cards[p.id] === info) { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } } }
@@ -828,32 +830,33 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         val oid = MorphHub.openId
         if (oid == p.id) alpha = if (MorphHub.landed && MorphHub.cards[p.id] === info) 1f else 0f   // kartu ini sumber morph: wadah yang menggambarnya, jangan dobel (kecuali sudah mendarat: tampil di bawah wadah sebelum halaman dilepas)
         else if (oid != null) {
-            val pp = MorphHub.openP.value.coerceIn(0f, 1f); val me = myRect[0]; val orc = MorphHub.openRect
+            val pp = MorphHub.openP.value.coerceIn(0f, 1f); val orc = MorphHub.openRect
+            // posisi SEGAR dibaca tiap frame dari koordinat di luar layer ini (bukan salinan lama): daftar / carousel bisa saja bergeser atau berubah urutan selama editor menutupi layar
+            val me = cardB() ?: myRect[0]
             if (me != null && orc != null && MorphHub.winW > 0f) {
                 val cr = MorphHub.rubber.rect(orc, MorphHub.winW, MorphHub.winH); val gap = 10f * dn; val eps = 4f * dn
+                // layer induk (kipas carousel) bisa mengecil: dorongan dalam px layar harus dibagi skalanya supaya kartu benar-benar keluar
+                val ow = outer[0]?.size?.width?.toFloat() ?: 0f; val ps0 = if (ow > 1f) (me.width / ow).coerceIn(.3f, 1.5f) else 1f
                 val above = me.bottom <= orc.top + eps; val below = me.top >= orc.bottom - eps
-                if (!above && !below) translationX = if (me.center.x < orc.center.x) min(0f, cr.left - gap - me.right) else max(0f, cr.right + gap - me.left)
-                else if (above) translationY = min(0f, cr.top - gap - me.bottom) else translationY = max(0f, cr.bottom + gap - me.top)
+                if (!above && !below) translationX = (if (me.center.x < orc.center.x) min(0f, cr.left - gap - me.right) else max(0f, cr.right + gap - me.left)) / ps0
+                else translationY = (if (above) min(0f, cr.top - gap - me.bottom) else max(0f, cr.bottom + gap - me.top)) / ps0
                 val k = 1f - .05f * pp; scaleX = sc * k; scaleY = sc * k; alpha = 1f - .55f * pp
             }
         }
-    }.clip(shape).background(bg)
-        // kartu carousel menembus bingkai sampai tepi halaman (warna sama dengan latar): garis tipis menjaga tepinya tetap terbaca di mana pun kartu berada
-        .then(if (kind == CardKind.Pager) Modifier.border(1.dp, c.outline.copy(alpha = .28f), shape) else Modifier)
-        .onGloballyPositioned {
+    }.clip(shape).background(bg).onGloballyPositioned {
             holder[0] = it
         }
         .combinedClickable(src, null, onLongClick = onLong, onClick = {
             if (selecting) onClick(null) else {
                 fun go() {
                     // semua rect diambil dalam keadaan TANPA skala tekan: wadah mulai persis dari ukuran kartu diam, bukan kartu yang mengecil 3%
-                    MorphHub.rect = unp(thumbRect(thumbH[0], p, 0f))
+                    MorphHub.rect = info.well() ?: unp(thumbRect(thumbH[0], p, 0f))
                     MorphHub.color = bg; MorphHub.radius = rest * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
                     MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
                     onClick(cardB())
                 }
                 // kartu terpotong tepi atas / bawah / header: geser cepat dulu sampai penuh terlihat, baru buka (morph mulai dari kartu utuh)
-                if (MorphHub.inSafe(cardB(), strict = true)) go() else scope.launch { MorphHub.reveal?.invoke(p.id, true); go() }
+                if (MorphHub.inSafe(cardB(), strict = true)) go() else scope.launch { MorphHub.busy = true; try { MorphHub.reveal?.invoke(p.id, true) } finally { MorphHub.busy = false }; go() }
             }
         })) {
         CardBody(kind, p, CardTone(bg, on), chk, { ratioA.value }, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) { ProjectThumb(app, p, Modifier.fillMaxSize()) }
@@ -866,11 +869,13 @@ private fun ChipPill(text: String, modifier: Modifier, bg: Color, fg: Color) =
 
 /** Isi kartu. Dipakai kartu asli dan "ghost" morph (tata letak identik, thumbnail diganti kosong). */
 @Composable
-fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -> Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, thumb: @Composable BoxScope.() -> Unit) {
+fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -> Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, ghost: Boolean = false, thumb: @Composable BoxScope.() -> Unit) {
     val c = MaterialTheme.colorScheme
     val subC = tone.on.copy(alpha = .72f)
     val wellC = if (kind == CardKind.Pager) c.surfaceContainerHigh else androidx.compose.ui.graphics.lerp(tone.bg, c.surface, .55f)
-    @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean, overlay: @Composable BoxScope.() -> Unit = {}) =
+    @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean, overlay: @Composable BoxScope.() -> Unit = {}) {
+        // ghost: ruangnya tetap ada (tata letak identik) tetapi tidak digambar sama sekali
+        if (ghost) { Box(mod.then(wellMod)); return }
         Box(mod.then(wellMod).clip(RoundedCornerShape(rad)).background(wellC)) {
             thumb()
             overlay()
@@ -879,6 +884,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
             }
             Box(Modifier.padding(10.dp).size(badge).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
         }
+    }
     when (kind) {
         CardKind.Hero -> Column(Modifier.padding(10.dp)) {
             Well(Modifier.fillMaxWidth().wellRatio(ratio), 26.dp, 36.dp, true)
@@ -891,13 +897,15 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
                 Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(tone.on), Alignment.Center) { Ic(Icons.AutoMirrored.Rounded.ArrowForward, tint = tone.bg, size = 26.dp) }
             }
         }
-        CardKind.Pager -> Box(Modifier.padding(8.dp)) {
-            Well(Modifier.fillMaxWidth().wellRatio(ratio), 24.dp, 30.dp, false) {
-                // kapsul nama proyek di dasar kartu (gaya "Explore"): nama di kiri, tanda putar di kanan
-                Row(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth().height(52.dp).clip(CircleShape).background(c.inverseSurface.copy(alpha = .86f)).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(p.name, Modifier.weight(1f), color = c.inverseOnSurface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Ic(Icons.Rounded.PlayArrow, tint = c.inverseOnSurface, size = 24.dp)
+        CardKind.Pager -> Column(Modifier.fillMaxSize().padding(10.dp)) {
+            // preview selalu utuh (rasio aslinya) di tengah kartu; nama + tombol putar di bawahnya, tidak menimpa gambar
+            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Well(Modifier.fitRatio(ratio), 26.dp, 32.dp, true) }
+            Row(Modifier.fillMaxWidth().height(58.dp).padding(start = 8.dp, end = 2.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, color = tone.on, fontSize = 18.sp, fontWeight = FontWeight(780), letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(rel(p.ts), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
                 }
+                Box(Modifier.size(46.dp).clip(CircleShape).background(tone.on), Alignment.Center) { Ic(Icons.Rounded.PlayArrow, tint = tone.bg, size = 26.dp) }
             }
         }
         CardKind.Grid -> Column(Modifier.padding(8.dp)) {
@@ -923,7 +931,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
 
 /** Rasio kanvas project untuk well kartu. Grid (2 kolom): bebas mengikuti video; hero (lebar penuh): dibatasi supaya tidak raksasa. */
 fun cardRatio(p: Project, kind: CardKind): Float {
-    if (kind == CardKind.Pager) return 9f / 16f   // carousel "Continue": semua kartu 9:16 (sama tinggi); thumbnail dipasang utuh (letterbox) di dalamnya
+    if (kind == CardKind.Pager) return (p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()).coerceIn(.4f, 2.4f)   // carousel "Continue": kartu sama besar, preview memakai rasio aslinya (contain) di tengah
     val r = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()
     return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.45f, 2.2f)
 }

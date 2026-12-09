@@ -364,3 +364,34 @@ Belum dikompilasi: kirim log `e:` bila ada. File: `Screens.kt`, `MainActivity.kt
 - **Akar masalah kartu Continue ke-2 / ke-3**: `reveal` membaca daftar proyek dari komposisi terakhir (`allR`), yang bisa tertinggal satu frame di belakang urutan baru (kartu yang diedit pindah ke depan). Pager Continue lalu menyusun ulang kartu SAAT morph menutup sudah jalan: kartu ke-3 loncat di akhir, kartu ke-2 menumpuk dengan kartu lain dan namanya telat muncul. Kartu ke-1 aman karena urutannya tidak berubah.
 - `reveal` (mode instan) kini menunggu sampai HomeTab memakai daftar terbaru (`allR.value === app.projects`), membaca urutan dari `app.projects`, dan baru lanjut kalau pager benar-benar ada di halaman tujuan (`currentPage == pi`, offset ~0) dan kartu tepat di tengah.
 - **Kedip layar saat menutup (kasus bawah)**: sebelum morph mulai, thumbnail yang dipakai preview terbang dipastikan sudah ter-decode (maks 300 ms) lalu 2 frame jeda dan rect kartu diambil ulang; `TrackFab` tidak lagi mengubah FAB selama ada halaman terbuka.
+
+
+---
+
+# Dashboard: morph preview menyatu, badge sinkron, kedip, Continue didesain ulang
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: `Screens.kt`, `MainActivity.kt`, `CHANGES.md`.
+
+## 1. Morph kartu (semua jenis kartu, semua rasio)
+- **Akar masalah "double / bertumpuk"**: ghost kartu masih menggambar well (kotak abu) sendiri, sementara preview terbang digambar terpisah dengan kurva waktu lain (satu progres `main` untuk semua sisi, radius dari `thumbR`, dan skala berdasarkan lebar saja). Dua bentuk berbeda bergerak berdampingan; makin tinggi rasionya (9:16, 2:3, 3:4) makin kelihatan.
+- Sekarang ghost hanya "chrome" kartu (teks, tombol); **well + preview digambar satu lapisan saja**. Tiap sisi preview (kiri/atas/kanan/bawah) memakai pegas yang sama dengan sisi wadah yang bersangkutan (`rb.l/t/r/b`), jadi preview melar, tertinggal, dan memantul bersama wadah. Preview selalu berada di dalam wadah.
+- **Sudut**: radius tiap sudut preview memakai fungsi `cornerR` yang sama dengan wadah, dari radius well di kartu meluruh ke 0 di stage. Tidak ada lagi sudut yang tiba-tiba siku. Isi preview contain di kartu (seluruh frame terlihat) lalu mengisi penuh saat tiba di stage, jadi semua rasio memakai satu rumus.
+- Rect asal morph = rect well di kartu (`CardInfo.well`), bukan rect thumbnail.
+
+## 2. Badge
+- **Akar masalah**: badge nama (kapsul Continue) berada di dalam ghost, di BAWAH lapisan preview terbang, jadi bagian yang menyentuh thumbnail tertutup sampai halaman dilepas. Badge durasi ditempel ke pusat wadah, bukan ke preview.
+- Kartu Continue tidak lagi punya kapsul yang menimpa gambar: nama + tombol putar ada di bawah preview. Badge durasi digambar di lapisan teratas, menempel di sudut kanan-bawah preview dan ikut pegas sisi kanan/bawahnya. Berlaku sama untuk Continue, Other projects (grid), dan list.
+
+## 3. Kedip layar
+- Tidak bisa diuji di perangkat dari sini; yang dilakukan adalah menutup semua jalur yang bisa menghasilkan satu frame layar penuh:
+  - **Latar halaman digambar persis di bentuk wadah** (bukan persegi layar penuh yang bergantung pada clip). Bila clip path gagal satu frame, tidak ada lagi lapisan permukaan layar penuh (putih di mode terang, hitam di mode gelap).
+  - **Dorongan kartu tetangga memakai rect segar** dibaca tiap frame dari koordinat di luar layer-nya (sebelumnya salinan lama yang tidak diperbarui selama halaman terbuka, mis. setelah `reveal` menggeser daftar / urutan berubah). Dorongan juga dibagi skala layer induk. Ini memengaruhi kartu yang bersinggungan dengan search bar dan area FAB.
+  - **FAB dipisah** (`HomeFab`): perubahan `openId` tidak lagi merekomposisi seluruh beranda, kemunculan kembalinya ditunda 160 ms sampai editor benar-benar lepas, skalanya tidak pernah negatif saat overshoot, dan ukurannya dikunci selama kartu disiapkan (`MorphHub.busy`).
+
+## 4. Susunan dashboard
+- Tiga tombol (New video, Templates, Shared files) dihapus. Elemen teratas = carousel Continue; indeks item grid disesuaikan (`reveal`).
+
+## 5. Continue didesain ulang
+- Carousel buatan sendiri (`CarouselState`): jari menggeser satu posisi kontinu; lepas jari = satu kurva kubik Hermite dengan kecepatan awal = kecepatan jari dan kecepatan akhir 0 (tanpa pegas, tanpa overshoot, tanpa sambungan fling lalu snap). Tarikan di ujung berkaret. Ketuk kartu tetangga / indikator = geser mulus ke sana.
+- Wadah tetap membungkus tetapi **kartu bebas keluar dari wadah sampai tepi layar** (viewport carousel selebar layar). Warna wadah lebih kontras di mode terang dan gelap (surfaceContainerHighest dicampur primaryContainer).
+- Semua kartu sama besar; preview memakai rasio aslinya di tengah kartu (9:16, 2:3, 3:4, 1:1, 16:9 semua utuh). Indikator pil kontinu mengikuti posisi.
