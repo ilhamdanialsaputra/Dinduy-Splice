@@ -181,6 +181,8 @@ object MorphHub {
     val live = HashMap<String, Rect>()
     val cards = HashMap<String, CardInfo>()
     var pagesOpen by mutableIntStateOf(0)
+    /** Menahan animasi relayout grid selama handoff penutupan editor agar item di bawah FAB tidak berkedip. */
+    var suppressGridMotion by mutableStateOf(false)
     /** Zona aman (koordinat root) tempat kartu harus berada penuh supaya morph buka/tutup tidak terpotong tepi layar / header / FAB. Diisi HomeTab. */
     var safeTop = 0f; var safeBottom = 0f
     /** batas bawah yang lebih ketat: bebas dari FAB (dipakai sebagai TUJUAN geser, supaya kartu tidak mepet / menempel di tepi bawah) */
@@ -258,9 +260,11 @@ class Rubber {
         fun mix(a: Float, b: Float, f: Float) = a + (b - a) * f
         // sisi yang menempuh jarak jauh = berat & lembek: tertinggal, lalu tiba dengan kecepatan menurun halus (tidak menabrak tepi layar)
         fun x(f: Float) = if (open) sp(mix(if (list) .7f else .84f, .95f, f), mix(600f, if (list) 330f else 350f, f))
-            else sp(mix(.92f, .9f, f), mix(560f, 460f, f))
+            // Saat menutup, kiri dan kanan memakai pegas yang sama. Jarak tempuh boleh berbeda,
+            // tetapi perbedaan redaman antar-sisi membuat kartu yang tidak tepat di tengah menyentak di frame terakhir.
+            else sp(.92f, 500f)
         fun y(f: Float) = if (open) sp(mix(.86f, .93f, f), mix(640f, if (list) 320f else 340f, f))
-            else sp(mix(.92f, .9f, f), mix(540f, 450f, f))
+            else sp(.92f, 500f)
         val dL = o.left; val dR = W - o.right; val dT = o.top; val dB = H - o.bottom
         kotlinx.coroutines.coroutineScope {
             launch { main.animateTo(to, if (open) sp(.82f, 400f) else sp(.92f, 520f)) }
@@ -345,7 +349,7 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
     ) {
         Box(Modifier.fillMaxSize().background(c.surface)) {
             HomeTab(app, openEditor, pickNew, { scope.launch { drawer.open() } }) { fabMin = it }
-            Fab(Icons.Rounded.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && MorphHub.openId == null, fabMin,
+            Fab(Icons.Rounded.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && MorphHub.openId == null && !MorphHub.suppressGridMotion, fabMin,
                 Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { pickNew() }
         }
     }
@@ -540,7 +544,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
 /** Selama ada halaman terbuka (editor) susunan daftar berubah TANPA animasi: kartu lama langsung hilang (tidak ada "arwah" fade-out di posisi lama) dan semua kartu langsung di tempat finalnya. */
 @Composable
 private fun LazyStaggeredGridItemScope.listAnim(mo: Motion): Modifier =
-    if (MorphHub.pagesOpen > 0) Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null) else Modifier.animateItem(placementSpec = mo.spatial(2))
+    if (MorphHub.pagesOpen > 0 || MorphHub.suppressGridMotion) Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null) else Modifier.animateItem(placementSpec = mo.spatial(2))
 
 @Composable
 private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, openEditor: (Project, Rect?) -> Unit) {
@@ -560,7 +564,7 @@ private fun ResumeSection(app: AppState, ps: List<Project>, pager: androidx.comp
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val cfg = LocalConfiguration.current; val sel = app.homeSel
     val cardW = minOf(cfg.screenWidthDp * .6f, 260f).dp
-    val inset = ((cfg.screenWidthDp - 32).dp - cardW) / 2
+    val inset = (cfg.screenWidthDp.dp - cardW) / 2
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { hap.tick() } }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(40.dp)).background(c.surfaceContainerLow).padding(top = 24.dp, bottom = 20.dp)) {
@@ -812,10 +816,9 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
     val c = MaterialTheme.colorScheme
     val subC = tone.on.copy(alpha = .72f)
     val wellC = if (kind == CardKind.Pager) c.surfaceContainerHigh else androidx.compose.ui.graphics.lerp(tone.bg, c.surface, .55f)
-    @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean, overlay: @Composable BoxScope.() -> Unit = {}) =
+    @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean) =
         Box(mod.then(wellMod).clip(RoundedCornerShape(rad)).background(wellC)) {
             thumb()
-            overlay()
             if (chips && showBadge) {
                 ChipPill(fmtS(p.dur()), Modifier.align(Alignment.BottomEnd).padding(8.dp).then(badgeMod), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
             }
@@ -834,12 +837,12 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
             }
         }
         CardKind.Pager -> Box(Modifier.padding(8.dp)) {
-            Well(Modifier.fillMaxWidth().wellRatio(ratio), 28.dp, 32.dp, false) {
-                // kapsul nama proyek di dasar kartu (gaya "Explore"): nama di kiri, tanda putar di kanan
-                Row(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth().height(52.dp).clip(CircleShape).background(c.inverseSurface.copy(alpha = .86f)).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(p.name, Modifier.weight(1f), color = c.inverseOnSurface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Ic(Icons.Rounded.PlayArrow, tint = c.inverseOnSurface, size = 24.dp)
-                }
+            Well(Modifier.fillMaxWidth().wellRatio(ratio), 28.dp, 32.dp, false)
+            // Kapsul nama adalah bagian dari body, bukan overlay khusus kartu asli.
+            // Dengan begitu label ikut hadir pada ghost saat morph dan tidak muncul terlambat setelah kartu mendarat.
+            Row(Modifier.align(Alignment.BottomCenter).padding(18.dp).fillMaxWidth().height(52.dp).clip(CircleShape).background(c.inverseSurface.copy(alpha = .86f)).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(p.name, Modifier.weight(1f), color = c.inverseOnSurface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Ic(Icons.Rounded.PlayArrow, tint = c.inverseOnSurface, size = 24.dp)
             }
         }
         CardKind.Grid -> Column(Modifier.padding(8.dp)) {
