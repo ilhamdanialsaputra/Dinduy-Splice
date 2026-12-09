@@ -18,6 +18,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
@@ -177,6 +179,11 @@ object MorphHub {
     val live = HashMap<String, Rect>()
     val cards = HashMap<String, CardInfo>()
     var pagesOpen by mutableIntStateOf(0)
+    /** Zona aman (koordinat root) tempat kartu harus berada penuh supaya morph buka/tutup tidak terpotong tepi layar / header / FAB. Diisi HomeTab. */
+    var safeTop = 0f; var safeBottom = 0f
+    /** Dipasang HomeTab: gulirkan home sampai kartu [id] terlihat penuh di zona aman. animated=false = instan (tak terlihat, dipakai saat editor masih menutupi layar). */
+    var reveal: (suspend (String, Boolean) -> Unit)? = null
+    fun inSafe(b: Rect?) = b == null || safeBottom <= safeTop || (if (b.height >= safeBottom - safeTop) b.top >= safeTop - 1f && b.top <= safeTop + 1f else b.top >= safeTop - 1f && b.bottom <= safeBottom + 1f)
     suspend fun reset() { fabOpen = false; rubber.snap(0f) }
     /** serah-terima New project -> editor (null = tidak sedang berlangsung) */
     var nm by mutableStateOf<NewMorph?>(null)
@@ -184,7 +191,7 @@ object MorphHub {
     fun stageBoxAlpha(): Float = nm?.stageShow() ?: 1f
     /** isi stage (GL / kanvas): saat dibuka dari kartu, baru muncul DI BAWAH preview yang terbang (preview memudar belakangan, tanpa crossfade yang bolong) */
     fun stageAlpha(): Float = if (nm != null || openId == null) 1f
-        else maxOf(sstep(.96f, .99f, rubber.main.value), 1f - thumbA)
+        else if (thumbA >= .999f) sstep(.96f, .99f, rubber.main.value) else 1f   // preview baru opak -> stage boleh sembunyi; selama preview masih cross-fade (buka: memudar, tutup: muncul) stage tetap PENUH di bawahnya, jadi tidak ada lubang tembus
     /** opasitas preview terbang (gambar kartu): 1 = menutupi stage sepenuhnya. Stage baru disembunyikan SETELAH preview opak, dan baru terlihat saat preview memudar. */
     var thumbA by mutableFloatStateOf(1f)
     fun barsIn(): Float = nm?.eBars?.value ?: 1f
@@ -202,6 +209,10 @@ class CardInfo {
     /** ghost untuk menutup: sama persis, tapi thumbnail kartu ikut digambar, jadi kartu tidak pernah kosong selama wadah mendarat */
     var ghostT: @Composable () -> Unit = {}
     var thumb: () -> Rect? = { null }
+    /** rect kartu SEKARANG (segar, dibaca dari koordinat layout), null kalau belum/tidak terpasang */
+    var bounds: () -> Rect? = { null }
+    /** radius sudut gambar preview di kartu (px) yang SEBENARNYA terlihat: = radius well kalau gambar memenuhi well, 0 kalau di-letterbox (sudutnya siku). Preview terbang memakai ini supaya sudutnya tidak berkedip tumpul. */
+    var thumbR: () -> Float = { 0f }
     var list: Boolean = false
     var badge: (@Composable () -> Unit)? = null
     var badgeRect: () -> Rect? = { null }
@@ -233,12 +244,13 @@ class Rubber {
         val open = to > .5f
         val farL = o.left >= W - o.right; val farT = o.top >= H - o.bottom
         // sisi yang menempuh jarak jauh = berat & lembek: tertinggal, lalu tiba dengan kecepatan menurun halus (tidak menabrak tepi layar)
-        fun x(far: Boolean) = if (open) { if (far) sp(.95f, if (list) 200f else 215f) else sp(if (list) .62f else .8f, 380f) }
-            else { if (far) sp(.72f, 280f) else sp(.8f, 360f) }
-        fun y(far: Boolean) = if (open) { if (far) sp(.92f, if (list) 190f else 205f) else sp(.82f, 400f) }
-            else { if (far) sp(.7f, 270f) else sp(.8f, 350f) }
+        // lebih cepat (kekakuan naik ~1.6x) dan redaman lebih tinggi: nyaris tanpa overshoot di sisi tutup, jadi tidak ada gerak balik / patah di ujung
+        fun x(far: Boolean) = if (open) { if (far) sp(.95f, if (list) 330f else 350f) else sp(if (list) .7f else .84f, 600f) }
+            else { if (far) sp(.9f, 460f) else sp(.92f, 560f) }
+        fun y(far: Boolean) = if (open) { if (far) sp(.93f, if (list) 320f else 340f) else sp(.86f, 640f) }
+            else { if (far) sp(.9f, 450f) else sp(.92f, 540f) }
         kotlinx.coroutines.coroutineScope {
-            launch { main.animateTo(to, if (open) sp(.76f, 250f) else sp(.8f, 300f)) }
+            launch { main.animateTo(to, if (open) sp(.82f, 400f) else sp(.92f, 520f)) }
             launch { l.animateTo(to, x(farL)) }; launch { r.animateTo(to, x(!farL)) }
             launch { t.animateTo(to, y(farT)) }; launch { b.animateTo(to, y(!farT)) }
         }
@@ -400,7 +412,40 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
     LaunchedEffect(Unit) { delay(1600); app.homeIntroDone = true }
     val all = app.projects; val q = app.homeQuery.trim(); val searching = app.homeSearch
     val found = if (q.isEmpty()) all else all.filter { it.name.contains(q, ignoreCase = true) }
-    Box(Modifier.fillMaxSize()) {
+    val pager = rememberPagerState { all.take(3).size }
+    val allR = rememberUpdatedState(all); val foundR = rememberUpdatedState(found); val searchR = rememberUpdatedState(searching)
+    DisposableEffect(st, pager) {
+        MorphHub.reveal = { id, animated ->
+            val a = allR.value; val pi = a.take(3).indexOfFirst { it.id == id }
+            val inResume = !searchR.value && pi >= 0
+            // indeks item di grid: quick(0), resume(1), judul "Other"(2), lalu kartu lain (3+); mode cari: langsung daftar hasil
+            val idx = if (searchR.value) foundR.value.indexOfFirst { it.id == id } else if (inResume) 1 else a.drop(3).indexOfFirst { it.id == id }.let { if (it < 0) -1 else 3 + it }
+            if (idx >= 0) {
+                if (inResume && pager.currentPage != pi) { pager.scrollToPage(pi); androidx.compose.runtime.withFrameNanos { } }   // kartu yang diedit jadi kartu tengah (ukuran penuh, tidak miring / memudar)
+                fun bounds() = MorphHub.cards[id]?.bounds?.invoke()?.takeIf { it.width > 1f && it.height > 1f }
+                var b = bounds(); var jumped = false
+                // kartu tidak ter-compose (jauh di luar layar) atau sepenuhnya di luar zona aman: loncat dulu supaya ada
+                if (b == null || b.bottom < MorphHub.safeTop || b.top > MorphHub.safeBottom) { st.scrollToItem(idx); jumped = true; androidx.compose.runtime.withFrameNanos { }; b = bounds() }
+                if (b != null && MorphHub.safeBottom > MorphHub.safeTop && (jumped || !MorphHub.inSafe(b))) {
+                    val zoneH = MorphHub.safeBottom - MorphHub.safeTop
+                    // loncat = taruh di tengah zona aman; hanya terpotong sedikit = geser seperlunya
+                    val dy = if (jumped) b.center.y - (MorphHub.safeTop + MorphHub.safeBottom) / 2f
+                        else if (b.height >= zoneH || b.top < MorphHub.safeTop) b.top - MorphHub.safeTop else b.bottom - MorphHub.safeBottom
+                    if (kotlin.math.abs(dy) > .5f) {
+                        if (animated) st.animateScrollBy(dy, tween(170, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else st.scrollBy(dy)
+                    }
+                    androidx.compose.runtime.withFrameNanos { }
+                }
+            }
+        }
+        onDispose { if (MorphHub.reveal != null) MorphHub.reveal = null }
+    }
+    val dnH = LocalDensity.current.density; val topInset = statusTop(); val botInset = navBottom()
+    Box(Modifier.fillMaxSize().onGloballyPositioned {
+        val bb = it.boundsInRoot()
+        MorphHub.safeTop = bb.top + (topInset + 80.dp).value * dnH
+        MorphHub.safeBottom = bb.bottom - (botInset + 16.dp).value * dnH
+    }) {
         // 2 kolom = staggered: tinggi kartu mengikuti rasio video, susunannya jadi dinamis / organik
         LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop() + 84.dp, bottom = 160.dp + navBottom()),
@@ -416,7 +461,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                         Text("Tap New project to start cutting.", fontSize = 14.sp, color = c.onSurfaceVariant)
                     }
                 }
-                if (all.isNotEmpty()) item(key = "resume", span = StaggeredGridItemSpan.FullLine) { Reveal(1, play = !app.homeIntroDone) { ResumeSection(app, all.take(3), openEditor) } }
+                if (all.isNotEmpty()) item(key = "resume", span = StaggeredGridItemSpan.FullLine) { Reveal(1, play = !app.homeIntroDone) { ResumeSection(app, all.take(3), pager, openEditor) } }
                 // 3 proyek terbaru sudah ada di "Continue"; sisanya di bawah (satu proyek hanya punya satu kartu, supaya morph ke editor tidak bentrok)
                 val rest = all.drop(3)
                 if (rest.isNotEmpty()) {
@@ -456,12 +501,11 @@ private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, o
  * Tapping a neighbour glides it to the center first; tapping the centered card opens it. A stretchy pill indicator follows the pager.
  */
 @Composable
-private fun ResumeSection(app: AppState, ps: List<Project>, openEditor: (Project, Rect?) -> Unit) {
+private fun ResumeSection(app: AppState, ps: List<Project>, pager: androidx.compose.foundation.pager.PagerState, openEditor: (Project, Rect?) -> Unit) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val cfg = LocalConfiguration.current; val sel = app.homeSel
     val cardW = minOf(cfg.screenWidthDp * .6f, 260f).dp
     val inset = ((cfg.screenWidthDp - 32).dp - cardW) / 2
-    val pager = rememberPagerState { ps.size }
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { hap.tick() } }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(40.dp)).background(c.surfaceContainerLow).padding(top = 24.dp, bottom = 20.dp)) {
@@ -637,18 +681,38 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val on by androidx.compose.animation.animateColorAsState(if (selected) c.onPrimary else tone0.on, tween(300), label = "on")
     val shape = RoundedCornerShape(r.coerceAtLeast(0f).dp)
     val myRect = remember { arrayOfNulls<Rect>(1) }
+    val scope = rememberCoroutineScope()
+    // koordinat kartu DI LUAR graphicsLayer sendiri: tidak ikut skala tekan (.97), tidak ikut terdorong morph -> rect asli yang stabil
+    val outer = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    fun cardB(): Rect? = outer[0]?.takeIf { it.isAttached }?.boundsInRoot()?.takeIf { it.width > 1f && it.height > 1f }
+    /** rect anak (thumb / badge) dikembalikan ke ukuran tanpa skala tekan, di sekitar pusat kartu */
+    fun unp(b: Rect?): Rect? {
+        b ?: return null; val cb = cardB() ?: return b; val k = 1f / sc.coerceAtLeast(.5f); if (k < 1.001f) return b
+        val cx = cb.center.x; val cy = cb.center.y
+        return Rect(cx + (b.left - cx) * k, cy + (b.top - cy) * k, cx + (b.right - cx) * k, cy + (b.bottom - cy) * k)
+    }
+    val wellDp = when (kind) { CardKind.Hero -> 26f; CardKind.Pager -> 28f; else -> 24f }
     // info terkini untuk morph balik (mis. project baru yang ditutup dari editor)
     val info = remember { CardInfo() }
-    info.color = { bg }; info.radius = { r * dn }; info.list = kind == CardKind.Row
+    info.color = { bg }; info.radius = { (if (selected) 22f else rest) * dn }; info.list = kind == CardKind.Row
+    info.bounds = { cardB() }
+    info.thumbR = {
+        val w = unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()); val t = unp(thumbRect(thumbH[0], p, 0f))
+        if (w != null && t != null && kotlin.math.abs(w.width - t.width) < 2f && kotlin.math.abs(w.height - t.height) < 2f) wellDp * dn else 0f
+    }
     // badge durasi digambar di LAPISAN ATAS preview yang terbang (bukan di dalam ghost), supaya urutan lapisannya sama dengan saat diam
     val badgeC: @Composable () -> Unit = { ChipPill(fmtS(p.dur()), Modifier, c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface) }
     info.badge = if (kind == CardKind.Row || kind == CardKind.Pager) null else badgeC
-    info.badgeRect = { badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot() }
+    info.badgeRect = { unp(badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot()) }
     info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) {} }
     info.ghostT = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) { ProjectThumb(app, p, Modifier.fillMaxSize()) } }
-    info.thumb = { thumbRect(thumbH[0], p, 0f) }
-    androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } }
-    Box(modifier.graphicsLayer {
+    info.thumb = { unp(thumbRect(thumbH[0], p, 0f)) }
+    androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { if (MorphHub.cards[p.id] === info) { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } } }
+    Box(modifier.onGloballyPositioned {
+            outer[0] = it
+            // rect asli kartu (tanpa skala tekan / dorongan morph), selalu segar: kartu sumber morph terus melapor (bergeser setelah diedit / digulir) supaya wadah menutup ke tempat yang benar
+            if (it.isAttached) { val b = it.boundsInRoot(); if (b.width > 1f && b.height > 1f) { myRect[0] = b; if (MorphHub.openId == null || MorphHub.openId == p.id) MorphHub.live[p.id] = b } }
+        }.graphicsLayer {
         scaleX = sc; scaleY = sc
         // project lain membuka: kartu ini didorong oleh sisi wadah karet yang melebar (ikut melar & memantul), sedikit mengecil dan memudar
         val oid = MorphHub.openId
@@ -665,15 +729,18 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         }
     }.clip(shape).background(bg).onGloballyPositioned {
             holder[0] = it
-            // kartu sumber morph terus melaporkan posisinya (mis. bergeser setelah project diedit) supaya wadah menutup ke tempat yang benar
-            if ((MorphHub.openP.value <= .001f || MorphHub.openId == p.id) && it.isAttached) { val b = it.boundsInRoot(); if (b.width > 1f && b.height > 1f) { myRect[0] = b; MorphHub.live[p.id] = b } }
         }
         .combinedClickable(src, null, onLongClick = onLong, onClick = {
             if (selecting) onClick(null) else {
-                MorphHub.rect = thumbRect(thumbH[0], p, 0f)
-                MorphHub.color = bg; MorphHub.radius = r * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
-                MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
-                onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot())
+                fun go() {
+                    // semua rect diambil dalam keadaan TANPA skala tekan: wadah mulai persis dari ukuran kartu diam, bukan kartu yang mengecil 3%
+                    MorphHub.rect = unp(thumbRect(thumbH[0], p, 0f))
+                    MorphHub.color = bg; MorphHub.radius = rest * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
+                    MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
+                    onClick(cardB())
+                }
+                // kartu terpotong tepi atas / bawah / header: geser cepat dulu sampai penuh terlihat, baru buka (morph mulai dari kartu utuh)
+                if (MorphHub.inSafe(cardB())) go() else scope.launch { MorphHub.reveal?.invoke(p.id, true); go() }
             }
         })) {
         CardBody(kind, p, CardTone(bg, on), chk, { ratioA.value }, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) { ProjectThumb(app, p, Modifier.fillMaxSize()) }

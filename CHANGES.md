@@ -325,3 +325,18 @@ Murni UI. Tidak ada field data baru; format proyek lama tetap terbaca. Dikerjaka
 - **Kartu "Continue" 9:16** dalam carousel fokus (`HorizontalPager`, snap tengah): kartu tetangga mengecil, memudar, dan mengipas dari tepi bawah mengikuti jari; ketuk tetangga = geser ke tengah dulu, ketuk kartu tengah = buka; indikator pil melar + penghitung "n / 3" + haptic tiap pindah halaman.
 - **Home**: quick actions jadi bento asimetris (tile besar "New video" + dua tile tonal), reveal berpegas saat pertama kali tampil, FAB tidak lagi memorph ke halaman. Latar halaman tidak diubah, tidak ada shape dekoratif baru.
 - Belum dikompilasi (tidak ada toolchain di sini): kalau ada `e:` di log build, kirim balik.
+
+
+---
+
+# Animasi buka/tutup kartu project: lebih cepat, mulus, tanpa kedip
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: `Screens.kt`, `MainActivity.kt`, `Editor.kt` (hanya `flush()`).
+
+- **Auto-scroll tak terlihat saat menutup.** Sebelum morph menutup mulai (editor masih menutupi layar), project disimpan, daftar home ditunggu urut ulang, lalu home digulir INSTAN (`MorphHub.reveal`) sampai kartu tujuan utuh di zona aman (di bawah header, di atas FAB/tepi bawah). Kartu yang tadinya di bawah / pindah ke Continue / tidak ter-compose ditaruh di tengah zona; kartu yang cuma terpotong digeser seperlunya. Di Continue, pager langsung ke kartu itu (jadi kartu tengah, tidak miring/memudar).
+- **Saat membuka**, kartu yang terpotong tepi atas/bawah digeser cepat (170 ms) sampai utuh, baru morph mulai.
+- **Info sumber diambil ulang saat menutup**: posisi, ukuran, warna, radius, isi ghost, badge, dan jenis kartu (Other -> Continue) memakai kartu SEKARANG, bukan snapshot saat dibuka.
+- **Rect kartu bebas skala tekan (.97)** dan bebas dorongan morph: dibaca dari koordinat di luar `graphicsLayer` kartu. Sebelumnya wadah mulai dari kartu yang mengecil 3% lalu loncat saat mendarat (patah di akhir). Posisi tetangga yang terdorong juga selalu segar.
+- **Sudut preview tidak lagi berkedip tumpul**: radius preview terbang = radius gambar yang benar-benar terlihat di kartu (radius well kalau memenuhi well, 0 kalau di-letterbox), meluruh ke 0 di stage. Radius wadah memakai radius diam, bukan radius saat ditekan (16).
+- **Menutup tidak lagi berkedip**: preview kartu cross-fade MASUK (110 ms) di atas stage yang tetap penuh, bukan tiba-tiba opak (isi stage dan thumbnail bisa beda). Urutan membuka dibatalkan begitu menutup mulai, jadi tidak ada dua animasi berebut `thumbA` / rubber.
+- **Lebih cepat**: pegas karet kekakuan ~1.6x; sisi tutup hampir kritis (redaman .9-.92), jadi tidak ada gerak balik / patah di ujung.

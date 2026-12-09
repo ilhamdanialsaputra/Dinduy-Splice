@@ -379,6 +379,8 @@ class EditorState(val app: AppState, first: Project) {
     private var saveJob: Job? = null
     fun persist() { saveJob?.cancel(); saveJob = cscope.launch { delay(350); val p = project; runCatching { app.repo.save(p) } } }
     private fun persistNow() { saveJob?.cancel(); val p = project; cscope.launch { runCatching { app.repo.save(p) } } }
+    /** simpan SEKARANG (tanpa menunggu debounce): dipanggil saat menutup supaya urutan kartu di home sudah final sebelum morph menutup */
+    fun flush() = persistNow()
     private fun restored(p: Project) {
         project = p; canUndo = hist.canUndo; canRedo = hist.canRedo
         if (fixScope()) Toasts.show("That group is gone — moved up")
