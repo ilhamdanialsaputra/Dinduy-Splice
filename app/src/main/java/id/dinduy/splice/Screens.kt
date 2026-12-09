@@ -423,7 +423,10 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<
                 val rest = all.drop(3)
                 if (rest.isNotEmpty()) {
                     item(key = "rest", span = StaggeredGridItemSpan.FullLine) {
-                        Text("Other\nprojects", Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 44.sp, lineHeight = 46.sp, fontWeight = FontWeight(800), letterSpacing = (-1.5).sp, maxLines = 2)
+                        Column(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Other", fontSize = 64.sp, lineHeight = 64.sp, fontWeight = FontWeight(800), letterSpacing = (-2.5).sp, maxLines = 1)
+                            Text("projects", fontSize = 20.sp, fontWeight = FontWeight(450), color = c.onSurfaceVariant, maxLines = 1)
+                        }
                     }
                     items(rest, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2)), openEditor) }
                 }
