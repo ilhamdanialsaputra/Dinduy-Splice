@@ -297,3 +297,23 @@ Risiko: belum dikompilasi (tanpa Kotlin/SDK); kirim log `e:` bila ada. Ikon Auto
 - **Transisi New project -> editor** (`Morph.kt`): wadah abu melebar sampai tepi layar, sudutnya meluruh ke 0 dan warnanya larut ke permukaan halaman. Penerbangan kartu -> editor otomatis mendarat di kanvas baru (sudut sudah 0 di akhir).
 - Dihapus: `stageShellInset`, `stageShellRadius`, state `shAsp/shOpen/shRad/shColor` (tint stage saat play/pilih/scope ikut hilang). Tombol Isolate tidak lagi ikut tepi atas wadah.
 - File diubah: `Editor.kt`, `Morph.kt`, `GlCompositor.kt`, `EnginePreview.kt`. Belum dikompilasi: kirim log `e:` bila ada.
+
+
+---
+
+# Dashboard: FAB -> pilih media, header pencarian, panel samping, "Lanjutkan"
+
+Murni UI. Tidak ada field data baru; format proyek lama tetap terbaca. Dikerjakan tanpa compiler: kalau ada `e:` di log build, kirim balik.
+
+## File diubah
+`Screens.kt`, `MainActivity.kt`, `CHANGES.md`.
+
+## Perubahan
+- **Satu layar.** Tab Media dan Settings dihapus; karena tinggal Proyek, bottom nav dan pager ikut dihapus. FAB turun ke pojok bawah.
+- **FAB / tile "Video Baru" -> langsung pilih media** (`Page.New` kini memuat `NewMediaPage`, bukan `NewProjectPage`). Tidak ada pilih rasio, nama, atau fps: rasio = rasio **media pertama yang dipilih** (`ratioOfPick` / `originalRatio`: cocokkan preset <1,2%, kalau tidak w:h yang disederhanakan maks 99, simpan sebagai rasio kustom). Audio dan sample dilewati; tanpa media bergambar -> 9:16. Nama otomatis "Proyek N", fps dari Pengaturan. Tile media menampilkan **nomor urutan pilih**, dan ada chip "Rasio w:h · dari media pertama".
+- **Transisi ke editor.** Halaman pilih media tetap di bawah, editor fade-in di atasnya, baru halaman pilih dilepas (`onHandoff` dari `PageLayer`). Jalur `NewMorph` lama tidak dipakai lagi tapi masih ada di kode.
+- **Header baru.** Hamburger tanpa latar + kapsul pencarian + tombol grid/list. Ketuk kapsul: kapsul melar penuh, hamburger & tombol kanan memudar, ikon cari berputar jadi panah kembali, keyboard muncul. Back / panah menutup. Mode seleksi tetap menggantikan header.
+- **Panel samping** (`ModalNavigationDrawer`): Proyek, Template*, File Bersama*, Folder baru*, Impor media, Arsip*, Sampah*, Info, Pengaturan. (*) belum ada fiturnya: hanya toast "segera hadir".
+- **Pengaturan** jadi halaman (`Page.Prefs`) yang dibuka dari panel samping; isinya sama.
+- **Home.** Tile cepat (Video Baru berfungsi; Template & File Bersama hanya UI). Bagian **"Lanjutkan"** = carousel 3 proyek terbaru (kartu `CardKind.Pager`). Sisanya di "Proyek lainnya" (grid / list), jadi satu proyek hanya punya satu kartu supaya morph ke editor tidak bentrok. Saat mencari, hasil tampil di grid/list biasa.
+- String di layar yang disentuh (home, panel, pemilih media) sekarang bahasa Indonesia; layar lain masih Inggris.

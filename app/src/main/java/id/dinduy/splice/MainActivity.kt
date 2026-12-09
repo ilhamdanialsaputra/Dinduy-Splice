@@ -69,6 +69,7 @@ sealed class Page(val origin: Rect?) {
     class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
     class Diagnostics(origin: Rect?) : Page(origin)
+    class Prefs(origin: Rect?) : Page(origin)
 }
 
 class MainActivity : ComponentActivity() {
@@ -122,7 +123,7 @@ private fun Root() {
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim)) {
             Box(Modifier.fillMaxSize()) {
-                MainScreen(app, { p, r -> open(Page.Edit(p, r)) }, { ids, r -> open(Page.New(ids, r)) }, { open(Page.Diagnostics(null)) })
+                MainScreen(app, { p, r -> open(Page.Edit(p, r)) }, { ids, r -> open(Page.New(ids, r)) }, { open(Page.Prefs(null)) })
             }
             pages.toList().forEachIndexed { idx, page ->
                 key(page) {
@@ -138,17 +139,10 @@ private fun Root() {
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
-                            is Page.New -> NewProjectPage(app, page.assetIds, { close(page) }) { np, nm ->
-                                scope.launch { repo.save(np) }; app.mediaSel.clear()
-                                if (nm != null) {
-                                    // halaman New project TETAP ada di bawah: kotak stage, kotak rasio & tombol Start melar jadi stage, kanvas & dock editor
-                                    MorphHub.nm = nm
-                                    open(Page.Edit(np, null, null, true, nm))
-                                } else {
-                                    val i = pages.indexOf(page); if (i >= 0) pages.removeAt(i)
-                                    scope.launch { MorphHub.reset() }
-                                    open(Page.Edit(np, null, null, true))
-                                }
+                            // FAB -> langsung pilih media; rasio proyek ikut media pertama. Halaman pilih media TETAP ada di bawah sampai editor selesai tampil (lihat onHandoff)
+                            is Page.New -> NewMediaPage(app, { close(page) }) { np ->
+                                scope.launch { repo.save(np) }
+                                open(Page.Edit(np, null, null, true))
                             }
                             is Page.Edit -> {
                                 val ed = remember(page) { EditorState(app, page.project) }
@@ -157,6 +151,7 @@ private fun Root() {
                             }
                             is Page.Pick -> MediaPickerPage(app, { close(page) }) { list -> editor?.addAssets(list); close(page) }
                             is Page.Diagnostics -> DiagnosticsPage { close(page) }
+                            is Page.Prefs -> SettingsPage(app, { close(page) }) { open(Page.Diagnostics(null)) }
                         }
                     }
                 }
@@ -230,12 +225,13 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
                 nm.run()
                 withTimeoutOrNull(700) { snapshotFlow { thumb?.live?.invoke() ?: true }.first { it } }
                 if (MorphHub.nm === nm) { nm.ovA.animateTo(0f, tween(180)); if (MorphHub.nm === nm) onHandoff(true) }
-            } else enter.animateTo(1f, m.eff(2))
+            } else { enter.animateTo(1f, m.eff(2)); if (!page.closing) onHandoff(true) }   // pilih media -> editor: setelah editor tampil penuh, halaman pilih media dilepas
         } else local.animateTo(1f, m.spatial(3))
     }
     LaunchedEffect(page.closing) {
         if (!page.closing) return@LaunchedEffect
         MorphHub.thumbA = 1f   // gambar terbang langsung opak di atas stage
+        if (instant && nm == null) onHandoff(false)   // ditutup sebelum animasi masuk selesai: halaman pilih media jangan muncul lagi
         if (morph && edit != null) MorphHub.cards[edit.project.id]?.let { ghost = it.ghostT }   // saat mendarat, isi kartu (termasuk thumbnail) sudah ada di bawah gambar terbang
         if (nm != null && MorphHub.nm === nm) { nm.finishNow(); onHandoff(false) }
         if (!morph && edit != null) {
@@ -278,7 +274,7 @@ private fun PageLayer(page: Page, backP: Float, thumb: ThumbSpec?, onHandoff: (B
                 translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
                 clip = true; shape = RoundedCornerShape(((1f - q) * 28f + backP * 28f).coerceAtLeast(0f).dp)
             }
-        }.drawBehind { if (nm != null && MorphHub.nm != null) Unit else drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else surface) }
+        }.drawBehind { if (nm != null && MorphHub.nm != null) Unit else drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else if (instant && nm == null) surface.copy(alpha = enter.value.coerceIn(0f, 1f)) else surface) }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 alpha = if (morph) sstep(.18f, .8f, rb.main.value) else enter.value

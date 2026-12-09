@@ -33,6 +33,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
@@ -43,7 +44,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -75,6 +85,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -87,8 +98,9 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     var settings by mutableStateOf(Settings())
     var loaded by mutableStateOf(false)
     var importing by mutableIntStateOf(0)
-    val homeSel = mutableStateListOf<String>(); val mediaSel = mutableStateListOf<String>()
+    val homeSel = mutableStateListOf<String>()
     var homeList by mutableStateOf(false)
+    var homeSearch by mutableStateOf(false); var homeQuery by mutableStateOf("")
     val preview = FrameStore(scope)       // editor
     val thumbs = ThumbStore(scope)        // kartu & tile
     val stageFrames = FallbackFrames(preview, thumbs) // stage editor DAN preview yang terbang: gambar identik
@@ -246,49 +258,6 @@ class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
 @Composable fun navBottom() = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 @Composable
-fun CollapsingHeader(title: String, p: () -> Float, sel: Boolean, actions: @Composable RowScope.() -> Unit, selRow: @Composable RowScope.() -> Unit) {
-    val m = LocalMotion.current; val inset = statusTop()
-    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).layout { mea, c ->
-        val h = ((104.dp - 28.dp * p()).roundToPx() + inset.roundToPx()); val pl = mea.measure(c.copy(minHeight = h, maxHeight = h)); layout(pl.width, h) { pl.place(0, 0) }
-    }.clipToBounds()) {
-        AnimatedContent(sel, Modifier.align(Alignment.BottomStart).height(72.dp).fillMaxWidth(), label = "hdr",
-            transitionSpec = { (slideInVertically(m.spatial(2)) { if (targetState) it else -it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { if (targetState) -it else it } + fadeOut()) }) { s ->
-            Row(Modifier.fillMaxSize().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!s) {
-                    Text(title, Modifier.weight(1f).graphicsLayer { val k = 1f - .32f * p(); scaleX = k; scaleY = k; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f) },
-                        fontSize = 44.sp, fontWeight = FontWeight(800), letterSpacing = (-1.5).sp, maxLines = 1)
-                    actions()
-                } else selRow()
-            }
-        }
-    }
-}
-
-@Composable
-fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
-    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    val items = listOf(Triple("Home", Icons.Rounded.Home, 0), Triple("Media", Icons.Rounded.VideoLibrary, 1), Triple("Settings", Icons.Rounded.Settings, 2))
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp, 28.dp, 0.dp, 0.dp)).background(c.surfaceContainer)
-        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp + navBottom()).height(68.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        items.forEach { (label, icon, i) ->
-            val on = tab == i; val w by animateFloatAsState(if (on) 2.2f else 1f, m.spatial(2), label = "w")
-            Box(Modifier.weight(w).fillMaxHeight(), Alignment.Center) {
-                CompositionLocalProvider(LocalContentColor provides if (on) c.onPrimaryContainer else c.onSurfaceVariant) {
-                    MorphSurface({ hap.tick(); onTab(i) }, Modifier.height(56.dp), rest = 28.dp, pressed = 16.dp, scale = .94f, color = if (on) c.primaryContainer else Color.Transparent) {
-                        Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Ic(icon)
-                            AnimatedVisibility(on, enter = expandHorizontally(m.spatial(2)) + fadeIn(), exit = shrinkHorizontally(m.spatial(2)) + fadeOut()) {
-                                Text(label, Modifier.padding(start = 8.dp), fontWeight = FontWeight(700), fontSize = 15.sp, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, modifier: Modifier = Modifier, onClick: (Rect) -> Unit) {
     val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val dn = androidx.compose.ui.platform.LocalDensity.current.density; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val sc by animateFloatAsState(if (visible) 1f else 0f, m.bounce(2), label = "fabs")
@@ -324,32 +293,75 @@ fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, 
     }
 }
 
-/* ================= main (3 tab + pager) ================= */
+/* ================= main (satu layar: Proyek + panel samping) ================= */
 
 @Composable
-fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<String>, Rect?) -> Unit, openDiag: () -> Unit = {}) {
-    val pager = rememberPagerState { 3 }; val scope = rememberCoroutineScope(); val m = LocalMotion.current; val c = MaterialTheme.colorScheme
-    val tab = pager.targetPage; var fabMin by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(c.surface)) {
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
-            when (page) {
-                0 -> HomeTab(app, openEditor) { fabMin = it }
-                1 -> MediaTab(app)
-                else -> SettingsTab(app, openDiag)
-            }
+fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<String>, Rect?) -> Unit, openSettings: () -> Unit) {
+    val scope = rememberCoroutineScope(); val c = MaterialTheme.colorScheme
+    var fabMin by remember { mutableStateOf(false) }
+    val drawer = rememberDrawerState(DrawerValue.Closed); val pick = rememberPicker(app)
+    ModalNavigationDrawer(
+        drawerContent = { HomeDrawer(onClose = { scope.launch { drawer.close() } }, onImport = pick, onSettings = openSettings) },
+        modifier = Modifier.fillMaxSize(), drawerState = drawer, gesturesEnabled = app.homeSel.isEmpty() && !app.homeSearch,
+    ) {
+        Box(Modifier.fillMaxSize().background(c.surface)) {
+            HomeTab(app, openEditor, openNew, { scope.launch { drawer.open() } }) { fabMin = it }
+            Fab(Icons.Rounded.Add, "Proyek baru", app.homeSel.isEmpty() && !app.homeSearch && MorphHub.openId == null, fabMin,
+                Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { r -> openNew(emptyList(), r) }
         }
-        val fabNew = tab == 0 && app.homeSel.isEmpty(); val fabMedia = tab == 1 && app.mediaSel.isNotEmpty()
-        val lastMedia = remember { BooleanArray(1) }; if (fabNew || fabMedia) lastMedia[0] = fabMedia
-        val media = lastMedia[0]
-        Fab(if (media) Icons.Rounded.Movie else Icons.Rounded.Add, if (media) "Create project" else "New project", (fabNew || fabMedia) && MorphHub.openId == null, if (media) false else fabMin,
-            Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 100.dp + navBottom())) { r -> if (media) openNew(app.mediaSel.toList(), r) else openNew(emptyList(), r) }
-        Box(Modifier.align(Alignment.BottomCenter)) { BottomNav(tab) { i -> scope.launch { pager.animateScrollToPage(i, animationSpec = m.spatial(3)) } } }
     }
 }
 
-private fun collapseP(st: LazyGridState): () -> Float = { if (st.firstVisibleItemIndex > 0) 1f else (st.firstVisibleItemScrollOffset / 56f / 3f).coerceIn(0f, 1f) }
+/* ---------- panel samping (hamburger) ---------- */
 
-private fun collapseP(st: LazyStaggeredGridState): () -> Float = { if (st.firstVisibleItemIndex > 0) 1f else (st.firstVisibleItemScrollOffset / 56f / 3f).coerceIn(0f, 1f) }
+@Composable
+private fun DrawerItem(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    CompositionLocalProvider(LocalContentColor provides if (selected) c.onSecondaryContainer else c.onSurface) {
+        MorphSurface({ hap.tick(); onClick() }, Modifier.fillMaxWidth().height(60.dp), rest = 30.dp, pressed = 18.dp, scale = .97f,
+            color = if (selected) c.secondaryContainer else Color.Transparent, align = Alignment.CenterStart) {
+            Row(Modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Ic(icon)
+                Text(label, fontSize = 17.sp, fontWeight = FontWeight(if (selected) 750 else 550), maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerLabel(text: String) =
+    Text(text, Modifier.padding(start = 22.dp, top = 20.dp, bottom = 6.dp), fontSize = 14.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun DrawerDivider() =
+    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+
+@Composable
+private fun HomeDrawer(onClose: () -> Unit, onImport: () -> Unit, onSettings: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    // fitur belum ada: UI-nya saja dulu
+    val soon = { name: String -> onClose(); Toasts.show("$name segera hadir") }
+    ModalDrawerSheet(drawerContainerColor = c.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp)) {
+        Column(Modifier.fillMaxHeight().padding(horizontal = 12.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Text("Dinduy Splice", Modifier.padding(start = 22.dp, top = 28.dp, bottom = 24.dp), fontSize = 30.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, color = c.primary, maxLines = 1)
+                DrawerItem(Icons.Rounded.VideoLibrary, "Proyek", selected = true) { onClose() }
+                DrawerItem(Icons.Rounded.Layers, "Template") { soon("Template") }
+                DrawerItem(Icons.Rounded.FolderShared, "File Bersama") { soon("File Bersama") }
+                DrawerLabel("Folder")
+                DrawerItem(Icons.Rounded.Add, "Buat folder baru") { soon("Folder") }
+                DrawerDivider()
+                DrawerItem(Icons.Rounded.FileUpload, "Impor media") { onClose(); onImport() }
+                DrawerItem(Icons.Rounded.Archive, "Arsip") { soon("Arsip") }
+                DrawerItem(Icons.Rounded.Delete, "Sampah") { soon("Sampah") }
+            }
+            DrawerDivider()
+            DrawerItem(Icons.Rounded.Info, "Info") { onClose(); Toasts.show("Dinduy Splice 0.1 · editor video open source") }
+            DrawerItem(Icons.Rounded.Settings, "Pengaturan") { onClose(); onSettings() }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
 
 @Composable
 fun TrackFab(st: LazyStaggeredGridState, onMin: (Boolean) -> Unit) {
@@ -363,49 +375,161 @@ fun TrackFab(st: LazyStaggeredGridState, onMin: (Boolean) -> Unit) {
 
 /* ---------- Home ---------- */
 
-enum class CardKind { Hero, Grid, Row }
+enum class CardKind { Hero, Grid, Row, Pager }
 class CardTone(val bg: Color, val on: Color)
 
 @Composable
-fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onFabMin: (Boolean) -> Unit) {
-    val st = rememberLazyStaggeredGridState(); val hap = LocalHaptics.current; val sel = app.homeSel; val list = app.homeList; val mo = LocalMotion.current
+fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<String>, Rect?) -> Unit, onMenu: () -> Unit, onFabMin: (Boolean) -> Unit) {
+    val st = rememberLazyStaggeredGridState(); val list = app.homeList; val mo = LocalMotion.current
+    val c = MaterialTheme.colorScheme; val dn = LocalDensity.current.density
     TrackFab(st, onFabMin)
-    val ps = app.projects
-    @Composable fun PCard(p: Project, kind: CardKind, mod: Modifier) =
-        ProjectCard(app, p, p.id in sel, kind, sel.isNotEmpty(), mod, onLong = { sel.add(p.id); hap.heavy() }) { r ->
-            if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) } else openEditor(p, r)
-        }
+    val all = app.projects; val q = app.homeQuery.trim(); val searching = app.homeSearch
+    val found = if (q.isEmpty()) all else all.filter { it.name.contains(q, ignoreCase = true) }
     Box(Modifier.fillMaxSize()) {
         // 2 kolom = staggered: tinggi kartu mengikuti rasio video, susunannya jadi dinamis / organik
         LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 104.dp + statusTop() + 4.dp, bottom = 200.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop() + 84.dp, bottom = 160.dp + navBottom()),
             verticalItemSpacing = 12.dp, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (app.loaded && ps.isEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ShapeIcon("cookie", MaterialTheme.colorScheme.primaryContainer, Modifier.size(120.dp))
-                    Text("No projects yet", fontWeight = FontWeight(750), fontSize = 22.sp, modifier = Modifier.padding(top = 10.dp))
-                    Text("Tap New project to start cutting.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!searching) {
+                item(key = "quick", span = StaggeredGridItemSpan.FullLine) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickTile(Icons.Rounded.MovieCreation, "Video Baru", Modifier.weight(1f)) { r ->
+                            // tile ini membuka pemilih media sama seperti FAB, jadi halamannya tumbuh dari tile
+                            MorphHub.color = c.secondaryContainer; MorphHub.radius = 30f * dn
+                            MorphHub.ghost = {
+                                CompositionLocalProvider(LocalContentColor provides c.onSecondaryContainer) {
+                                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Ic(Icons.Rounded.MovieCreation, size = 30.dp); Text("Video Baru", fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                            openNew(emptyList(), r)
+                        }
+                        QuickTile(Icons.Rounded.Layers, "Template", Modifier.weight(1f)) { Toasts.show("Template segera hadir") }
+                        QuickTile(Icons.Rounded.FolderShared, "File Bersama", Modifier.weight(1f)) { Toasts.show("File Bersama segera hadir") }
+                    }
                 }
+                if (app.loaded && all.isEmpty()) item(key = "empty", span = StaggeredGridItemSpan.FullLine) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ShapeIcon("cookie", c.primaryContainer, Modifier.size(120.dp))
+                        Text("Belum ada proyek", fontWeight = FontWeight(750), fontSize = 22.sp, modifier = Modifier.padding(top = 10.dp))
+                        Text("Tekan Proyek baru untuk mulai memotong.", fontSize = 14.sp, color = c.onSurfaceVariant)
+                    }
+                }
+                if (all.isNotEmpty()) item(key = "resume", span = StaggeredGridItemSpan.FullLine) { ResumeSection(app, all.take(3), openEditor) }
+                // 3 proyek terbaru sudah ada di "Lanjutkan"; sisanya di bawah (satu proyek hanya punya satu kartu, supaya morph ke editor tidak bentrok)
+                val rest = all.drop(3)
+                if (rest.isNotEmpty()) {
+                    item(key = "rest", span = StaggeredGridItemSpan.FullLine) {
+                        Text("Proyek lainnya", Modifier.padding(start = 8.dp, top = 12.dp), fontSize = 14.sp, fontWeight = FontWeight(700), color = c.onSurfaceVariant)
+                    }
+                    items(rest, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2)), openEditor) }
+                }
+            } else {
+                if (found.isEmpty()) item(key = "none", span = StaggeredGridItemSpan.FullLine) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 72.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Ic(Icons.Rounded.SearchOff, tint = c.onSurfaceVariant, size = 56.dp)
+                        Text("Proyek tidak ditemukan", fontWeight = FontWeight(750), fontSize = 20.sp, modifier = Modifier.padding(top = 6.dp))
+                        Text("Coba kata kunci lain.", fontSize = 14.sp, color = c.onSurfaceVariant)
+                    }
+                } else items(found, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2)), openEditor) }
             }
-            if (!list && ps.isNotEmpty()) {
-                val first = ps.first()
-                item(key = first.id, span = StaggeredGridItemSpan.FullLine) { PCard(first, CardKind.Hero, Modifier.animateItem(placementSpec = mo.spatial(2))) }
-                if (ps.size > 1) item(key = "earlier", span = StaggeredGridItemSpan.FullLine) {
-                    Text("Earlier", Modifier.padding(start = 8.dp, top = 12.dp), fontSize = 14.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                items(ps.drop(1), key = { it.id }) { p -> PCard(p, CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2))) }
-            } else items(ps, key = { it.id }) { p -> PCard(p, CardKind.Row, Modifier.animateItem(placementSpec = mo.spatial(2))) }
         }
-        Box(Modifier.align(Alignment.TopStart)) {
-            CollapsingHeader("Projects", collapseP(st), sel.isNotEmpty(),
-                actions = { IBtn(if (list) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, { app.homeList = !list; hap.tick() }, tonal = true) },
-                selRow = {
-                    IBtn(Icons.Rounded.Close, { sel.clear() })
-                    Text("${sel.size} selected", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
-                    IBtn(Icons.Rounded.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); Toasts.show("Duplicated") })
-                    IBtn(Icons.Rounded.Delete, { val n = sel.size; app.delete(sel.toList()); sel.clear(); Toasts.show(n.toString() + (if (n > 1) " projects deleted" else " project deleted")) })
-                })
+        Box(Modifier.align(Alignment.TopStart)) { HomeHeader(app, onMenu) }
+    }
+}
+
+@Composable
+private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, openEditor: (Project, Rect?) -> Unit) {
+    val sel = app.homeSel; val hap = LocalHaptics.current
+    ProjectCard(app, p, p.id in sel, kind, sel.isNotEmpty(), mod, onLong = { sel.add(p.id); hap.heavy() }) { r ->
+        if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) } else openEditor(p, r)
+    }
+}
+
+/** "Lanjutkan": 3 proyek terbaru dalam carousel geser (kartu berikutnya mengintip dari kanan). */
+@Composable
+private fun ResumeSection(app: AppState, ps: List<Project>, openEditor: (Project, Rect?) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val cardW = (LocalConfiguration.current.screenWidthDp * .62f).dp
+    val lst = rememberLazyListState()
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(40.dp)).background(c.surfaceContainerLow).padding(top = 24.dp, bottom = 20.dp)) {
+        Text("Lanjutkan", Modifier.padding(start = 26.dp, end = 24.dp, bottom = 18.dp), fontSize = 52.sp, fontWeight = FontWeight(800), letterSpacing = (-2).sp, maxLines = 1)
+        LazyRow(state = lst, flingBehavior = rememberSnapFlingBehavior(lst), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(ps, key = { it.id }) { p -> HomeCard(app, p, CardKind.Pager, Modifier.width(cardW), openEditor) }
         }
+    }
+}
+
+@Composable
+private fun QuickTile(icon: ImageVector, label: String, modifier: Modifier, onClick: (Rect) -> Unit) {
+    val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    CompositionLocalProvider(LocalContentColor provides c.onSecondaryContainer) {
+        MorphSurface({ hap.tick(); onClick(holder[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero) },
+            modifier.aspectRatio(1.1f).onGloballyPositioned { holder[0] = it }, rest = 30.dp, pressed = 16.dp, scale = .95f, color = c.secondaryContainer) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Ic(icon, size = 30.dp); Text(label, fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+            }
+        }
+    }
+}
+
+/* ---------- header: hamburger + kapsul pencarian (morphing) ---------- */
+
+@Composable
+private fun HomeHeader(app: AppState, onMenu: () -> Unit) {
+    val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val sel = app.homeSel
+    Box(Modifier.fillMaxWidth().background(c.surface).padding(top = statusTop()).height(72.dp)) {
+        AnimatedContent(sel.isNotEmpty(), Modifier.fillMaxSize(), label = "hdr",
+            transitionSpec = { (slideInVertically(m.spatial(2)) { if (targetState) it else -it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { if (targetState) -it else it } + fadeOut()) }) { s ->
+            if (!s) SearchCapsule(app, onMenu)
+            else Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IBtn(Icons.Rounded.Close, { sel.clear() })
+                Text("${sel.size} dipilih", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
+                IBtn(Icons.Rounded.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); Toasts.show("Diduplikasi") })
+                IBtn(Icons.Rounded.Delete, { val n = sel.size; app.delete(sel.toList()); sel.clear(); Toasts.show("$n proyek dihapus") })
+            }
+        }
+    }
+}
+
+/**
+ * Kapsul pencarian. Diam: hamburger (tanpa latar) di kiri, kapsul di tengah, tombol grid/list di kanan.
+ * Aktif: kapsul MELAR memenuhi lebar (hamburger & tombol kanan memudar keluar), ikon cari berputar jadi panah kembali, kolom ketik muncul.
+ */
+@Composable
+private fun SearchCapsule(app: AppState, onMenu: () -> Unit) {
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val active = app.homeSearch; val list = app.homeList
+    val pA = animateFloatAsState(if (active) 1f else 0f, m.spatial(3), label = "sp")
+    val focus = remember { FocusRequester() }; val kb = LocalSoftwareKeyboardController.current
+    LaunchedEffect(active) { if (active) { withFrameNanos { }; withFrameNanos { }; runCatching { focus.requestFocus() } } else kb?.hide() }
+    fun close() { app.homeSearch = false; app.homeQuery = "" }
+    BackHandler(active && MorphHub.pagesOpen == 0) { close() }
+    Box(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        val p = pA.value.coerceIn(0f, 1f); val side = (56f * (1f - p)).dp
+        Row(Modifier.fillMaxSize().padding(vertical = 8.dp).padding(start = side, end = side).clip(CircleShape)
+            .background(androidx.compose.ui.graphics.lerp(c.surfaceContainerHigh, c.surfaceContainerHighest, p))
+            .then(if (!active) Modifier.clickable { hap.tick(); app.homeSearch = true } else Modifier), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(56.dp).fillMaxHeight().then(if (active) Modifier.clickable { close() } else Modifier), Alignment.Center) {
+                Ic(Icons.Rounded.Search, Modifier.graphicsLayer { alpha = 1f - p; rotationZ = -90f * p }, c.onSurfaceVariant)
+                Ic(Icons.AutoMirrored.Rounded.ArrowBack, Modifier.graphicsLayer { alpha = p; rotationZ = 90f * (1f - p) }, c.onSurface)
+            }
+            Box(Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart) {
+                if (app.homeQuery.isEmpty()) Text("Cari proyek", color = c.onSurfaceVariant, fontSize = 16.sp, fontWeight = FontWeight(500), maxLines = 1)
+                androidx.compose.foundation.text.BasicTextField(app.homeQuery, { app.homeQuery = it.take(60) }, Modifier.fillMaxWidth().focusRequester(focus), enabled = active, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = c.onSurface, fontSize = 16.sp, fontWeight = FontWeight(500)),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { kb?.hide() }))
+            }
+            if (active && app.homeQuery.isNotEmpty()) IBtn(Icons.Rounded.Close, { app.homeQuery = "" }) else Spacer(Modifier.width(12.dp))
+        }
+        IBtn(Icons.Rounded.Menu, { hap.tick(); onMenu() }, Modifier.align(Alignment.CenterStart).graphicsLayer { alpha = 1f - p; translationX = -24.dp.toPx() * p }, enabled = !active)
+        IBtn(if (list) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, { app.homeList = !list; hap.tick() },
+            Modifier.align(Alignment.CenterEnd).graphicsLayer { alpha = 1f - p; translationX = 24.dp.toPx() * p }, enabled = !active)
     }
 }
 
@@ -420,7 +544,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val dn = LocalDensity.current.density
     val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val badgeH = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val rest = if (kind == CardKind.Hero) 36f else 32f
+    val rest = if (kind == CardKind.Hero || kind == CardKind.Pager) 36f else 32f
     val r by animateFloatAsState(if (selected) 22f else if (pr) 16f else rest, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected || pr) .97f else 1f, m.bounce(1), label = "sc")
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
@@ -428,6 +552,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val ratioA = animateFloatAsState(cardRatio(p, kind), m.spatial(2), label = "ratio")
     val tone0 = when {
         kind == CardKind.Hero -> CardTone(c.primaryContainer, c.onPrimaryContainer)
+        kind == CardKind.Pager -> CardTone(c.surface, c.onSurface)
         (p.id.hashCode() and 0x7fffffff) % 3 == 0 -> CardTone(c.secondaryContainer, c.onSecondaryContainer)
         (p.id.hashCode() and 0x7fffffff) % 3 == 1 -> CardTone(c.tertiaryContainer, c.onTertiaryContainer)
         else -> CardTone(c.surfaceContainerHigh, c.onSurface)
@@ -441,7 +566,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     info.color = { bg }; info.radius = { r * dn }; info.list = kind == CardKind.Row
     // badge durasi digambar di LAPISAN ATAS preview yang terbang (bukan di dalam ghost), supaya urutan lapisannya sama dengan saat diam
     val badgeC: @Composable () -> Unit = { ChipPill(fmtS(p.dur()), Modifier, c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface) }
-    info.badge = if (kind == CardKind.Row) null else badgeC
+    info.badge = if (kind == CardKind.Row || kind == CardKind.Pager) null else badgeC
     info.badgeRect = { badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot() }
     info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) {} }
     info.ghostT = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) { ProjectThumb(app, p, Modifier.fillMaxSize()) } }
@@ -488,10 +613,11 @@ private fun ChipPill(text: String, modifier: Modifier, bg: Color, fg: Color) =
 fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -> Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, thumb: @Composable BoxScope.() -> Unit) {
     val c = MaterialTheme.colorScheme
     val subC = tone.on.copy(alpha = .72f)
-    val wellC = androidx.compose.ui.graphics.lerp(tone.bg, c.surface, .55f)
-    @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean) =
+    val wellC = if (kind == CardKind.Pager) c.surfaceContainerHigh else androidx.compose.ui.graphics.lerp(tone.bg, c.surface, .55f)
+    @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean, overlay: @Composable BoxScope.() -> Unit = {}) =
         Box(mod.then(wellMod).clip(RoundedCornerShape(rad)).background(wellC)) {
             thumb()
+            overlay()
             if (chips && showBadge) {
                 ChipPill(fmtS(p.dur()), Modifier.align(Alignment.BottomEnd).padding(8.dp).then(badgeMod), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
             }
@@ -507,6 +633,15 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
                     Text(rel(p.ts), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550))
                 }
                 Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(tone.on), Alignment.Center) { Ic(Icons.AutoMirrored.Rounded.ArrowForward, tint = tone.bg, size = 26.dp) }
+            }
+        }
+        CardKind.Pager -> Box(Modifier.padding(8.dp)) {
+            Well(Modifier.fillMaxWidth().wellRatio(ratio), 28.dp, 32.dp, false) {
+                // kapsul nama proyek di dasar kartu (gaya "Explore"): nama di kiri, tanda putar di kanan
+                Row(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth().height(52.dp).clip(CircleShape).background(c.inverseSurface.copy(alpha = .86f)).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.name, Modifier.weight(1f), color = c.inverseOnSurface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Ic(Icons.Rounded.PlayArrow, tint = c.inverseOnSurface, size = 24.dp)
+                }
             }
         }
         CardKind.Grid -> Column(Modifier.padding(8.dp)) {
@@ -532,6 +667,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
 
 /** Rasio kanvas project untuk well kartu. Grid (2 kolom): bebas mengikuti video; hero (lebar penuh): dibatasi supaya tidak raksasa. */
 fun cardRatio(p: Project, kind: CardKind): Float {
+    if (kind == CardKind.Pager) return .78f   // carousel "Lanjutkan": semua kartu sama tinggi; thumbnail dipasang utuh (letterbox) di dalamnya
     val r = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()
     return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.45f, 2.2f)
 }
@@ -585,13 +721,13 @@ fun LazyGridScope.assetItems(app: AppState, sel: MutableList<String>, onToggle: 
         }
     }
     items(app.importing, key = { "ld$it" }) { Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) { Loader(Modifier.size(44.dp)) } }
-    items(app.assets, key = { it.id }) { a -> AssetTile(a, a.id in sel, Modifier.animateItem()) { if (a.id in sel) sel.remove(a.id) else sel.add(a.id); onToggle() } }
+    items(app.assets, key = { it.id }) { a -> AssetTile(a, a.id in sel, Modifier.animateItem(), order = sel.indexOf(a.id) + 1) { if (a.id in sel) sel.remove(a.id) else sel.add(a.id); onToggle() } }
     item(span = { GridItemSpan(maxLineSpan) }) { Text("Samples", Modifier.padding(top = 22.dp, bottom = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    items(SAMPLES, key = { it.id }) { a -> AssetTile(a, a.id in sel, Modifier) { if (a.id in sel) sel.remove(a.id) else sel.add(a.id); onToggle() } }
+    items(SAMPLES, key = { it.id }) { a -> AssetTile(a, a.id in sel, Modifier, order = sel.indexOf(a.id) + 1) { if (a.id in sel) sel.remove(a.id) else sel.add(a.id); onToggle() } }
 }
 
 @Composable
-fun AssetTile(a: Asset, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+fun AssetTile(a: Asset, selected: Boolean, modifier: Modifier, order: Int = 0, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val r by animateFloatAsState(if (selected) 50f else 26f, m.bounce(2), label = "r"); val sc by animateFloatAsState(if (selected) .9f else 1f, m.bounce(2), label = "sc")
     Box(modifier.aspectRatio(1f).graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(r.toInt().coerceIn(0, 50))).background(c.surfaceContainerHigh).combinedClickable(onClick = { hap.tick(); onClick() })) {
@@ -604,7 +740,10 @@ fun AssetTile(a: Asset, selected: Boolean, modifier: Modifier, onClick: () -> Un
         Text(a.name, Modifier.align(Alignment.BottomStart).padding(8.dp).widthIn(max = 80.dp).clip(RoundedCornerShape(11.dp)).background(c.surface).padding(horizontal = 8.dp, vertical = 2.dp)
             .graphicsLayer { translationX = if (selected) 14.dp.toPx() else 0f; translationY = if (selected) -10.dp.toPx() else 0f }, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
         val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
-        Box(Modifier.align(Alignment.Center).size(32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
+        Box(Modifier.align(Alignment.Center).size(32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) {
+            // nomor = urutan pilih (media nomor 1 menentukan rasio proyek baru)
+            if (order > 0) Text(order.toString(), color = c.onPrimary, fontSize = 15.sp, fontWeight = FontWeight(800)) else Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp)
+        }
     }
 }
 
@@ -614,58 +753,44 @@ fun rememberPicker(app: AppState): () -> Unit {
     return { l.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
 }
 
+/* ---------- Pengaturan (halaman, dibuka dari panel samping; tanpa hue / AMOLED: Material You murni) ---------- */
+
 @Composable
-fun MediaTab(app: AppState) {
-    val st = rememberLazyGridState(); val sel = app.mediaSel; val pick = rememberPicker(app)
-    Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 104.dp + statusTop() + 4.dp, bottom = 200.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { assetItems(app, sel, {}, pick) }
-        CollapsingHeader("Media", collapseP(st), sel.isNotEmpty(), actions = {}, selRow = {
-            IBtn(Icons.Rounded.Close, { sel.clear() }); Text("${sel.size} selected", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
+fun SettingsBody(app: AppState, onDiag: () -> Unit) {
+    val s = app.settings
+    val sub = @Composable { t: String -> Text(t, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp, top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    val grp = Modifier.padding(bottom = 20.dp)
+    sub("Appearance")
+    Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Li(Icons.Rounded.Contrast, "Theme", "Follows your system by default", 0, below = {
+            Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
+        })
+        Li(Icons.Rounded.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
+    }
+    sub("Editor")
+    Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Li(Icons.Rounded.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.updateSettings(s.copy(snap = it)) } })
+        Li(Icons.Rounded.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.updateSettings(s.copy(guides = it)) } })
+        Li(Icons.Rounded.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.updateSettings(s.copy(haptics = it)) } })
+        Li(Icons.Rounded.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.updateSettings(s.copy(loop = it)) } })
+        Li(Icons.Rounded.Speed, "Default frame rate", "Used for new projects", 2, below = {
+            Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.updateSettings(s.copy(fps = it)) })
         })
     }
-}
-
-/* ---------- Settings (tanpa hue / AMOLED: Material You murni) ---------- */
-
-@Composable
-fun SettingsTab(app: AppState, onDiag: () -> Unit = {}) {
-    val s = app.settings; val sc = rememberScrollState(); val hap = LocalHaptics.current; val m = LocalMotion.current
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(sc).padding(top = 104.dp + statusTop(), bottom = 200.dp)) {
-            val sub = @Composable { t: String -> Text(t, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp, top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            val grp = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
-            sub("Appearance")
-            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Li(Icons.Rounded.Contrast, "Theme", "Follows your system by default", 0, below = {
-                    Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
-                })
-                Li(Icons.Rounded.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
-            }
-            sub("Editor")
-            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Li(Icons.Rounded.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.updateSettings(s.copy(snap = it)) } })
-                Li(Icons.Rounded.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.updateSettings(s.copy(guides = it)) } })
-                Li(Icons.Rounded.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.updateSettings(s.copy(haptics = it)) } })
-                Li(Icons.Rounded.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.updateSettings(s.copy(loop = it)) } })
-                Li(Icons.Rounded.Speed, "Default frame rate", "Used for new projects", 2, below = {
-                    Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.updateSettings(s.copy(fps = it)) })
-                })
-            }
-            sub("Performance")
-            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Li(Icons.Rounded.Speed, "Diagnostics", "Playback, proxies and export report", 3, onTap = onDiag, trail = { Ic(Icons.Rounded.ChevronRight) })
-            }
-            sub("About")
-            Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Li(Icons.Rounded.Info, "Dinduy Splice", "Version 0.1 prototype. Open source video editor", 0)
-                Li(Icons.Rounded.Code, "Source code", "Contribute and read the license", 1, onTap = { Toasts.show("Repository link goes here") }, trail = { Ic(Icons.AutoMirrored.Rounded.OpenInNew) })
-                Li(Icons.Rounded.DeleteSweep, "Reset demo data", "Restore sample projects", 2, onTap = { app.scope.launch { app.repo.resetDemo() }; Toasts.show("Samples restored") }, trail = { Ic(Icons.Rounded.ChevronRight) })
-            }
-        }
-        CollapsingHeader("Settings", { (sc.value / 56f / 3f).coerceIn(0f, 1f) }, false, actions = {}, selRow = {})
+    sub("Performance")
+    Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Li(Icons.Rounded.Speed, "Diagnostics", "Playback, proxies and export report", 3, onTap = onDiag, trail = { Ic(Icons.Rounded.ChevronRight) })
+    }
+    sub("About")
+    Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Li(Icons.Rounded.Info, "Dinduy Splice", "Version 0.1 prototype. Open source video editor", 0)
+        Li(Icons.Rounded.Code, "Source code", "Contribute and read the license", 1, onTap = { Toasts.show("Repository link goes here") }, trail = { Ic(Icons.AutoMirrored.Rounded.OpenInNew) })
+        Li(Icons.Rounded.DeleteSweep, "Reset demo data", "Restore sample projects", 2, onTap = { app.scope.launch { app.repo.resetDemo() }; Toasts.show("Samples restored") }, trail = { Ic(Icons.Rounded.ChevronRight) })
     }
 }
+
+@Composable
+fun SettingsPage(app: AppState, onClose: () -> Unit, onDiag: () -> Unit) = PageScaffold("Pengaturan", onClose) { SettingsBody(app, onDiag) }
 
 /* ================= ratio picker / new project / media picker ================= */
 
@@ -757,46 +882,63 @@ fun PageScaffold(title: String, onClose: () -> Unit, bottom: @Composable BoxScop
     }
 }
 
-@Composable
-fun NewProjectPage(app: AppState, assetIds: List<String>, onClose: () -> Unit, onStart: (Project, NewMorph?) -> Unit) {
-    val r0 = RATIOS[0]; var sel by remember { mutableStateOf(RatioSel(r0.id, r0.w, r0.h)) }; var name by remember { mutableStateOf("Project ${app.projects.size + 1}") }; var fps by remember { mutableIntStateOf(app.settings.fps) }
-    val assets = remember(assetIds) { app.allAssets().filter { it.id in assetIds } }
-    // bagian halaman yang nanti "melar" jadi bagian editor: kotak stage, kotak rasio, dan tombol Start
-    val stageH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val ratioH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val btnH = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    PageScaffold("New project", onClose, bottom = {
-        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp + navBottom())) {
-            Btn("Start editing", {
-                var p = mkProj(name.trim().ifBlank { "Untitled" }, sel.rid, sel.rw, sel.rh, 0, fps)
-                if (assets.isNotEmpty()) { var cur = 0.0; val cl = assets.map { a -> cMedia(a, cur).also { cur += it.dur } }; p = p.copy(tracks = listOf(Track(uid("t"), cl))) }
-                fun rc(l: LayoutCoordinates?) = l?.takeIf { it.isAttached }?.boundsInRoot()?.takeIf { it.width > 1f && it.height > 1f }
-                val s0 = rc(stageH[0]); val r0 = rc(ratioH[0]); val b0 = rc(btnH[0])
-                val d = pxDims(sel.rw, sel.rh)
-                val nm = if (s0 != null && r0 != null && b0 != null) NewMorph(s0, r0, b0, if (sel.rid == "custom") "${sel.rw}:${sel.rh}" else sel.rid, "${d.first} × ${d.second}", "Start editing", p) else null
-                onStart(p, nm)
-            }, Modifier.onGloballyPositioned { btnH[0] = it }, icon = Icons.AutoMirrored.Rounded.ArrowForward, size = BS.Xl)
-        }
-    }) {
-        RatioPicker(sel, { sel = it }, stageMod = Modifier.onGloballyPositioned { stageH[0] = it }, ratioMod = Modifier.onGloballyPositioned { ratioH[0] = it })
-        if (assets.isNotEmpty()) Box(Modifier.padding(top = 12.dp)) { Li(Icons.Rounded.VideoLibrary, "${assets.size} clip${if (assets.size > 1) "s" else ""} ready", "They will be placed on the timeline", 3) }
-        Cap("Details"); Field("Project name", name) { name = it }
-        Cap("Frame rate"); Seg(listOf(SegOpt(24, "24 fps"), SegOpt(30, "30 fps"), SegOpt(60, "60 fps")), fps, { fps = it })
-    }
+private fun gcd(a: Int, b: Int): Int { var x = a; var y = b; while (y != 0) { val t = x % y; x = y; y = t }; return x }
+
+/** Rasio asli sebuah media: pakai preset bila nyaris sama, kalau tidak rasio w:h yang disederhanakan (maks 99, supaya cocok dengan input rasio kustom di editor). */
+fun originalRatio(w: Int, h: Int): RatioSel {
+    val r = w.toDouble() / h
+    RATIOS.firstOrNull { abs(it.w.toDouble() / it.h - r) / r < .012 }?.let { return RatioSel(it.id, it.w, it.h) }
+    val g = gcd(w, h).coerceAtLeast(1); var rw = w / g; var rh = h / g
+    if (max(rw, rh) > 99) { val k = 99.0 / max(w, h); rw = (w * k).roundToInt().coerceAtLeast(1); rh = (h * k).roundToInt().coerceAtLeast(1) }
+    return RatioSel("$rw:$rh", rw, rh)
 }
 
+/** Rasio proyek baru = rasio media PERTAMA yang dipilih (yang punya ukuran; audio dan sample dilewati). Tanpa itu: 9:16. */
+fun ratioOfPick(assets: List<Asset>): RatioSel {
+    val ref = assets.firstOrNull { it.w > 0 && it.h > 0 && it.kind != "audio" }
+    return if (ref != null) originalRatio(ref.w, ref.h) else RATIOS[0].let { RatioSel(it.id, it.w, it.h) }
+}
+
+fun newProjectFrom(app: AppState, assets: List<Asset>): Project {
+    val r = ratioOfPick(assets)
+    var p = mkProj("Proyek ${app.projects.size + 1}", r.rid, r.rw, r.rh, 0, app.settings.fps)
+    if (assets.isNotEmpty()) { var cur = 0.0; val cl = assets.map { a -> cMedia(a, cur).also { cur += it.dur } }; p = p.copy(tracks = listOf(Track(uid("t"), cl))) }
+    return p
+}
+
+/** FAB -> langsung pilih media. Tanpa pilih rasio / nama / fps: rasio ikut media pertama, fps dari Pengaturan. */
 @Composable
-fun MediaPickerPage(app: AppState, onClose: () -> Unit, onAdd: (List<Asset>) -> Unit) {
-    val sel = remember { mutableStateListOf<String>() }; val pick = rememberPicker(app); val m = LocalMotion.current
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+fun NewMediaPage(app: AppState, onClose: () -> Unit, onCreate: (Project) -> Unit) =
+    MediaPickerPage(app, onClose, title = "Pilih media", subtitle = "Media pertama yang dipilih menentukan rasio proyek",
+        cta = { "Buat proyek" + if (it > 1) " ($it klip)" else "" }, ctaIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+        hint = { l -> val r = ratioOfPick(l); "Rasio ${r.rw}:${r.rh} · dari media pertama" }) { list -> onCreate(newProjectFrom(app, list)) }
+
+@Composable
+fun MediaPickerPage(
+    app: AppState, onClose: () -> Unit, title: String = "Add media", subtitle: String? = null,
+    cta: (Int) -> String = { "Add $it clip${if (it > 1) "s" else ""}" }, ctaIcon: ImageVector = Icons.Rounded.Add,
+    hint: (List<Asset>) -> String? = { null }, onAdd: (List<Asset>) -> Unit,
+) {
+    val sel = remember { mutableStateListOf<String>() }; val pick = rememberPicker(app); val m = LocalMotion.current; val c = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize().background(c.surface)) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 8.dp, end = 8.dp, top = statusTop() + 8.dp, bottom = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IBtn(Icons.Rounded.Close, onClose); Text("Add media", Modifier.padding(start = 6.dp), fontSize = 24.sp, fontWeight = FontWeight(750), letterSpacing = (-.5).sp)
+                IBtn(Icons.Rounded.Close, onClose)
+                Column(Modifier.padding(start = 6.dp)) {
+                    Text(title, fontSize = 24.sp, fontWeight = FontWeight(750), letterSpacing = (-.5).sp, maxLines = 1)
+                    if (subtitle != null) Text(subtitle, fontSize = 13.sp, fontWeight = FontWeight(550), color = c.onSurfaceVariant, maxLines = 2)
+                }
             }
-            LazyVerticalGrid(GridCells.Fixed(3), Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 160.dp),
+            LazyVerticalGrid(GridCells.Fixed(3), Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 190.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { assetItems(app, sel, {}, pick) }
         }
         Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp + navBottom())) {
             AnimatedVisibility(sel.isNotEmpty(), enter = scaleIn(m.bounce(2)) + fadeIn(), exit = scaleOut() + fadeOut()) {
-                Btn("Add ${sel.size} clip${if (sel.size > 1) "s" else ""}", { onAdd(app.allAssets().filter { it.id in sel }.sortedBy { sel.indexOf(it.id) }) }, icon = Icons.Rounded.Add)
+                val chosen = app.allAssets().filter { it.id in sel }.sortedBy { sel.indexOf(it.id) }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    hint(chosen)?.let { Text(it, Modifier.clip(RoundedCornerShape(16.dp)).background(c.inverseSurface.copy(alpha = .88f)).padding(horizontal = 14.dp, vertical = 7.dp), color = c.inverseOnSurface, fontSize = 13.sp, fontWeight = FontWeight(650)) }
+                    Btn(cta(sel.size), { onAdd(chosen) }, icon = ctaIcon)
+                }
             }
         }
     }
