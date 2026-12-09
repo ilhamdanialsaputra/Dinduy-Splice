@@ -340,3 +340,9 @@ Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: 
 - **Sudut preview tidak lagi berkedip tumpul**: radius preview terbang = radius gambar yang benar-benar terlihat di kartu (radius well kalau memenuhi well, 0 kalau di-letterbox), meluruh ke 0 di stage. Radius wadah memakai radius diam, bukan radius saat ditekan (16).
 - **Menutup tidak lagi berkedip**: preview kartu cross-fade MASUK (110 ms) di atas stage yang tetap penuh, bukan tiba-tiba opak (isi stage dan thumbnail bisa beda). Urutan membuka dibatalkan begitu menutup mulai, jadi tidak ada dua animasi berebut `thumbA` / rubber.
 - **Lebih cepat**: pegas karet kekakuan ~1.6x; sisi tutup hampir kritis (redaman .9-.92), jadi tidak ada gerak balik / patah di ujung.
+
+## Perbaikan lanjutan: "arwah" kartu, Continue patah, auto-scroll tidak jalan
+- **Akar masalah**: saat project diedit lalu pindah urutan (Other -> Continue), kartu lamanya di grid TIDAK langsung dibuang: `animateItem` menahannya sampai animasi fade-out selesai. Kartu sisa itu masih terdaftar di `MorphHub.cards`, jadi (1) auto-scroll mengira kartu tujuan sudah terlihat dan tidak menggulir, (2) morph menutup mengarah ke posisi / jenis kartu lama (Grid, bukan Pager) sehingga patah di akhir, (3) saat mendarat kartu sisa itu ikut tampil lalu hilang tiba-tiba (arwah, menumpuk dengan kartu lain). Kartu pertama Continue aman karena urutannya tidak berubah.
+- Selama ada halaman terbuka, daftar home berubah tanpa animasi (`listAnim`: fade-in/out & placement null), jadi kartu lama langsung hilang dan semua kartu langsung di tempat final.
+- `reveal` kini memeriksa lewat key bahwa item tujuan benar-benar ter-compose, menunggu kartu terdaftar berjenis benar (Pager untuk Continue), lalu menggeser: atas terpotong -> turun, bawah terpotong -> naik, di luar layar -> tengah zona. Pager selalu `scrollToPage(pi, 0f)`.
+- Kartu hanya tampil saat mendarat kalau dia instance yang terdaftar (`cards[id] === info`).

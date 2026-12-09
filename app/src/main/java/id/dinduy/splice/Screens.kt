@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridItemScope
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -211,6 +212,7 @@ class CardInfo {
     var thumb: () -> Rect? = { null }
     /** rect kartu SEKARANG (segar, dibaca dari koordinat layout), null kalau belum/tidak terpasang */
     var bounds: () -> Rect? = { null }
+    var kind: CardKind = CardKind.Grid
     /** radius sudut gambar preview di kartu (px) yang SEBENARNYA terlihat: = radius well kalau gambar memenuhi well, 0 kalau di-letterbox (sudutnya siku). Preview terbang memakai ini supaya sudutnya tidak berkedip tumpul. */
     var thumbR: () -> Float = { 0f }
     var list: Boolean = false
@@ -421,21 +423,28 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
             // indeks item di grid: quick(0), resume(1), judul "Other"(2), lalu kartu lain (3+); mode cari: langsung daftar hasil
             val idx = if (searchR.value) foundR.value.indexOfFirst { it.id == id } else if (inResume) 1 else a.drop(3).indexOfFirst { it.id == id }.let { if (it < 0) -1 else 3 + it }
             if (idx >= 0) {
-                if (inResume && pager.currentPage != pi) { pager.scrollToPage(pi); androidx.compose.runtime.withFrameNanos { } }   // kartu yang diedit jadi kartu tengah (ukuran penuh, tidak miring / memudar)
+                if (inResume) { pager.scrollToPage(pi, 0f); androidx.compose.runtime.withFrameNanos { } }   // kartu yang diedit jadi kartu tengah (ukuran penuh, tidak miring / memudar)
+                // item tujuan harus benar-benar ter-compose di grid (bukan sisa kartu lama yang masih menempel): cek lewat key
+                val key: Any = if (inResume) "resume" else id
+                var jumped = false
+                if (st.layoutInfo.visibleItemsInfo.none { it.key == key }) { st.scrollToItem(idx); jumped = true; androidx.compose.runtime.withFrameNanos { } }
+                // tunggu kartu yang terdaftar memang jenis yang benar (Continue = Pager); kartu lama (Grid) bukan tujuan
+                var n = 0
+                while (n++ < 8 && (MorphHub.cards[id]?.kind == CardKind.Pager) != inResume) androidx.compose.runtime.withFrameNanos { }
                 fun bounds() = MorphHub.cards[id]?.bounds?.invoke()?.takeIf { it.width > 1f && it.height > 1f }
-                var b = bounds(); var jumped = false
-                // kartu tidak ter-compose (jauh di luar layar) atau sepenuhnya di luar zona aman: loncat dulu supaya ada
-                if (b == null || b.bottom < MorphHub.safeTop || b.top > MorphHub.safeBottom) { st.scrollToItem(idx); jumped = true; androidx.compose.runtime.withFrameNanos { }; b = bounds() }
+                var b = bounds()
+                if (b != null && (b.bottom < MorphHub.safeTop || b.top > MorphHub.safeBottom)) jumped = true   // sepenuhnya di luar zona aman -> taruh di tengah
                 if (b != null && MorphHub.safeBottom > MorphHub.safeTop && (jumped || !MorphHub.inSafe(b))) {
                     val zoneH = MorphHub.safeBottom - MorphHub.safeTop
-                    // loncat = taruh di tengah zona aman; hanya terpotong sedikit = geser seperlunya
+                    // loncat = taruh di tengah zona aman; hanya terpotong sedikit = geser seperlunya (atas terpotong -> turun, bawah terpotong -> naik)
                     val dy = if (jumped) b.center.y - (MorphHub.safeTop + MorphHub.safeBottom) / 2f
                         else if (b.height >= zoneH || b.top < MorphHub.safeTop) b.top - MorphHub.safeTop else b.bottom - MorphHub.safeBottom
                     if (kotlin.math.abs(dy) > .5f) {
                         if (animated) st.animateScrollBy(dy, tween(170, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else st.scrollBy(dy)
                     }
-                    androidx.compose.runtime.withFrameNanos { }
                 }
+                // biarkan layout & posisi kartu settle sebelum wadah menutup membaca rect-nya
+                androidx.compose.runtime.withFrameNanos { }; androidx.compose.runtime.withFrameNanos { }
             }
         }
         onDispose { if (MorphHub.reveal != null) MorphHub.reveal = null }
@@ -471,7 +480,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                             Text("projects", fontSize = 20.sp, fontWeight = FontWeight(450), color = c.onSurfaceVariant, maxLines = 1)
                         }
                     }
-                    items(rest, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2)), openEditor) }
+                    items(rest, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, listAnim(mo), openEditor) }
                 }
             } else {
                 if (found.isEmpty()) item(key = "none", span = StaggeredGridItemSpan.FullLine) {
@@ -480,12 +489,17 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                         Text("No projects found", fontWeight = FontWeight(750), fontSize = 20.sp, modifier = Modifier.padding(top = 6.dp))
                         Text("Try another keyword.", fontSize = 14.sp, color = c.onSurfaceVariant)
                     }
-                } else items(found, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2)), openEditor) }
+                } else items(found, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, listAnim(mo), openEditor) }
             }
         }
         Box(Modifier.align(Alignment.TopStart)) { HomeHeader(app, onMenu) }
     }
 }
+
+/** Selama ada halaman terbuka (editor) susunan daftar berubah TANPA animasi: kartu lama langsung hilang (tidak ada "arwah" fade-out di posisi lama) dan semua kartu langsung di tempat finalnya. */
+@Composable
+private fun LazyStaggeredGridItemScope.listAnim(mo: Motion): Modifier =
+    if (MorphHub.pagesOpen > 0) Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null) else Modifier.animateItem(placementSpec = mo.spatial(2))
 
 @Composable
 private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, openEditor: (Project, Rect?) -> Unit) {
@@ -695,7 +709,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     // info terkini untuk morph balik (mis. project baru yang ditutup dari editor)
     val info = remember { CardInfo() }
     info.color = { bg }; info.radius = { (if (selected) 22f else rest) * dn }; info.list = kind == CardKind.Row
-    info.bounds = { cardB() }
+    info.bounds = { cardB() }; info.kind = kind
     info.thumbR = {
         val w = unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()); val t = unp(thumbRect(thumbH[0], p, 0f))
         if (w != null && t != null && kotlin.math.abs(w.width - t.width) < 2f && kotlin.math.abs(w.height - t.height) < 2f) wellDp * dn else 0f
@@ -716,7 +730,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         scaleX = sc; scaleY = sc
         // project lain membuka: kartu ini didorong oleh sisi wadah karet yang melebar (ikut melar & memantul), sedikit mengecil dan memudar
         val oid = MorphHub.openId
-        if (oid == p.id) alpha = if (MorphHub.landed) 1f else 0f   // kartu ini sumber morph: wadah yang menggambarnya, jangan dobel (kecuali sudah mendarat: tampil di bawah wadah sebelum halaman dilepas)
+        if (oid == p.id) alpha = if (MorphHub.landed && MorphHub.cards[p.id] === info) 1f else 0f   // kartu ini sumber morph: wadah yang menggambarnya, jangan dobel (kecuali sudah mendarat: tampil di bawah wadah sebelum halaman dilepas)
         else if (oid != null) {
             val pp = MorphHub.openP.value.coerceIn(0f, 1f); val me = myRect[0]; val orc = MorphHub.openRect
             if (me != null && orc != null && MorphHub.winW > 0f) {
