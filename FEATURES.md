@@ -80,8 +80,3 @@
 - [x] Ganti rasio kanvas beranimasi dengan pegas yang sama dengan sheet; kanvas dan isi melar mulus.
 - [x] Gagang skala/putar tetap terlihat dan bisa disentuh di tepi layar.
 - [ ] Belum dibuild. Cek di perangkat: gagang di sudut kanvas penuh, animasi ganti rasio saat sheet Canvas terbuka, transisi New project -> editor.
-
-## Update: sheet morph mengisi ruang kosong
-- [x] Inspektur, panel group/objek, dan crop lebih tinggi saat kanvas pendek (16:9, 1:1), dengan tombol, strip keyframe, dan rel ikut membesar. Kanvas tinggi tetap ukuran dasar.
-- [x] Sheet Canvas (ganti rasio) dan Export tidak berubah.
-- [ ] Belum dibuild. Cek di perangkat: skala di 16:9 / 1:1 / 4:5 / 9:16, KeyScrub (hit-test keyframe di strip tinggi), animasi buka-tutup sheet, morph ke halaman Motion curve.
