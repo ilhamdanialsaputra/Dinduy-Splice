@@ -18,6 +18,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import kotlinx.coroutines.Job
@@ -674,7 +675,7 @@ private fun ResumeSection(app: AppState, ps: List<Project>, car: CarouselState, 
         }
         if (ps.size > 1) Canvas(Modifier.fillMaxWidth().padding(top = 14.dp).height(18.dp)
             .pointerInput(ps.size) {
-                androidx.compose.foundation.gestures.detectTapGestures { off ->
+                detectTapGestures { off ->
                     val slot = 24.dp.toPx(); val x0 = (size.width - slot * ps.size) / 2f
                     val i = ((off.x - x0) / slot).toInt().coerceIn(0, ps.size - 1)
                     hap.tick(); car.job?.cancel(); car.job = scope.launch { car.settle(0f, i) }
