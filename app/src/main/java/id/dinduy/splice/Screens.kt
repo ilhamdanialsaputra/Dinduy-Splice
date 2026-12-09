@@ -414,8 +414,9 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
     LaunchedEffect(Unit) { delay(1600); app.homeIntroDone = true }
     val all = app.projects; val q = app.homeQuery.trim(); val searching = app.homeSearch
     val found = if (q.isEmpty()) all else all.filter { it.name.contains(q, ignoreCase = true) }
-    val pager = rememberPagerState { all.take(3).size }
     val allR = rememberUpdatedState(all); val foundR = rememberUpdatedState(found); val searchR = rememberUpdatedState(searching)
+    // jumlah halaman dibaca dari state TERBARU (bukan nilai `all` yang tertangkap): kalau tidak, saat proyek dihapus pager masih mengira 3 halaman sementara daftar tinggal 2 -> IndexOutOfBounds
+    val pager = rememberPagerState { allR.value.take(3).size }
     DisposableEffect(st, pager) {
         MorphHub.reveal = { id, animated ->
             val a = allR.value; val pi = a.take(3).indexOfFirst { it.id == id }
@@ -532,9 +533,9 @@ private fun ResumeSection(app: AppState, ps: List<Project>, pager: androidx.comp
             }
         }
         HorizontalPager(pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = inset), pageSize = PageSize.Fixed(cardW), pageSpacing = 12.dp,
-            beyondViewportPageCount = 1, snapPosition = SnapPosition.Center, key = { ps[it].id },
+            beyondViewportPageCount = 1, snapPosition = SnapPosition.Center, key = { ps.getOrNull(it)?.id ?: it },
             flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(1), snapAnimationSpec = m.spatial(3))) { i ->
-            val p = ps[i]
+            val p = ps.getOrNull(i) ?: return@HorizontalPager
             val fan = Modifier.graphicsLayer {
                 // o: 0 = centered, < 0 = card on the right, > 0 = card on the left (follows the finger while dragging)
                 val o = (pager.currentPage - i) + pager.currentPageOffsetFraction

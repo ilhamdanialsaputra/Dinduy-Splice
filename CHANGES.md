@@ -346,3 +346,5 @@ Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: 
 - Selama ada halaman terbuka, daftar home berubah tanpa animasi (`listAnim`: fade-in/out & placement null), jadi kartu lama langsung hilang dan semua kartu langsung di tempat final.
 - `reveal` kini memeriksa lewat key bahwa item tujuan benar-benar ter-compose, menunggu kartu terdaftar berjenis benar (Pager untuk Continue), lalu menggeser: atas terpotong -> turun, bawah terpotong -> naik, di luar layar -> tengah zona. Pager selalu `scrollToPage(pi, 0f)`.
 - Kartu hanya tampil saat mendarat kalau dia instance yang terdaftar (`cards[id] === info`).
+
+- Crash `IndexOutOfBoundsException: Index 2 out of bounds for length 2`: jumlah halaman pager Continue (sekarang di-hoist ke `HomeTab`) memakai nilai `all` yang tertangkap, jadi saat proyek dihapus / berkurang pager masih mengira 3 halaman. Sekarang dibaca dari state terbaru (`allR`), dan `key` / isi halaman memakai `getOrNull`.
