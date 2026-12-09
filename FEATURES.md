@@ -74,3 +74,9 @@
 - [x] Volume keyframe ("v") + kurva (Motion curve), fade in/out, mute, pitch +-12 semiton, speed, kunci nada (WSOLA) / mode kaset. Split, trim, duplikat, undo berlaku.
 - [x] Mixer & export memakai jalur yang sama (gain, pitch, fade ikut ter-export).
 - [ ] Belum dibuild/diuji di perangkat. Fallback ExoPlayer (jarang) mengabaikan volume/pitch.
+
+## Update: stage selebar layar tanpa bingkai
+- [x] Preview kanvas selebar layar, tanpa wadah/bingkai, sudut tajam (tepi dibulatkan ke piksel utuh).
+- [x] Ganti rasio kanvas beranimasi dengan pegas yang sama dengan sheet; kanvas dan isi melar mulus.
+- [x] Gagang skala/putar tetap terlihat dan bisa disentuh di tepi layar.
+- [ ] Belum dibuild. Cek di perangkat: gagang di sudut kanvas penuh, animasi ganti rasio saat sheet Canvas terbuka, transisi New project -> editor.

@@ -313,7 +313,8 @@ internal class RetSource(private val eng: PreviewEngine, chain: PvChain, private
 
 /* ================= PreviewEngine: renderer OpenGL ES 3.0 di thread khusus ================= */
 
-class GlStage(val k: Float, val cx: Float, val cy: Float, val aw: Float, val ah: Float)
+/** raw = true: aw/ah dipakai apa adanya sebagai ukuran area kanvas (preview, ikut animasi rasio); false = dibatasi ke ukuran kanvas proyek (export) */
+class GlStage(val k: Float, val cx: Float, val cy: Float, val aw: Float, val ah: Float, val raw: Boolean = false)
 
 class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     val clock = MasterClock()
@@ -422,7 +423,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     fun setPausedT(t: Double) { pausedT = t; if (!clock.running) { handler.post(wakeRun) } }
     @Volatile private var cropEdit: String? = null
     fun setCropEdit(id: String?) { cropEdit = id; requestRender() }
-    fun setStage(k: Float, cx: Float, cy: Float, aw: Float, ah: Float) { stage = GlStage(k, cx, cy, aw, ah); requestRender() }
+    fun setStage(k: Float, cx: Float, cy: Float, aw: Float, ah: Float) { stage = GlStage(k, cx, cy, aw, ah, true); requestRender() }
     fun markMissing(path: String, ok: Boolean) { if (ok) missingSet.remove(path) else missingSet.add(path); requestRender() }
     fun ensureProxies(p: Project) {
         val keep = ArrayList<String>()

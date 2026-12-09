@@ -285,3 +285,15 @@ Belum dikompilasi (tidak ada toolchain di sini). Kalau build gagal, kirim log `e
 # Tugas: fitur audio
 File baru: `AudioUI.kt` (Waveform peaks, gambar gelombang, VoiceRec, RecBar, AudioArt). Diubah: `Model.kt` (AudioSpec, clipGain, pitchRatio, placeAudio, extractAudio, prop "v"), `EngineAudio.kt` (Resampler, PcmSeq, gain+pitch di mixer), `Engine.kt` (klip audio tidak dirender), `Editor.kt`, `Inspector.kt`, `ObjectsUI.kt`, `Screens.kt`, `EngineProxy.kt` (audioState), manifest (RECORD_AUDIO).
 Risiko: belum dikompilasi (tanpa Kotlin/SDK); kirim log `e:` bila ada. Ikon AutoMirrored TrendingUp/Down dan AudioFile dipakai di AudioUI.kt.
+
+---
+# Tugas: stage preview selebar layar, tanpa bingkai, sudut tajam
+
+- **Wadah stage dihapus.** Tidak ada lagi kartu bulat di belakang kanvas dan tidak ada jarak kiri-kanan (`padding(horizontal = 8.dp)` dibuang). Kanvas dimuat selebar slot stage; hanya ada jarak vertikal kecil (`stagePad` = 6dp) supaya tidak menempel ke top bar dan baris play.
+- **Sudut tajam.** `stageGeo` membulatkan lebar kanvas dan tepinya ke piksel utuh (tidak ada setengah piksel), jadi sisi dan sudut kanvas tegas di GL, di overlay, dan di jalur CPU.
+- **Ganti rasio (16:9 <-> 9:16 dst.)**: `aw`/`ah` sekarang pegas `mo.bounce(3)` (pegas yang sama dengan sheet inspektur / Motion curve), bukan tween. Skala isi (`k`) dihitung dari `aw`/`ah` yang beranimasi, jadi kanvas dan isinya melar mulus dan sedikit membal, selalu muat di slot. `GlStage` punya flag `raw` (preview = true) sehingga area kanvas tidak lagi dipotong ke ukuran proyek saat animasi. Export tidak berubah (`raw = false`, jalur lama).
+- **Mengikuti sheet.** Slot stage tetap mengikuti tinggi sheet (inspektur, Motion curve, panel lain) lewat layout, jadi kanvas bergeser dan menyusut mengikuti pegas sheet.
+- **Gagang skala/putar** (klip tunggal dan group) ditahan 20dp di dalam stage, supaya tidak terpotong tepi layar saat kanvas selebar layar; sentuhan memakai titik yang sama dengan gambarnya.
+- **Transisi New project -> editor** (`Morph.kt`): wadah abu melebar sampai tepi layar, sudutnya meluruh ke 0 dan warnanya larut ke permukaan halaman. Penerbangan kartu -> editor otomatis mendarat di kanvas baru (sudut sudah 0 di akhir).
+- Dihapus: `stageShellInset`, `stageShellRadius`, state `shAsp/shOpen/shRad/shColor` (tint stage saat play/pilih/scope ikut hilang). Tombol Isolate tidak lagi ikut tepi atas wadah.
+- File diubah: `Editor.kt`, `Morph.kt`, `GlCompositor.kt`, `EnginePreview.kt`. Belum dikompilasi: kirim log `e:` bila ada.

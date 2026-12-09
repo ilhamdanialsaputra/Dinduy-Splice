@@ -93,7 +93,7 @@ fun NewMorphOverlay(nm: NewMorph, frames: FrameProvider) {
     val arrow = rememberVectorPainter(Icons.AutoMirrored.Rounded.ArrowForward)
     val plus = rememberVectorPainter(Icons.Rounded.Add)
     val base = MaterialTheme.typography.bodyLarge
-    val surfC = c.surfaceContainer; val primC = c.primaryContainer; val prim = c.primary; val onPrim = c.onPrimary
+    val surfC = c.surfaceContainer; val surfPage = c.surface; val primC = c.primaryContainer; val prim = c.primary; val onPrim = c.onPrimary
     val onPC = c.onPrimaryContainer; val onSV = c.onSurfaceVariant
     val canvasBg = Color(nm.project.canvas.bg)
     Canvas(Modifier.fillMaxSize()) {
@@ -103,7 +103,8 @@ fun NewMorphOverlay(nm: NewMorph, frames: FrameProvider) {
         val es = nm.eStage.value
         val sb = nm.stageBox ?: nm.stage0
         val s = fixRect(lerpRect(nm.stage0, sb, es))
-        drawRoundRect(surfC.copy(alpha = a), s.topLeft, s.size, CornerRadius(lerpF(32f * dn, stageShellRadius(nm.project.canvas.h.toFloat() / nm.project.canvas.w) * dn, es).coerceAtLeast(0f)))
+        // wadah melebar sampai tepi layar, sudutnya meluruh jadi 0 dan warnanya larut ke permukaan halaman (editor tidak punya bingkai stage)
+        drawRoundRect(lerp(surfC, surfPage, sstep(.2f, .85f, es)).copy(alpha = a), s.topLeft, s.size, CornerRadius(lerpF(32f * dn, 0f, sstep(0f, .9f, es)).coerceAtLeast(0f)))
 
         // 2) kotak rasio -> kanvas editor (warna ikut berubah ke warna kanvas, isi project muncul)
         val er = nm.eRatio.value
