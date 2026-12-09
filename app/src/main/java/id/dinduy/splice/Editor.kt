@@ -2,7 +2,14 @@
 
 package id.dinduy.splice
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -180,6 +187,10 @@ class EditorState(val app: AppState, first: Project) {
     var pps by mutableFloatStateOf(80f)
     var sy by mutableFloatStateOf(0f)
     var menu by mutableStateOf(false)
+    /** perekam suara aktif (null = tidak merekam). recAt = waktu container saat rekaman mulai; recExtent = ujung rekaman (waktu GLOBAL) agar timeline ikut memanjang. */
+    var rec by mutableStateOf<VoiceRec?>(null); private set
+    var recAt by mutableStateOf(0.0)
+    var recExtent by mutableStateOf(0.0)
     var canUndo by mutableStateOf(false); var canRedo by mutableStateOf(false)
     var missing by mutableStateOf<Set<String>>(emptySet())
     var snapLine by mutableStateOf<Double?>(null)
@@ -254,7 +265,7 @@ class EditorState(val app: AppState, first: Project) {
         checkMissing()
     }
 
-    fun dur() = project.dur()
+    fun dur() = max(project.dur(), recExtent)
     /** waktu container (timeline dalam scope) di playhead; scope kosong = waktu global */
     val tc: Double get() = if (scope.isEmpty()) t else scopeTime(project, scope, t)
     /** baris timeline container scope aktif */
@@ -503,7 +514,7 @@ class EditorState(val app: AppState, first: Project) {
         val c = engine.pause()
         if (was && c != null) seekTo(c)
     }
-    fun onBackground() { if (playing) pause(); engine.hold() }
+    fun onBackground() { if (rec != null) stopRec(); if (playing) pause(); engine.hold() }
     fun onForeground() { engine.unhold() }
     fun toggle() { if (playing) pause() else play() }
     fun fling(v0: Double, markers: Boolean = true) {
@@ -525,7 +536,7 @@ class EditorState(val app: AppState, first: Project) {
             }
         }
     }
-    fun dispose() { pause(); animJob?.cancel(); flingJob?.cancel(); stackJob?.cancel(); exportWatch?.cancel(); engine.onPreparing = null; audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders(); FilmStrip.release() }
+    fun dispose() { cancelRec(); pause(); animJob?.cancel(); flingJob?.cancel(); stackJob?.cancel(); exportWatch?.cancel(); engine.onPreparing = null; audio.release(); engine.release(); persistNow(); app.preview.releaseDecoders(); FilmStrip.release() }
 
     /* ---------- props / keyframes ---------- */
     fun setProp(id: String, k: String, v: Double) {
@@ -629,14 +640,92 @@ class EditorState(val app: AppState, first: Project) {
     }
     fun addText() { val c = cText("Your text", tc, 3.0); addClip(c, "overlay"); openInspector(this, c.id, tab = 1, focus = true, fromDock = false) }
     fun addShape() { val c = cShape("cookie", tc, 3.0).let { it.copy(sh = it.sh!!.copy(fill = PAL[(Math.random() * 8).toInt()])) }; addClip(c, "overlay") }
-    fun addAssets(list: List<Asset>) {
-        // klip media yang dipilih user (dan playhead ada di / menempel pada klip itu) = target sisip; selain itu: baris baru paling atas, tanpa memotong apa pun
-        val sc = selClip?.takeIf { it.type == "media" && rows.any { r -> r.clips.any { c -> c.id == it.id } } && tc >= it.start - .06 && tc <= it.start + it.dur + .06 }
-        val (np, lastId) = insertAtPlayhead(project, list, tc, scope, sc?.id)
-        project = np; commit(); lastId?.let { sel = ClipSel(it) }
-        val what = if (list.size > 1) "${list.size} clips" else "Clip"
-        Toasts.show(if (sc != null) "$what inserted into the selected clip" else "$what added on top"); hap.confirm(); checkMissing()
+    fun addAssets(list0: List<Asset>) {
+        val aud = list0.filter { it.kind == "audio" }; val list = list0.filter { it.kind != "audio" }
+        if (list.isNotEmpty()) {
+            // klip media yang dipilih user (dan playhead ada di / menempel pada klip itu) = target sisip; selain itu: baris baru paling atas, tanpa memotong apa pun
+            val sc = selClip?.takeIf { it.type == "media" && !it.isAudioOnly && rows.any { r -> r.clips.any { c -> c.id == it.id } } && tc >= it.start - .06 && tc <= it.start + it.dur + .06 }
+            val (np, lastId) = insertAtPlayhead(project, list, tc, scope, sc?.id)
+            project = np; commit(); lastId?.let { sel = ClipSel(it) }
+            val what = if (list.size > 1) "${list.size} clips" else "Clip"
+            Toasts.show(if (sc != null) "$what inserted into the selected clip" else "$what added on top"); hap.confirm(); checkMissing()
+        }
+        if (aud.isNotEmpty()) addAudioAssets(aud)
     }
+
+    /* ---------- audio: tambah, impor, ekstrak, rekam ---------- */
+
+    /** Klip audio berurutan mulai dari playhead, di baris audio (baris baru paling bawah bila tidak muat). */
+    fun addAudioAssets(list: List<Asset>) {
+        if (list.isEmpty()) return
+        var p = project; var cur = tc; var lastId: String? = null
+        for (a in list) { val c = cAudio(a, r3(cur)); p = placeAudio(p, c, scope); cur += c.dur; lastId = c.id }
+        project = p; commit(); lastId?.let { sel = ClipSel(it) }
+        Toasts.show(if (list.size > 1) "${list.size} audio clips added" else "Audio added"); hap.confirm(); checkMissing()
+    }
+
+    /** Impor file audio dari pemilih dokumen: disalin ke penyimpanan app, masuk pustaka media, lalu jadi klip di playhead. */
+    fun importAudio(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        Toasts.show(if (uris.size > 1) "Importing ${uris.size} audio files…" else "Importing audio…")
+        cscope.launch {
+            val got = ArrayList<Asset>()
+            for (u in uris) {
+                try {
+                    var a = importUri(app.ctx, u)
+                    if (a.kind == "image") { a.path?.let { f -> runCatching { File(f).delete() } }; Toasts.show("That file is not audio"); continue }
+                    runCatching { app.repo.saveAsset(a) }
+                    if (a.kind == "video") a = a.copy(kind = "audio", thumb = null, w = 0, h = 0)   // file video yang dipilih lewat pemilih audio: ambil suaranya saja
+                    got += a
+                } catch (e: Throwable) { Toasts.show("Could not read that audio file") }
+            }
+            if (got.isNotEmpty()) addAudioAssets(got)
+        }
+    }
+
+    /** Ekstrak suara dari klip video terpilih: klip audio baru di baris audio, video dibisukan. */
+    fun extractSelAudio() {
+        val id = (sel as? ClipSel)?.id ?: return
+        if (project.isLockedId(id)) { lockedToast(); return }
+        val r = extractAudio(project, id)
+        if (r == null) { Toasts.show("Select a video clip to extract its audio"); hap.tick(); return }
+        project = r.first; commit(); sel = ClipSel(r.second); Toasts.show("Audio extracted"); hap.confirm(); checkMissing()
+    }
+
+    /** Ubah pengaturan suara klip (volume dasar, fade, nada, mute). Pemanggil memanggil commit() di akhir gestur. */
+    fun setAudio(id: String, f: (AudioSpec) -> AudioSpec) {
+        if (project.isLockedId(id)) { lockedToast(); return }
+        project = project.mapClip(id) { it.copy(au = f(it.au)) }
+    }
+    fun toggleMute(id: String? = null) {
+        val i = id ?: (sel as? ClipSel)?.id ?: return; val c = clipOf(i) ?: return
+        setAudio(i) { it.copy(mute = !c.au.mute) }; commit(); hap.click(); Toasts.show(if (!c.au.mute) "Muted" else "Unmuted")
+    }
+
+    fun startRec(): Boolean {
+        if (rec != null) return true
+        if (playing) pause()
+        menu = false; sel = null; multiMode = false
+        val r = VoiceRec(app.ctx)
+        if (!r.start()) { Toasts.show("Could not start the microphone"); hap.tick(); return false }
+        recAt = tc; recExtent = t; rec = r; hap.heavy()
+        return true
+    }
+    /** Berhenti merekam: hasilnya langsung jadi klip audio di tempat rekaman dimulai; playhead kembali ke awal rekaman supaya bisa langsung diputar. */
+    fun stopRec() {
+        val r = rec ?: return; rec = null; recExtent = 0.0
+        val res = r.stop()
+        if (res == null) { Toasts.show("Recording too short"); hap.tick(); return }
+        val (f, d) = res
+        ProxyStore.request(app.ctx.applicationContext, f.path)
+        val n = project.leafClips().count { it.isAudioOnly && it.name.startsWith("Voice") } + 1
+        val a = Asset(uid("a"), "Voice $n", "audio", f.path, null, d.coerceAtLeast(.3))
+        val c = cAudio(a, r3(recAt))
+        project = placeAudio(project, c, scope); commit(); sel = ClipSel(c.id); seekC(recAt)
+        hap.confirm(); Toasts.show("Voice recorded")
+    }
+    fun cancelRec() { val r = rec ?: return; rec = null; recExtent = 0.0; r.cancel() }
+
     fun split() {
         val r = splitClip(project, tc, (sel as? ClipSel)?.id, scope)
         if (r == null) { Toasts.show("Move the playhead over a clip to split"); return }
@@ -684,7 +773,7 @@ class EditorState(val app: AppState, first: Project) {
     fun closePanel() { val p = panel ?: return; while (subs.isNotEmpty()) subs.removeAt(subs.lastIndex).onClose(); panel = null; panelDragDp = null; p.onClose() }
     fun panelSub(onClose: () -> Unit = {}, frac: Float? = null, content: @Composable () -> Unit) { subs.add(SubSpec(onClose, panelBig, frac, content)); panelBig = frac == null; panelDragDp = null }
     fun panelBack() { if (subs.isEmpty()) return; val r = subs.removeAt(subs.lastIndex); r.onClose(); panelBig = r.bigBefore; panelDragDp = null }
-    fun back(): Boolean { if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel != null) { closePanel(); return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
+    fun back(): Boolean { if (rec != null) { stopRec(); return true }; if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel != null) { closePanel(); return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
 
     /* ---------- penanda (marker) ---------- */
     /** penanda dalam waktu container (scope aktif); di scope kosong sama dengan waktu global. Selisih container-global itu konstan. */
@@ -963,50 +1052,29 @@ class EditorState(val app: AppState, first: Project) {
     private var tPrev: Clip? = null; private var tNext: Clip? = null
     /** key klip saat trim dimulai: trim kiri selalu menghitung ulang dari sini (tanpa akumulasi pembulatan) */
     private var tKf0: Map<String, List<Kf>> = emptyMap()
-    /** auto-scroll saat trim: waktu playhead saat mulai, posisi jari terakhir, dan apakah tepi sudah mentok (-1 bawah, +1 atas, 0 bebas) */
-    private var tTc0 = 0.0; private var trDx = 0f; private var trPx = 0f; private var trW = 0f; private var trD = 1f
-    private var trArmed = false; private var trOver = 0
     fun trimInit(id: String, side: Char) {
         if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
         val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf
-        tTc0 = tc; trDx = 0f; trPx = 0f; trW = 0f; trArmed = false; trOver = 0
         val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); hap.tick()
     }
-    fun trimMove(dxPx: Float, d: Float, px: Float = trPx, w: Float = trW) {
-        val c = clipOf(tId) ?: return
-        trDx = dxPx; trD = d; trPx = px; trW = w
-        // auto-scroll baru aktif setelah jari benar-benar menggeser gagang (menyentuh gagang di dekat tepi layar tidak langsung menggulung)
-        if (abs(dxPx) > 8f * d) trArmed = true
-        // jari diam di layar sementara timeline bergeser (auto-scroll): waktu di bawah jari = geseran jari + pergeseran playhead
-        val dt = dxPx / (pps * d) + (tc - tTc0)
+    fun trimMove(dxPx: Float, d: Float) {
+        val c = clipOf(tId) ?: return; val dt = dxPx / (pps * d)
         if (tSide == 'r') {
             val sn = snapEdge(tStart + tDur + dt, c); showSnap(sn.second); val nd = sn.first - tStart
             val mx = if (c.type == "media") (c.m!!.srcDur - c.inn) / c.speed else 3600.0
             val lim = tNext?.let { it.start - tStart } ?: Double.POSITIVE_INFINITY
             val hi = max(.2, min(mx, lim)); val nd2 = r3(min(max(nd, .2), hi))
-            trOver = if (nd > hi + 1e-6) 1 else if (nd < .2 - 1e-6) -1 else 0
             modify(tId) { it.copy(dur = nd2) }
         } else {
             val sn = snapEdge(tStart + dt, c); showSnap(sn.second)
             val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0; val bk = if (c.type == "media" || c.type == GROUP) tIn / c.speed else Double.POSITIVE_INFINITY
             val lo = min(max(minS, tStart - bk), endF - .2); val hi = endF - .2
             val ns = min(max(sn.first, lo), hi)
-            trOver = if (sn.first > hi + 1e-6) 1 else if (sn.first < lo - 1e-6) -1 else 0
             // key tersimpan dalam waktu LOKAL (relatif start): geser sebesar (startLama - startBaru) supaya waktu ABSOLUT-nya tetap.
             // Key di luar rentang baru tidak dihapus (waktu lokal boleh negatif / > dur) dan muncul lagi bila klip dipanjangkan.
             val ns2 = r3(ns)
             modify(tId) { it.copy(start = ns2, dur = r3(endF - ns2), inn = if (it.type == "media" || it.type == GROUP) max(0.0, tIn + (ns2 - tStart) * it.speed) else it.inn, kf = shiftKf(tKf0, tStart - ns2)) }
         }
-    }
-    /** dipanggil tiap frame selama trim: jari di dekat tepi kiri/kanan = timeline ikut bergulir (kecepatan proporsional), berhenti bila tepi klip sudah mentok */
-    fun trimAuto() {
-        if (trimming == null || !trArmed || trW <= 0f) return
-        val edge = 48f * trD; var dir = 0f
-        if (trPx < edge) dir = -(edge - trPx) / edge else if (trPx > trW - edge) dir = (trPx - (trW - edge)) / edge
-        if (dir == 0f || (dir > 0f && trOver > 0) || (dir < 0f && trOver < 0)) return
-        val before = t
-        seekTo(t + dir.coerceIn(-1.5f, 1.5f) * (420.0 / pps) / 60)
-        if (t != before) trimMove(trDx, trD)
     }
     fun trimEnd() { snapLine = null; trimming = null; commit() }
 
@@ -1055,21 +1123,6 @@ fun stageGeo(p: Project, w: Float, h: Float, pad: Float) = StageGeo(min((w - pad
 
 /* ================= stage ================= */
 
-/* Wadah stage: hanya LATAR yang berubah bentuk. Geometri preview (stageGeo) tidak disentuh. */
-
-/** jarak wadah dari tepi atas & bawah slot (px). aspect = tinggi/lebar kanvas; open 0 = ikut rasio, 1 = memenuhi slot. */
-fun stageShellInset(w: Float, h: Float, aspect: Float, dn: Float, open: Float): Float {
-    val pad = 18f * dn; val room = 56f * dn
-    val cw = (w - pad * 2).coerceAtLeast(0f)
-    val canvasH = min(cw * aspect, h - pad * 2).coerceAtLeast(0f)
-    val idle = (h - (cw * aspect + room * 2)) / 2f
-    val limit = ((h - canvasH) / 2f - pad).coerceAtLeast(0f)   // pegas boleh membal, preview tidak pernah keluar wadah
-    return (idle.coerceAtLeast(0f) * (1f - open)).coerceIn(0f, limit)
-}
-
-/** sudut wadah saat diam (dp): lebih bulat untuk kanvas lebar/persegi */
-fun stageShellRadius(aspect: Float): Float = if (aspect < 1.15f) 44f else 36f
-
 @Composable
 fun StageView(ed: EditorState, modifier: Modifier) {
     val c = MaterialTheme.colorScheme; val app = ed.app; val painter = ed.painter
@@ -1106,24 +1159,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         lc?.addObserver(obs)
         onDispose { lc?.removeObserver(obs) }
     }
-    val mo = LocalMotion.current
-    val aspect = cv.h.toFloat() / cv.w
-    val shAsp by animateFloatAsState(aspect, mo.bounce(3), label = "shAsp")
-    val focus = ed.playing || ed.cropId != null
-    val shOpen by animateFloatAsState(if (focus) 1f else 0f, mo.bounce(3), label = "shOpen")
-    val shRad by animateFloatAsState(if (focus) 20f else stageShellRadius(aspect), mo.bounce(2), label = "shRad")
-    val shColor by animateColorAsState(
-        when {
-            ed.cropId != null -> c.surfaceContainerLowest
-            ed.playing -> androidx.compose.ui.graphics.lerp(c.surfaceContainer, c.tertiaryContainer, .22f)
-            ed.scope.isNotEmpty() -> androidx.compose.ui.graphics.lerp(c.surfaceContainer, c.secondaryContainer, .45f)
-            ed.sel != null -> c.surfaceContainerHigh
-            else -> c.surfaceContainer
-        }, mo.eff(2), label = "shColor")
-    Box(modifier.clipToBounds().drawBehind {
-        val inset = stageShellInset(size.width, size.height, shAsp, density, shOpen)
-        drawRoundRect(shColor, Offset(0f, inset), Size(size.width, size.height - inset * 2), CornerRadius(shRad.coerceAtLeast(0f).dp.toPx()))
-    }.onSizeChanged {
+    Box(modifier.clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer).onSizeChanged {
         box = it; if (it.height > fullH.intValue) fullH.intValue = it.height
         // sinkron dengan layout frame ini: GL & overlay memakai geometri yang sama persis, tidak tertinggal 1 frame
         val gg = stageGeo(ed.project, it.width.toFloat(), it.height.toFloat(), 18f * dn); ed.engine.setStage(gg.k, gg.cx, gg.cy, aw, ah)
@@ -1219,10 +1255,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val on = ed.isolate
             val isoBg by androidx.compose.animation.animateColorAsState(if (on) c.primary else c.surfaceContainerHigh, spring(), label = "isoBg")
             val isoFg = if (on) c.onPrimary else c.onSurface
-            Box(Modifier.align(Alignment.TopEnd).padding(10.dp).graphicsLayer {
-                scaleX = isoA; scaleY = isoA
-                translationY = stageShellInset(box.width.toFloat(), box.height.toFloat(), shAsp, density, shOpen)   // ikut tepi atas wadah
-            }.height(34.dp).clip(RoundedCornerShape(17.dp)).background(isoBg)
+            Box(Modifier.align(Alignment.TopEnd).padding(10.dp).graphicsLayer { scaleX = isoA; scaleY = isoA }.height(34.dp).clip(RoundedCornerShape(17.dp)).background(isoBg)
                 .pointerInput(ed) { detectTapGestures { ed.isolate = !ed.isolate; ed.hap.click() } }.padding(horizontal = 12.dp), Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Ic(Icons.Rounded.Layers, tint = isoFg, size = 16.dp); Text("Isolate", fontSize = 12.sp, fontWeight = FontWeight(750), color = isoFg)
@@ -1560,7 +1593,7 @@ private fun DrawScope.drawTransBand(x0: Float, x1: Float, joinLeft: Boolean, tin
 @Composable
 fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Double = 0.0, outD: Double = 0.0, member: Boolean = false) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    val bg = when (c.type) { "text" -> cs.tertiaryContainer; "shape" -> cs.secondaryContainer; GROUP -> cs.outlineVariant; else -> cs.primaryContainer }
+    val bg = when (c.type) { "text" -> cs.tertiaryContainer; "shape" -> cs.secondaryContainer; GROUP -> cs.outlineVariant; else -> if (c.isAudioOnly) cs.secondaryContainer else cs.primaryContainer }
     val dn = LocalDensity.current.density
     val leftPx = (c.start * ed.pps * dn).roundToInt(); val fullPx = ((c.start + c.dur) * ed.pps * dn).roundToInt() - leftPx
     // Klip selalu memanjang linear sesuai zoom. Kalau lebarnya melewati batas layout Compose, hanya jendela di sekitar layar yang dibuat.
@@ -1640,6 +1673,19 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             val viewL = ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff; val viewR = viewL + ed.tlWpx
             drawFilmStrip(c.id, mr, c.inn, c.speed, -winOff.toFloat(), size.height, ed.pps * dn, 0f, size.width, viewL.toFloat(), viewR.toFloat())
         }
+        // klip audio: gelombang M3 Expressive (bar kapsul, hening = garis bergelombang, mengembung dekat playhead). Tinggi bar = gain nyata (volume + keyframe + fade + mute).
+        val wavePath = if (c.isAudioOnly) mr?.path else null
+        if (wavePath != null) {
+            val pk = rememberPeaks(wavePath)
+            val wIdle = cs.onSecondaryContainer.copy(alpha = .36f); val wPlayed = cs.onSecondaryContainer.copy(alpha = .92f); val wAccent = cs.primary
+            Canvas(Modifier.fillMaxSize()) {
+                val k = ed.pps * dn; val phx = (ed.tc * ed.pps * dn - leftPx - winOff).toFloat()
+                val viewL = (ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff).toFloat(); val viewR = viewL + ed.tlWpx
+                val top = 25.dp.toPx(); val hh = 22.dp.toPx()
+                if (pk != null) drawWaveform(pk, c, k, -winOff.toFloat(), top, hh, viewL, viewR, phx, wIdle, wPlayed, wAccent, live = true)
+                else drawWaveSkeleton(c, k, -winOff.toFloat(), top, hh, viewL, viewR, wIdle)
+            }
+        }
         if (bad) Box(Modifier.fillMaxSize().background(cs.errorContainer.copy(alpha = .75f)))
 
         // ---- kapsul group: mini-bar anak di dalam kapsul (baris relatif, posisi relatif ke jendela group) ----
@@ -1667,8 +1713,8 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             }
         }
 
-        val icon = when (c.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; GROUP -> Icons.Rounded.Layers; else -> if (mr?.kind == "image") Icons.Rounded.Image else Icons.Rounded.Movie }
-        val label0 = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; GROUP -> c.name + " · " + c.leafCount(); else -> c.name + (if (c.speed != 1.0) " · ${c.speed}x" else "") }
+        val icon = when (c.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; GROUP -> Icons.Rounded.Layers; else -> if (mr?.kind == "image") Icons.Rounded.Image else if (c.isAudioOnly) AIcons.Wave else Icons.Rounded.Movie }
+        val label0 = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; GROUP -> c.name + " · " + c.leafCount(); else -> c.name + (if (c.speed != 1.0) " · ${c.speed}x" else "") + (if (c.hasSound && c.au.pit != 0.0) " · ${fmtSt(c.au.pit)}" else "") }
         val label = if (trimmingMe) label0 + " · " + fmtKfTime(c.dur) else label0
         if (w >= 60.dp) Row(Modifier.layout { mea, cs0 ->
                 val pl = mea.measure(cs0.copy(maxWidth = (wPx - 12 * dn).roundToInt().coerceAtLeast(0)))
@@ -1679,6 +1725,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             Ic(if (bad) Icons.Rounded.Warning else icon, tint = cs.inverseOnSurface, size = 13.dp)
             if (c.locked) Ic(Icons.Rounded.Lock, tint = cs.inverseOnSurface, size = 12.dp)
             if (c.hidden) Ic(Icons.Rounded.VisibilityOff, tint = cs.inverseOnSurface, size = 12.dp)
+            if (c.hasSound && c.au.mute) Ic(AIcons.VolOff, tint = cs.inverseOnSurface, size = 12.dp)
             Text(if (bad) "Missing · $label" else label, Modifier.weight(1f, fill = false), color = cs.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip)
         }
 
@@ -1815,8 +1862,6 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val d = LocalDensity.current.density
     val dragId by remember { derivedStateOf { ed.drag?.id } }
     LaunchedEffect(dragId) { if (dragId != null) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.dragAuto() } }
-    val trimOn by remember { derivedStateOf { ed.trimming != null } }
-    LaunchedEffect(trimOn) { if (trimOn) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.trimAuto() } }
     val kdOn by remember { derivedStateOf { ed.kd != null } }
     LaunchedEffect(kdOn) { if (kdOn) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.kfAuto() } }
     val primary = cs.primary; val tertiary = cs.tertiary
@@ -1920,19 +1965,10 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         }
         Ruler(ed, Modifier.fillMaxWidth().height(30.dp).background(tlBg))
         // playhead: batang + kepala. Saat scrub kepala melebar jadi pil berisi waktu; saat play ia menyempit & memanjang.
-        val beat = rememberBeat(ed)
-        Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().graphicsLayer { scaleX = 1f + 1.2f * beat().coerceAtLeast(0f) }.drawBehind {
-            drawRoundRect(androidx.compose.ui.graphics.lerp(primary, tertiary, beat().coerceIn(0f, 1f)), cornerRadius = CornerRadius(size.width / 2f))
-        })
+        Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(primary))
         val headW = (18f + 42f * scrubA).dp; val headH = (18f + 6f * scrubA).dp; val headR = (9f - 4f * playScale * (1f - scrubA) + 3f * scrubA).dp
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; val pp = 1f + .45f * pop.value; translationY = 4.dp.toPx() * beat().coerceAtLeast(0f); scaleX = (1f - .3f * playScale * k) * pp; scaleY = (1f + .15f * playScale * k) * pp }
-            .size(headW, headH).drawBehind {
-                val b = beat()
-                // bentuk diam: lingkaran; play / scrub: kotak membulat; beat: cookie
-                val round = ((9.dp - headR) / 4.dp).coerceIn(0f, 1f)
-                drawBeatHead(center, size.width / 2f, size.height / 2f, 2f + 2f * max(round, scrubA.coerceIn(0f, 1f)), b,
-                    androidx.compose.ui.graphics.lerp(primary, tertiary, b.coerceIn(0f, 1f)))
-            }, Alignment.Center) {
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 2.dp).graphicsLayer { val k = 1f - scrubA; val pp = 1f + .45f * pop.value; scaleX = (1f - .3f * playScale * k) * pp; scaleY = (1f + .15f * playScale * k) * pp }
+            .size(headW, headH).clip(RoundedCornerShape(headR.coerceAtLeast(0.dp))).background(primary), Alignment.Center) {
             if (scrubA > .25f) HeadTime(ed, ((scrubA - .25f) / .5f).coerceIn(0f, 1f))
         }
         // gelembung waktu saat titik keyframe di-drag
@@ -2131,7 +2167,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                     "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.magnetMove(t0 - dx / (ed.pps * dn), ed.pps * dn, vel) }
                     "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
                     "drag" -> ed.dragMove(px, py, w, dn)
-                    "trim" -> ed.trimMove(dx, dn, px, w)
+                    "trim" -> ed.trimMove(dx, dn)
                     "kd" -> ed.kfMoveTo(px, w, dn)
                 }
                 if (mode != "down") ch.consume()
@@ -2182,13 +2218,13 @@ private fun Crumb(label: String, active: Boolean, onLong: (() -> Unit)?, onClick
 }
 
 @Composable
-fun Dock(ed: EditorState, onMedia: () -> Unit) {
+fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val sw = LocalConfiguration.current.screenWidthDp.dp
     val selIsGroup = (ed.sel as? ClipSel)?.let { ed.clipOf(it.id)?.isGroup == true } == true
-    val s = if (ed.menu) 1 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
+    val s = if (ed.rec != null) 6 else if (ed.menu) 1 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
     val tool = s >= 2
-    val tw = when (s) { 1 -> 244.dp; 2, 4, 5 -> minOf(sw - 32.dp, 392.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
+    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2, 4, 5, 6 -> minOf(sw - 32.dp, 392.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
     val th = if (s == 1) 262.dp else 64.dp
     val rad = if (s == 1) 30.dp else 32.dp
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
@@ -2213,9 +2249,16 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
                     if (g01 < .6f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(0f, .4f, grow.coerceIn(0f, 1f)) }, Alignment.BottomCenter) {
                         Column(Modifier.fillMaxWidth()) {
                             val on = ed.menu
-                            DockItem(on, 0, Icons.Rounded.Movie, "Media") { ed.menu = false; onMedia() }
-                            DockItem(on, 1, Icons.Rounded.Title, "Text") { ed.menu = false; ed.addText() }
-                            DockItem(on, 2, Icons.Rounded.Category, "Shape") { ed.menu = false; ed.addShape() }
+                            // 2 kolom: isi menu bertambah (Audio, Record voice) tanpa menambah tinggi pil. Tinggi tetap 3 baris + tombol Add.
+                            Row(Modifier.fillMaxWidth()) {
+                                DockItem(on, 0, Icons.Rounded.Movie, "Media", Modifier.weight(1f), 18.dp) { ed.menu = false; onMedia() }
+                                DockItem(on, 1, AIcons.Library, "Audio", Modifier.weight(1f), 18.dp) { ed.menu = false; onAudio() }
+                            }
+                            Row(Modifier.fillMaxWidth()) {
+                                DockItem(on, 2, Icons.Rounded.Title, "Text", Modifier.weight(1f), 18.dp) { ed.menu = false; ed.addText() }
+                                DockItem(on, 3, Icons.Rounded.Category, "Shape", Modifier.weight(1f), 18.dp) { ed.menu = false; ed.addShape() }
+                            }
+                            DockItem(on, 4, AIcons.Mic, "Record voice", Modifier.fillMaxWidth(), 22.dp, accent = true) { ed.menu = false; onRecord() }
                             val rot by animateFloatAsState(if (on) 135f else 0f, m.bounce(2), label = "rot")
                             MorphSurface({ ed.menu = !ed.menu; hap.tick() }, Modifier.fillMaxWidth().height(64.dp), rest = 0.dp, pressed = 0.dp, scale = 1f) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2232,13 +2275,17 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
                         AnimatedContent(gs, transitionSpec = { fadeIn(tween(180, 60)) togetherWith fadeOut(tween(110)) }, label = "dk") { k ->
                             when (k) {
                                 2 -> ToolRow {
+                                    val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
                                     DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
-                                    DockTool(Icons.Rounded.Crop, "Crop", enabled = ed.selClip?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
+                                    if (isAud) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, if (sc?.au?.mute == true) "Unmute" else "Mute") { ed.toggleMute() }
+                                    else DockTool(Icons.Rounded.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
+                                    if (isVid) DockTool(AIcons.Wave, "Extract") { ed.extractSelAudio() }
                                     DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
                                     DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
                                     DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
                                 }
+                                6 -> RecBar(ed)
                                 4 -> ToolRow {
                                     DockTool(Icons.Rounded.Layers, "Open") { (ed.sel as? ClipSel)?.let { ed.enter(it.id) } }
                                     DockTool(Icons.Rounded.Tune, "Edit") { openObjectPanel(ed) }
@@ -2265,17 +2312,22 @@ fun Dock(ed: EditorState, onMedia: () -> Unit) {
             }
             }
             Spacer(Modifier.width(8.dp * bl))
-            if (bl > .01f) MorphPart(sch, "done", false) { DoneBox(nSel.takeIf { gs == 5 } ?: 0, bl, tool) { hap.confirm(); if (gs == 5) ed.exitMulti() else ed.sel = null } }
+            if (bl > .01f) MorphPart(sch, "done", false) { DoneBox(nSel.takeIf { gs == 5 } ?: 0, bl, tool) { hap.confirm(); when (gs) { 5 -> ed.exitMulti(); 6 -> ed.stopRec(); else -> ed.sel = null } } }
         }
     }
 }
 
 @Composable
-private fun DockItem(on: Boolean, i: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    val m = LocalMotion.current
+private fun DockItem(on: Boolean, i: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier.fillMaxWidth(), padH: Dp = 26.dp, accent: Boolean = false, onClick: () -> Unit) {
+    val m = LocalMotion.current; val cs = MaterialTheme.colorScheme
     val a by animateFloatAsState(if (on) 1f else 0f, m.bounce(2), label = "mi$i")
-    if (a > .01f || on) MorphSurface(onClick, Modifier.fillMaxWidth().height((62 * a.coerceIn(0f, 1f)).dp).graphicsLayer { alpha = a.coerceIn(0f, 1f); scaleX = .9f + .1f * a; scaleY = .9f + .1f * a }, rest = 0.dp, pressed = 0.dp, scale = 1f, align = Alignment.CenterStart) {
-        Row(Modifier.padding(horizontal = 26.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) { Ic(icon); Text(label, fontWeight = FontWeight(700), fontSize = 17.sp) }
+    val h = modifier.height((62 * a.coerceIn(0f, 1f)).dp)
+    if (a > .01f || on) CompositionLocalProvider(LocalContentColor provides if (accent) cs.onErrorContainer else LocalContentColor.current) {
+        MorphSurface(onClick, (if (accent) h.padding(horizontal = 10.dp, vertical = 5.dp) else h).graphicsLayer { alpha = a.coerceIn(0f, 1f); scaleX = .9f + .1f * a; scaleY = .9f + .1f * a },
+            rest = if (accent) 24.dp else 0.dp, pressed = if (accent) 12.dp else 0.dp, scale = if (accent) .96f else 1f, align = if (accent) Alignment.Center else Alignment.CenterStart,
+            color = if (accent) cs.errorContainer else Color.Transparent) {
+            Row(Modifier.padding(horizontal = padH), horizontalArrangement = Arrangement.spacedBy(if (padH < 22.dp) 12.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) { Ic(icon); Text(label, fontWeight = FontWeight(700), fontSize = 17.sp, maxLines = 1, softWrap = false) }
+        }
     }
 }
 
@@ -2327,7 +2379,13 @@ private fun DoneBox(badge: Int, grow: Float, live: Boolean, onClick: () -> Unit)
 fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose.ui.geometry.Rect) -> Unit = {}, onPickMedia: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     SideEffect { ed.hap = hap }
-    BackHandler(enabled = ed.panel != null || ed.menu || ed.multiActive || ed.scope.isNotEmpty()) { ed.back() }
+    BackHandler(enabled = ed.panel != null || ed.menu || ed.multiActive || ed.scope.isNotEmpty() || ed.rec != null) { ed.back() }
+    // audio: pemilih file audio (salin ke app lalu jadi klip di playhead) + izin mikrofon untuk Record voice
+    val ctx = LocalContext.current
+    val audioPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> ed.importAudio(uris) }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) ed.startRec() else { Toasts.show("Allow the microphone to record your voice"); hap.tick() } }
+    val onAudio: () -> Unit = { audioPick.launch(arrayOf("audio/*")) }
+    val onRecord: () -> Unit = { if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) ed.startRec() else micPerm.launch(Manifest.permission.RECORD_AUDIO) }
     BackHandler(enabled = ed.gateShow) { ed.cancelGate() }
     val view = androidx.compose.ui.platform.LocalView.current
     val sh = LocalConfiguration.current.screenHeightDp; val dnS = LocalDensity.current.density
@@ -2340,11 +2398,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 val b = lc.boundsInRoot(); val pr = ed.project; val g = stageGeo(pr, b.width, b.height, 18f * dnS)
                 val cw = pr.canvas.w * g.k; val chh = pr.canvas.h * g.k
                 val cvr = androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2)
-                onStage(cvr)
-                MorphHub.nm?.let {
-                    val inset = stageShellInset(b.width, b.height, pr.canvas.h.toFloat() / pr.canvas.w, dnS, 0f)
-                    it.stageBox = androidx.compose.ui.geometry.Rect(b.left, b.top + inset, b.right, b.bottom - inset); it.canvasRect = cvr
-                }
+                onStage(cvr); MorphHub.nm?.let { it.stageBox = b; it.canvasRect = cvr }
             })
             val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
             // progres pindah halaman di dalam sheet morph (inspektur -> Motion curve): 0 = halaman utama, 1 = sub-halaman
@@ -2419,7 +2473,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                             MorphPart(sheetCh, "strip", false, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp), bg = tlIdle, radius = 28.dp) {
                                 Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.fillMaxSize())
                             }
-                            Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) { Dock(ed, onPickMedia) }
+                            Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) { Dock(ed, onPickMedia, onAudio, onRecord) }
                         }
                     },
                     sheet = {

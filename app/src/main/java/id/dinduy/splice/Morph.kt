@@ -103,7 +103,7 @@ fun NewMorphOverlay(nm: NewMorph, frames: FrameProvider) {
         val es = nm.eStage.value
         val sb = nm.stageBox ?: nm.stage0
         val s = fixRect(lerpRect(nm.stage0, sb, es))
-        drawRoundRect(surfC.copy(alpha = a), s.topLeft, s.size, CornerRadius(lerpF(32f * dn, stageShellRadius(nm.project.canvas.h.toFloat() / nm.project.canvas.w) * dn, es).coerceAtLeast(0f)))
+        drawRoundRect(surfC.copy(alpha = a), s.topLeft, s.size, CornerRadius(lerpF(32f * dn, 28f * dn, es).coerceAtLeast(0f)))
 
         // 2) kotak rasio -> kanvas editor (warna ikut berubah ke warna kanvas, isi project muncul)
         val er = nm.eRatio.value

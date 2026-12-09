@@ -34,6 +34,15 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 )
 @Serializable data class TextSpec(val text: String, val size: Double = 120.0, val weight: Double = 800.0, val color: Int = -1, val font: String = "sans", val bg: Boolean = false)
 @Serializable data class ShapeSpec(val shape: String, val fill: Int, val stroke: Int? = null, val sw: Double = 0.0, val size: Double = 300.0, val asp: Double = 1.0)
+/**
+ * Pengaturan suara satu klip (media video / audio). Semua default = perilaku lama, jadi proyek lama tetap terbaca.
+ * vol = volume dasar (keyable lewat properti "v"); fi/fo = fade in/out (detik); pit = geser nada (semiton);
+ * keep = nada dijaga saat speed berubah (true) atau nada ikut speed ala kaset (false); mute = bisu.
+ */
+@Serializable data class AudioSpec(
+    val vol: Double = 1.0, val fi: Double = 0.0, val fo: Double = 0.0,
+    val pit: Double = 0.0, val keep: Boolean = true, val mute: Boolean = false,
+)
 @Serializable data class Clip(
     val id: String, val type: String, val name: String, val start: Double, val dur: Double,
     val inn: Double = 0.0, val speed: Double = 1.0, val base: Base = Base(),
@@ -46,6 +55,8 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val ax: Double = 0.0, val ay: Double = 0.0,
     /** type == "group": timeline dalam. Waktu anak RELATIF ke awal timeline dalam; jendela group = [inn, inn + dur). Kosong untuk klip biasa. */
     val children: List<Track> = emptyList(),
+    /** suara klip (volume, fade, nada, mute). Hanya bermakna untuk media video / audio. */
+    val au: AudioSpec = AudioSpec(),
 )
 /** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
 @Serializable data class Grp(
@@ -73,6 +84,32 @@ const val MAX_DEPTH = 16
 val Clip.isGroup: Boolean get() = type == GROUP
 /** panjang timeline dalam sebuah group = ujung anak terjauh */
 fun Clip.innerDur(): Double = children.maxOfOrNull { t -> t.clips.maxOfOrNull { it.start + it.dur } ?: 0.0 } ?: 0.0
+
+/* ================= audio: klip hanya-suara, gain, nada ================= */
+
+/** Klip audio murni (file audio, rekaman suara, atau audio hasil ekstrak): tidak punya gambar, tidak dirender di stage. */
+val Clip.isAudioOnly: Boolean get() = type == "media" && m?.kind == "audio"
+/** Klip yang menghasilkan suara (video atau audio). */
+val Clip.hasSound: Boolean get() = type == "media" && (m?.kind == "video" || m?.kind == "audio")
+
+private fun fadeShape(u: Double): Double = sin(u.coerceIn(0.0, 1.0) * PI / 2)   // daya sama: tidak ada "lubang" volume di tengah fade
+
+/** Gain akhir (0..2) klip di waktu lokal tl: volume dasar / keyframe x fade in x fade out; mute = 0. Dipakai mixer, export, dan gambar gelombang. */
+fun clipGain(c: Clip, tl: Double): Double {
+    if (c.au.mute) return 0.0
+    var g = evalProp(c, "v", tl).coerceAtLeast(0.0)
+    val d = c.dur
+    val fi = c.au.fi.coerceIn(0.0, d); val fo = c.au.fo.coerceIn(0.0, d)
+    if (fi > 1e-3 && tl < fi) g *= fadeShape(tl / fi)
+    if (fo > 1e-3 && tl > d - fo) g *= fadeShape((d - tl) / fo)
+    return g
+}
+
+/** Rasio nada akhir terhadap sumber: semiton, dan (mode kaset, keep = false) ikut speed. */
+fun pitchRatio(c: Clip): Double {
+    val semi = 2.0.pow(c.au.pit.coerceIn(-12.0, 12.0) / 12.0)
+    return if (c.au.keep) semi else semi * c.speed
+}
 
 /* ================= colors (hanya untuk palet konten/sample, BUKAN tema) ================= */
 
@@ -191,6 +228,7 @@ fun baseOf(c: Clip, k: String): Double = when (k) {
     "x" -> c.base.x; "y" -> c.base.y; "s" -> c.base.s; "r" -> c.base.r; "o" -> c.base.o
     "ts" -> c.tx?.size ?: 0.0; "tw" -> c.tx?.weight ?: 0.0; "ss" -> c.sh?.size ?: 0.0; "sw" -> c.sh?.sw ?: 0.0
     "cl" -> c.m?.cl ?: 0.0; "ct" -> c.m?.ct ?: 0.0; "cr" -> c.m?.cr ?: 0.0; "cb" -> c.m?.cb ?: 0.0; "cq" -> c.m?.cq ?: 0.0
+    "v" -> c.au.vol
     else -> 0.0
 }
 
@@ -211,10 +249,11 @@ val KP = listOf("x", "y", "s", "r", "o")
 val CK = listOf("cl", "ct", "cr", "cb", "cq")
 fun xpFor(c: Clip) = when (c.type) {
     "text" -> listOf("ts", "tw"); "shape" -> listOf("ss", "sw")
-    "media" -> if (c.m != null && c.m.kind != "audio") CK else emptyList()
+    "media" -> when (c.m?.kind) { null -> emptyList(); "audio" -> listOf("v"); "video" -> CK + "v"; else -> CK }
     else -> emptyList()
 }
-fun keyedProps(c: Clip) = KP + xpFor(c)
+/** Klip audio murni hanya punya satu properti animasi: volume ("v"). Klip lain: transform + ekstra (+ volume untuk video). */
+fun keyedProps(c: Clip) = if (c.isAudioOnly) xpFor(c) else KP + xpFor(c)
 fun valOf(c: Clip, k: String, tl: Double) = evalProp(c, k, tl)
 
 fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
@@ -224,6 +263,7 @@ fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
     "ss" -> c.copy(sh = c.sh?.copy(size = v)); "sw" -> c.copy(sh = c.sh?.copy(sw = v))
     "cl" -> c.copy(m = c.m?.copy(cl = v)); "ct" -> c.copy(m = c.m?.copy(ct = v)); "cr" -> c.copy(m = c.m?.copy(cr = v))
     "cb" -> c.copy(m = c.m?.copy(cb = v)); "cq" -> c.copy(m = c.m?.copy(cq = v))
+    "v" -> c.copy(au = c.au.copy(vol = v))
     else -> c
 }
 
@@ -303,7 +343,8 @@ fun toggleKeyProp(c: Clip, k: String, tl2: Double): Clip {
 
 fun keyHere(c0: Clip, tNow: Double): Clip {
     val t = (tNow - c0.start).coerceIn(0.0, c0.dur)
-    if (!c0.kf["x"].isNullOrEmpty() && c0.kf["x"]!!.any { abs(it.t - t) < .04 }) {
+    val k0 = keyedProps(c0).first()
+    if (!c0.kf[k0].isNullOrEmpty() && c0.kf[k0]!!.any { abs(it.t - t) < .04 }) {
         var c = c0
         keyedProps(c0).forEach { k ->
             val a = (c.kf[k] ?: emptyList()).toMutableList(); val i = a.indexOfFirst { abs(it.t - t) < .04 }
@@ -630,9 +671,9 @@ fun splitClip(p: Project, t: Double, selId: String?, scope: List<String> = empty
         lk[k] = arr.filter { it.t < cut - .001 } + Kf(r3(cut), v)
         rk[k] = listOf(Kf(0.0, v, eC)) + arr.filter { it.t > cut + .001 }.map { it.copy(t = r3(it.t - cut)) }
     }
-    val left = c.copy(dur = r3(cut), kf = lk)
+    val left = c.copy(dur = r3(cut), kf = lk, au = c.au.copy(fo = 0.0))
     val base = if (c.type == GROUP) deepCopy(c) else c.copy(id = uid("c"))
-    val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = if (c.type == "media" || c.type == GROUP) c.inn + cut * c.speed else c.inn, kf = rk)
+    val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = if (c.type == "media" || c.type == GROUP) c.inn + cut * c.speed else c.inn, kf = rk, au = c.au.copy(fi = 0.0))
     val nr = rows.mapIndexed { i, tk -> if (i != fti) tk else tk.copy(clips = tk.clips.flatMap { if (it.id == c.id) listOf(left, right) else listOf(it) }) }
     return p.withRowsAt(scope, nr) to right.id
 }
@@ -679,6 +720,35 @@ fun dupClip(p: Project, id: String, scope: List<String> = emptyList()): Pair<Pro
     val nr = if (!fitsIn(rows[ti], c, end)) listOf(Track(uid("t"), listOf(c.copy(start = src.start)))) + rows
     else rows.mapIndexed { i, t -> if (i == ti) t.copy(clips = t.clips + c) else t }
     return sortNorm(p.withRowsAt(scope, nr)) to c.id
+}
+
+/* ================= audio: tempat, ekstrak, rekam ================= */
+
+/** Klip audio: baris yang seluruhnya audio dan muat; bila tidak ada, baris baru PALING BAWAH (urutan layer visual tidak berubah). */
+fun placeAudio(p: Project, c: Clip, scope: List<String> = emptyList()): Project {
+    val rows = p.rowsAt(scope)
+    val i = rows.indexOfLast { r -> r.clips.isNotEmpty() && r.clips.all { it.isAudioOnly } && fitsIn(r, c, c.start) }
+    val nr = if (i >= 0) rows.mapIndexed { j, t -> if (j == i) t.copy(clips = t.clips + c) else t } else rows + Track(uid("t"), listOf(c))
+    return sortNorm(p.withRowsAt(scope, nr))
+}
+
+/** Aset audio baru di waktu container `start`. */
+fun cAudio(a: Asset, start: Double): Clip = cMedia(a, start)
+
+/**
+ * Ekstrak suara dari klip video: klip audio baru (sumber, waktu, speed, volume, fade, nada sama) di baris audio, klip video dibisukan
+ * supaya suara tidak ganda. null bila klip bukan video / sumbernya hilang.
+ */
+fun extractAudio(p: Project, id: String): Pair<Project, String>? {
+    val f = p.find(id) ?: return null; val src = f.c; val m = src.m ?: return null
+    if (src.type != "media" || m.kind != "video" || m.path == null) return null
+    val a = src.copy(
+        id = uid("c"), name = src.name.ifBlank { "Clip" } + " · Audio", trans = null, base = Base(), ax = 0.0, ay = 0.0, hidden = false, locked = false,
+        kf = src.kf.filterKeys { it == "v" }, au = src.au.copy(mute = false),
+        m = m.copy(kind = "audio", thumb = null, w = 0, h = 0, fit = "cover", cl = 0.0, ct = 0.0, cr = 0.0, cb = 0.0, cq = 0.0),
+    )
+    val q = p.mapClip(id) { it.copy(au = it.au.copy(mute = true)) }
+    return placeAudio(q, a, f.path) to a.id
 }
 
 /* ================= factories & seeds ================= */

@@ -119,7 +119,7 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 val d = nt.dur; if (t >= next.start - d / 2 && t <= next.start + d / 2) fo = nt.type to (t - (next.start - d / 2)) / d; v1 += d / 2
             }
             if (!(t >= v0 && t < v1)) return@forEachIndexed
-            if (c.hidden) return@forEachIndexed
+            if (c.hidden || c.isAudioOnly) return@forEachIndexed   // klip audio tidak punya gambar: hanya didengar (mixer)
             val tl = (t - c.start).coerceIn(0.0, c.dur)
             var dx = 0.0; var dy = 0.0; var dr = 0.0; var sm = 1.0; var clip: TrClip? = null
             for (k in 0..1) { val fx = if (k == 0) fi else fo

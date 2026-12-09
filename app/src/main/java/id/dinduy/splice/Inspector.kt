@@ -164,6 +164,7 @@ val XPD: Map<String, PropDef> = listOf(
     PropDef("cr", "Crop right", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
     PropDef("cb", "Crop bottom", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
     PropDef("cq", "Corners", 0.0, 1.0, .01, Icons.Rounded.RoundedCorner) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("v", "Volume", 0.0, 2.0, .01, AIcons.VolUp) { (it * 100).roundToInt().toString() + "%" },
 ).associateBy { it.k }
 fun propDef(k: String): PropDef? = PROPS.firstOrNull { it.k == k } ?: XPD[k]
 
@@ -276,10 +277,11 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
     // hanya baca type & nama (derived): geseran slider/dial tidak me-recompose seluruh sheet
     val ctype by remember(id) { derivedStateOf { ed.clipOf(id)?.type } }
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
+    val caud by remember(id) { derivedStateOf { ed.clipOf(id)?.isAudioOnly == true } }
     val type = ctype
     if (type == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, type, cname)
+        InspHeader(ed, id, type, cname, if (caud) AIcons.Wave else null)
         KeyStrip(ed, id)
         InspBody(ed, id, type, startTab, focus)
     }
@@ -440,8 +442,8 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
     }
 }
 
-private val PDEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0, "cl" to 0.0, "ct" to 0.0, "cr" to 0.0, "cb" to 0.0, "cq" to 0.0)
-private val SHORT = mapOf("x" to "Left–right", "y" to "Up–down", "s" to "Size", "r" to "Rotate", "o" to "Opacity")
+private val PDEF = mapOf("v" to 1.0, "x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0, "cl" to 0.0, "ct" to 0.0, "cr" to 0.0, "cb" to 0.0, "cq" to 0.0)
+private val SHORT = mapOf("v" to "Volume", "x" to "Left–right", "y" to "Up–down", "s" to "Size", "r" to "Rotate", "o" to "Opacity")
 
 @Composable
 private fun PropDial(ed: EditorState, id: String, def: PropDef) {
@@ -477,7 +479,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
         LaunchedEffect(tf.value.text) { if (tf.value.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.value.text)) }; delay(600); ed.commit() } }
         LaunchedEffect(Unit) { if (focus) { delay(500); runCatching { fr.requestFocus() } } }
     }
-    val arrange = PROPS.map { propItem(ed, id, it, c) }
+    val arrange = if (c.isAudioOnly) listOf(propItem(ed, id, XPD["v"]!!, c)) else PROPS.map { propItem(ed, id, it, c) }
     val style: List<RailItem> = when (type) {
         "text" -> {
             val t = c.tx!!
@@ -524,7 +526,8 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
                 val sp = (v * 100).roundToInt() / 100.0
                 ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
             }, { ed.commit() }, { "${ed.clipOf(id)?.speed ?: 1.0}x" })) {}
-            if (c.m != null && isNative(c.m)) {
+            if (c.isAudioOnly) items += audioItems(ed, id, c, false)
+            else if (c.m != null && isNative(c.m)) {
                 items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
                     Chip("Fit", { ed.fitMedia(id, false) }, Modifier.weight(1f))
                     Chip("Fill", { ed.fitMedia(id, true) }, Modifier.weight(1f))
@@ -536,6 +539,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
                 val hues = listOf(55, 205, 140, 335, 285, 28, 100, 235); val cols = hues.map { oklch(.7, .14, it.toDouble()) }
                 RailSwatches(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, Modifier.weight(1f), list = cols)
             }
+            if (c.type == "media" && c.m?.kind == "video") items += audioItems(ed, id, c, true)
             items
         }
     }
@@ -551,6 +555,30 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
             PropRail(all, idx, arrange.size, ed.railOpen, { ed.railOpen = it }) { selKey = all[it].key; ed.inspSel[id] = selKey }
         } }
     }
+}
+
+/* ---------- item rel untuk suara: volume (keyframe + kurva), nada, kunci nada, fade, mute ---------- */
+
+/** Dipakai klip audio (volume sudah ada di rel "arrange", withVolume = false) dan klip video (withVolume = true: volume ikut di sini). */
+internal fun audioItems(ed: EditorState, id: String, c: Clip, withVolume: Boolean): List<RailItem> {
+    val out = ArrayList<RailItem>(); val au = c.au
+    if (withVolume) out += propItem(ed, id, XPD["v"]!!, c)
+    out += RailItem("pitch", "Pitch", AIcons.Pitch, au.pit != 0.0, slider = RailSlider({ ed.clipOf(id)?.au?.pit ?: 0.0 }, -12.0, 12.0, 1.0, 0.0,
+        { v -> ed.setAudio(id) { it.copy(pit = v) } }, { ed.commit() }, { fmtSt(ed.clipOf(id)?.au?.pit ?: 0.0) })) {}
+    out += RailItem("keep", "Pitch lock", AIcons.Keep, !au.keep) {
+        Text(if (ed.clipOf(id)?.au?.keep != false) "Keep pitch when speed changes" else "Pitch follows speed", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+        RailToggle(ed.clipOf(id)?.au?.keep != false) { v -> ed.setAudio(id) { it.copy(keep = v) }; ed.commit() }
+    }
+    val mf = min(10.0, max(.5, c.dur / 2))
+    out += RailItem("fin", "Fade in", AIcons.FadeIn, au.fi > .04, slider = RailSlider({ ed.clipOf(id)?.au?.fi ?: 0.0 }, 0.0, mf, .1, 0.0,
+        { v -> ed.setAudio(id) { it.copy(fi = v) } }, { ed.commit() }, { fmtFade(ed.clipOf(id)?.au?.fi ?: 0.0) })) {}
+    out += RailItem("fout", "Fade out", AIcons.FadeOut, au.fo > .04, slider = RailSlider({ ed.clipOf(id)?.au?.fo ?: 0.0 }, 0.0, mf, .1, 0.0,
+        { v -> ed.setAudio(id) { it.copy(fo = v) } }, { ed.commit() }, { fmtFade(ed.clipOf(id)?.au?.fo ?: 0.0) })) {}
+    out += RailItem("mute", "Mute", AIcons.VolOff, au.mute) {
+        Text(if (ed.clipOf(id)?.au?.mute == true) "Muted" else "Sound on", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+        RailToggle(ed.clipOf(id)?.au?.mute == true) { v -> ed.setAudio(id) { it.copy(mute = v) }; ed.commit() }
+    }
+    return out
 }
 
 /* ---------- keyframe scrub ---------- */
@@ -575,8 +603,8 @@ fun KeyScrub(ed: EditorState, id: String) {
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
     val tipStyle = remember(cs.onTertiary) { TextStyle(color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
     val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant; val sec = cs.secondary
-    val beat = rememberBeat(ed)
     val kLift by animateFloatAsState(if (ed.kd?.id == id) 1f else 0f, m.bounce(2), label = "kslift")
+    val peaks = rememberPeaks(ed.clipOf(id)?.takeIf { it.isAudioOnly }?.m?.path)
     Box(Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -670,6 +698,12 @@ fun KeyScrub(ed: EditorState, id: String) {
                     i++
                 }
             }
+            // klip audio: gelombang di strip (tinggi bar = gain nyata, jadi kurva volume / fade terlihat); keyframe volume duduk di atasnya
+            if (c.isAudioOnly) {
+                val wTop = 27.dp.toPx(); val wH = 24.dp.toPx(); val wx0 = half - (cur * p).toFloat()
+                if (peaks != null) drawWaveform(peaks, c, p, wx0, wTop, wH, 0f, w, half, onV.copy(alpha = .38f), onV.copy(alpha = .9f), tert, live = true)
+                else drawWaveSkeleton(c, p, wx0, wTop, wH, 0f, w, onV.copy(alpha = .38f))
+            }
             // penanda di dalam klip (waktu penanda -> waktu lokal klip)
             val lockM = ed.snapMark
             for (g in ed.project.markers) {
@@ -680,10 +714,8 @@ fun KeyScrub(ed: EditorState, id: String) {
             }
             val bh = size.height
             val pt = if (isVid) 2.dp.toPx() else 28.dp.toPx()
-            val b = beat(); val bc = androidx.compose.ui.graphics.lerp(tert, prim, b.coerceIn(0f, 1f))
-            val bw0 = (5f + 4f * b.coerceAtLeast(0f)).dp.toPx()
-            drawRoundRect(bc, Offset(half - bw0 / 2f, pt), Size(bw0, bh - pt - 5.dp.toPx()), CornerRadius(bw0 / 2f))
-            drawBeatHead(Offset(half, pt + 4.5.dp.toPx() + 3.dp.toPx() * b.coerceAtLeast(0f)), 8.dp.toPx(), (4.5f + 3.5f * b.coerceAtLeast(0f)).dp.toPx(), 4f - 2f * b.coerceIn(0f, 1f), b, bc)   // kepala: ketuk = penanda
+            drawRoundRect(tert, Offset(half - 2.5.dp.toPx(), pt), Size(5.dp.toPx(), bh - pt - 5.dp.toPx()), CornerRadius(2.5.dp.toPx()))
+            drawRoundRect(tert, Offset(half - 8.dp.toPx(), pt), Size(16.dp.toPx(), 9.dp.toPx()), CornerRadius(4.5.dp.toPx()))   // kepala: ketuk = penanda
             val cy = bh - 19.dp.toPx(); val reach = 30.dp.toPx(); val u = ed.kd
             val gs = kGroups(c, cur, w, span, density)
             // garis sambung dihitung dari SEMUA keyframe (bukan hanya yang terlihat): tidak putus saat zoom / geser, dan tetap melintang walau kedua ujungnya di luar layar

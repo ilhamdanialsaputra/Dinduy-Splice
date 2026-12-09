@@ -198,9 +198,65 @@ internal class PcmFile(path: String) : Closeable {
     override fun close() { runCatching { raf.close() } }
 }
 
+/* ---------------- sumber frame berurutan + resampler (geser nada) ---------------- */
+
+/** Sumber audio berurutan (stereo float interleaved). [pull] MENIMPA dst[0 until frames*2]. */
+internal interface FrameSrc { fun pull(dst: FloatArray, frames: Int) }
+
+/** Baca PCM berurutan dari frame [pos] (di luar file = hening). */
+internal class PcmSeq(private val pcm: PcmFile, private var pos: Long) : FrameSrc {
+    private val tmp = ShortArray(2048 * 2)
+    override fun pull(dst: FloatArray, frames: Int) {
+        var done = 0
+        while (done < frames) {
+            val n = min(2048, frames - done)
+            java.util.Arrays.fill(tmp, 0, n * 2, 0.toShort())
+            pcm.read(pos, tmp, 0, n)
+            val b = done * 2
+            for (i in 0 until n * 2) dst[b + i] = tmp[i] / 32768f
+            pos += n; done += n
+        }
+    }
+}
+
+/**
+ * Resampler linear: membaca sumber dengan kecepatan [ratio] frame sumber per frame keluaran (ratio > 1 = nada naik).
+ * Dipakai untuk geser nada (dan mode kaset: speed ikut nada). Posisi dilacak absolut supaya lompatan besar (ratio besar) aman.
+ */
+internal class Resampler(private val src: FrameSrc, private val ratio: Double) : FrameSrc {
+    private companion object { const val CH = 1024 }
+    private val buf = FloatArray((CH + 8) * 2)
+    private val inb = FloatArray(CH * 2)
+    private var have = 0
+    private var base = 0L      // indeks stream sumber dari buf[0]
+    private var total = 0L     // total frame yang sudah ditarik dari sumber
+    private var pos = 0.0      // posisi baca absolut (frame sumber)
+
+    override fun pull(dst: FloatArray, frames: Int) {
+        var o = 0
+        while (o < frames) {
+            val i = Math.floor(pos).toLong()
+            if (i + 2 > total) {
+                val keepFrom = min(i, total)
+                val drop = (keepFrom - base).toInt()
+                if (drop > 0) { System.arraycopy(buf, drop * 2, buf, 0, (have - drop) * 2); have -= drop; base += drop }
+                src.pull(inb, CH)
+                System.arraycopy(inb, 0, buf, have * 2, CH * 2)
+                have += CH; total += CH
+                continue
+            }
+            val a = (i - base).toInt() * 2
+            val f = (pos - i).toFloat()
+            dst[o * 2] = buf[a] + (buf[a + 2] - buf[a]) * f
+            dst[o * 2 + 1] = buf[a + 1] + (buf[a + 3] - buf[a + 1]) * f
+            pos += ratio; o++
+        }
+    }
+}
+
 /* ---------------- time-stretch WSOLA (pitch terjaga), sumber acak dari PcmFile ---------------- */
 
-internal class Stretcher(private val pcm: PcmFile, private val srcStart: Double, private val speed: Double) {
+internal class Stretcher(private val pcm: PcmFile, private val srcStart: Double, private val speed: Double) : FrameSrc {
     private companion object {
         const val N = 1024
         const val HS = 512
@@ -256,6 +312,8 @@ internal class Stretcher(private val pcm: PcmFile, private val srcStart: Double,
         hopPos = 0; prevS = s; k++
     }
 
+    override fun pull(dst: FloatArray, frames: Int) { java.util.Arrays.fill(dst, 0, frames * 2, 0f); mixInto(dst, 0, frames) }
+
     /** Tambahkan [frames] frame keluaran ke acc (float interleaved) mulai indeks float accOff. */
     fun mixInto(acc: FloatArray, accOff: Int, frames: Int) {
         var done = 0
@@ -273,12 +331,13 @@ internal class Stretcher(private val pcm: PcmFile, private val srcStart: Double,
 
 internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
     @Volatile var project: Project? = null
-    private class Voice(val sig: String, val pcm: PcmFile, val st: Stretcher?, var srcPos: Long)
+    private class Voice(val sig: String, val pcm: PcmFile, val src: FrameSrc?, var srcPos: Long)
     private val voices = HashMap<String, Voice>()
     private var startT = 0.0
     private var g = 0L
     private val acc = FloatArray(BLOCK * 2 * 4)
     private val tmp = ShortArray(BLOCK * 2 * 4)
+    private val vb = FloatArray(BLOCK * 2 * 4)
 
     val startTime: Double get() = startT
     fun reset(t: Double) { voices.clear(); startT = t; g = 0L }
@@ -300,21 +359,37 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
                 val e0 = min(frames.toLong(), ge - g).toInt()
                 val n = e0 - s0
                 if (n <= 0) continue
-                val sig = path + "|" + c.start + "|" + c.dur + "|" + c.inn + "|" + c.speed
+                val sig = path + "|" + c.start + "|" + c.dur + "|" + c.inn + "|" + c.speed + "|" + c.au.pit + "|" + c.au.keep
                 var v = voices[c.id]
                 if (v == null || v.sig != sig) {
                     val pcm = pcmFor(path) ?: continue
                     val srcFrame = c.inn * MIX_RATE + ((g + s0 - gs).toDouble()) * c.speed
-                    val st = if (abs(c.speed - 1.0) > 1e-4) Stretcher(pcm, srcFrame, c.speed) else null
-                    v = Voice(sig, pcm, st, Math.round(srcFrame)); voices[c.id] = v
+                    // nada: P = rasio nada akhir; speed S. Peregangan waktu (WSOLA) S/P lalu resample P => sumber berjalan S per detik, nada P.
+                    val pr = pitchRatio(c); val sp = c.speed
+                    val needStretch = abs(sp / pr - 1.0) > 1e-4; val needResample = abs(pr - 1.0) > 1e-4
+                    val src: FrameSrc? = when {
+                        !needStretch && !needResample -> null
+                        needStretch && !needResample -> Stretcher(pcm, srcFrame, sp)
+                        !needStretch -> Resampler(PcmSeq(pcm, Math.round(srcFrame)), pr)
+                        else -> Resampler(Stretcher(pcm, srcFrame, sp / pr), pr)
+                    }
+                    v = Voice(sig, pcm, src, Math.round(srcFrame)); voices[c.id] = v
                 }
-                if (v.st != null) v.st.mixInto(acc, s0 * 2, n)
+                if (v.src != null) v.src.pull(vb, n)
                 else {
                     java.util.Arrays.fill(tmp, 0, n * 2, 0.toShort())
                     v.pcm.read(v.srcPos, tmp, 0, n)
-                    val base = s0 * 2
-                    for (i in 0 until n * 2) acc[base + i] += tmp[i] / 32768f
+                    for (i in 0 until n * 2) vb[i] = tmp[i] / 32768f
                     v.srcPos += n
+                }
+                // gain: volume (+ keyframe + kurva) x fade x mute, ditarik linear sepanjang blok (tanpa "klik")
+                val tl0 = (g + s0 - gs).toDouble() / MIX_RATE
+                val g0 = clipGain(c, tl0).toFloat(); val g1 = clipGain(c, tl0 + n.toDouble() / MIX_RATE).toFloat()
+                val base = s0 * 2
+                if (g0 == g1) { if (g0 != 0f) for (i in 0 until n * 2) acc[base + i] += vb[i] * g0 }
+                else {
+                    val dg = (g1 - g0) / n
+                    for (f in 0 until n) { val gg = g0 + dg * f; acc[base + 2 * f] += vb[2 * f] * gg; acc[base + 2 * f + 1] += vb[2 * f + 1] * gg }
                 }
             }
         }

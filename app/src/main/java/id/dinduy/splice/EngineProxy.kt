@@ -257,6 +257,9 @@ object ProxyStore {
         return if (r.a == ASt.READY) r.pcmPath else null
     }
 
+    /** Status audio proxy (untuk gelombang: ABSENT = file tak punya suara). */
+    fun audioState(path: String): ASt = recs[path]?.a ?: ASt.NONE
+
     fun status(path: String): String {
         val r = recs[path] ?: return if (File(path).exists()) "none" else "missing"
         return when (r.v) {

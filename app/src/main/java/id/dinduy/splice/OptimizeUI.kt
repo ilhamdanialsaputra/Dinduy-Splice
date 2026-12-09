@@ -3,17 +3,6 @@ package id.dinduy.splice
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -89,57 +78,17 @@ fun PreparingPill(ed: EditorState, modifier: Modifier = Modifier) {
     }
 }
 
-/* ---------- Halaman "Optimizing media": bahasa awam + gaya Material 3 Expressive ---------- */
-
-/** Status satu file, ditulis untuk orang awam (detail teknis tetap ada di Diagnostics). */
-private fun friendlyStatus(i: ProxyStore.Info?): String {
-    if (i == null) return "Menunggu antrean"
-    val pct = (i.progress * 100).toInt()
-    if (i.v == ProxyStore.VSt.FAILED || i.a == ProxyStore.ASt.FAILED) return "Yang ini belum berhasil dioptimalkan. Kamu tetap bisa memutarnya, tapi mungkin kurang mulus."
-    if (i.msg == "Source file missing") return "File ini tidak ditemukan. Mungkin sudah dipindahkan atau dihapus."
-    if (i.msg.startsWith("Paused")) return "Istirahat sebentar supaya HP tidak panas. Sebentar lagi lanjut."
-    if (i.msg.startsWith("Interrupted")) return "Sempat terhenti. Mencoba lagi…"
-    if (i.fBuilding) return "Menyiapkan gambar mini timeline · $pct%"
-    if (i.v == ProxyStore.VSt.BUILDING || i.a == ProxyStore.ASt.BUILDING)
-        return (if (i.a == ProxyStore.ASt.BUILDING) "Menyiapkan suaranya" else "Membuat salinan ringan") + " · $pct%"
-    if (i.allDone) return "Siap dipakai"
-    return "Menunggu antrean"
+private fun statusOf(i: ProxyStore.Info?): String {
+    if (i == null) return "Waiting"
+    if (i.v == ProxyStore.VSt.FAILED || i.a == ProxyStore.ASt.FAILED) return "Problem: " + i.msg
+    if (i.fBuilding) return "Building timeline frames " + (i.progress * 100).toInt() + "%"
+    if (i.v == ProxyStore.VSt.BUILDING || i.a == ProxyStore.ASt.BUILDING) return (if (i.a == ProxyStore.ASt.BUILDING) "Extracting audio " else "Optimizing ") + (i.progress * 100).toInt() + "%"
+    if (i.allDone) return "Ready"
+    if (i.msg.isNotEmpty()) return i.msg
+    return "Waiting"
 }
 
-/** Alasan teknis ("3840x2160", "HEVC", "60 fps"…) diterjemahkan jadi kata sehari-hari. */
-private fun friendlyReasons(raw: String?): String? {
-    if (raw.isNullOrBlank()) return null
-    val out = LinkedHashSet<String>()
-    for (p in raw.split(", ")) {
-        val s = p.trim().lowercase()
-        out.add(when {
-            s.startsWith("resolution") -> "resolusi sangat tinggi"
-            s.endsWith("fps") -> "frame rate tinggi"
-            s.contains("layers decoded") || s.contains("combined load") -> "beberapa video diputar bersamaan"
-            s == "hdr" || s == "10-bit" -> "HDR / warna kaya"
-            s.startsWith("keyframes") -> "sulit digeser-geser"
-            s.startsWith("variable frame") -> "frame rate tidak stabil"
-            else -> "format video tidak umum"
-        })
-    }
-    return "Penyebab berat: " + out.joinToString(" · ")
-}
-
-private fun etaText(ms: Long): String {
-    val s = max(1L, (ms + 500L) / 1000L)
-    return when { s <= 5L -> "Tinggal beberapa detik lagi"; s < 90L -> "Sekitar $s detik lagi"; else -> "Sekitar ${(s + 30L) / 60L} menit lagi" }
-}
-
-/** Muncul berurutan (fade + naik + membesar) supaya halaman terasa hidup. */
-@Composable
-private fun Stagger(i: Int, content: @Composable () -> Unit) {
-    val m = LocalMotion.current
-    var on by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(70L * i); on = true }
-    AnimatedVisibility(on, enter = fadeIn(m.spatial()) + slideInVertically(m.bounce(2)) { it / 3 } + scaleIn(m.bounce(2), .92f)) { content() }
-}
-
-/** Layar penuh "Optimizing media": progres nyata + ETA; "Preview now" supaya tidak terjebak. */
+/** Layar penuh "Optimizing media": progres nyata + ETA; "Preview anyway" supaya tidak terjebak. */
 @Composable
 fun OptimizingOverlay(ed: EditorState) {
     val m = LocalMotion.current
@@ -152,7 +101,7 @@ fun OptimizingOverlay(ed: EditorState) {
 
 @Composable
 private fun OptimizingPage(ed: EditorState) {
-    val c = MaterialTheme.colorScheme; val m = LocalMotion.current
+    val c = MaterialTheme.colorScheme
     val tick by ProxyStore.tick.collectAsState()
     val need = ed.gate
     val paths = need?.all ?: emptyList()
@@ -161,144 +110,50 @@ private fun OptimizingPage(ed: EditorState) {
     var sum = 0f; var eta = 0L; var anyFail = false
     for ((_, i) in infos) {
         if (i == null) continue
-        sum += if (i.allDone) 1f else i.progress
+        val done = i.allDone
+        sum += if (done) 1f else i.progress
         if (i.etaMs > 0) eta += i.etaMs
         if (i.v == ProxyStore.VSt.FAILED || i.a == ProxyStore.ASt.FAILED) anyFail = true
     }
     val frac = if (infos.isEmpty()) 0f else (sum / infos.size).coerceIn(0f, 1f)
-    val shown by animateFloatAsState(frac, m.spatial(), label = "frac")
     val none = remember { MutableInteractionSource() }
-
-    val spin by rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(24000, easing = LinearEasing)), label = "spin")
-
-    val mood = when {
-        anyFail -> "Ada file yang bermasalah"
-        frac < .34f -> "Baru mulai"
-        frac < .67f -> "Lumayan maju"
-        frac < .95f -> "Hampir selesai"
-        else -> "Tahap akhir"
-    }
-    val timeLeft = if (anyFail) "Kamu tetap bisa pratinjau" else if (eta > 0) etaText(eta) else "Menghitung waktu…"
-
     Box(Modifier.fillMaxSize().background(c.surface).clickable(none, null) { }) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = statusTop() + 32.dp, bottom = 24.dp + navBottom()),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = statusTop() + 40.dp, bottom = 24.dp + navBottom()),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
-            // ---- Hero: bentuk-bentuk berputar + loader morph ----
-            Stagger(0) {
-                Box(Modifier.size(190.dp), Alignment.Center) {
-                    ShapeIcon("cookie", c.primaryContainer, Modifier.size(168.dp), rotation = spin)
-                    ShapeIcon("flower", c.tertiaryContainer, Modifier.size(64.dp).align(Alignment.TopEnd), rotation = -spin * 1.5f)
-                    ShapeIcon("sunny", c.secondaryContainer, Modifier.size(48.dp).align(Alignment.BottomStart), rotation = spin * 2f)
-                    Loader(Modifier.size(76.dp), c.onPrimaryContainer)
-                }
-            }
+            Loader(Modifier.size(72.dp))
             Spacer(Modifier.height(20.dp))
-            Stagger(1) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("MENGOPTIMALKAN MEDIA", color = c.primary, fontSize = 12.sp, fontWeight = FontWeight(750), letterSpacing = 1.2.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Text("Menyiapkan media kamu", fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight(800), letterSpacing = (-.8).sp, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Video berukuran besar bisa bikin pemutaran tersendat. Jadi kami buatkan salinan ringan khusus untuk pratinjau, supaya editing terasa lancar.",
-                        color = c.onSurfaceVariant, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
-                    )
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-
-            // ---- Kartu progres besar ----
-            Stagger(2) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(c.surfaceContainerHigh).padding(horizontal = 22.dp, vertical = 20.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text((shown * 100).toInt().toString() + "%", fontSize = 52.sp, lineHeight = 52.sp, fontWeight = FontWeight(800), letterSpacing = (-1.5).sp, color = c.primary)
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(mood, fontSize = 15.sp, fontWeight = FontWeight(700), textAlign = TextAlign.End)
-                            Text(timeLeft, color = c.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.End)
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Wavy({ shown })
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-
-            // ---- Tenang saja: file asli aman ----
-            Stagger(3) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (anyFail) c.errorContainer else c.tertiaryContainer).padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val fg = if (anyFail) c.onErrorContainer else c.onTertiaryContainer
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(fg.copy(alpha = .12f)), Alignment.Center) {
-                        Ic(if (anyFail) Icons.Rounded.Warning else Icons.Rounded.Info, tint = fg)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(if (anyFail) "Ada yang tidak berjalan lancar" else "File aslimu aman", color = fg, fontSize = 15.sp, fontWeight = FontWeight(700))
-                        Text(
-                            if (anyFail) "Ketuk \"Lihat sekarang\" untuk lanjut mengedit. Pemutaran mungkin kurang mulus."
-                            else "Salinan ini hanya untuk pratinjau. Hasil export tetap memakai file asli dengan kualitas penuh.",
-                            color = fg, fontSize = 13.sp, lineHeight = 18.sp,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-
-            // ---- Daftar file ----
+            Text("Optimizing media", fontSize = 28.sp, fontWeight = FontWeight(800), letterSpacing = (-.6).sp)
+            Spacer(Modifier.height(8.dp))
             Text(
-                if (infos.size == 1) "1 file sedang disiapkan" else "${infos.size} file sedang disiapkan",
-                Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 8.dp), color = c.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(700), letterSpacing = .3.sp,
+                "Heavy clips are converted to a light preview copy and their timeline frames are prepared, so playback and the timeline stay smooth. Your export always uses the original files at full quality.",
+                color = c.onSurfaceVariant, fontSize = 14.sp,
             )
-            val shapes = listOf("cookie", "flower", "sunny", "heart")
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Spacer(Modifier.height(24.dp))
+            Wavy({ frac })
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text((frac * 100).toInt().toString() + "%", fontSize = 16.sp, fontWeight = FontWeight(750))
+                Text(if (anyFail) "Something went wrong" else if (eta > 0) "About " + max(1L, (eta + 500L) / 1000L) + " s left" else "Estimating…", color = c.onSurfaceVariant, fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(20.dp))
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 for ((idx, pair) in infos.withIndex()) {
                     val (path, info) = pair
-                    Stagger(minOf(idx, 5) + 4) {
-                        val top = if (idx == 0) 28.dp else 10.dp; val bot = if (idx == infos.lastIndex) 28.dp else 10.dp
-                        val done = info?.allDone == true
-                        val failed = info != null && (info.v == ProxyStore.VSt.FAILED || info.a == ProxyStore.ASt.FAILED)
-                        val own by animateFloatAsState(if (done) 1f else (info?.progress ?: 0f).coerceIn(0f, 1f), m.spatial(), label = "own")
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bot, bot)).background(c.surfaceContainer).padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(48.dp), Alignment.Center) {
-                                ShapeIcon(shapes[idx % shapes.size], if (failed) c.errorContainer else if (done) c.primary else c.secondaryContainer, Modifier.size(48.dp), rotation = if (done) 0f else spin * (if (idx % 2 == 0) 3f else -3f))
-                                if (done) Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 22.dp)
-                                if (failed) Ic(Icons.Rounded.Warning, tint = c.onErrorContainer, size = 20.dp)
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(File(path).name, fontWeight = FontWeight(700), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(friendlyStatus(info), color = if (failed) c.error else c.onSurfaceVariant, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                if (!done && !failed) {
-                                    Box(Modifier.fillMaxWidth().padding(top = 3.dp).height(6.dp).clip(RoundedCornerShape(50)).background(c.primaryContainer)) {
-                                        Box(Modifier.fillMaxWidth(own).height(6.dp).clip(RoundedCornerShape(50)).background(c.primary))
-                                    }
-                                }
-                                val why = friendlyReasons(need?.reasons?.get(path))
-                                if (why != null && !done) Text(why, color = c.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+                    val top = if (idx == 0) 24.dp else 8.dp; val bot = if (idx == infos.lastIndex) 24.dp else 8.dp
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bot, bot)).background(c.surfaceContainer).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(File(path).name, fontWeight = FontWeight(650), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(statusOf(info), color = c.onSurfaceVariant, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val why = need?.reasons?.get(path)
+                        if (why != null) Text(why, color = c.onSurfaceVariant, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
             Spacer(Modifier.height(24.dp))
-
-            // ---- Tombol ----
-            Stagger(6) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (ed.gateForPlay) Btn("Batal", { ed.cancelGate() }, Modifier.weight(1f), kind = BK.Tonal)
-                        Btn("Lihat sekarang", { ed.previewAnyway() }, Modifier.weight(1f), kind = if (anyFail) BK.Primary else BK.Pc)
-                    }
-                    if (!anyFail) {
-                        Spacer(Modifier.height(10.dp))
-                        Text("Tidak mau menunggu? \"Lihat sekarang\" bisa dipakai, tapi pemutaran mungkin tersendat sampai proses ini selesai.", color = c.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
-                    }
-                }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (ed.gateForPlay) Btn("Cancel", { ed.cancelGate() }, Modifier.weight(1f), kind = BK.Tonal)
+                Btn("Preview anyway", { ed.previewAnyway() }, Modifier.weight(1f), kind = if (anyFail) BK.Primary else BK.Out)
             }
         }
     }

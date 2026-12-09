@@ -251,6 +251,11 @@ internal fun DurationPane(ed: EditorState, id: String) {
 
 internal fun manageItems(ed: EditorState, id: String, c: Clip?): List<RailItem> {
     val mx = if (c != null && c.type == "media") ((c.m!!.srcDur - c.inn) / c.speed).coerceIn(.2, 3600.0) else 600.0
+    if (c != null && c.isAudioOnly) return listOf(
+        RailItem("time", "Time", Icons.Rounded.Timer, slider = RailSlider({ (ed.clipOf(id)?.dur ?: .2).coerceIn(.2, mx) }, .2, max(.4, mx), .1, null,
+            { v -> ed.setDuration(id, v) }, { ed.commit() }, { fmtKfTime(ed.clipOf(id)?.dur ?: .2) })) {},
+        RailItem("lock", "Lock", Icons.Rounded.Lock, c.locked) { VisLockControl(ed, listOf(id)) },
+    )
     return listOf(
         RailItem("ax", "Anchor X", Icons.Rounded.Anchor, (c?.ax ?: 0.0) != 0.0, slider = RailSlider({ ed.clipOf(id)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, 0.0,
             { v -> ed.setAnchorOf(id, v, ed.clipOf(id)?.ay ?: 0.0) }, { ed.commit() }, { (ed.clipOf(id)?.ax ?: 0.0).roundToInt().toString() })) {},

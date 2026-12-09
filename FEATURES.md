@@ -66,3 +66,11 @@
 - [x] Render rekursif; efek tingkat group (iris/wipe/expand/spin/zoom, opacity bersama) lewat FBO di GL; audio di dalam group ikut jendela trim.
 - [x] Migrasi otomatis proyek lama (group struktur) saat dibuka.
 - [x] Hierarki objek berupa pohon bersarang; ketuk = masuk scope.
+
+## Update: fitur audio
+- [x] Add (+) menu jadi 2 kolom: Media | Audio, Text | Shape, Record voice (tinggi pil TIDAK bertambah).
+- [x] Audio: impor file audio (pemilih dokumen), rekam suara (capsule dock jadi bar rekaman + gelombang hidup, tombol centang = selesai -> langsung jadi klip), ekstrak audio dari klip video (video dibisukan).
+- [x] Gelombang M3 Expressive: bar kapsul, hening = garis bergelombang, mengembung dekat playhead; tinggi = gain nyata. Ada di timeline, strip keyframe inspektur, dan kartu pustaka.
+- [x] Volume keyframe ("v") + kurva (Motion curve), fade in/out, mute, pitch +-12 semiton, speed, kunci nada (WSOLA) / mode kaset. Split, trim, duplikat, undo berlaku.
+- [x] Mixer & export memakai jalur yang sama (gain, pitch, fade ikut ter-export).
+- [ ] Belum dibuild/diuji di perangkat. Fallback ExoPlayer (jarang) mengabaikan volume/pitch.

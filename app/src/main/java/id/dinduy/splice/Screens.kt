@@ -595,10 +595,10 @@ fun AssetTile(a: Asset, selected: Boolean, modifier: Modifier, onClick: () -> Un
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val r by animateFloatAsState(if (selected) 50f else 26f, m.bounce(2), label = "r"); val sc by animateFloatAsState(if (selected) .9f else 1f, m.bounce(2), label = "sc")
     Box(modifier.aspectRatio(1f).graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(r.toInt().coerceIn(0, 50))).background(c.surfaceContainerHigh).combinedClickable(onClick = { hap.tick(); onClick() })) {
-        if (a.kind == "sample") SampleArt(a.hue, Modifier.fillMaxSize()) else if (a.thumb != null) AsyncImage(File(a.thumb), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        if (a.kind == "sample") SampleArt(a.hue, Modifier.fillMaxSize()) else if (a.kind == "audio") AudioArt(a, Modifier.fillMaxSize()) else if (a.thumb != null) AsyncImage(File(a.thumb), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Box(Modifier.fillMaxSize(), Alignment.Center) { Ic(Icons.Rounded.Movie, tint = c.onSurfaceVariant, size = 32.dp) }
         Row(Modifier.align(Alignment.BottomEnd).padding(8.dp).graphicsLayer { translationX = if (selected) -14.dp.toPx() else 0f; translationY = if (selected) -10.dp.toPx() else 0f }.height(22.dp).clip(RoundedCornerShape(11.dp)).background(c.inverseSurface).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Ic(if (a.kind == "image") Icons.Rounded.Image else Icons.Rounded.Videocam, tint = c.inverseOnSurface, size = 12.dp)
+            Ic(if (a.kind == "image") Icons.Rounded.Image else if (a.kind == "audio") AIcons.Music else Icons.Rounded.Videocam, tint = c.inverseOnSurface, size = 12.dp)
             Text(if (a.kind == "image") "Photo" else fmtS(a.dur), color = c.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700))
         }
         Text(a.name, Modifier.align(Alignment.BottomStart).padding(8.dp).widthIn(max = 80.dp).clip(RoundedCornerShape(11.dp)).background(c.surface).padding(horizontal = 8.dp, vertical = 2.dp)

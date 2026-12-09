@@ -280,3 +280,8 @@ Belum dikompilasi (tidak ada toolchain di sini). Kalau build gagal, kirim log `e
 - **UI** (`Crop.kt`): tombol Crop di dock + chip Crop di inspektur. Mode crop: media utuh + scrim, seret tepi/sudut, geser bingkai, cubit dua jari, magnet + haptik, chip rasio (Free/Original/Canvas/rasio preset), slider Corners, strip keyframe + tombol kurva. Fit/Fill di inspektur kini mengatur skala/posisi bingkai terlihat.
 - Belum dibuild (tanpa kompiler di sesi ini). Cek: GL shader link, drag di layer berotasi, dan crop di dalam group.
 - Penanda: glyph permata->lingkaran (M3 Expressive) + ringkasan pil berisi jumlah saat zoom out (MkGroups, jarak < 20dp), garis tembus timeline hanya untuk penanda tunggal.
+
+---
+# Tugas: fitur audio
+File baru: `AudioUI.kt` (Waveform peaks, gambar gelombang, VoiceRec, RecBar, AudioArt). Diubah: `Model.kt` (AudioSpec, clipGain, pitchRatio, placeAudio, extractAudio, prop "v"), `EngineAudio.kt` (Resampler, PcmSeq, gain+pitch di mixer), `Engine.kt` (klip audio tidak dirender), `Editor.kt`, `Inspector.kt`, `ObjectsUI.kt`, `Screens.kt`, `EngineProxy.kt` (audioState), manifest (RECORD_AUDIO).
+Risiko: belum dikompilasi (tanpa Kotlin/SDK); kirim log `e:` bila ada. Ikon AutoMirrored TrendingUp/Down dan AudioFile dipakai di AudioUI.kt.
