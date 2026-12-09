@@ -139,7 +139,7 @@ object Waveform {
     fun hopeless(path: String): Boolean = ProxyStore.audioState(path) == ProxyStore.ASt.ABSENT
 
     private fun load(pcm: String): ByteArray? {
-        val f = File("$pcm.pk")
+        val f = File("$pcm.pk2")
         return if (f.exists() && f.length() > 0L) runCatching { f.readBytes() }.getOrNull() else null
     }
 
@@ -169,7 +169,12 @@ object Waveform {
                 }
             }
         }
-        runCatching { val tmp = File("$pcm.pk.tmp"); tmp.writeBytes(out); tmp.renameTo(File("$pcm.pk")) }
+        // normalisasi: puncak ke-99 jadi ~penuh, supaya rekaman pelan pun punya bentuk yang jelas (bukan garis datar)
+        val sorted = out.map { it.toInt() and 0xFF }.sorted()
+        val p99 = max(24, sorted[(sorted.size * 0.99).toInt().coerceAtMost(sorted.size - 1)])
+        val k = 250f / p99
+        for (i in out.indices) out[i] = min(255, ((out[i].toInt() and 0xFF) * k).toInt()).toByte()
+        runCatching { val tmp = File("$pcm.pk2.tmp"); tmp.writeBytes(out); tmp.renameTo(File("$pcm.pk2")) }
         return out
     }
 }
@@ -236,7 +241,7 @@ internal fun DrawScope.drawWaveform(
 ) {
     if (pxPerSec <= 0f || h <= 2f) return
     val dn = density
-    val barW = 3f * dn; val pitch = 5.5f * dn; val cy = top + h / 2f; val maxH = h * .9f
+    val barW = 3.4f * dn; val pitch = 5.2f * dn; val cy = top + h / 2f; val maxH = h * .98f
     val total = c.dur.toFloat() * pxPerSec
     val nBars = ceil(total / pitch).toInt()
     val i0 = max(0, floor((visL - x0) / pitch).toInt() - 1)
@@ -263,13 +268,13 @@ internal fun DrawScope.drawWaveform(
         end = i + 1
         val xc = x0 + (i + .5f) * pitch
         val srcT = c.inn + tl * c.speed
-        var a = peakAt(pk, srcT, halfSpan).pow(.6f)
+        var a = peakAt(pk, srcT, halfSpan).pow(.7f)
         if (live) a = (a * clipGain(c, tl.toDouble()).toFloat()).coerceIn(0f, 1f)
         if (a < WAVE_SILENT) { if (runStart < 0) runStart = i; continue }
         if (runStart >= 0) { silentRun(runStart, i); runStart = -1 }
         // gembung dekat playhead (kontinu): kurva smoothstep jarak -> lebar, tinggi, warna
         val u = (1f - abs(xc - phx) / reach).coerceIn(0f, 1f); val k = u * u * (3f - 2f * u)
-        val hh = max(barW, a * maxH * (1f + .22f * k))
+        val hh = max(barW, min(h, a * maxH * (1f + .22f * k)))
         val w = barW * (1f + .55f * k)
         val col = lerp(colorAt(xc), accent, k)
         if (hh <= barW * 1.02f) drawCircle(col, w / 2f, Offset(xc, cy))

@@ -1733,11 +1733,11 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         val wavePath = if (c.isAudioOnly) mr?.path else null
         if (wavePath != null) {
             val pk = rememberPeaks(wavePath)
-            val wIdle = cs.onSecondaryContainer.copy(alpha = .36f); val wPlayed = cs.onSecondaryContainer.copy(alpha = .92f); val wAccent = cs.primary
+            val wIdle = cs.onSecondaryContainer.copy(alpha = .5f); val wPlayed = cs.onSecondaryContainer.copy(alpha = .92f); val wAccent = cs.primary
             Canvas(Modifier.fillMaxSize()) {
                 val k = ed.pps * dn; val phx = (ed.tc * ed.pps * dn - leftPx - winOff).toFloat()
                 val viewL = (ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff).toFloat(); val viewR = viewL + ed.tlWpx
-                val top = 25.dp.toPx(); val hh = 22.dp.toPx()
+                val top = 13.dp.toPx(); val hh = 36.dp.toPx()
                 if (pk != null) drawWaveform(pk, c, k, -winOff.toFloat(), top, hh, viewL, viewR, phx, wIdle, wPlayed, wAccent, live = true)
                 else drawWaveSkeleton(c, k, -winOff.toFloat(), top, hh, viewL, viewR, wIdle)
             }

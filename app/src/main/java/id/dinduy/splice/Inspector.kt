@@ -701,8 +701,8 @@ fun KeyScrub(ed: EditorState, id: String) {
             }
             // klip audio: gelombang di strip (tinggi bar = gain nyata, jadi kurva volume / fade terlihat); keyframe volume duduk di atasnya
             if (c.isAudioOnly) {
-                val wTop = 27.dp.toPx(); val wH = 24.dp.toPx(); val wx0 = half - (cur * p).toFloat()
-                if (peaks != null) drawWaveform(peaks, c, p, wx0, wTop, wH, 0f, w, half, onV.copy(alpha = .38f), onV.copy(alpha = .9f), tert, live = true)
+                val wTop = 24.dp.toPx(); val wH = 30.dp.toPx(); val wx0 = half - (cur * p).toFloat()
+                if (peaks != null) drawWaveform(peaks, c, p, wx0, wTop, wH, 0f, w, half, onV.copy(alpha = .5f), onV, tert, live = true)
                 else drawWaveSkeleton(c, p, wx0, wTop, wH, 0f, w, onV.copy(alpha = .38f))
             }
             // penanda di dalam klip (waktu penanda -> waktu lokal klip)
