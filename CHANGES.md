@@ -316,4 +316,4 @@ Murni UI. Tidak ada field data baru; format proyek lama tetap terbaca. Dikerjaka
 - **Panel samping** (`ModalNavigationDrawer`): Proyek, Template*, File Bersama*, Folder baru*, Impor media, Arsip*, Sampah*, Info, Pengaturan. (*) belum ada fiturnya: hanya toast "segera hadir".
 - **Pengaturan** jadi halaman (`Page.Prefs`) yang dibuka dari panel samping; isinya sama.
 - **Home.** Tile cepat (Video Baru berfungsi; Template & File Bersama hanya UI). Bagian **"Lanjutkan"** = carousel 3 proyek terbaru (kartu `CardKind.Pager`). Sisanya di "Proyek lainnya" (grid / list), jadi satu proyek hanya punya satu kartu supaya morph ke editor tidak bentrok. Saat mencari, hasil tampil di grid/list biasa.
-- String di layar yang disentuh (home, panel, pemilih media) sekarang bahasa Indonesia; layar lain masih Inggris.
+- Semua string UI bahasa Inggris. "Other projects" jadi judul besar di tengah.

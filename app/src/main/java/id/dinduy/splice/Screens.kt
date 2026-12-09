@@ -306,7 +306,7 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
     ) {
         Box(Modifier.fillMaxSize().background(c.surface)) {
             HomeTab(app, openEditor, openNew, { scope.launch { drawer.open() } }) { fabMin = it }
-            Fab(Icons.Rounded.Add, "Proyek baru", app.homeSel.isEmpty() && !app.homeSearch && MorphHub.openId == null, fabMin,
+            Fab(Icons.Rounded.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && MorphHub.openId == null, fabMin,
                 Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { r -> openNew(emptyList(), r) }
         }
     }
@@ -340,24 +340,24 @@ private fun DrawerDivider() =
 private fun HomeDrawer(onClose: () -> Unit, onImport: () -> Unit, onSettings: () -> Unit) {
     val c = MaterialTheme.colorScheme
     // fitur belum ada: UI-nya saja dulu
-    val soon = { name: String -> onClose(); Toasts.show("$name segera hadir") }
+    val soon = { name: String -> onClose(); Toasts.show("$name coming soon") }
     ModalDrawerSheet(drawerContainerColor = c.surfaceContainerLow, drawerShape = RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp)) {
         Column(Modifier.fillMaxHeight().padding(horizontal = 12.dp)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Text("Dinduy Splice", Modifier.padding(start = 22.dp, top = 28.dp, bottom = 24.dp), fontSize = 30.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, color = c.primary, maxLines = 1)
-                DrawerItem(Icons.Rounded.VideoLibrary, "Proyek", selected = true) { onClose() }
-                DrawerItem(Icons.Rounded.Layers, "Template") { soon("Template") }
-                DrawerItem(Icons.Rounded.FolderShared, "File Bersama") { soon("File Bersama") }
-                DrawerLabel("Folder")
-                DrawerItem(Icons.Rounded.Add, "Buat folder baru") { soon("Folder") }
+                DrawerItem(Icons.Rounded.VideoLibrary, "Projects", selected = true) { onClose() }
+                DrawerItem(Icons.Rounded.Layers, "Templates") { soon("Templates") }
+                DrawerItem(Icons.Rounded.FolderShared, "Shared files") { soon("Shared files") }
+                DrawerLabel("Folders")
+                DrawerItem(Icons.Rounded.Add, "New folder") { soon("Folders") }
                 DrawerDivider()
-                DrawerItem(Icons.Rounded.FileUpload, "Impor media") { onClose(); onImport() }
-                DrawerItem(Icons.Rounded.Archive, "Arsip") { soon("Arsip") }
-                DrawerItem(Icons.Rounded.Delete, "Sampah") { soon("Sampah") }
+                DrawerItem(Icons.Rounded.FileUpload, "Import media") { onClose(); onImport() }
+                DrawerItem(Icons.Rounded.Archive, "Archive") { soon("Archive") }
+                DrawerItem(Icons.Rounded.Delete, "Trash") { soon("Trash") }
             }
             DrawerDivider()
-            DrawerItem(Icons.Rounded.Info, "Info") { onClose(); Toasts.show("Dinduy Splice 0.1 · editor video open source") }
-            DrawerItem(Icons.Rounded.Settings, "Pengaturan") { onClose(); onSettings() }
+            DrawerItem(Icons.Rounded.Info, "Info") { onClose(); Toasts.show("Dinduy Splice 0.1 · open-source video editor") }
+            DrawerItem(Icons.Rounded.Settings, "Settings") { onClose(); onSettings() }
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -393,37 +393,37 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<
             if (!searching) {
                 item(key = "quick", span = StaggeredGridItemSpan.FullLine) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickTile(Icons.Rounded.MovieCreation, "Video Baru", Modifier.weight(1f)) { r ->
+                        QuickTile(Icons.Rounded.MovieCreation, "New video", Modifier.weight(1f)) { r ->
                             // tile ini membuka pemilih media sama seperti FAB, jadi halamannya tumbuh dari tile
                             MorphHub.color = c.secondaryContainer; MorphHub.radius = 30f * dn
                             MorphHub.ghost = {
                                 CompositionLocalProvider(LocalContentColor provides c.onSecondaryContainer) {
                                     Box(Modifier.fillMaxSize(), Alignment.Center) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Ic(Icons.Rounded.MovieCreation, size = 30.dp); Text("Video Baru", fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+                                            Ic(Icons.Rounded.MovieCreation, size = 30.dp); Text("New video", fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
                                         }
                                     }
                                 }
                             }
                             openNew(emptyList(), r)
                         }
-                        QuickTile(Icons.Rounded.Layers, "Template", Modifier.weight(1f)) { Toasts.show("Template segera hadir") }
-                        QuickTile(Icons.Rounded.FolderShared, "File Bersama", Modifier.weight(1f)) { Toasts.show("File Bersama segera hadir") }
+                        QuickTile(Icons.Rounded.Layers, "Templates", Modifier.weight(1f)) { Toasts.show("Templates coming soon") }
+                        QuickTile(Icons.Rounded.FolderShared, "Shared files", Modifier.weight(1f)) { Toasts.show("Shared files coming soon") }
                     }
                 }
                 if (app.loaded && all.isEmpty()) item(key = "empty", span = StaggeredGridItemSpan.FullLine) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         ShapeIcon("cookie", c.primaryContainer, Modifier.size(120.dp))
-                        Text("Belum ada proyek", fontWeight = FontWeight(750), fontSize = 22.sp, modifier = Modifier.padding(top = 10.dp))
-                        Text("Tekan Proyek baru untuk mulai memotong.", fontSize = 14.sp, color = c.onSurfaceVariant)
+                        Text("No projects yet", fontWeight = FontWeight(750), fontSize = 22.sp, modifier = Modifier.padding(top = 10.dp))
+                        Text("Tap New project to start cutting.", fontSize = 14.sp, color = c.onSurfaceVariant)
                     }
                 }
                 if (all.isNotEmpty()) item(key = "resume", span = StaggeredGridItemSpan.FullLine) { ResumeSection(app, all.take(3), openEditor) }
-                // 3 proyek terbaru sudah ada di "Lanjutkan"; sisanya di bawah (satu proyek hanya punya satu kartu, supaya morph ke editor tidak bentrok)
+                // 3 proyek terbaru sudah ada di "Continue"; sisanya di bawah (satu proyek hanya punya satu kartu, supaya morph ke editor tidak bentrok)
                 val rest = all.drop(3)
                 if (rest.isNotEmpty()) {
                     item(key = "rest", span = StaggeredGridItemSpan.FullLine) {
-                        Text("Proyek lainnya", Modifier.padding(start = 8.dp, top = 12.dp), fontSize = 14.sp, fontWeight = FontWeight(700), color = c.onSurfaceVariant)
+                        Text("Other projects", Modifier.fillMaxWidth().padding(top = 44.dp, bottom = 32.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 44.sp, fontWeight = FontWeight(800), letterSpacing = (-1.5).sp, maxLines = 1)
                     }
                     items(rest, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2)), openEditor) }
                 }
@@ -431,8 +431,8 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (List<
                 if (found.isEmpty()) item(key = "none", span = StaggeredGridItemSpan.FullLine) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 72.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Ic(Icons.Rounded.SearchOff, tint = c.onSurfaceVariant, size = 56.dp)
-                        Text("Proyek tidak ditemukan", fontWeight = FontWeight(750), fontSize = 20.sp, modifier = Modifier.padding(top = 6.dp))
-                        Text("Coba kata kunci lain.", fontSize = 14.sp, color = c.onSurfaceVariant)
+                        Text("No projects found", fontWeight = FontWeight(750), fontSize = 20.sp, modifier = Modifier.padding(top = 6.dp))
+                        Text("Try another keyword.", fontSize = 14.sp, color = c.onSurfaceVariant)
                     }
                 } else items(found, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, Modifier.animateItem(placementSpec = mo.spatial(2)), openEditor) }
             }
@@ -449,14 +449,14 @@ private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, o
     }
 }
 
-/** "Lanjutkan": 3 proyek terbaru dalam carousel geser (kartu berikutnya mengintip dari kanan). */
+/** "Continue": 3 proyek terbaru dalam carousel geser (kartu berikutnya mengintip dari kanan). */
 @Composable
 private fun ResumeSection(app: AppState, ps: List<Project>, openEditor: (Project, Rect?) -> Unit) {
     val c = MaterialTheme.colorScheme
     val cardW = (LocalConfiguration.current.screenWidthDp * .62f).dp
     val lst = rememberLazyListState()
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(40.dp)).background(c.surfaceContainerLow).padding(top = 24.dp, bottom = 20.dp)) {
-        Text("Lanjutkan", Modifier.padding(start = 26.dp, end = 24.dp, bottom = 18.dp), fontSize = 52.sp, fontWeight = FontWeight(800), letterSpacing = (-2).sp, maxLines = 1)
+        Text("Continue", Modifier.padding(start = 26.dp, end = 24.dp, bottom = 18.dp), fontSize = 52.sp, fontWeight = FontWeight(800), letterSpacing = (-2).sp, maxLines = 1)
         LazyRow(state = lst, flingBehavior = rememberSnapFlingBehavior(lst), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(ps, key = { it.id }) { p -> HomeCard(app, p, CardKind.Pager, Modifier.width(cardW), openEditor) }
         }
@@ -487,9 +487,9 @@ private fun HomeHeader(app: AppState, onMenu: () -> Unit) {
             if (!s) SearchCapsule(app, onMenu)
             else Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IBtn(Icons.Rounded.Close, { sel.clear() })
-                Text("${sel.size} dipilih", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
-                IBtn(Icons.Rounded.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); Toasts.show("Diduplikasi") })
-                IBtn(Icons.Rounded.Delete, { val n = sel.size; app.delete(sel.toList()); sel.clear(); Toasts.show("$n proyek dihapus") })
+                Text("${sel.size} selected", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
+                IBtn(Icons.Rounded.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); Toasts.show("Duplicated") })
+                IBtn(Icons.Rounded.Delete, { val n = sel.size; app.delete(sel.toList()); sel.clear(); Toasts.show("$n deleted") })
             }
         }
     }
@@ -518,7 +518,7 @@ private fun SearchCapsule(app: AppState, onMenu: () -> Unit) {
                 Ic(Icons.AutoMirrored.Rounded.ArrowBack, Modifier.graphicsLayer { alpha = p; rotationZ = 90f * (1f - p) }, c.onSurface)
             }
             Box(Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart) {
-                if (app.homeQuery.isEmpty()) Text("Cari proyek", color = c.onSurfaceVariant, fontSize = 16.sp, fontWeight = FontWeight(500), maxLines = 1)
+                if (app.homeQuery.isEmpty()) Text("Search projects", color = c.onSurfaceVariant, fontSize = 16.sp, fontWeight = FontWeight(500), maxLines = 1)
                 androidx.compose.foundation.text.BasicTextField(app.homeQuery, { app.homeQuery = it.take(60) }, Modifier.fillMaxWidth().focusRequester(focus), enabled = active, singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(color = c.onSurface, fontSize = 16.sp, fontWeight = FontWeight(500)),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary),
@@ -667,7 +667,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
 
 /** Rasio kanvas project untuk well kartu. Grid (2 kolom): bebas mengikuti video; hero (lebar penuh): dibatasi supaya tidak raksasa. */
 fun cardRatio(p: Project, kind: CardKind): Float {
-    if (kind == CardKind.Pager) return .78f   // carousel "Lanjutkan": semua kartu sama tinggi; thumbnail dipasang utuh (letterbox) di dalamnya
+    if (kind == CardKind.Pager) return .78f   // carousel "Continue": semua kartu sama tinggi; thumbnail dipasang utuh (letterbox) di dalamnya
     val r = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()
     return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.45f, 2.2f)
 }
@@ -790,7 +790,7 @@ fun SettingsBody(app: AppState, onDiag: () -> Unit) {
 }
 
 @Composable
-fun SettingsPage(app: AppState, onClose: () -> Unit, onDiag: () -> Unit) = PageScaffold("Pengaturan", onClose) { SettingsBody(app, onDiag) }
+fun SettingsPage(app: AppState, onClose: () -> Unit, onDiag: () -> Unit) = PageScaffold("Settings", onClose) { SettingsBody(app, onDiag) }
 
 /* ================= ratio picker / new project / media picker ================= */
 
@@ -901,7 +901,7 @@ fun ratioOfPick(assets: List<Asset>): RatioSel {
 
 fun newProjectFrom(app: AppState, assets: List<Asset>): Project {
     val r = ratioOfPick(assets)
-    var p = mkProj("Proyek ${app.projects.size + 1}", r.rid, r.rw, r.rh, 0, app.settings.fps)
+    var p = mkProj("Project ${app.projects.size + 1}", r.rid, r.rw, r.rh, 0, app.settings.fps)
     if (assets.isNotEmpty()) { var cur = 0.0; val cl = assets.map { a -> cMedia(a, cur).also { cur += it.dur } }; p = p.copy(tracks = listOf(Track(uid("t"), cl))) }
     return p
 }
@@ -909,9 +909,9 @@ fun newProjectFrom(app: AppState, assets: List<Asset>): Project {
 /** FAB -> langsung pilih media. Tanpa pilih rasio / nama / fps: rasio ikut media pertama, fps dari Pengaturan. */
 @Composable
 fun NewMediaPage(app: AppState, onClose: () -> Unit, onCreate: (Project) -> Unit) =
-    MediaPickerPage(app, onClose, title = "Pilih media", subtitle = "Media pertama yang dipilih menentukan rasio proyek",
-        cta = { "Buat proyek" + if (it > 1) " ($it klip)" else "" }, ctaIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-        hint = { l -> val r = ratioOfPick(l); "Rasio ${r.rw}:${r.rh} · dari media pertama" }) { list -> onCreate(newProjectFrom(app, list)) }
+    MediaPickerPage(app, onClose, title = "Select media", subtitle = "The first one sets the project ratio",
+        cta = { "Create project" + if (it > 1) " ($it)" else "" }, ctaIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+        hint = { l -> val r = ratioOfPick(l); "Ratio ${r.rw}:${r.rh} · from first media" }) { list -> onCreate(newProjectFrom(app, list)) }
 
 @Composable
 fun MediaPickerPage(
