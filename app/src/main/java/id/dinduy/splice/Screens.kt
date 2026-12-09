@@ -40,6 +40,7 @@ import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.ui.graphics.TransformOrigin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
