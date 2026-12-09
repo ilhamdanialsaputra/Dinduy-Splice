@@ -38,6 +38,7 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -498,7 +499,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
     }) {
         // 2 kolom = staggered: tinggi kartu mengikuti rasio video, susunannya jadi dinamis / organik
         LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop() + 84.dp, bottom = 160.dp + navBottom()),
+            contentPadding = PaddingValues(start = HomePad, end = HomePad, top = statusTop() + 84.dp, bottom = 160.dp + navBottom()),
             verticalItemSpacing = 12.dp, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!searching) {
                 item(key = "quick", span = StaggeredGridItemSpan.FullLine) {
@@ -550,56 +551,110 @@ private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, o
     }
 }
 
+/** Jarak tepi layar -> tepi konten grid home. Carousel "Continue" menembus jarak ini (full-bleed) sampai ke tepi layar. */
+private val HomePad = 16.dp
+
+/** Pegas kritis (tanpa overshoot): geser carousel meluncur halus dan berhenti tepat di tengah, tidak memantul. */
+private val Glide = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 340f)
+
 /**
- * "Continue": the 3 most recent projects as a 9:16 focus carousel (Material 3 Expressive style).
- * The centered card is full size; neighbours peek in, shrink, fade and fan out from their bottom edge as you drag.
- * Tapping a neighbour glides it to the center first; tapping the centered card opens it. A stretchy pill indicator follows the pager.
+ * Perlebar area ukur sebesar [edge] di kiri & kanan, tapi tetap melapor selebar aslinya ke induk.
+ * Isinya (pager) jadi menggambar sampai tepi layar, melewati bingkai yang tetap selebar kolom grid.
+ */
+private fun Modifier.bleed(edge: Dp): Modifier = layout { m, c ->
+    val e = edge.roundToPx(); val w = c.maxWidth + 2 * e
+    val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+    layout(c.maxWidth, p.height) { p.place(-e, 0) }
+}
+
+/**
+ * "Continue": 3 proyek terbaru sebagai carousel fokus 9:16 (Material 3 Expressive).
+ * Bingkai (tetap ada, kontras) membungkus judul, kartu, dan indikator, tetapi kartu TIDAK terkurung: carousel menembus bingkai sampai tepi layar.
+ * Kartu tengah penuh; tetangga mengintip, mengecil, memudar, dan mengipas dari tepi bawahnya mengikuti jari (kontinu, tanpa lompatan).
+ * Semua gerak berpegas kritis (tanpa pantulan). Ketuk tetangga = meluncur ke tengah dulu; ketuk kartu tengah = buka (morph sama dengan "Other projects").
  */
 @Composable
 private fun ResumeSection(app: AppState, ps: List<Project>, pager: androidx.compose.foundation.pager.PagerState, openEditor: (Project, Rect?) -> Unit) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val cfg = LocalConfiguration.current; val sel = app.homeSel
     val cardW = minOf(cfg.screenWidthDp * .6f, 260f).dp
-    val inset = ((cfg.screenWidthDp - 32).dp - cardW) / 2
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { hap.tick() } }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(40.dp)).background(c.surfaceContainerLow).padding(top = 24.dp, bottom = 20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 22.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Continue", Modifier.weight(1f), fontSize = 52.sp, fontWeight = FontWeight(800), letterSpacing = (-2).sp, maxLines = 1)
-            if (ps.size > 1) AnimatedContent(pager.currentPage + 1, label = "cnt",
-                transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { -it } + fadeOut()) }) { n ->
-                Text("$n / ${ps.size}", Modifier.clip(CircleShape).background(c.secondaryContainer).padding(horizontal = 14.dp, vertical = 7.dp),
-                    color = c.onSecondaryContainer, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
+    // bingkai: dulu surfaceContainerLow (nyaris tak terlihat di mode terang). Sekarang lebih gelap & sedikit berwarna supaya jelas terpisah dari halaman dan dari kartu
+    val light = c.surface.luminance() > .5f
+    val frame = androidx.compose.ui.graphics.lerp(c.surfaceContainerHighest, c.secondaryContainer, if (light) .55f else .3f)
+    val frameShape = RoundedCornerShape(40.dp)
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.matchParentSize().clip(frameShape).background(frame).border(1.dp, c.outline.copy(alpha = if (light) .22f else .3f), frameShape))
+        Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 20.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 22.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Continue", fontSize = 52.sp, lineHeight = 54.sp, fontWeight = FontWeight(800), letterSpacing = (-2).sp, maxLines = 1)
+                    Text("Pick up where you left off", Modifier.padding(start = 2.dp), fontSize = 14.sp, fontWeight = FontWeight(550), color = c.onSurfaceVariant, maxLines = 1)
+                }
+                if (ps.size > 1) AnimatedContent(pager.currentPage + 1, label = "cnt",
+                    transitionSpec = {
+                        // arah mengikuti arah geser: maju = angka naik dari bawah, mundur = turun dari atas
+                        val up = targetState > initialState
+                        (slideInVertically(m.eff(2)) { if (up) it / 2 else -it / 2 } + fadeIn(tween(180))) togetherWith
+                            (slideOutVertically(m.eff(2)) { if (up) -it / 2 else it / 2 } + fadeOut(tween(110)))
+                    }) { n ->
+                    Text("$n / ${ps.size}", Modifier.clip(CircleShape).background(c.surface).padding(horizontal = 14.dp, vertical = 7.dp),
+                        color = c.onSurface, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
+                }
             }
-        }
-        HorizontalPager(pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = inset), pageSize = PageSize.Fixed(cardW), pageSpacing = 12.dp,
-            beyondViewportPageCount = 1, snapPosition = SnapPosition.Center, key = { ps.getOrNull(it)?.id ?: it },
-            flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(1), snapAnimationSpec = m.spatial(3))) { i ->
-            val p = ps.getOrNull(i) ?: return@HorizontalPager
-            val fan = Modifier.graphicsLayer {
-                // o: 0 = centered, < 0 = card on the right, > 0 = card on the left (follows the finger while dragging)
-                val o = (pager.currentPage - i) + pager.currentPageOffsetFraction
-                val a = kotlin.math.abs(o).coerceIn(0f, 1f); val s2 = 1f - .13f * a
-                scaleX = s2; scaleY = s2; alpha = 1f - .5f * a
-                transformOrigin = TransformOrigin(.5f, 1f)
-                rotationZ = -o.coerceIn(-1f, 1f) * 3.5f
-                translationY = a * 18.dp.toPx()
+            // pager selebar LAYAR (menembus bingkai): kartu tengah tetap persis di tengah layar
+            Box(Modifier.fillMaxWidth().bleed(HomePad)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val inset = ((maxWidth - cardW) / 2).coerceAtLeast(0.dp)
+                    HorizontalPager(pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = inset), pageSize = PageSize.Fixed(cardW), pageSpacing = 12.dp,
+                        beyondViewportPageCount = 2, snapPosition = SnapPosition.Center, key = { ps.getOrNull(it)?.id ?: it },
+                        flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(1), snapAnimationSpec = Glide, snapPositionalThreshold = .3f)) { i ->
+                        val p = ps.getOrNull(i) ?: return@HorizontalPager
+                        val fan = Modifier.graphicsLayer {
+                            // o: 0 = di tengah, < 0 = kartu di kanan, > 0 = kartu di kiri (kontinu mengikuti jari)
+                            val o = (pager.currentPage - i) + pager.currentPageOffsetFraction
+                            val a = kotlin.math.abs(o).coerceIn(0f, 1f)
+                            val e = a * a * (3f - 2f * a)   // smoothstep: kartu tengah "mengunci" halus, tidak ada patahan di titik tengah
+                            val s2 = 1f - .12f * e
+                            scaleX = s2; scaleY = s2; alpha = 1f - .4f * e
+                            transformOrigin = TransformOrigin(.5f, 1f)
+                            val d = o.coerceIn(-1f, 1f)
+                            rotationZ = -d * 4f
+                            translationX = d * 12.dp.toPx()          // tetangga sedikit merapat ke tengah
+                            translationY = a * 14.dp.toPx()
+                        }
+                        ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != pager.currentPage, fan, onLong = { sel.add(p.id); hap.heavy() }) { r ->
+                            if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) }
+                            else if (r == null) { hap.tick(); scope.launch { pager.animateScrollToPage(i, animationSpec = Glide) } }
+                            else openEditor(p, r)
+                        }
+                    }
+                }
             }
-            ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != pager.currentPage, fan, onLong = { sel.add(p.id); hap.heavy() }) { r ->
-                if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) }
-                else if (r == null) { hap.tick(); scope.launch { pager.animateScrollToPage(i, animationSpec = m.spatial(3)) } }
-                else openEditor(p, r)
-            }
-        }
-        if (ps.size > 1) Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            repeat(ps.size) { i ->
-                val on = pager.targetPage == i
-                val w by animateDpAsState(if (on) 28.dp else 8.dp, m.bounce(2), label = "dw")
-                val col by androidx.compose.animation.animateColorAsState(if (on) c.primary else c.outlineVariant, tween(220), label = "dc")
-                Box(Modifier.padding(horizontal = 3.dp).height(8.dp).width(w.coerceAtLeast(8.dp)).clip(CircleShape).background(col).clickable { hap.tick(); scope.launch { pager.animateScrollToPage(i, animationSpec = m.spatial(3)) } })
+            if (ps.size > 1) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                repeat(ps.size) { i -> PagerDot(pager, i) { hap.tick(); scope.launch { pager.animateScrollToPage(i, animationSpec = Glide) } } }
             }
         }
     }
+}
+
+/** Titik indikator: lebar & warna dihitung dari posisi pager (kontinu, di fase layout/gambar), jadi kapsul aktif melar & berpindah persis mengikuti jari tanpa rekomposisi. */
+@Composable
+private fun PagerDot(pager: androidx.compose.foundation.pager.PagerState, i: Int, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val on = c.primary; val off = c.onSurfaceVariant.copy(alpha = .34f)
+    Box(Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onClick).padding(horizontal = 3.dp, vertical = 8.dp)
+        .layout { m, _ ->
+            val o = kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - i).coerceIn(0f, 1f)
+            val w = (8.dp.toPx() + 20.dp.toPx() * (1f - o)).roundToInt(); val h = 8.dp.roundToPx()
+            val p = m.measure(Constraints.fixed(w, h)); layout(w, h) { p.place(0, 0) }
+        }
+        .clip(CircleShape)
+        .drawBehind {
+            val o = kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - i).coerceIn(0f, 1f)
+            drawRect(androidx.compose.ui.graphics.lerp(on, off, o))
+        })
 }
 
 /** First-launch reveal: fade + rise + scale with a spring, staggered by [index]. After the intro has played, content just appears (no replay while scrolling). */
@@ -719,7 +774,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val dn = LocalDensity.current.density
     val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val badgeH = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val rest = if (kind == CardKind.Hero || kind == CardKind.Pager) 36f else 32f
+    val rest = if (kind == CardKind.Hero) 36f else 32f
     val r by animateFloatAsState(if (selected) 22f else if (pr) 16f else rest, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected || pr) .97f else 1f, m.bounce(1), label = "sc")
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
@@ -727,7 +782,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     val ratioA = animateFloatAsState(cardRatio(p, kind), m.spatial(2), label = "ratio")
     val tone0 = when {
         kind == CardKind.Hero -> CardTone(c.primaryContainer, c.onPrimaryContainer)
-        kind == CardKind.Pager -> CardTone(c.surface, c.onSurface)
+        kind == CardKind.Pager -> CardTone(c.surfaceContainerLowest, c.onSurface)
         (p.id.hashCode() and 0x7fffffff) % 3 == 0 -> CardTone(c.secondaryContainer, c.onSecondaryContainer)
         (p.id.hashCode() and 0x7fffffff) % 3 == 1 -> CardTone(c.tertiaryContainer, c.onTertiaryContainer)
         else -> CardTone(c.surfaceContainerHigh, c.onSurface)
@@ -746,7 +801,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         val cx = cb.center.x; val cy = cb.center.y
         return Rect(cx + (b.left - cx) * k, cy + (b.top - cy) * k, cx + (b.right - cx) * k, cy + (b.bottom - cy) * k)
     }
-    val wellDp = when (kind) { CardKind.Hero -> 26f; CardKind.Pager -> 28f; else -> 24f }
+    val wellDp = when (kind) { CardKind.Hero -> 26f; else -> 24f }
     // info terkini untuk morph balik (mis. project baru yang ditutup dari editor)
     val info = remember { CardInfo() }
     info.color = { bg }; info.radius = { (if (selected) 22f else rest) * dn }; info.list = kind == CardKind.Row
@@ -782,7 +837,10 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
                 val k = 1f - .05f * pp; scaleX = sc * k; scaleY = sc * k; alpha = 1f - .55f * pp
             }
         }
-    }.clip(shape).background(bg).onGloballyPositioned {
+    }.clip(shape).background(bg)
+        // kartu carousel menembus bingkai sampai tepi halaman (warna sama dengan latar): garis tipis menjaga tepinya tetap terbaca di mana pun kartu berada
+        .then(if (kind == CardKind.Pager) Modifier.border(1.dp, c.outline.copy(alpha = .28f), shape) else Modifier)
+        .onGloballyPositioned {
             holder[0] = it
         }
         .combinedClickable(src, null, onLongClick = onLong, onClick = {
@@ -834,7 +892,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
             }
         }
         CardKind.Pager -> Box(Modifier.padding(8.dp)) {
-            Well(Modifier.fillMaxWidth().wellRatio(ratio), 28.dp, 32.dp, false) {
+            Well(Modifier.fillMaxWidth().wellRatio(ratio), 24.dp, 30.dp, false) {
                 // kapsul nama proyek di dasar kartu (gaya "Explore"): nama di kiri, tanda putar di kanan
                 Row(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth().height(52.dp).clip(CircleShape).background(c.inverseSurface.copy(alpha = .86f)).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(p.name, Modifier.weight(1f), color = c.inverseOnSurface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
