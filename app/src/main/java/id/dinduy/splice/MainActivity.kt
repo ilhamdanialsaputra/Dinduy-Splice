@@ -161,14 +161,7 @@ private fun Root() {
                         pages.removeAll { it is Page.New }; MorphHub.nm = null; if (reset) scope.launch { MorphHub.reset() }
                     }, onGone = {
                         pages.remove(page); MorphHub.fabOpen = false; MorphHub.landed = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
-                        if (page is Page.Edit) {
-                            if (editor?.project?.id == page.project.id) editor = null
-                            if (pages.none { it is Page.Edit }) restoreId = null
-                            scope.launch {
-                                repeat(3) { withFrameNanos { } }
-                                if (pages.none { it is Page.Edit }) MorphHub.suppressGridMotion = false
-                            }
-                        }
+                        if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
                             // FAB -> pemilih media Android -> layar optimize -> editor. Layar optimize TETAP ada di bawah sampai editor selesai tampil (lihat onHandoff)
@@ -287,7 +280,6 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
         // 1) Editor masih menutupi layar: simpan, tunggu urutan kartu final, lalu geser home (INSTAN, tak terlihat) sampai kartu tujuan utuh di dalam layar
         //    (kartu yang baru diedit bisa pindah ke baris Continue / jauh di bawah / di luar layar)
         if (edit != null && nm == null) {
-            MorphHub.suppressGridMotion = true
             thumb?.sync?.invoke()
             MorphHub.reveal?.invoke(edit.project.id, false)
         }
@@ -378,7 +370,6 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
         }
         if (thumb != null && nm == null) {
             val painter = remember { Painter() }; val lastFrom = remember { arrayOfNulls<Rect>(1) }
-            val lastThumbRadius = remember { floatArrayOf(0f) }
             Canvas(Modifier.fillMaxSize()) {
                 val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
                 val a = if (morph) MorphHub.thumbA else 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
@@ -393,12 +384,7 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
                 val pr = thumb.project(); val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
                 drawIntoCanvas { cv ->
-                    val n = cv.nativeCanvas
-                    // Saat pager mengganti urutan, CardInfo lama bisa dilepas satu frame sebelum yang baru terdaftar.
-                    // Jangan mengartikan celah registry itu sebagai radius 0: simpan radius terakhir yang valid.
-                    MorphHub.cards[pr.id]?.thumbR?.invoke()?.let { lastThumbRadius[0] = it }
-                    val cr0 = lastThumbRadius[0] * (1f - q)
-                    n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(l, t, r, b), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
+                    val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); val cr0 = (MorphHub.cards[pr.id]?.thumbR?.invoke() ?: 0f) * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(l, t, r, b), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
                     painter.draw(n, pr, 0.0, thumb.frames); n.restore()
                 }
             }
