@@ -353,3 +353,14 @@ Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: 
 - Continue: `reveal` kini mengulang `scrollToPage` sampai kartu tujuan (jenis Pager) terdaftar dan tepat di tengah layar. Urutan pager bisa terlambat berlaku setelah kartu ke-3 pindah ke depan, jadi satu kali scroll kadang mendarat di kartu lain / tidak di tengah.
 - Sebelum morph menutup jalan, `reveal` menunggu layout benar-benar diam (posisi semua item grid + pager + kartu tujuan sama 3 frame berturut). Kalau susunan masih bergeser saat morph jalan, seluruh layar kelihatan kedip. Batas tunggu simpan/urut ulang naik 220 -> 600 ms.
 - Terpotong bawah: tujuan geser sekarang bebas dari FAB (`safeBottomFab` = nav + 100dp), bukan cuma 16dp dari tepi, jadi kartu tidak mepet dan overshoot wadah tidak keluar layar. Saat membuka, pemicunya tetap longgar (kartu yang sudah jelas terlihat tidak ikut bergeser), tapi bila terpicu, gesernya sampai lega.
+
+
+---
+
+# Perbaikan: Continue kartu ke-2/ke-3 saat menutup, kedip auto-scroll bawah
+
+Belum dikompilasi: kirim log `e:` bila ada. File: `Screens.kt`, `MainActivity.kt`.
+
+- **Akar masalah kartu Continue ke-2 / ke-3**: `reveal` membaca daftar proyek dari komposisi terakhir (`allR`), yang bisa tertinggal satu frame di belakang urutan baru (kartu yang diedit pindah ke depan). Pager Continue lalu menyusun ulang kartu SAAT morph menutup sudah jalan: kartu ke-3 loncat di akhir, kartu ke-2 menumpuk dengan kartu lain dan namanya telat muncul. Kartu ke-1 aman karena urutannya tidak berubah.
+- `reveal` (mode instan) kini menunggu sampai HomeTab memakai daftar terbaru (`allR.value === app.projects`), membaca urutan dari `app.projects`, dan baru lanjut kalau pager benar-benar ada di halaman tujuan (`currentPage == pi`, offset ~0) dan kartu tepat di tengah.
+- **Kedip layar saat menutup (kasus bawah)**: sebelum morph mulai, thumbnail yang dipakai preview terbang dipastikan sudah ter-decode (maks 300 ms) lalu 2 frame jeda dan rect kartu diambil ulang; `TrackFab` tidak lagi mengubah FAB selama ada halaman terbuka.

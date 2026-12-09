@@ -401,6 +401,8 @@ fun TrackFab(st: LazyStaggeredGridState, onMin: (Boolean) -> Unit) {
     LaunchedEffect(st) {
         var last = 0
         snapshotFlow { st.firstVisibleItemIndex * 100000 + st.firstVisibleItemScrollOffset }.collectLatest { v ->
+            // auto-scroll tak terlihat saat halaman (editor) masih terbuka / menutup: jangan ubah ukuran FAB di tengah morph (itu ikut memicu relayout & kedip)
+            if (MorphHub.pagesOpen > 0) { last = v; return@collectLatest }
             if (v > last + 3 && v > 70) onMin(true) else if (v < last - 3 || v < 20) onMin(false); last = v
         }
     }
@@ -424,7 +426,13 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
     val pager = rememberPagerState { allR.value.take(3).size }
     DisposableEffect(st, pager) {
         MorphHub.reveal = { id, animated ->
-            val a = allR.value; val pi = a.take(3).indexOfFirst { it.id == id }
+            // 0) saat menutup: urutan proyek baru (kartu yang diedit pindah ke depan) bisa terlambat sampai ke komposisi. Kalau reveal memakai daftar lama, pager Continue
+            //    baru menyusun ulang kartu SAAT morph sudah jalan (kartu ke-3 loncat di akhir, kartu ke-2 menumpuk / nama telat muncul). Tunggu sampai HomeTab benar-benar memakai daftar terbaru.
+            if (!animated) {
+                kotlinx.coroutines.withTimeoutOrNull(500) { snapshotFlow { allR.value === app.projects }.first { it } }
+                androidx.compose.runtime.withFrameNanos { }
+            }
+            val a = app.projects; val pi = a.take(3).indexOfFirst { it.id == id }
             val inResume = !searchR.value && pi >= 0
             // indeks item di grid: quick(0), resume(1), judul "Other"(2), lalu kartu lain (3+); mode cari: langsung daftar hasil
             val idx = if (searchR.value) foundR.value.indexOfFirst { it.id == id } else if (inResume) 1 else a.drop(3).indexOfFirst { it.id == id }.let { if (it < 0) -1 else 3 + it }
@@ -440,7 +448,9 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                     while (k++ < 14) {
                         pager.scrollToPage(pi, 0f); androidx.compose.runtime.withFrameNanos { }
                         val ci = MorphHub.cards[id]; val cb = if (ci?.kind == CardKind.Pager) ci.bounds() else null
-                        if (cb != null && MorphHub.winW > 0f && kotlin.math.abs(cb.center.x - MorphHub.winW / 2f) < 3f) break
+                        // harus benar-benar di halaman tujuan (bukan cuma kebetulan di tengah karena pager mengikuti key kartu yang pindah urutan)
+                        val pageOk = pager.currentPage == pi && kotlin.math.abs(pager.currentPageOffsetFraction) < .002f
+                        if (pageOk && cb != null && MorphHub.winW > 0f && kotlin.math.abs(cb.center.x - MorphHub.winW / 2f) < 3f) break
                     }
                 } else {
                     var n = 0

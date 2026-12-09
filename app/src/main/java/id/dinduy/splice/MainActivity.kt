@@ -295,6 +295,19 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
         }
         if (morph) {
             val s = snapshotFlow { win.value }.first { it.width > 0 }
+            // 3) pra-muat thumbnail yang akan digambar sebagai preview terbang. Kalau belum ter-decode (kartu baru ter-compose oleh auto-scroll), preview kosong sementara stage sudah
+            //    disembunyikan -> seluruh layar berkedip. Tunggu (maks 300 ms) sampai siap, lalu beri 2 frame supaya layout hasil auto-scroll benar-benar diam sebelum morph mulai.
+            if (edit != null && nm == null && thumb != null) {
+                withTimeoutOrNull(300) {
+                    while (true) {
+                        val ready = renderFrame(thumb.project(), 0.0).all { l -> l.c.m?.thumb == null || thumb.frames.frame(l) != null }
+                        if (ready) break; withFrameNanos { }
+                    }
+                }
+                withFrameNanos { }; withFrameNanos { }
+                // posisi kartu bisa bergeser sedikit selama menunggu: ambil ulang sekali lagi
+                MorphHub.cards[edit.project.id]?.bounds?.invoke()?.takeIf { it.width > 1f && it.height > 1f }?.let { nb2 -> src = nb2; MorphHub.live[edit.project.id] = nb2; MorphHub.openRect = nb2 }
+            }
             kotlinx.coroutines.coroutineScope {
                 // preview kartu cross-fade MASUK di atas stage yang masih penuh (bukan tiba-tiba opak): isi stage (frame terkini) dan thumbnail kartu bisa beda, pergantian instan itulah yang berkedip
                 launch { animate(MorphHub.thumbA, 1f, animationSpec = tween(110, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> MorphHub.thumbA = v } }
