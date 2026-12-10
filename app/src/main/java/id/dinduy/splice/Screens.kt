@@ -135,6 +135,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     fun delete(ids: List<String>) = scope.launch {
         val gone = projects.filter { it.id in ids }
         repo.delete(ids)
+        withContext(Dispatchers.IO) { ids.forEach { MotionStore.remove(ctx, it) } }
         val keep = HashSet<String>()
         assets.forEach { a -> a.path?.let { keep.add(it) } }
         projects.filter { it.id !in ids }.forEach { p -> p.leafClips().forEach { c -> c.m?.path?.let { keep.add(it) } } }
@@ -143,7 +144,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
             for (p in gone) for (c in p.leafClips()) {
                 val m = c.m ?: continue; val path = m.path ?: continue
                 if (path in keep || !path.startsWith(root)) continue
-                ProxyStore.remove(ctx, path); runCatching { File(path).delete() }; m.thumb?.let { runCatching { File(it).delete() } }
+                ProxyStore.remove(ctx, path); runCatching { File(path).delete() }; m.thumb?.let { runCatching { File(it).delete(); File("$it.hd").delete() } }
             }
         }
     }
@@ -151,7 +152,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     fun deleteAssets(ids: List<String>) = scope.launch {
         val gone = assets.filter { it.id in ids }
         repo.deleteAssets(ids)
-        withContext(Dispatchers.IO) { for (a in gone) { a.path?.let { ProxyStore.remove(ctx, it); runCatching { File(it).delete() } }; a.thumb?.let { runCatching { File(it).delete() } } } }
+        withContext(Dispatchers.IO) { for (a in gone) { a.path?.let { ProxyStore.remove(ctx, it); runCatching { File(it).delete() } }; a.thumb?.let { runCatching { File(it).delete(); File("$it.hd").delete() } } } }
     }
     fun duplicate(ids: List<String>) = scope.launch {
         projects.filter { it.id in ids }.forEach { p ->
@@ -166,6 +167,8 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
  * Satu penggerak [Rubber] dipakai bersama: wadah morph, kartu tetangga yang terdorong, dan FAB.
  */
 object MorphHub {
+    /** frame bergerak yang sedang tampil saat kartu diketuk: dilebur ke preview terbang supaya tidak loncat */
+    var liveFrame: Bitmap? = null
     var rect: Rect? = null; fun take(): Rect? = rect.also { rect = null }
     var color: Color? = null; fun takeColor(): Color? = color.also { color = null }
     var radius: Float = 0f; fun takeRadius(): Float = radius.also { radius = 0f }
@@ -300,13 +303,20 @@ class FallbackFrames(private val a: FrameProvider, private val b: FrameProvider)
 
 class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
     val version = mutableIntStateOf(0)
-    private val cache = HashMap<String, Bitmap>(); private val pending = HashSet<String>()
+    private val cache = object : android.util.LruCache<String, Bitmap>(96 * 1024 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount }
+    private val pending = HashSet<String>()
     override fun missing(l: Layer) = false
     override fun frame(l: Layer): Bitmap? {
-        val path = l.c.m?.thumb ?: return null
-        cache[path]?.let { return it }
+        val m = l.c.m ?: return null; val path = m.thumb ?: return null
+        cache.get(path)?.let { return it }
         if (pending.add(path)) scope.launch(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.let { b -> withContext(Dispatchers.Main) { cache[path] = b; version.intValue++ } }
+            suspend fun publish(b: Bitmap) = withContext(Dispatchers.Main) { cache.put(path, b); version.intValue++ }
+            val hd = File("$path.hd")
+            val first = runCatching { BitmapFactory.decodeFile(if (hd.exists()) hd.path else path) }.getOrNull() ?: return@launch
+            publish(first)
+            // thumbnail lama (kecil): buat versi tajam sekali dari file aslinya
+            if (!hd.exists() && max(first.width, first.height) < 600) runCatching { sharpThumb(m, hd) }.getOrNull()?.let { publish(it) }
+            withContext(Dispatchers.Main) { pending.remove(path) }
         }
         return null
     }
@@ -538,10 +548,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                 val rest = all.drop(3)
                 if (rest.isNotEmpty()) {
                     item(key = "rest", span = StaggeredGridItemSpan.FullLine) {
-                        Column(Modifier.fillMaxWidth().padding(top = 36.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Other", fontSize = 64.sp, lineHeight = 64.sp, fontWeight = FontWeight(800), letterSpacing = (-2.5).sp, maxLines = 1)
-                            Text("projects", fontSize = 20.sp, fontWeight = FontWeight(450), color = c.onSurfaceVariant, maxLines = 1)
-                        }
+                        Text("Other projects", Modifier.fillMaxWidth().padding(start = 4.dp, top = 28.dp, bottom = 8.dp), fontSize = 26.sp, fontWeight = FontWeight(800), letterSpacing = (-.6).sp, maxLines = 1)
                     }
                     items(rest, key = { it.id }) { p -> HomeCard(app, p, if (list) CardKind.Row else CardKind.Grid, listAnim(mo), openEditor) }
                 }
@@ -634,41 +641,52 @@ private fun ResumeSection(app: AppState, ps: List<Project>, car: CarouselState, 
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val cfg = LocalConfiguration.current; val sel = app.homeSel; val dn = LocalDensity.current.density
     val scope = rememberCoroutineScope()
-    val cardW = minOf(cfg.screenWidthDp * .66f, 280f).dp
-    val cardH = minOf(cardW.value * 1.7f, cfg.screenHeightDp * .5f).dp
+    val cardW = minOf(cfg.screenWidthDp * .72f, 320f).dp
+    val maxH = minOf(cardW.value * 16f / 9f, cfg.screenHeightDp * .56f)
+    // tinggi baris = kartu tertinggi dari ketiganya: tetap selama digeser (grid di bawahnya tidak ikut layout ulang)
+    val rowH = (ps.maxOfOrNull { minOf(cardW.value / cardRatio(it, CardKind.Pager), maxH) } ?: maxH).dp
     val stepPx = (cardW.value * (1f + .86f) / 2f + 12f) * dn
-    // bingkai: lebih gelap / kontras daripada permukaan halaman di mode terang, lebih terang di mode gelap, dengan sedikit warna tema
-    val frame = androidx.compose.ui.graphics.lerp(c.surfaceContainerHighest, c.primaryContainer, .38f)
     val last = (ps.size - 1).coerceAtLeast(0)
     val page by remember(ps.size) { derivedStateOf { car.pos.roundToInt().coerceIn(0, last) } }
     LaunchedEffect(car) { snapshotFlow { car.pos.roundToInt() }.drop(1).collect { hap.tick() } }
-    Column(Modifier.fillMaxWidth().background(frame, RoundedCornerShape(40.dp)).padding(top = 22.dp, bottom = 18.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 22.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Continue", Modifier.weight(1f), fontSize = 44.sp, fontWeight = FontWeight(800), letterSpacing = (-1.6).sp, maxLines = 1)
-            if (ps.size > 1) AnimatedContent(page + 1, label = "cnt",
-                transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { -it } + fadeOut()) }) { n ->
-                Text("$n / ${ps.size}", Modifier.clip(CircleShape).background(c.surface).padding(horizontal = 14.dp, vertical = 7.dp),
-                    color = c.onSurface, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(cardH + 20.dp).bleed(16.dp)
+    Column(Modifier.fillMaxWidth()) {
+        Text("Continue", Modifier.padding(start = 4.dp, bottom = 12.dp), fontSize = 34.sp, fontWeight = FontWeight(800), letterSpacing = (-1.1).sp, maxLines = 1)
+        Box(Modifier.fillMaxWidth().height(rowH).bleed(16.dp)
             .draggable(rememberDraggableState { d -> car.drag(-d / stepPx) }, Orientation.Horizontal,
                 onDragStarted = { car.job?.cancel() },
                 onDragStopped = { v -> car.job?.cancel(); car.job = scope.launch { car.settle(-v / stepPx) } }),
             Alignment.Center) {
             ps.forEachIndexed { i, p ->
                 key(p.id) {
-                    val fan = Modifier.width(cardW).height(cardH).graphicsLayer {
-                        // o: 0 = di tengah, > 0 = kartu di kanan, < 0 = di kiri. Semua kartu ditaruh di pusat, lalu digeser lewat layer (tanpa layout ulang tiap frame)
+                    val fan = Modifier.width(cardW).height(rowH).graphicsLayer {
+                        // o: 0 = di tengah, > 0 = kartu di kanan, < 0 = di kiri (digeser lewat layer, tanpa layout ulang tiap frame)
                         val o = i - car.pos
                         val a = abs(o).coerceIn(0f, 1f); val s2 = 1f - .14f * a
-                        translationX = o * stepPx; translationY = a * 14.dp.toPx()
-                        scaleX = s2; scaleY = s2; alpha = 1f - .3f * a
+                        translationX = o * stepPx; scaleX = s2; scaleY = s2; alpha = 1f - .4f * a
                     }
-                    ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != page, fan, onLong = { sel.add(p.id); hap.heavy() }) { r ->
-                        if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) }
-                        else if (r == null) { hap.tick(); car.job?.cancel(); car.job = scope.launch { car.settle(0f, i) } }
-                        else openEditor(p, r)
+                    Box(fan, Alignment.Center) {
+                        // kartu = videonya sendiri (rasio asli), tanpa bingkai
+                        val ratio = cardRatio(p, CardKind.Pager)
+                        val play = i == page && sel.isEmpty() && MorphHub.pagesOpen == 0
+                        ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != page, Modifier.fitRatio { ratio }, play = play, onLong = { sel.add(p.id); hap.heavy() }) { r ->
+                            if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) }
+                            else if (r == null) { hap.tick(); car.job?.cancel(); car.job = scope.launch { car.settle(0f, i) } }
+                            else openEditor(p, r)
+                        }
+                    }
+                }
+            }
+        }
+        // judul di bawah video (tidak menimpa gambar), bergeser & melebur mengikuti jari
+        Box(Modifier.fillMaxWidth().padding(top = 16.dp), Alignment.TopCenter) {
+            ps.forEachIndexed { i, p ->
+                key(p.id) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).graphicsLayer {
+                        val o = i - car.pos
+                        alpha = (1f - abs(o) * 2f).coerceIn(0f, 1f); translationX = o * 72.dp.toPx()
+                    }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(p.name, fontSize = 22.sp, fontWeight = FontWeight(780), letterSpacing = (-.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${rel(p.ts)} · ${fmtS(p.dur())}", Modifier.padding(top = 2.dp), color = c.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
                     }
                 }
             }
@@ -769,22 +787,22 @@ private fun thumbRect(lc: LayoutCoordinates?, p: Project, pad: Float): Rect? {
 }
 
 @Composable
-fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, selecting: Boolean, modifier: Modifier, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
+fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, selecting: Boolean, modifier: Modifier, play: Boolean = false, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val dn = LocalDensity.current.density
     val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val badgeH = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val rest = if (kind == CardKind.Hero || kind == CardKind.Pager) 36f else 32f
+    val rest = when (kind) { CardKind.Hero -> 36f; CardKind.Pager -> 28f; else -> 22f }
+    val motion = if (kind == CardKind.Pager) rememberMotion(p, play) else null
     val r by animateFloatAsState(if (selected) 22f else if (pr) 16f else rest, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected || pr) .97f else 1f, m.bounce(1), label = "sc")
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
     // tinggi well mengikuti rasio video; berubah mulus kalau rasio kanvas diganti di editor
     val ratioA = animateFloatAsState(cardRatio(p, kind), m.spatial(2), label = "ratio")
-    val tone0 = when {
-        kind == CardKind.Hero -> CardTone(c.primaryContainer, c.onPrimaryContainer)
-        kind == CardKind.Pager -> CardTone(c.surface, c.onSurface)
-        (p.id.hashCode() and 0x7fffffff) % 3 == 0 -> CardTone(c.secondaryContainer, c.onSecondaryContainer)
-        (p.id.hashCode() and 0x7fffffff) % 3 == 1 -> CardTone(c.tertiaryContainer, c.onTertiaryContainer)
-        else -> CardTone(c.surfaceContainerHigh, c.onSurface)
+    // tanpa bingkai: kartu grid / list menyatu dengan latar halaman; kartu Continue = warna kanvasnya sendiri
+    val tone0 = when (kind) {
+        CardKind.Hero -> CardTone(c.primaryContainer, c.onPrimaryContainer)
+        CardKind.Pager -> CardTone(Color(p.canvas.bg), c.onSurface)
+        else -> CardTone(c.surface, c.onSurface)
     }
     val bg by androidx.compose.animation.animateColorAsState(if (selected) c.primary else tone0.bg, tween(300), label = "bg")
     val on by androidx.compose.animation.animateColorAsState(if (selected) c.onPrimary else tone0.on, tween(300), label = "on")
@@ -800,8 +818,8 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         val cx = cb.center.x; val cy = cb.center.y
         return Rect(cx + (b.left - cx) * k, cy + (b.top - cy) * k, cx + (b.right - cx) * k, cy + (b.bottom - cy) * k)
     }
-    val wellDp = when (kind) { CardKind.Hero -> 26f; CardKind.Pager -> 26f; else -> 24f }
-    val wellColor = if (kind == CardKind.Pager) c.surfaceContainerHigh else androidx.compose.ui.graphics.lerp(bg, c.surface, .55f)
+    val wellDp = when (kind) { CardKind.Hero -> 26f; CardKind.Pager -> 28f; else -> 22f }
+    val wellColor = c.surfaceContainerHigh
     // info terkini untuk morph balik (mis. project baru yang ditutup dari editor)
     val info = remember { CardInfo() }
     info.color = { bg }; info.radius = { (if (selected) 22f else rest) * dn }; info.list = kind == CardKind.Row
@@ -812,7 +830,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     }
     // badge durasi digambar di LAPISAN ATAS preview yang terbang (bukan di dalam ghost), supaya urutan lapisannya sama dengan saat diam
     val badgeC: @Composable () -> Unit = { ChipPill(fmtS(p.dur()), Modifier, c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface) }
-    info.badge = if (kind == CardKind.Row) null else badgeC
+    info.badge = if (kind == CardKind.Row || kind == CardKind.Pager) null else badgeC
     info.well = { unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()) }
     info.wellR = { wellDp * dn }; info.wellColor = { wellColor }
     info.badgeRect = { unp(badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot()) }
@@ -854,13 +872,21 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
                     MorphHub.rect = info.well() ?: unp(thumbRect(thumbH[0], p, 0f))
                     MorphHub.color = bg; MorphHub.radius = rest * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
                     MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
+                    MorphHub.liveFrame = motion?.frame?.value
                     onClick(cardB())
                 }
                 // kartu terpotong tepi atas / bawah / header: geser cepat dulu sampai penuh terlihat, baru buka (morph mulai dari kartu utuh)
                 if (MorphHub.inSafe(cardB(), strict = true)) go() else scope.launch { MorphHub.busy = true; try { MorphHub.reveal?.invoke(p.id, true) } finally { MorphHub.busy = false }; go() }
             }
         })) {
-        CardBody(kind, p, CardTone(bg, on), chk, { ratioA.value }, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) { ProjectThumb(app, p, Modifier.fillMaxSize()) }
+        CardBody(kind, p, CardTone(bg, on), chk, { ratioA.value }, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) {
+            ProjectThumb(app, p, Modifier.fillMaxSize())
+            if (motion != null) Canvas(Modifier.fillMaxSize()) {
+                val b = motion.frame.value ?: return@Canvas
+                val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = (motion.alpha.floatValue * 255).toInt() }
+                drawIntoCanvas { it.nativeCanvas.drawBitmap(b, null, android.graphics.RectF(0f, 0f, size.width, size.height), paint) }
+            }
+        }
     }
 }
 
@@ -873,7 +899,7 @@ private fun ChipPill(text: String, modifier: Modifier, bg: Color, fg: Color) =
 fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -> Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, ghost: Boolean = false, thumb: @Composable BoxScope.() -> Unit) {
     val c = MaterialTheme.colorScheme
     val subC = tone.on.copy(alpha = .72f)
-    val wellC = if (kind == CardKind.Pager) c.surfaceContainerHigh else androidx.compose.ui.graphics.lerp(tone.bg, c.surface, .55f)
+    val wellC = c.surfaceContainerHigh
     @Composable fun Well(mod: Modifier, rad: Dp, badge: Dp, chips: Boolean, overlay: @Composable BoxScope.() -> Unit = {}) {
         // ghost: ruangnya tetap ada (tata letak identik) tetapi tidak digambar sama sekali
         if (ghost) { Box(mod.then(wellMod)); return }
@@ -898,22 +924,12 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
                 Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(tone.on), Alignment.Center) { Ic(Icons.AutoMirrored.Rounded.ArrowForward, tint = tone.bg, size = 26.dp) }
             }
         }
-        CardKind.Pager -> Column(Modifier.fillMaxSize().padding(10.dp)) {
-            // preview selalu utuh (rasio aslinya) di tengah kartu; nama + tombol putar di bawahnya, tidak menimpa gambar
-            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Well(Modifier.fitRatio(ratio), 26.dp, 32.dp, true) }
-            Row(Modifier.fillMaxWidth().height(58.dp).padding(start = 8.dp, end = 2.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(p.name, color = tone.on, fontSize = 18.sp, fontWeight = FontWeight(780), letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(rel(p.ts), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
-                }
-                Box(Modifier.size(46.dp).clip(CircleShape).background(tone.on), Alignment.Center) { Ic(Icons.Rounded.PlayArrow, tint = tone.bg, size = 26.dp) }
-            }
-        }
-        CardKind.Grid -> Column(Modifier.padding(8.dp)) {
-            Well(Modifier.fillMaxWidth().wellRatio(ratio), 24.dp, 30.dp, true)
-            Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp)) {
-                Text(p.name, color = tone.on, fontWeight = FontWeight(750), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(rel(p.ts), Modifier.padding(top = 1.dp), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
+        CardKind.Pager -> Well(Modifier.fillMaxSize(), 0.dp, 32.dp, false)
+        CardKind.Grid -> Column {
+            Well(Modifier.fillMaxWidth().wellRatio(ratio), 22.dp, 30.dp, true)
+            Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp)) {
+                Text(p.name, color = tone.on, fontWeight = FontWeight(700), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(rel(p.ts), Modifier.padding(top = 1.dp), color = subC, fontSize = 12.5.sp, fontWeight = FontWeight(500), maxLines = 1)
             }
         }
         CardKind.Row -> Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -925,7 +941,6 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
                 }
                 Text(rel(p.ts), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550), maxLines = 1)
             }
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(tone.on.copy(alpha = .12f)), Alignment.Center) { Ic(Icons.AutoMirrored.Rounded.ArrowForward, tint = tone.on, size = 22.dp) }
         }
     }
 }

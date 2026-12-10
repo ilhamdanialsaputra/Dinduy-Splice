@@ -593,6 +593,33 @@ class Painter {
     }
 }
 
+internal const val THUMB_SIDE = 960
+
+/** Versi tajam untuk thumbnail lama yang kecil. Null kalau file aslinya sudah tidak ada. */
+internal fun sharpThumb(m: MediaRef, out: File): Bitmap? {
+    val src = m.path?.let(::File)?.takeIf { it.exists() } ?: return null
+    val b = when (m.kind) {
+        "image" -> ImageDecoder.decodeBitmap(ImageDecoder.createSource(src)) { d, info, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val k = min(1.0, THUMB_SIDE.toDouble() / max(info.size.width, info.size.height))
+            d.setTargetSize(max(1, (info.size.width * k).roundToInt()), max(1, (info.size.height * k).roundToInt()))
+        }
+        "video" -> MediaMetadataRetriever().let { r ->
+            try {
+                r.setDataSource(src.path)
+                val dur = (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+                val (w, h) = scaledDims(m.w, m.h, THUMB_SIDE)
+                if (w > 0) r.getScaledFrameAtTime(min(100_000L, (dur * 500_000).toLong()), MediaMetadataRetriever.OPTION_CLOSEST_SYNC, w, h) else null
+            } finally { r.release() }
+        }
+        else -> null
+    } ?: return null
+    val tmp = File(out.path + ".tmp")
+    tmp.outputStream().use { b.compress(if (b.hasAlpha() && m.kind == "image") Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 92, it) }
+    tmp.renameTo(out)
+    return b
+}
+
 /* ================= import (salin ke storage app: tahan restart & izin picker) ================= */
 
 suspend fun importUri(ctx: Context, uri: Uri): Asset = withContext(Dispatchers.IO) {
@@ -605,13 +632,17 @@ suspend fun importUri(ctx: Context, uri: Uri): Asset = withContext(Dispatchers.I
         (cr.openInputStream(uri) ?: throw IOException("Cannot open file")).use { i -> f.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
         val tf = File(tdir, "$id.jpg")
         if (mime.startsWith("image")) {
+            var srcW = 0; var srcH = 0
             val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
-                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE; d.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / 240)) }
+                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                srcW = info.size.width; srcH = info.size.height
+                val k = min(1.0, THUMB_SIDE.toDouble() / max(srcW, srcH)); d.setTargetSize(max(1, (srcW * k).roundToInt()), max(1, (srcH * k).roundToInt())) }
             // gambar dengan alpha (PNG / WebP / ...) disimpan sebagai PNG supaya transparansinya tidak jadi hitam di thumbnail
             val hasA = bmp.hasAlpha() && runCatching { var any = false; val px = IntArray(bmp.width); for (y in 0 until bmp.height step 4) { bmp.getPixels(px, 0, bmp.width, 0, y, bmp.width, 1); if (px.any { (it ushr 24) < 250 }) { any = true; break } }; any }.getOrDefault(false)
             val tfa = if (hasA) File(tdir, "$id.png") else tf
-            tfa.outputStream().use { if (hasA) bmp.compress(Bitmap.CompressFormat.PNG, 100, it) else bmp.compress(Bitmap.CompressFormat.JPEG, 75, it) }
-            Asset(id, name, "image", f.path, tfa.path, 3.0, bmp.width, bmp.height)
+            tfa.outputStream().use { if (hasA) bmp.compress(Bitmap.CompressFormat.PNG, 100, it) else bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            val ds = max(1, max(srcW, srcH) / 240)
+            Asset(id, name, "image", f.path, tfa.path, 3.0, srcW / ds, srcH / ds)
         } else {
             val r = MediaMetadataRetriever()
             try {
@@ -624,9 +655,9 @@ suspend fun importUri(ctx: Context, uri: Uri): Asset = withContext(Dispatchers.I
                     var h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                     val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
                     if (rot == 90 || rot == 270) { val x = w; w = h; h = x }
-                    val (tw, th) = scaledDims(w, h, 240)
+                    val (tw, th) = scaledDims(w, h, THUMB_SIDE)
                     val b = if (tw > 0) r.getScaledFrameAtTime(min(100_000L, (dur * 500_000).toLong()), MediaMetadataRetriever.OPTION_CLOSEST_SYNC, tw, th) else null
-                    b?.let { tf.outputStream().use { o -> it.compress(Bitmap.CompressFormat.JPEG, 75, o) } }
+                    b?.let { tf.outputStream().use { o -> it.compress(Bitmap.CompressFormat.JPEG, 92, o) } }
                     ProxyStore.request(ctx.applicationContext, f.path)
                     Asset(id, name, "video", f.path, if (b != null) tf.path else null, dur.coerceAtLeast(.5), w, h)
                 }

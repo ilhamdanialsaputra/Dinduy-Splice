@@ -250,6 +250,7 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
     // alpha gambar terbang: 1 selama terbang/mendarat, baru memudar SETELAH stage asli di bawahnya siap (tanpa crossfade yang bolong = tanpa kedip)
     remember { if (openMorph) { MorphHub.thumbA = 1f }; 0 }   // sinkron di komposisi pertama: tidak ada frame tanpa gambar terbang
     val win = remember { mutableStateOf(IntSize.Zero) }
+    val liveFrame = remember { MorphHub.liveFrame.takeIf { openMorph }.also { MorphHub.liveFrame = null } }
     // sumber terkini: wadah selalu menuju/menguncup ke posisi kartu SEKARANG
     // Saat MEMBUKA, sumber dikunci ke rect kartu waktu diketuk: autosave memindahkan proyek ke baris Continue di tengah animasi, dan kartunya (yang di luar layar) tiba-tiba jadi "sumber"
     // -> wadah, isi editor, dan preview terbang loncat. Hanya saat MENUTUP wadah menuju posisi kartu SEKARANG.
@@ -392,7 +393,12 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 val pr = thumb.project(); val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
                 drawIntoCanvas { cv ->
                     val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); val cr0 = (MorphHub.cards[pr.id]?.thumbR?.invoke() ?: 0f) * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(l, t, r, b), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
-                    painter.draw(n, pr, 0.0, thumb.frames); n.restore()
+                    painter.draw(n, pr, 0.0, thumb.frames)
+                    if (liveFrame != null && !page.closing) {
+                        val fade = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = ((1f - sstep(0f, .45f, q)) * 255).toInt() }
+                        n.drawBitmap(liveFrame, null, android.graphics.RectF(0f, 0f, pr.canvas.w.toFloat(), pr.canvas.h.toFloat()), fade)
+                    }
+                    n.restore()
                 }
             }
         }

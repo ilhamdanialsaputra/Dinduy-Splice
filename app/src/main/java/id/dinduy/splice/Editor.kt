@@ -1358,7 +1358,7 @@ private fun LocalSettingsGuides(app: AppState) = app.settings.guides
 
 private data class StageKey(val w: Int, val h: Int, val cw: Int, val ch: Int, val aw: Float, val ah: Float)
 
-private fun findComponentActivity(c: android.content.Context): androidx.activity.ComponentActivity? {
+internal fun findComponentActivity(c: android.content.Context): androidx.activity.ComponentActivity? {
     var cur: android.content.Context = c
     while (true) {
         if (cur is androidx.activity.ComponentActivity) return cur
