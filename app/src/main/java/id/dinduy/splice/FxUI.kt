@@ -181,7 +181,10 @@ fun openFx(ed: EditorState, id: String, mode: String) {
     if (ed.playing) ed.pause()
     if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2))
     ed.sel = ClipSel(id)
-    ed.railOpen = false; ed.inspSel.remove("$id#$mode")
+    // Mask / Key yang belum aktif cuma punya SATU item (Shape / Method): buka langsung supaya pilihannya terlihat, bukan satu ubin kesepian.
+    // Setelah aktif, rel kembali seperti biasa (tertutup, ubin per properti).
+    ed.railOpen = (mode == "mask" && (c.fx?.mk?.kind ?: "none") == "none") || (mode == "key" && (c.fx?.ky?.mode ?: "off") == "off")
+    ed.inspSel.remove("$id#$mode")
     ed.penSel = -1; ed.warpSel = -1; ed.pickMode = false; ed.fxActive = false; ed.fxSnap = 0
     if (mode == "warp") ed.modify(id) { initWarp(it) }
     ed.openPanel(PanelSpec(.40f, onClose = {
