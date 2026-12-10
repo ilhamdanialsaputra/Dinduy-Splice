@@ -10,47 +10,108 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Preview bergerak untuk carousel Continue: 10 dtk pertama komposisi dirender SEKALI jadi deretan JPEG di cacheDir,
- * lalu diputar sebagai bitmap biasa di Canvas. Tidak ada player / surface di dalam kartu, jadi morph & geser tidak terganggu.
+ * Preview bergerak untuk carousel Continue: 10 dtk pertama komposisi dirender jadi deretan JPEG di cacheDir,
+ * lalu diputar sebagai bitmap biasa di Canvas (tanpa player / surface di dalam kartu, jadi morph & geser tidak terganggu).
+ *
+ * Kenapa sekarang cepat:
+ * - STREAMING: kartu mulai bergerak begitu beberapa frame pertama siap (bukan menunggu 150 frame selesai semua).
+ *   Render terus berjalan di depan pemutaran; frame ditulis atomik (tmp -> rename) jadi yang terbaca selalu utuh.
+ * - PARALEL: tiga kartu dirender di tiga thread sendiri-sendiri, jadi ketiganya bergerak bersamaan.
+ * - BISA DILANJUT: render yang terpotong (keluar dari home, buka editor) disimpan; berikutnya lanjut dari frame terakhir, tidak mulai dari nol.
+ * - Satu render per proyek, dipakai bersama (ref-count): efek yang restart tidak memicu render ganda.
+ * - Ukuran frame mengikuti sisi PENDEK (kartu 4:3 memakai crop/cover), RGB_565 + inBitmap saat diputar: hemat memori & GC.
  */
 object MotionStore {
     private const val FPS = 15
     private const val SECONDS = 10.0
-    private const val LONG_SIDE = 960
+    private const val SHORT_SIDE = 540
+    private const val LONG_MAX = 1280
+    private const val VER = "v2"
+    private const val DONE = "done"
     const val FRAME_MS = 1000L / FPS
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "motion-thumb").apply { priority = Thread.MIN_PRIORITY } }.asCoroutineDispatcher()
+    /** frame minimal yang harus siap sebelum kartu mulai bergerak (~0,3 dtk): cukup untuk tidak langsung tersendat, tetap terasa instan */
+    const val BUFFER = 5
+    private val exec = Executors.newFixedThreadPool(3) { Thread(it, "motion-thumb").apply { priority = Thread.NORM_PRIORITY - 1 } }.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + exec)
+    private val clips = HashMap<String, Clip>()
 
-    private fun root(ctx: Context) = File(ctx.cacheDir, "motion")
-    fun remove(ctx: Context, id: String) { root(ctx).listFiles()?.filter { it.name.startsWith("$id-") }?.forEach { it.deleteRecursively() } }
-
-    /** Daftar frame (dibuat dulu kalau belum ada). Null = belum bisa dibuat sekarang; kartu tetap memakai gambar diam. */
-    suspend fun frames(ctx: Context, p: Project): List<File>? = withContext(worker) {
-        try {
-            val key = Json.encodeToString(p.copy(name = "", ts = 0L)).hashCode()
-            val dir = File(root(ctx), "${p.id}-$key")
-            dir.listFiles()?.takeIf { it.isNotEmpty() }?.let { return@withContext it.sortedBy { f -> f.name } }
-            if (Perf.backgroundPaused()) return@withContext null
-            render(ctx, p, dir)
-        } catch (e: CancellationException) { throw e }
-        catch (e: Throwable) { Diag.warn("motion thumbnail gagal", e); null }
+    class Clip internal constructor(val dir: File, val total: Int) {
+        /** jumlah frame berurutan yang sudah siap dibaca (0..total); -1 = render gagal (akan dicoba lagi) */
+        val ready = MutableStateFlow(0)
+        @Volatile var done = false
+        internal var refs = 0
+        internal var job: Job? = null
+        fun file(i: Int) = File(dir, "f%04d.jpg".format(java.util.Locale.US, i))
     }
 
-    private suspend fun render(ctx: Context, p: Project, dir: File): List<File>? {
+    private fun root(ctx: Context) = File(ctx.cacheDir, "motion")
+    fun remove(ctx: Context, id: String) {
+        synchronized(clips) { clips.entries.removeAll { (k, c) -> (k.startsWith("$id-")).also { if (it) c.job?.cancel() } } }
+        root(ctx).listFiles()?.filter { it.name.startsWith("$id-") }?.forEach { it.deleteRecursively() }
+    }
+
+    /** Ambil (dan mulai render kalau perlu) klip bergerak proyek ini. Wajib dipasangkan dengan [release]. Null = tidak ada yang bisa diputar. */
+    suspend fun acquire(ctx: Context, p: Project): Clip? {
         val dur = min(p.dur(), SECONDS)
-        val (w, h) = scaledDims(p.canvas.w, p.canvas.h, LONG_SIDE)
-        if (dur <= 0.0 || w <= 0) return null
-        val tmp = File(root(ctx), dir.name + ".tmp")
-        tmp.deleteRecursively(); tmp.mkdirs()
+        if (dur <= 0.0 || p.canvas.w <= 0 || p.canvas.h <= 0) return null
+        val key = withContext(Dispatchers.Default) { Json.encodeToString(p.copy(name = "", ts = 0L)).hashCode() }
+        val app = ctx.applicationContext
+        val dir = File(root(app), "${p.id}-$VER-$key")
+        val total = (dur * FPS).roundToInt().coerceAtLeast(1)
+        return synchronized(clips) {
+            val c = clips.getOrPut(dir.name) { Clip(dir, total) }
+            c.refs++
+            if (!c.done && c.job?.isActive != true) start(app, p, c)
+            c
+        }
+    }
+
+    fun release(c: Clip) = synchronized(clips) {
+        c.refs = (c.refs - 1).coerceAtLeast(0)
+        // tidak ada kartu yang menonton: hentikan render (decoder dilepas), frame yang sudah jadi tetap tersimpan untuk dilanjutkan
+        if (c.refs == 0) { c.job?.cancel(); c.job = null }
+    }
+
+    /** dipanggil kartu setelah render gagal (mis. decoder sedang dipakai editor): coba lagi */
+    fun retry(ctx: Context, p: Project, c: Clip) = synchronized(clips) { if (c.refs > 0 && !c.done && c.job?.isActive != true) start(ctx.applicationContext, p, c) }
+
+    private fun start(ctx: Context, p: Project, c: Clip) {
+        c.job = scope.launch {
+            try {
+                if (File(c.dir, DONE).exists()) { c.done = true; c.ready.value = c.total; return@launch }
+                // cache lama proyek ini (isi / versi lain) dibuang
+                root(ctx).listFiles()?.filter { it.name.startsWith("${p.id}-") && it.name != c.dir.name }?.forEach { it.deleteRecursively() }
+                c.dir.mkdirs()
+                var from = 0
+                while (from < c.total && c.file(from).exists()) from++
+                c.ready.value = from
+                if (from < c.total) render(p, c, from)
+                File(c.dir, DONE).createNewFile()
+                c.done = true; c.ready.value = c.total
+            } catch (e: CancellationException) { throw e }
+            catch (e: Throwable) { Diag.warn("motion thumbnail gagal", e); c.ready.value = -1 }
+        }
+    }
+
+    private suspend fun render(p: Project, c: Clip, from: Int) {
+        val W = p.canvas.w; val H = p.canvas.h
+        var s = SHORT_SIDE.toFloat() / min(W, H)
+        if (max(W, H) * s > LONG_MAX) s = LONG_MAX.toFloat() / max(W, H)
+        s = min(s, 1f)
+        val w = max(2, (W * s).roundToInt()); val h = max(2, (H * s).roundToInt()); val long = max(w, h)
         // prioritas PROXY (paling rendah): preview editor & export selalu boleh merebut decoder
-        val pool = DecoderPool(LONG_SIDE, recycle = true, maxTotal = 2, owner = CodecBudget.Owner.PROXY)
+        val pool = DecoderPool(long, recycle = true, maxTotal = 2, owner = CodecBudget.Owner.PROXY)
         val images = HashMap<String, Bitmap>()
         val frames = object : FrameProvider {
             override fun missing(l: Layer) = l.c.m?.path?.let { !File(it).exists() } ?: false
@@ -58,8 +119,8 @@ object MotionStore {
                 val m = l.c.m ?: return null; val path = m.path ?: return null
                 if (!File(path).exists()) return null
                 return when (m.kind) {
-                    "image" -> images.getOrPut(path) { decodeImage(path, LONG_SIDE) }
-                    // gagal decode = batalkan seluruh render, jangan sampai frame hitam ikut tersimpan
+                    "image" -> images.getOrPut(path) { decodeImage(path, long) }
+                    // gagal decode = hentikan render, jangan sampai frame hitam ikut tersimpan
                     "video" -> pool.frame(path, (l.srcT * 1e6).toLong()) ?: error("no frame")
                     else -> null
                 }
@@ -67,23 +128,19 @@ object MotionStore {
         }
         try {
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val cv = android.graphics.Canvas(out); cv.scale(w / p.canvas.w.toFloat(), h / p.canvas.h.toFloat())
+            val cv = android.graphics.Canvas(out); cv.scale(w / W.toFloat(), h / H.toFloat())
             val painter = Painter()
-            val n = (dur * FPS).roundToInt().coerceAtLeast(1)
-            for (i in 0 until n) {
+            for (i in from until c.total) {
                 currentCoroutineContext().ensureActive()
-                if (Perf.backgroundPaused()) return null
+                // editor memutar / export / panas: lepas decoder dan tunggu, lalu lanjut dari frame ini
+                if (Perf.backgroundPaused()) { pool.close(); while (Perf.backgroundPaused()) delay(300) }
                 painter.draw(cv, p, i.toDouble() / FPS, frames)
-                File(tmp, "f%04d.jpg".format(java.util.Locale.US, i)).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 86, it) }
+                val f = c.file(i); val tmp = File(c.dir, f.name + ".part")
+                tmp.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 84, it) }
+                if (!tmp.renameTo(f)) error("rename")
+                c.ready.value = i + 1
             }
-            remove(ctx, p.id, except = tmp)
-            if (!tmp.renameTo(dir)) return null
-            return dir.listFiles()?.sortedBy { it.name }
-        } finally { pool.close(); if (tmp.exists()) tmp.deleteRecursively() }
-    }
-
-    private fun remove(ctx: Context, id: String, except: File) {
-        root(ctx).listFiles()?.filter { it.name.startsWith("$id-") && it.name != except.name }?.forEach { it.deleteRecursively() }
+        } finally { pool.close() }
     }
 }
 
@@ -92,32 +149,64 @@ class MotionPlayer {
     val frame = mutableStateOf<Bitmap?>(null)
     val alpha = mutableFloatStateOf(0f)
     var index = 0
-    fun reset() { frame.value = null; alpha.floatValue = 0f; index = 0 }
+    /** dua bitmap bergantian (inBitmap): decode selalu ke bitmap yang TIDAK sedang tampil, tanpa alokasi baru tiap frame */
+    internal val spare = arrayOfNulls<Bitmap>(2)
+    internal var flip = 0
+    fun reset() { frame.value = null; alpha.floatValue = 0f; index = 0; spare[0] = null; spare[1] = null }
 }
 
+/**
+ * [warm] = kartu terlihat di home (render boleh jalan), [play] = boleh bergerak.
+ * Ketiga kartu Continue memakai ini bersamaan; masing-masing punya jam sendiri.
+ */
 @Composable
-fun rememberMotion(p: Project, play: Boolean): MotionPlayer {
+fun rememberMotion(p: Project, play: Boolean, warm: Boolean = play): MotionPlayer {
     val ctx = LocalContext.current
     val player = remember(p.id, p.tracks, p.canvas) { MotionPlayer() }
+    val pr = rememberUpdatedState(p)
     // kartu jadi sumber morph: kembali ke gambar diam, sama persis dengan preview yang terbang
     val source = MorphHub.openId == p.id
     LaunchedEffect(player, source) { if (source) player.reset() }
-    LaunchedEffect(player, play) {
+    LaunchedEffect(player, play, warm) {
+        if (!warm || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         val lifecycle = findComponentActivity(ctx)?.lifecycle ?: return@LaunchedEffect
-        if (!play || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            delay(500)   // tunggu carousel & morph diam dulu
-            val files = MotionStore.frames(ctx.applicationContext, p) ?: return@repeatOnLifecycle
-            var next = System.nanoTime()
-            while (isActive) {
-                val i = player.index % files.size
-                val b = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(files[i].path) } ?: break
-                player.frame.value = b; player.index = i + 1
-                if (player.alpha.floatValue == 0f) launch { animate(0f, 1f, animationSpec = tween(280)) { v, _ -> player.alpha.floatValue = v } }
-                next += MotionStore.FRAME_MS * 1_000_000L
-                val wait = (next - System.nanoTime()) / 1_000_000L
-                if (wait > 0) delay(wait) else next = System.nanoTime()
-            }
+            val clip = MotionStore.acquire(ctx, pr.value) ?: return@repeatOnLifecycle
+            try {
+                if (!play) awaitCancellation()   // hanya menyiapkan frame (kartu terlihat tetapi sedang memilih / dll.)
+                var tries = 0
+                // awal: tunggu sedikit buffer supaya gerak pertama tidak langsung tersendat (frame 0 = gambar diam, jadi menunggu tidak terlihat)
+                if (player.frame.value == null) clip.ready.first { it < 0 || it >= min(MotionStore.BUFFER, clip.total) }
+                var next = System.nanoTime()
+                while (isActive) {
+                    val r = clip.ready.value
+                    if (r < 0) {
+                        if (tries++ >= 3) awaitCancellation()
+                        delay(1200L * tries); MotionStore.retry(ctx, pr.value, clip)
+                        clip.ready.first { it >= 0 }; next = System.nanoTime(); continue
+                    }
+                    var i = player.index
+                    if (i >= clip.total) i = 0
+                    if (i >= r) {
+                        // frame ini belum dirender: tahan frame terakhir sebentar (render ada di depan, biasanya hanya beberapa ms)
+                        clip.ready.first { it > i || it < 0 }; next = System.nanoTime(); continue
+                    }
+                    val target = player.spare[player.flip].takeIf { it !== player.frame.value }
+                    val b = withContext(Dispatchers.IO) {
+                        val o = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565; inMutable = true; inBitmap = target }
+                        runCatching { BitmapFactory.decodeFile(clip.file(i).path, o) }.getOrNull()
+                            ?: runCatching { BitmapFactory.decodeFile(clip.file(i).path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565; inMutable = true }) }.getOrNull()
+                    }
+                    player.index = i + 1
+                    if (b == null) continue
+                    player.spare[player.flip] = b; player.flip = 1 - player.flip
+                    player.frame.value = b
+                    if (player.alpha.floatValue == 0f) launch { animate(0f, 1f, animationSpec = tween(120)) { v, _ -> player.alpha.floatValue = v } }
+                    next += MotionStore.FRAME_MS * 1_000_000L
+                    val wait = (next - System.nanoTime()) / 1_000_000L
+                    if (wait > 0) delay(wait) else next = System.nanoTime()
+                }
+            } finally { MotionStore.release(clip) }
         }
     }
     return player

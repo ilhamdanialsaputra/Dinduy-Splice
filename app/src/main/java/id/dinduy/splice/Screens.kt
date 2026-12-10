@@ -235,6 +235,8 @@ class CardInfo {
     var kind: CardKind = CardKind.Grid
     /** radius sudut gambar preview di kartu (px) yang SEBENARNYA terlihat: = radius well kalau gambar memenuhi well, 0 kalau di-letterbox (sudutnya siku). Preview terbang memakai ini supaya sudutnya tidak berkedip tumpul. */
     var thumbR: () -> Float = { 0f }
+    /** kartu yang memotong gambarnya (cover, mis. Continue 4:3): rect yang TERLIHAT. Null = gambar utuh terlihat (clip = rect gambar). */
+    var clip: () -> Rect? = { null }
     var list: Boolean = false
     var badge: (@Composable () -> Unit)? = null
     var badgeRect: () -> Rect? = { null }
@@ -650,7 +652,7 @@ private fun ResumeSection(app: AppState, ps: List<Project>, car: CarouselState, 
     val page by remember(ps.size) { derivedStateOf { car.pos.roundToInt().coerceIn(0, last) } }
     LaunchedEffect(car) { snapshotFlow { car.pos.roundToInt() }.drop(1).collect { hap.tick() } }
     Column(Modifier.fillMaxWidth()) {
-        Text("Continue", Modifier.padding(start = 4.dp, bottom = 12.dp), fontSize = 34.sp, fontWeight = FontWeight(800), letterSpacing = (-1.1).sp, maxLines = 1)
+        Text("Continue", Modifier.padding(start = 4.dp, bottom = 22.dp), fontSize = 34.sp, fontWeight = FontWeight(800), letterSpacing = (-1.1).sp, maxLines = 1)
         Box(Modifier.fillMaxWidth().height(rowH).bleed(16.dp)
             .draggable(rememberDraggableState { d -> car.drag(-d / stepPx) }, Orientation.Horizontal,
                 onDragStarted = { car.job?.cancel() },
@@ -665,10 +667,12 @@ private fun ResumeSection(app: AppState, ps: List<Project>, car: CarouselState, 
                         translationX = o * stepPx; scaleX = s2; scaleY = s2; alpha = 1f - .4f * a
                     }
                     Box(fan, Alignment.Center) {
-                        // kartu = videonya sendiri (rasio asli), tanpa bingkai
+                        // kartu selalu 4:3 (video di-crop / cover di tengah), tanpa bingkai
                         val ratio = cardRatio(p, CardKind.Pager)
-                        val play = i == page && sel.isEmpty() && MorphHub.pagesOpen == 0
-                        ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != page, Modifier.fitRatio { ratio }, play = play, onLong = { sel.add(p.id); hap.heavy() }) { r ->
+                        // KETIGA kartu bergerak bersamaan (bukan cuma yang di tengah); render frame sudah boleh jalan selama home terlihat
+                        val warm = MorphHub.pagesOpen == 0
+                        val play = warm && sel.isEmpty()
+                        ProjectCard(app, p, p.id in sel, CardKind.Pager, sel.isNotEmpty() || i != page, Modifier.fitRatio { ratio }, play = play, warm = warm, onLong = { sel.add(p.id); hap.heavy() }) { r ->
                             if (sel.isNotEmpty()) { if (p.id in sel) sel.remove(p.id) else sel.add(p.id) }
                             else if (r == null) { hap.tick(); car.job?.cancel(); car.job = scope.launch { car.settle(0f, i) } }
                             else openEditor(p, r)
@@ -780,19 +784,21 @@ private fun SearchCapsule(app: AppState, onMenu: () -> Unit) {
     }
 }
 
-private fun thumbRect(lc: LayoutCoordinates?, p: Project, pad: Float): Rect? {
+private fun thumbRect(lc: LayoutCoordinates?, p: Project, pad: Float, cover: Boolean = false): Rect? {
     val b = lc?.takeIf { it.isAttached }?.boundsInRoot() ?: return null
-    val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat(); val k = min((b.width - pad * 2) / W, (b.height - pad * 2) / H)
+    val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
+    val k = if (cover) max((b.width - pad * 2) / W, (b.height - pad * 2) / H) else min((b.width - pad * 2) / W, (b.height - pad * 2) / H)
     return if (k > 0f) Rect(b.center.x - W * k / 2, b.center.y - H * k / 2, b.center.x + W * k / 2, b.center.y + H * k / 2) else null
 }
 
 @Composable
-fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, selecting: Boolean, modifier: Modifier, play: Boolean = false, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
+fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, selecting: Boolean, modifier: Modifier, play: Boolean = false, warm: Boolean = play, onLong: () -> Unit, onClick: (Rect?) -> Unit) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val dn = LocalDensity.current.density
     val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }; val thumbH = remember { arrayOfNulls<LayoutCoordinates>(1) }; val badgeH = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
     val rest = when (kind) { CardKind.Hero -> 36f; CardKind.Pager -> 28f; else -> 22f }
-    val motion = if (kind == CardKind.Pager) rememberMotion(p, play) else null
+    val motion = if (kind == CardKind.Pager) rememberMotion(p, play, warm) else null
+    val cover = kind == CardKind.Pager
     val r by animateFloatAsState(if (selected) 22f else if (pr) 16f else rest, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected || pr) .97f else 1f, m.bounce(1), label = "sc")
     val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
@@ -825,8 +831,10 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     info.color = { bg }; info.radius = { (if (selected) 22f else rest) * dn }; info.list = kind == CardKind.Row
     info.bounds = { cardB() }; info.kind = kind
     info.thumbR = {
-        val w = unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()); val t = unp(thumbRect(thumbH[0], p, 0f))
-        if (w != null && t != null && kotlin.math.abs(w.width - t.width) < 2f && kotlin.math.abs(w.height - t.height) < 2f) wellDp * dn else 0f
+        val w = unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()); val t = unp(thumbRect(thumbH[0], p, 0f, cover))
+        // cover: gambar selalu memenuhi kartu, sudutnya = sudut kartu
+        if (cover) { if (w != null) wellDp * dn else 0f }
+        else if (w != null && t != null && kotlin.math.abs(w.width - t.width) < 2f && kotlin.math.abs(w.height - t.height) < 2f) wellDp * dn else 0f
     }
     // badge durasi digambar di LAPISAN ATAS preview yang terbang (bukan di dalam ghost), supaya urutan lapisannya sama dengan saat diam
     val badgeC: @Composable () -> Unit = { ChipPill(fmtS(p.dur()), Modifier, c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface) }
@@ -836,8 +844,9 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     info.badgeRect = { unp(badgeH[0]?.takeIf { it.isAttached }?.boundsInRoot()) }
     // ghost = hanya "chrome" kartu (teks, tombol): well & preview digambar oleh lapisan preview terbang, jadi tidak ada dua lapisan yang bertumpuk
     info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false, ghost = true) {} }
-    info.ghostT = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) { ProjectThumb(app, p, Modifier.fillMaxSize()) } }
-    info.thumb = { unp(thumbRect(thumbH[0], p, 0f)) }
+    info.ghostT = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) { ProjectThumb(app, p, Modifier.fillMaxSize(), cover) } }
+    info.thumb = { unp(thumbRect(thumbH[0], p, 0f, cover)) }
+    info.clip = { if (cover) unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()) else null }
     androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { if (MorphHub.cards[p.id] === info) { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } } }
     Box(modifier.onGloballyPositioned {
             outer[0] = it
@@ -869,10 +878,10 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
             if (selecting) onClick(null) else {
                 fun go() {
                     // semua rect diambil dalam keadaan TANPA skala tekan: wadah mulai persis dari ukuran kartu diam, bukan kartu yang mengecil 3%
-                    MorphHub.rect = info.well() ?: unp(thumbRect(thumbH[0], p, 0f))
+                    MorphHub.rect = info.well() ?: unp(thumbRect(thumbH[0], p, 0f, cover))
                     MorphHub.color = bg; MorphHub.radius = rest * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
                     MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
-                    MorphHub.liveFrame = motion?.frame?.value
+                    MorphHub.liveFrame = motion?.frame?.value?.let { runCatching { it.copy(it.config ?: Bitmap.Config.RGB_565, false) }.getOrNull() }   // salinan: bitmap pemutar dipakai ulang (inBitmap)
                     onClick(cardB())
                 }
                 // kartu terpotong tepi atas / bawah / header: geser cepat dulu sampai penuh terlihat, baru buka (morph mulai dari kartu utuh)
@@ -880,11 +889,15 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
             }
         })) {
         CardBody(kind, p, CardTone(bg, on), chk, { ratioA.value }, Modifier.onGloballyPositioned { thumbH[0] = it }, Modifier.onGloballyPositioned { badgeH[0] = it }, true) {
-            ProjectThumb(app, p, Modifier.fillMaxSize())
+            ProjectThumb(app, p, Modifier.fillMaxSize(), cover)
             if (motion != null) Canvas(Modifier.fillMaxSize()) {
                 val b = motion.frame.value ?: return@Canvas
                 val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = (motion.alpha.floatValue * 255).toInt() }
-                drawIntoCanvas { it.nativeCanvas.drawBitmap(b, null, android.graphics.RectF(0f, 0f, size.width, size.height), paint) }
+                // cover: frame (rasio asli) memenuhi kartu 4:3, kelebihannya terpotong rata tengah; sama persis dengan gambar diam & preview terbang
+                val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
+                val k = if (cover) max(size.width / W, size.height / H) else min(size.width / W, size.height / H)
+                val dw = W * k; val dh = H * k; val l = (size.width - dw) / 2f; val t = (size.height - dh) / 2f
+                drawIntoCanvas { it.nativeCanvas.drawBitmap(b, null, android.graphics.RectF(l, t, l + dw, t + dh), paint) }
             }
         }
     }
@@ -947,7 +960,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
 
 /** Rasio kanvas project untuk well kartu. Grid (2 kolom): bebas mengikuti video; hero (lebar penuh): dibatasi supaya tidak raksasa. */
 fun cardRatio(p: Project, kind: CardKind): Float {
-    if (kind == CardKind.Pager) return (p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()).coerceIn(.4f, 2.4f)   // carousel "Continue": kartu sama besar, preview memakai rasio aslinya (contain) di tengah
+    if (kind == CardKind.Pager) return 4f / 3f   // carousel "Continue": selalu 4:3 apa pun rasio videonya (gambar di-crop / cover di tengah)
     val r = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1).toFloat()
     return if (kind == CardKind.Hero) r.coerceIn(1.25f, 1.9f) else r.coerceIn(.45f, 2.2f)
 }
@@ -960,14 +973,14 @@ private fun Modifier.wellRatio(ratio: () -> Float): Modifier = layout { m, c ->
 }
 
 @Composable
-fun ProjectThumb(app: AppState, p: Project, modifier: Modifier) {
+fun ProjectThumb(app: AppState, p: Project, modifier: Modifier, cover: Boolean = false) {
     val painter = remember { Painter() }
     Canvas(modifier) {
         app.thumbs.version.intValue // subscribe
         val pad = 0f; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
-        val k = min((size.width - pad * 2) / W, (size.height - pad * 2) / H); if (k <= 0f) return@Canvas
+        val k = if (cover) max((size.width - pad * 2) / W, (size.height - pad * 2) / H) else min((size.width - pad * 2) / W, (size.height - pad * 2) / H); if (k <= 0f) return@Canvas
         drawIntoCanvas { cv ->
-            val n = cv.nativeCanvas; n.save(); n.translate(size.width / 2 - W * k / 2, size.height / 2 - H * k / 2); n.scale(k, k)
+            val n = cv.nativeCanvas; n.save(); if (cover) n.clipRect(0f, 0f, size.width, size.height); n.translate(size.width / 2 - W * k / 2, size.height / 2 - H * k / 2); n.scale(k, k)
             painter.draw(n, p, 0.0, app.thumbs); n.restore()
         }
     }

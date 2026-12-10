@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlin.math.min
+import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -376,6 +377,8 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
         }
         if (thumb != null && nm == null) {
             val painter = remember { Painter() }; val lastFrom = remember { arrayOfNulls<Rect>(1) }; val openFrom = remember { arrayOfNulls<Rect>(1) }
+            // kartu cover (Continue 4:3): gambar lebih besar dari kartu; yang terlihat hanya rect kartu. Clip ikut terbang dari rect kartu ke rect gambar penuh di editor.
+            val openClip = remember { arrayOfNulls<Rect>(1) }; val lastClip = remember { arrayOfNulls<Rect>(1) }
             Canvas(Modifier.fillMaxSize()) {
                 val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
                 val a = if (morph) MorphHub.thumbA else 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
@@ -391,8 +394,19 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 val l = from.left + (to.left - from.left) * q; val t = from.top + (to.top - from.top) * q
                 val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
                 val pr = thumb.project(); val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
+                val ci = MorphHub.cards[pr.id]
+                val fc0 = if (!page.closing) openClip[0] ?: ci?.clip?.invoke()?.also { openClip[0] = it } else ci?.clip?.invoke()
+                if (fc0 != null) lastClip[0] = fc0
+                // hanya dipakai kalau rect gambar sumbernya juga ada (pasangan yang sama), dan clip benar-benar di dalam gambar
+                val fc = (fc0 ?: lastClip[0])?.takeIf { from0 != null || lastFrom[0] != null }
+                var cl = l; var ct = t; var cr = r; var cb = b
+                if (fc != null && ci?.kind == CardKind.Pager) {
+                    cl = max(l, fc.left + (to.left - fc.left) * q); ct = max(t, fc.top + (to.top - fc.top) * q)
+                    cr = min(r, fc.right + (to.right - fc.right) * q); cb = min(b, fc.bottom + (to.bottom - fc.bottom) * q)
+                    if (cr - cl < 1f || cb - ct < 1f) { cl = l; ct = t; cr = r; cb = b }
+                }
                 drawIntoCanvas { cv ->
-                    val n = cv.nativeCanvas; n.saveLayerAlpha(l, t, r, b, (a * 255).toInt()); val cr0 = (MorphHub.cards[pr.id]?.thumbR?.invoke() ?: 0f) * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(l, t, r, b), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
+                    val n = cv.nativeCanvas; n.saveLayerAlpha(cl, ct, cr, cb, (a * 255).toInt()); val cr0 = (ci?.thumbR?.invoke() ?: 0f) * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(cl, ct, cr, cb), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
                     painter.draw(n, pr, 0.0, thumb.frames)
                     if (liveFrame != null && !page.closing) {
                         val fade = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = ((1f - sstep(0f, .45f, q)) * 255).toInt() }
