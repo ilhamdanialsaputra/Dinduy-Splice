@@ -78,13 +78,19 @@ private const val CM = .04f
 internal fun DrawScope.drawCropOverlay(
     l: Layer, bw: Float, bh: Float, g: StageGeo, cp: DoubleArray?, active: Boolean, snap: Int, frameC: Color, snapC: Color,
 ) {
-    val k = g.k; val sc = (l.s * l.sm).toFloat().coerceAtLeast(1e-4f) * k
-    val pw = bw * sc; val ph = bh * sc
+    val k = g.k; val lm = l.drawLin()
+    val n1 = hypot(lm[0], lm[1]).coerceAtLeast(1e-6); val n2 = hypot(lm[2], lm[3]).coerceAtLeast(1e-6)
+    val scx = n1.toFloat() * k; val scy = n2.toFloat() * k
+    val pw = bw * scx; val ph = bh * scy
     val fr = FloatArray(5); cropLocalInto(cp, bw, bh, fr)
-    val fl = fr[0] * sc; val ft = fr[1] * sc; val frr = fr[2] * sc; val fb = fr[3] * sc; val rad = fr[4] * sc
+    val fl = fr[0] * scx; val ft = fr[1] * scy; val frr = fr[2] * scx; val fb = fr[3] * scy; val rad = fr[4] * min(scx, scy)
+    // kolom matriks dinormalkan: sumbu lokal digambar dalam px layar, bentuk (regang / skew / putar) ikut matriks layer
+    val nm = androidx.compose.ui.graphics.Matrix().apply {
+        values[0] = (lm[0] / n1).toFloat(); values[1] = (lm[1] / n1).toFloat(); values[4] = (lm[2] / n2).toFloat(); values[5] = (lm[3] / n2).toFloat()
+    }
     withTransform({
         translate(g.cx + (l.x + l.dx).toFloat() * k, g.cy + (l.y + l.dy).toFloat() * k)
-        rotate((l.r + l.dr).toFloat(), Offset.Zero)
+        transform(nm)
     }) {
         // scrim: kotak media penuh dikurangi bingkai
         val scrim = Path().apply {
@@ -150,12 +156,12 @@ internal suspend fun AwaitPointerEventScope.cropGesture(ed: EditorState, down: P
     ed.touchStart()
     val W = ed.project.canvas.w.toFloat(); val H = ed.project.canvas.h.toFloat()
     val (bw, bh) = ed.painter.boxOf(lay, W, H)
-    val sc = (lay.s * lay.sm).toFloat().coerceAtLeast(1e-4f)
-    val th = Math.toRadians(lay.r + lay.dr); val cs = cos(th).toFloat(); val sn = sin(th).toFloat()
+    val lm = lay.drawLin(); val inv = linInv(lm) ?: linId(); val kk = g.k.toDouble()
     val ox = g.cx + (lay.x + lay.dx).toFloat() * g.k; val oy = g.cy + (lay.y + lay.dy).toFloat() * g.k
-    val pw = bw * sc * g.k; val ph = bh * sc * g.k
-    fun uOf(px: Float, py: Float): Float = ((px - ox) * cs + (py - oy) * sn) / pw + .5f
-    fun vOf(px: Float, py: Float): Float = (-(px - ox) * sn + (py - oy) * cs) / ph + .5f
+    // panjang layar sumbu lokal u / v (untuk ambang sentuh & konversi geseran); u, v sendiri dihitung eksak lewat kebalikan matriks
+    val pw = bw * hypot(lm[0], lm[1]).toFloat().coerceAtLeast(1e-4f) * g.k; val ph = bh * hypot(lm[2], lm[3]).toFloat().coerceAtLeast(1e-4f) * g.k
+    fun uOf(px: Float, py: Float): Float { val dx = (px - ox) / kk; val dy = (py - oy) / kk; return ((inv[0] * dx + inv[2] * dy) / bw).toFloat() + .5f }
+    fun vOf(px: Float, py: Float): Float { val dx = (px - ox) / kk; val dy = (py - oy) / kk; return ((inv[1] * dx + inv[3] * dy) / bh).toFloat() + .5f }
 
     val c0 = ed.clipOf(id) ?: return
     val tl0 = (ed.tc - c0.start).coerceIn(0.0, c0.dur)

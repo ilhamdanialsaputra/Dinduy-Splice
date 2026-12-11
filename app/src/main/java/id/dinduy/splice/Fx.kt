@@ -58,6 +58,22 @@ fun Clip.fxMap(f: (FxSpec) -> FxSpec): Clip { val n = f(fx ?: FX0); return copy(
 /** Mask aktif? (pen butuh >= 3 titik) */
 fun maskActive(c: Clip): Boolean { val m = c.fx?.mk ?: return false; return m.kind != "none" && (m.kind != "pen" || m.pen.size >= 3) }
 
+/** Key warna menyala? (mode != off) */
+fun keyActive(c: Clip): Boolean { val k = c.fx?.ky ?: return false; return k.mode != "off" }
+
+/** Warp menyala? Ada offset bukan nol, atau titik warp di-keyframe (bisa bukan nol di waktu lain). */
+fun warpActive(c: Clip): Boolean {
+    val w = c.fx?.wp ?: return false
+    if (w.p.isEmpty()) return false
+    return w.p.any { abs(it) > 1e-5 } || c.kf.keys.any { isWarpKey(it) }
+}
+
+/** Klip ini memakai efek yang HANYA digambar jalur GL (mask, key warna, warp). Jalur Canvas (fallback) mengabaikannya. */
+fun needsGlFx(c: Clip): Boolean = c.type == "media" && c.fx != null && (maskActive(c) || keyActive(c) || warpActive(c))
+
+/** Ada klip daun (visible) yang memakai efek khusus GL? Dipakai untuk memperingatkan user saat preview/export jatuh ke jalur Canvas. */
+fun Project.usesGlOnlyFx(): Boolean = leafClips().any { !it.hidden && needsGlFx(it) }
+
 const val WARP_MIN = 3
 const val WARP_MAX = 5
 

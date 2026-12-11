@@ -233,14 +233,12 @@ internal class GlCompositor(private val env: CompEnv) {
 
 
     private fun setMvp(l: Layer, st: GlStage) {
-        val sc = (l.s * l.sm).toFloat().coerceAtLeast(1e-4f)
-        val th = Math.toRadians(l.r + l.dr)
-        val c = cos(th).toFloat(); val s = sin(th).toFloat()
-        val a = sc * c * st.k; val b = sc * s * st.k
-        val tx = st.cx + (l.x + l.dx).toFloat() * st.k; val ty = st.cy + (l.y + l.dy).toFloat() * st.k
+        val m = l.drawLin(); val k = st.k
+        val tx = st.cx + (l.x + l.dx).toFloat() * k; val ty = st.cy + (l.y + l.dy).toFloat() * k
         java.util.Arrays.fill(mvp, 0f)
-        mvp[0] = 2f * a / vw; mvp[1] = -2f * b / vh
-        mvp[4] = -2f * b / vw; mvp[5] = -2f * a / vh
+        // kolom 0 = bayangan sumbu u (a, b), kolom 1 = bayangan sumbu v (c, d); y layar menghadap ke bawah
+        mvp[0] = (2.0 * m[0] * k / vw).toFloat(); mvp[1] = (-2.0 * m[1] * k / vh).toFloat()
+        mvp[4] = (2.0 * m[2] * k / vw).toFloat(); mvp[5] = (-2.0 * m[3] * k / vh).toFloat()
         mvp[10] = 1f; mvp[12] = 2f * tx / vw - 1f; mvp[13] = 1f - 2f * ty / vh; mvp[15] = 1f
     }
 
@@ -426,12 +424,12 @@ internal class GlCompositor(private val env: CompEnv) {
         when (c.type) {
             "text" -> {
                 val tx = c.tx ?: return null
-                idx = rsIdx(l.s * l.sm * st.k)
+                idx = rsIdx(linMag(l.drawLin()) * st.k)
                 sg[0] = 1.0; sg[1] = l.ts; sg[2] = l.tw; sg[3] = tx.color.toDouble(); sg[4] = if (tx.bg) 1.0 else 0.0; a = tx.text; b = tx.font
             }
             "shape" -> {
                 val sh = c.sh ?: return null
-                idx = rsIdx(l.s * l.sm * st.k)
+                idx = rsIdx(linMag(l.drawLin()) * st.k)
                 sg[0] = 2.0; sg[1] = l.ss; sg[2] = l.sw; sg[3] = sh.asp; sg[4] = sh.fill.toDouble(); sg[5] = sh.stroke?.toDouble() ?: -1e12; a = sh.shape
             }
             else -> {

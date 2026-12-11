@@ -1,3 +1,60 @@
+# Gabungan: main (terbaru) + Fase 0 + Fase 1 bagian 1
+
+Dasar: versi Fase 1. Perubahan main yang dibuat selama Fase 1 dikerjakan ikut dimasukkan:
+- `Motion.kt` (preview bergerak kartu Continue), `MainActivity.kt` (morph kartu cover + liveFrame) diambil utuh dari main.
+- `Screens.kt`: tampilan home/kartu Continue 4:3, cache LruCache + thumbnail tajam `.hd`, `MotionStore.remove` dari main; `deleteAssets` aman (Fase 0) + hapus `.hd`; tombol hapus aset di pemilih media (Fase 0).
+- `Engine.kt`: transform matriks (Fase 1) + thumbnail import 960 px / `sharpThumb` (main).
+- `Editor.kt`: versi Fase 1, `findComponentActivity` dijadikan `internal` (dipakai `Motion.kt`).
+- File lain mengikuti Fase 1 (main tidak mengubahnya).
+
+---
+
+# Fase 1 (bagian 1): skala X/Y terpisah + skew
+
+## Model
+- `Base`/`Props` tambah `ar` (rasio tinggi/lebar) dan `skx`, `sky` (skew, derajat). **Lebar = `s`, tinggi = `s` × `ar`.** Proyek lama tidak berubah: `ar` = 1, skew = 0, jadi `s` tetap dibaca sebagai X = Y = s.
+  Dengan model ini semua kode lama yang hanya mengubah `s` (pinch, handle sudut, multi-select, Fit/Fill, migrasi) otomatis tetap proporsional meski objek sudah diregangkan.
+- `Affine.kt` (baru, murni tanpa Android): matriks 2x2 `R · K(skx, sky) · S(sx, sy)`, kali, kebalikan, dan dekomposisi QR (matriks -> s, ar, skx, r).
+- `ar`, `skx`, `sky` bisa di-keyframe (`keyedProps`), lewat jalur auto-keyframe yang sama dengan x/y/s/r/o.
+
+## Render dan interaksi
+- `Layer` membawa `ar`/`skx`/`sky`; `drawLin()` memasang efek transisi (putar/skala) DI LUAR transform layer. `Painter` (preview + export Canvas) memakai `Canvas.concat`, `GlCompositor.setMvp` memakai matriks yang sama; resolusi raster teks/shape mengikuti sumbu terpanjang.
+- Group: `composeGroupP` / `groupPoint`. Group seragam memakai jalur lama (eksak); group yang diregangkan atau di-skew menggabung matriks lalu menguraikannya lagi tanpa mengubah tampilan.
+- Ungroup (`bakeNode`): group statis seragam tetap jalur cepat; group beranimasi atau tidak seragam disampel (key `s`, `r`, `ar`, `skx`, `x`, `y`, `o` ditulis ulang, easing key anak dipertahankan).
+- Stage: hit-test, kotak seleksi (jajaran genjang bila diregangkan/di-skew), handle sudut, bounds multi-select, overlay crop, dan overlay mask/warp (`FxTf`) semuanya memakai matriks layer. Gestur pinch/handle tetap menskala proporsional.
+- `worldDeltaToLocal` memakai kebalikan matriks gabungan group (seret objek di dalam group yang diregangkan tetap mengikuti jari). `setAnchor` / `anchorFold` memakai sumbu X/Y sebenarnya.
+
+## UI
+- `TransformUI.kt`: rel inspektur klip dan panel objek/group sekarang: Left–right, Up–down, **Width**, **Height**, **Ratio** (gembok, default terkunci), Rotate, **Skew X**, **Skew Y**, **Reset** (hapus regangan dan skew), Opacity.
+  - Terkunci: mengubah lebar atau tinggi menskala keduanya, rasio terjaga (juga untuk multi-select, per objek).
+  - Terbuka: lebar dan tinggi berdiri sendiri (sisi yang tidak disentuh tidak berubah).
+  - Fit / Fill menetralkan regangan dan skew dulu.
+
+## Test
+`AffineTest`, `StretchTest`: matriks, dekomposisi, kompatibilitas proyek lama, keyframe `ar`, anchor, komposisi group, dan bake saat ungroup (posisi + matriks sama dengan sebelum ungroup).
+
+## Catatan
+Belum dikompilasi di lingkungan penulisan; kalau ada `e:` kirim lognya. Bagian Fase 1 lainnya (sistem efek, color, blend, efek dasar) belum dikerjakan.
+
+---
+
+# Fase 0: rapikan dulu
+
+## Yang berubah
+- **Fallback Canvas jujur.** `Fx.kt`: `needsGlFx`, `keyActive`, `warpActive`, `Project.usesGlOnlyFx()` (mask, key warna, warp hanya digambar jalur GL).
+  Preview: bila GL gagal dan proyek memakai efek itu, toast "Basic preview..." (throttle 4 dtk; juga saat membuka editor Mask/Key/Warp). `Editor.kt`, `FxUI.kt`.
+  Export: bila jatuh ke mode kompatibilitas, catatan progres menyebut efek yang dilewati, dan layar Done menampilkan peringatan (`ExportState.Done.warn`, `ExportBus.usedFallback`). `EngineExport.kt`, `Inspector.kt`. Jalur Canvas dipertahankan: tanpa itu export gagal total saat GL bermasalah.
+- **Tombol hapus aset** di halaman pilih media (`MediaPickerPage`): pilih aset, ketuk ikon tempat sampah, konfirmasi inline (Cancel / Delete N). Sample tidak bisa dihapus.
+  `AppState.deleteAssets` diperbaiki: file, proxy, dan thumbnail HANYA dihapus bila tidak dipakai proyek mana pun (sebelumnya file bisa terhapus padahal proyek masih memakainya). Bila masih dipakai, hanya entri pustaka yang hilang dan toast memberi tahu. `Components.kt`: `BK.Danger`.
+- **Unit test logika murni** (`app/src/test/...`): `setPropAt`, `resolveDrop`/`applyDrop`/`dropZone`, `Objects.kt` (group, ungroup, layer, duplikat, migrasi), `Fx.kt` (kunci, base, warp, pen, SDF), dan format proyek lama (decode JSON minimal + round trip).
+  Gradle: `testImplementation(junit)`, `unitTests.isReturnDefaultValues = true`. Workflow: langkah `gradle testDebugUnitTest` dengan `continue-on-error` (APK tetap hijau; hasil test ada di log dan artifact `test.log`).
+
+## Catatan
+Tidak ada toolchain di lingkungan penulisan: kode dan test di-review manual. Kalau ada `e:` atau test merah, kirim log-nya.
+Tidak ada field data baru (kecuali `ExportState.Done.warn`, state runtime saja); format proyek tidak berubah.
+
+---
+
 # CHANGES — engine preview/export Dinduy Splice
 
 Tidak ada toolchain di lingkungan penulisan: kode di-review manual sebagai compiler. Build via GitHub Actions; kalau ada `e:` di log, kirim balik.

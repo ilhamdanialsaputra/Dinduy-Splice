@@ -155,12 +155,7 @@ private fun project0(ed: EditorState, ids: List<String>, k: String): Double {
 @Composable
 private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: String?) {
     val cs = MaterialTheme.colorScheme
-    val arrange = PROPS.map { d ->
-        val moving = single != null && (ed.clipOf(single)?.kf?.get(d.k)?.let { a -> a.any { abs(it.v - a[0].v) > 1e-6 } } ?: false)
-        fun cur() = if (single != null) ed.objVal(single, d.k) else project0(ed, ids, d.k)
-        RailItem(d.k, OBJ_SHORT[d.k] ?: d.l, d.icon, moving, slider = RailSlider({ cur() }, d.min, d.max, d.step, OBJ_DEF[d.k],
-            { if (single != null) ed.setProp(single, d.k, it) else ed.setMulti(ids, d.k, it) }, { ed.commit() }, { d.f(cur()) })) {}
-    }
+    val arrange = transformItems(ed, ids, single)
     val manage = mutableListOf<RailItem>()
     manage += RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerControl(ed) }
     manage += RailItem("vis", "Visible", Icons.Rounded.Visibility) { VisLockControl(ed, ids) }

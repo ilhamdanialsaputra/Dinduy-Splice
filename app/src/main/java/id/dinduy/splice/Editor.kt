@@ -254,6 +254,8 @@ class EditorState(val app: AppState, first: Project) {
     var fxChecker by mutableStateOf(true)
     /** warp: tarik tetangga ikut (lembut), titik terpilih, tampilkan jaring */
     var warpSoft by mutableStateOf(true)
+    /** gembok proporsi ukuran (lebar/tinggi): terkunci = keduanya diskala bersama */
+    var sizeLock by mutableStateOf(true)
     var warpSel by mutableIntStateOf(-1)
     var warpNet by mutableStateOf(true)
 
@@ -276,7 +278,7 @@ class EditorState(val app: AppState, first: Project) {
     private var playJob: Job? = null; private var animJob: Job? = null; private var flingJob: Job? = null
 
     init {
-        engine.onFail = { android.os.Handler(android.os.Looper.getMainLooper()).post { glFailed = true } }
+        engine.onFail = { android.os.Handler(android.os.Looper.getMainLooper()).post { glFailed = true; warnBasicPreview() } }
         engine.onFirstFrame = { stageLive = true }
         engine.onPreparing = { b -> preparing = b }
         exportWatch = cscope.launch { ExportBus.state.collect { engine.setSuspended(it is ExportState.Run) } }
@@ -606,6 +608,8 @@ class EditorState(val app: AppState, first: Project) {
         val fw = bw * (1 - cl - cr); val fh = bh * (1 - ct - cb)
         val s = (if (fill) max(W / fw, H / fh) else min(W / fw, H / fh)).coerceIn(.02, 30.0)
         val ox = (cl - cr) / 2 * bw; val oy = (ct - cb) / 2 * bh; val r = Math.toRadians(valOf(c, "r", tl))
+        // Fit / Fill menghitung dari skala proporsional: regangan & skew dinetralkan dulu
+        setProps(id, listOf("ar" to 1.0, "skx" to 0.0, "sky" to 0.0))
         setProp(id, "s", s); setProp(id, "x", -(ox * cos(r) - oy * sin(r)) * s); setProp(id, "y", -(ox * sin(r) + oy * cos(r)) * s)
         hap.click(); commit()
     }
@@ -627,6 +631,14 @@ class EditorState(val app: AppState, first: Project) {
         if (isArmed(c) && isKeyable(c, k) && autoNoted.add(id)) Toasts.show("Auto-keyframe on for this clip")
         return false
     }
+    private var basicWarnAt = 0L
+    /** Preview jatuh ke jalur Canvas (GL gagal): mask, key warna, dan warp tidak digambar. Beri tahu user (throttle 4 dtk). */
+    fun warnBasicPreview(always: Boolean = false) {
+        if (!glFailed) return
+        if (!always && !project.usesGlOnlyFx()) return
+        val n = SystemClock.uptimeMillis()
+        if (n - basicWarnAt > 4000) { basicWarnAt = n; Toasts.show("Basic preview: masks, keying and warp are not shown on this device") }
+    }
     private var lockToastAt = 0L
     fun lockedToast() { val n = SystemClock.uptimeMillis(); if (n - lockToastAt > 1500) { lockToastAt = n; Toasts.show("Locked — unlock to edit"); hap.tick() } }
     /** nilai properti klip ATAU group di playhead */
@@ -637,7 +649,7 @@ class EditorState(val app: AppState, first: Project) {
         val avg = tops.map { objVal(it, k) }.average()
         for (id in tops) {
             val cur = objVal(id, k)
-            val nv = if (k == "s") cur * (v / avg.coerceAtLeast(1e-6)) else cur + (v - avg)
+            val nv = if (k == "s" || k == "ar") cur * (v / avg.coerceAtLeast(1e-6)) else cur + (v - avg)
             if (autoGuard(id, k)) continue
             project = setObjProp(project, id, k, nv, tc)
         }
@@ -1137,9 +1149,8 @@ class EditorState(val app: AppState, first: Project) {
             if (project.isLockedId(l.c.id) && only == null) { /* tetap bisa dipilih: aksi edit yang menolak */ }
             painter.frameOf(l, W, H, fr5)   // bingkai terlihat (crop) — area yang terpotong tembus
             val x = lx0 - (l.x + l.dx).toFloat(); val y = ly0 - (l.y + l.dy).toFloat()
-            val a = -Math.toRadians(l.r + l.dr); val cs = cos(a).toFloat(); val sn = sin(a).toFloat()
-            val rx = x * cs - y * sn; val ry = x * sn + y * cs; val sc = (l.s * l.sm).toFloat().coerceAtLeast(1e-4f)
-            val ux = rx / sc; val uy = ry / sc
+            val inv = linInv(l.drawLin()) ?: continue
+            val ux = (inv[0] * x + inv[2] * y).toFloat(); val uy = (inv[1] * x + inv[3] * y).toFloat()
             if (ux >= fr5[0] && ux <= fr5[2] && uy >= fr5[1] && uy <= fr5[3]) return l
         }
         return null
@@ -1152,11 +1163,11 @@ class EditorState(val app: AppState, first: Project) {
         var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE; var any = false
         for (l in renderFrame(project, t)) {
             if (!inScope(l) || itemOf(l) !in want) continue
-            painter.frameOf(l, W, H, fr5); val sc = (l.s * l.sm).toFloat(); val th = Math.toRadians(l.r + l.dr); val cs = cos(th).toFloat(); val sn = sin(th).toFloat()
+            painter.frameOf(l, W, H, fr5); val lm = l.drawLin()
             val cx = (l.x + l.dx).toFloat(); val cy = (l.y + l.dy).toFloat()
             for (i in 0..3) {
-                val px = (if (i % 2 == 0) fr5[0] else fr5[2]) * sc; val py = (if (i < 2) fr5[1] else fr5[3]) * sc
-                val wx = cx + px * cs - py * sn; val wy = cy + px * sn + py * cs
+                val px = (if (i % 2 == 0) fr5[0] else fr5[2]).toDouble(); val py = (if (i < 2) fr5[1] else fr5[3]).toDouble()
+                val (ox, oy) = linApply(lm, px, py); val wx = cx + ox.toFloat(); val wy = cy + oy.toFloat()
                 x0 = min(x0, wx); y0 = min(y0, wy); x1 = max(x1, wx); y1 = max(y1, wy); any = true
             }
         }
@@ -1284,13 +1295,17 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val (cbw, cbh) = painter.boxOf(cropLayer, W, H)
                 drawCropOverlay(cropLayer, cbw, cbh, g, cropCp, ed.cropActive, ed.cropSnap, primary, tertiary)
             } else if (l != null) {
-                painter.frameOf(l, W, H, ed.fr5); val sk = l.s.toFloat() * k
-                val fx0 = ed.fr5[0] * sk; val fy0 = ed.fr5[1] * sk; val fx1 = ed.fr5[2] * sk; val fy1 = ed.fr5[3] * sk; val ww = fx1 - fx0; val hh = fy1 - fy0
-                withTransform({ translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); rotate(l.r.toFloat(), Offset.Zero) }) {
+                painter.frameOf(l, W, H, ed.fr5); val lm = l.lin()
+                // kolom matriks dinormalkan: kotak digambar dalam px layar, bentuk (regang / skew / putar) mengikuti matriks layer
+                val n1 = hypot(lm[0], lm[1]).coerceAtLeast(1e-6); val n2 = hypot(lm[2], lm[3]).coerceAtLeast(1e-6)
+                val nm = androidx.compose.ui.graphics.Matrix().apply { values[0] = (lm[0] / n1).toFloat(); values[1] = (lm[1] / n1).toFloat(); values[4] = (lm[2] / n2).toFloat(); values[5] = (lm[3] / n2).toFloat() }
+                val skx = n1.toFloat() * k; val sky = n2.toFloat() * k
+                val fx0 = ed.fr5[0] * skx; val fy0 = ed.fr5[1] * sky; val fx1 = ed.fr5[2] * skx; val fy1 = ed.fr5[3] * sky; val ww = fx1 - fx0; val hh = fy1 - fy0
+                withTransform({ translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); transform(nm) }) {
                     drawRect(primary, Offset(fx0, fy0), Size(ww, hh), style = Stroke(2.5.dp.toPx()))
                 }
-                val ra = Math.toRadians(l.r)
-                val hw0 = clampHandle(g.cx + l.x.toFloat() * k + (fx1 * cos(ra) - fy1 * sin(ra)).toFloat(), g.cy + l.y.toFloat() * k + (fx1 * sin(ra) + fy1 * cos(ra)).toFloat(), vw0, vh0, 20.dp.toPx())
+                val (hox, hoy) = linApply(lm, ed.fr5[2].toDouble(), ed.fr5[3].toDouble())
+                val hw0 = clampHandle(g.cx + l.x.toFloat() * k + (hox * k).toFloat(), g.cy + l.y.toFloat() * k + (hoy * k).toFloat(), vw0, vh0, 20.dp.toPx())
                 withTransform({ translate(hw0.x, hw0.y); rotate(l.r.toFloat(), Offset.Zero) }) {
                     val hc = Offset.Zero; drawCircle(primary, 17.dp.toPx(), hc)
                     val a = 6.dp.toPx(); val sw = 2.dp.toPx()
@@ -1404,8 +1419,8 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 else {
                     val l = ed.layerOf(single)
                     if (l != null) { val W = ed.project.canvas.w.toFloat(); val H = ed.project.canvas.h.toFloat(); ed.painter.frameOf(l, W, H, ed.fr5)
-                        val a = Math.toRadians(l.r); val lx = ed.fr5[2] * l.s.toFloat() * k; val ly = ed.fr5[3] * l.s.toFloat() * k
-                        hx = g.cx + l.x.toFloat() * k + (lx * cos(a) - ly * sin(a)).toFloat(); hy = g.cy + l.y.toFloat() * k + (lx * sin(a) + ly * cos(a)).toFloat()
+                        val (hox, hoy) = linApply(l.lin(), ed.fr5[2].toDouble(), ed.fr5[3].toDouble())
+                        hx = g.cx + l.x.toFloat() * k + (hox * k).toFloat(); hy = g.cy + l.y.toFloat() * k + (hoy * k).toFloat()
                     } else { hx = -1e6f; hy = -1e6f }
                 }
                 val hcl = clampHandle(hx, hy, vs.width.toFloat(), vs.height.toFloat(), 20f * dn)

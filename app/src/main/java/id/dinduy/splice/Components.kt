@@ -68,7 +68,7 @@ fun MorphSurface(
     Box(modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(col).then(click), align, content = content)
 }
 
-enum class BK { Primary, Tonal, Pc, Out, On }
+enum class BK { Primary, Tonal, Pc, Out, On, Danger }
 enum class BS { Md, Sm, Xl }
 
 @Composable
@@ -76,7 +76,7 @@ fun Btn(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: 
     val c = MaterialTheme.colorScheme
     val (bg, fg) = when (kind) {
         BK.Primary -> c.primary to c.onPrimary; BK.Tonal -> c.secondaryContainer to c.onSecondaryContainer; BK.Pc -> c.primaryContainer to c.onPrimaryContainer
-        BK.Out -> Color.Transparent to c.onSurface; BK.On -> c.tertiary to c.surface
+        BK.Out -> Color.Transparent to c.onSurface; BK.On -> c.tertiary to c.surface; BK.Danger -> c.error to c.onError
     }
     val (h, rr, fs, px) = when (size) { BS.Md -> listOf(56, 28, 16, 24); BS.Sm -> listOf(40, 20, 14, 18); BS.Xl -> listOf(88, 44, 22, 40) }
     val pressedR = if (size == BS.Xl) 28 else 16

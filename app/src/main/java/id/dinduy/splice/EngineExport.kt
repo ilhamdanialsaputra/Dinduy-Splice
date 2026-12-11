@@ -52,13 +52,15 @@ sealed interface ExportState {
         val p: Float, val phase: ExportPhase = ExportPhase.Preparing, val etaMs: Long = -1L,
         val note: String? = null, val elapsedMs: Long = 0L,
     ) : ExportState
-    data class Done(val uri: String, val name: String) : ExportState
+    data class Done(val uri: String, val name: String, val warn: String? = null) : ExportState
     data class Fail(val msg: String) : ExportState
 }
 
 object ExportBus {
     val state = MutableStateFlow<ExportState>(ExportState.Idle)
     @Volatile var cancelFlag = false
+    /** true bila export terakhir jatuh ke jalur Canvas (mask, key warna, dan warp tidak ikut tergambar) */
+    @Volatile var usedFallback = false
     @Volatile var abortHook: (() -> Unit)? = null
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     fun requestCancel() { cancelFlag = true; try { abortHook?.invoke() } catch (e: Throwable) { } }
@@ -291,7 +293,7 @@ private class ExportSession(
     fun heartbeat() { publish(curPhase, progMax, true) }
 
     fun run(): Uri {
-        Perf.exporting = true; ExportBus.cancelFlag = false
+        Perf.exporting = true; ExportBus.cancelFlag = false; ExportBus.usedFallback = false
         Diag.exportLog("mulai ${p.name} res=$res fps=$fps")
         var tmp: File? = null
         try {
@@ -299,14 +301,14 @@ private class ExportSession(
             prepare()
             var attempt = 0
             while (true) {
-                try { tmp = encode(attempt == 1); break }
+                try { if (attempt == 1) ExportBus.usedFallback = true; tmp = encode(attempt == 1); break }
                 catch (e: Throwable) {
                     if (e is CancellationException || ExportBus.cancelFlag) throw e
                     if (e is ExportException && e.fatal) throw e
                     Diag.warn("export attempt $attempt gagal", e); Diag.exportLog("attempt $attempt gagal: ${e.message}")
                     if (attempt == 1) throw e
                     attempt++
-                    note = "Switched to compatibility mode (slower)"
+                    note = if (p.usesGlOnlyFx()) "Compatibility mode: masks, keying and warp are skipped" else "Switched to compatibility mode (slower)"
                     progMax = max(progMax, 0.08f); publish(ExportPhase.Preparing, progMax, true)
                 }
             }
@@ -700,7 +702,8 @@ class ExportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     nm.notify(NOTIF_ID, notif("${run.phase.name} $pc%", pc))
                 }
             }
-            ExportBus.state.value = ExportState.Done(uri.toString(), p.name)
+            val warn = if (ExportBus.usedFallback && p.usesGlOnlyFx()) "Exported in compatibility mode: masks, color keying and warp are not applied in this video." else null
+            ExportBus.state.value = ExportState.Done(uri.toString(), p.name, warn)
             nm.notify(NOTIF_ID + 1, notif("Export finished", 100, false, uri)); Result.success()
         } catch (e: CancellationException) {
             Diag.exportLog("dibatalkan setelah ${(SystemClock.elapsedRealtime() - t0) / 1000}s")

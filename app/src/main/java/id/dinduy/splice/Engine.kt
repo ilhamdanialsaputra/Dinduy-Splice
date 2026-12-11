@@ -82,7 +82,17 @@ class Layer(
     var cp: DoubleArray? = null,
     /** efek gambar (mask / key / warp) yang sudah dievaluasi, atau null. `var`: mode edit preview mematikan sebagian (lihat PreviewEngine). */
     var fx: FxFrame? = null,
-)
+    /** rasio skala Y/X (1 = proporsional) dan skew X/Y (derajat), sudah dikomposisi dengan group leluhur */
+    var ar: Double = 1.0, var skx: Double = 0.0, var sky: Double = 0.0,
+) {
+    /** Matriks linear layer (tanpa efek transisi): R · K(skx, sky) · S(s, s·ar). */
+    fun lin(): DoubleArray = linOf(s, s * ar, skx, sky, r)
+    /** Matriks linear akhir untuk digambar: efek transisi (putar `dr`, skala `sm`) dikerjakan DI LUAR transform layer. */
+    fun drawLin(): DoubleArray {
+        val l0 = lin(); if (dr == 0.0 && sm == 1.0) return l0
+        return linMul(linOf(sm.coerceAtLeast(1e-4), sm.coerceAtLeast(1e-4), 0.0, 0.0, dr), l0)
+    }
+}
 
 private class RCtx(val cw: Double) { val out = ArrayList<Layer>(); val keys = ArrayList<IntArray>() }
 
@@ -148,12 +158,13 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 return@forEachIndexed
             }
             var q = anchorFold(c, propsAt(c, tl))
-            for (k in parents.indices.reversed()) { val (g, gp) = parents[k]; val q2 = composeGroup(g, gp, q.x, q.y, q.s, q.r, q.o); q = Props(q2.x, q2.y, q2.s, q2.r, q.o) }
+            for (k in parents.indices.reversed()) { val (g, gp) = parents[k]; q = composeGroupP(g, gp, q) }
             val src = c.m?.let { min(it.srcDur, c.inn + tl * c.speed) } ?: 0.0
             ctx.out.add(Layer(c, q.x, q.y, q.s, q.r, q.o, dx, dy, dr, sm, clip, 0, tl, src,
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
-                cp = if (c.type == "media") cropAt(c, tl) else null, fx = if (c.type == "media") fxAt(c, tl) else null))
+                cp = if (c.type == "media") cropAt(c, tl) else null, fx = if (c.type == "media") fxAt(c, tl) else null,
+                ar = q.ar, skx = q.skx, sky = q.sky))
             ctx.keys.add(key)
         }
     }
@@ -472,7 +483,7 @@ class Painter {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG); private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val bmpP = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val tmp = Path(); private val rect = RectF(); private val dst = RectF()
+    private val tmp = Path(); private val rect = RectF(); private val dst = RectF(); private val mtx = android.graphics.Matrix()
     private fun pathOf(k: String) = paths.getOrPut(k) { Path().also { SHAPES[k]!!.build(it) } }
 
     private val faces = HashMap<String, Typeface>()
@@ -507,7 +518,7 @@ class Painter {
         val (bw, bh) = boxOf(l, W, H)
         cv.save()
         cv.translate(W / 2 + (l.x + l.dx).toFloat(), H / 2 + (l.y + l.dy).toFloat())
-        cv.rotate((l.r + l.dr).toFloat()); val sc = (l.s * l.sm).toFloat().coerceAtLeast(1e-4f); cv.scale(sc, sc)
+        val dl = l.drawLin(); mtx.setValues(floatArrayOf(dl[0].toFloat(), dl[2].toFloat(), 0f, dl[1].toFloat(), dl[3].toFloat(), 0f, 0f, 0f, 1f)); cv.concat(mtx)
         if (l.o < .999) cv.saveLayerAlpha(null, (l.o.coerceIn(0.0, 1.0) * 255).roundToInt())
         when (val k = l.clip) {
             is Circ -> { tmp.reset(); tmp.addCircle(0f, 0f, (k.pct / 100 * sqrt((bw * bw + bh * bh) / 2.0)).toFloat().coerceAtLeast(0f), Path.Direction.CW); cv.clipPath(tmp) }

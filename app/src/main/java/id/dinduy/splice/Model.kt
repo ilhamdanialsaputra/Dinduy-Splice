@@ -22,7 +22,8 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 
 @Serializable data class Ease(val t: String = "bezier", val p: List<Double> = E_STD, val z: Double = .45)
 @Serializable data class Kf(val t: Double, val v: Double, val ease: Ease = Ease())
-@Serializable data class Base(val x: Double = 0.0, val y: Double = 0.0, val s: Double = 1.0, val r: Double = 0.0, val o: Double = 1.0)
+/** Transform dasar. `s` = skala X; skala Y = s · ar (ar = rasio, 1 = proporsional); skx/sky = skew (derajat). Field baru punya default, proyek lama tetap terbaca. */
+@Serializable data class Base(val x: Double = 0.0, val y: Double = 0.0, val s: Double = 1.0, val r: Double = 0.0, val o: Double = 1.0, val ar: Double = 1.0, val skx: Double = 0.0, val sky: Double = 0.0)
 @Serializable data class Trans(val type: String, val dur: Double)
 @Serializable data class MediaRef(
     val kind: String, val path: String? = null, val thumb: String? = null, val hue: Int = 0, val label: String = "",
@@ -228,6 +229,7 @@ fun evalEase(e: Ease?, u0: Double): Double {
 
 fun baseOf(c: Clip, k: String): Double = when (k) {
     "x" -> c.base.x; "y" -> c.base.y; "s" -> c.base.s; "r" -> c.base.r; "o" -> c.base.o
+    "ar" -> c.base.ar; "skx" -> c.base.skx; "sky" -> c.base.sky
     "ts" -> c.tx?.size ?: 0.0; "tw" -> c.tx?.weight ?: 0.0; "ss" -> c.sh?.size ?: 0.0; "sw" -> c.sh?.sw ?: 0.0
     "cl" -> c.m?.cl ?: 0.0; "ct" -> c.m?.ct ?: 0.0; "cr" -> c.m?.cr ?: 0.0; "cb" -> c.m?.cb ?: 0.0; "cq" -> c.m?.cq ?: 0.0
     "v" -> c.au.vol
@@ -243,10 +245,13 @@ fun evalProp(c: Clip, k: String, tl: Double): Double {
     return p.v + (q.v - p.v) * evalEase(p.ease, u)
 }
 
-data class Props(val x: Double, val y: Double, val s: Double, val r: Double, val o: Double)
-fun propsAt(c: Clip, tl: Double) = Props(evalProp(c, "x", tl), evalProp(c, "y", tl), evalProp(c, "s", tl), evalProp(c, "r", tl), evalProp(c, "o", tl))
+data class Props(val x: Double, val y: Double, val s: Double, val r: Double, val o: Double, val ar: Double = 1.0, val skx: Double = 0.0, val sky: Double = 0.0)
+fun propsAt(c: Clip, tl: Double) = Props(evalProp(c, "x", tl), evalProp(c, "y", tl), evalProp(c, "s", tl), evalProp(c, "r", tl), evalProp(c, "o", tl),
+    evalProp(c, "ar", tl), evalProp(c, "skx", tl), evalProp(c, "sky", tl))
 
 val KP = listOf("x", "y", "s", "r", "o")
+/** Regangan & skew: keyable seperti KP, tetapi default-nya netral sehingga klip lama tidak punya key baru sampai disentuh. */
+val KS = listOf("ar", "skx", "sky")
 /** Properti crop (kiri, atas, kanan, bawah, sudut): keyable, jadi crop bisa dianimasikan seperti x/y/s/r/o. */
 val CK = listOf("cl", "ct", "cr", "cb", "cq")
 fun xpFor(c: Clip) = when (c.type) {
@@ -255,12 +260,13 @@ fun xpFor(c: Clip) = when (c.type) {
     else -> emptyList()
 }
 /** Klip audio murni hanya punya satu properti animasi: volume ("v"). Klip lain: transform + ekstra (+ volume untuk video). */
-fun keyedProps(c: Clip) = if (c.isAudioOnly) xpFor(c) else KP + xpFor(c)
+fun keyedProps(c: Clip) = if (c.isAudioOnly) xpFor(c) else KP + KS + xpFor(c)
 fun valOf(c: Clip, k: String, tl: Double) = evalProp(c, k, tl)
 
 fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
     "x" -> c.copy(base = c.base.copy(x = v)); "y" -> c.copy(base = c.base.copy(y = v))
     "s" -> c.copy(base = c.base.copy(s = v)); "r" -> c.copy(base = c.base.copy(r = v)); "o" -> c.copy(base = c.base.copy(o = v))
+    "ar" -> c.copy(base = c.base.copy(ar = v)); "skx" -> c.copy(base = c.base.copy(skx = v)); "sky" -> c.copy(base = c.base.copy(sky = v))
     "ts" -> c.copy(tx = c.tx?.copy(size = v)); "tw" -> c.copy(tx = c.tx?.copy(weight = v))
     "ss" -> c.copy(sh = c.sh?.copy(size = v)); "sw" -> c.copy(sh = c.sh?.copy(sw = v))
     "cl" -> c.copy(m = c.m?.copy(cl = v)); "ct" -> c.copy(m = c.m?.copy(ct = v)); "cr" -> c.copy(m = c.m?.copy(cr = v))

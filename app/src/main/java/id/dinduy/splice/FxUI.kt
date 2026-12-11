@@ -179,6 +179,7 @@ fun openFx(ed: EditorState, id: String, mode: String) {
     val c = ed.clipOf(id) ?: return; val m = c.m ?: return
     if (c.type != "media" || m.kind == "audio") return
     if (ed.playing) ed.pause()
+    ed.warnBasicPreview(true)
     if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2))
     ed.sel = ClipSel(id)
     // Mask / Key yang belum aktif cuma punya SATU item (Shape / Method): buka langsung supaya pilihannya terlihat, bukan satu ubin kesepian.
@@ -376,13 +377,15 @@ private fun warpItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
 
 /** Transformasi layer media: ruang lokal (px kotak, pusat = 0,0) <-> layar. */
 internal class FxTf(lay: Layer, g: StageGeo) {
-    val sc = (lay.s * lay.sm).toFloat().coerceAtLeast(1e-4f) * g.k
-    private val th = Math.toRadians(lay.r + lay.dr); val cs = cos(th).toFloat(); val sn = sin(th).toFloat()
+    private val m = lay.drawLin(); private val k = g.k.toDouble()
+    private val inv = linInv(m) ?: linId()
+    /** skala rata-rata layar (akar |det|) untuk ukuran ambang / handle; tepat untuk layer proporsional */
+    val sc = sqrt(abs(linDet(m))).toFloat().coerceAtLeast(1e-4f) * g.k
     val ox = g.cx + (lay.x + lay.dx).toFloat() * g.k; val oy = g.cy + (lay.y + lay.dy).toFloat() * g.k
-    fun sx(lx: Float, ly: Float) = ox + (lx * cs - ly * sn) * sc
-    fun sy(lx: Float, ly: Float) = oy + (lx * sn + ly * cs) * sc
-    fun lx(px: Float, py: Float) = ((px - ox) * cs + (py - oy) * sn) / sc
-    fun ly(px: Float, py: Float) = (-(px - ox) * sn + (py - oy) * cs) / sc
+    fun sx(lx: Float, ly: Float) = ox + ((m[0] * lx + m[2] * ly) * k).toFloat()
+    fun sy(lx: Float, ly: Float) = oy + ((m[1] * lx + m[3] * ly) * k).toFloat()
+    fun lx(px: Float, py: Float): Float { val dx = (px - ox) / k; val dy = (py - oy) / k; return (inv[0] * dx + inv[2] * dy).toFloat() }
+    fun ly(px: Float, py: Float): Float { val dx = (px - ox) / k; val dy = (py - oy) / k; return (inv[1] * dx + inv[3] * dy).toFloat() }
     fun s(lx: Float, ly: Float) = Offset(sx(lx, ly), sy(lx, ly))
 }
 

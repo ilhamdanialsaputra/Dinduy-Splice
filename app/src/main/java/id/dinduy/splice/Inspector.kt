@@ -74,6 +74,8 @@ import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Palette
@@ -155,6 +157,9 @@ val PROPS = listOf(
     PropDef("o", "Opacity", 0.0, 1.0, .01, Icons.Rounded.Opacity) { (it * 100).roundToInt().toString() + "%" },
 )
 val XPD: Map<String, PropDef> = listOf(
+    PropDef("ar", "Height ratio", AR_MIN, AR_MAX, .01, Icons.Rounded.Height) { String.format(java.util.Locale.US, "%.2f×", it) },
+    PropDef("skx", "Skew X", -SKEW_MAX, SKEW_MAX, 1.0, Icons.Rounded.FormatItalic) { it.roundToInt().toString() + "°" },
+    PropDef("sky", "Skew Y", -SKEW_MAX, SKEW_MAX, 1.0, Icons.Rounded.Height) { it.roundToInt().toString() + "°" },
     PropDef("ts", "Text size", 24.0, 400.0, 2.0, Icons.Rounded.TextFields) { it.roundToInt().toString() + "px" },
     PropDef("tw", "Text weight", 100.0, 900.0, 50.0, Icons.Rounded.Tune) { it.roundToInt().toString() },
     PropDef("ss", "Shape size", 40.0, 1400.0, 5.0, Icons.Rounded.OpenInFull) { it.roundToInt().toString() + "px" },
@@ -479,7 +484,11 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
         LaunchedEffect(tf.value.text) { if (tf.value.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.value.text)) }; delay(600); ed.commit() } }
         LaunchedEffect(Unit) { if (focus) { delay(500); runCatching { fr.requestFocus() } } }
     }
-    val arrange = if (c.isAudioOnly) listOf(propItem(ed, id, XPD["v"]!!, c)) else PROPS.map { propItem(ed, id, it, c) }
+    val arrange = if (c.isAudioOnly) listOf(propItem(ed, id, XPD["v"]!!, c)) else transformItems(ed, listOf(id), id) { k ->
+        val seg: () -> Int = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, k, ed.tc - cc.start) }
+        val open: (Int) -> Unit = { sg -> openCurve(ed, id, k, sg) }
+        Pair(seg, open)
+    }
     val style: List<RailItem> = when (type) {
         "text" -> {
             val t = c.tx!!
@@ -1216,7 +1225,8 @@ fun ExportPanel(ed: EditorState) {
         scope.launch { ed.app.repo.save(ed.project); ExportWorker.start(ctx, ed.project.id, res, fps) }
     }
     val s = if (st is ExportState.Run) 1 else if (st is ExportState.Done) 2 else 0
-    val h by animateDpAsState(if (s == 0) 88.dp else 200.dp, m.spatial(3), label = "xh"); val r by animateDpAsState(if (s == 0) 44.dp else 36.dp, m.spatial(3), label = "xr")
+    val warnH = (st as? ExportState.Done)?.warn != null
+    val h by animateDpAsState(if (s == 0) 88.dp else if (warnH) 260.dp else 200.dp, m.spatial(3), label = "xh"); val r by animateDpAsState(if (s == 0) 44.dp else 36.dp, m.spatial(3), label = "xr")
     val bg by animateColorAsState(when (s) { 0 -> cs.primary; 1 -> cs.surfaceContainerHigh; else -> cs.primaryContainer }, tween(400), label = "xb")
     val fg = when (s) { 0 -> cs.onPrimary; 1 -> cs.onSurface; else -> cs.onPrimaryContainer }
     Column(Modifier.fillMaxSize()) {
@@ -1248,6 +1258,7 @@ fun ExportPanel(ed: EditorState) {
                                 Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                     Ic(Icons.Rounded.CheckCircle, size = 36.dp); Text(((dn?.name ?: p.name)) + ".mp4", Modifier.weight(1f), fontWeight = FontWeight(700), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
+                                dn?.warn?.let { Text(it, Modifier.padding(bottom = 12.dp), fontSize = 13.sp, fontWeight = FontWeight(600), color = cs.onPrimaryContainer) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Btn("Save", { Toasts.show("Saved to Movies/DinduySplice") }, Modifier.weight(1f), icon = Icons.Rounded.Download)
                                     Btn("Share", {

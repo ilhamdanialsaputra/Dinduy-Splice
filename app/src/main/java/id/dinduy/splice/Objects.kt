@@ -57,8 +57,8 @@ fun Project.leafRows(): List<List<Clip>> = leafCacheOf(this).rows
 /** Anchor klip daun dilipat ke posisi: (x, y) = posisi pusat konten. */
 fun anchorFold(c: Clip, pr: Props): Props {
     if (c.type == GROUP || (c.ax == 0.0 && c.ay == 0.0)) return pr
-    val a = Math.toRadians(pr.r); val cs = cos(a); val sn = sin(a)
-    return Props(pr.x - pr.s * (cs * c.ax - sn * c.ay), pr.y - pr.s * (sn * c.ax + cs * c.ay), pr.s, pr.r, pr.o)
+    val (ox, oy) = linApply(linOf(pr), c.ax, c.ay)
+    return pr.copy(x = pr.x - ox, y = pr.y - oy)
 }
 
 /** Terapkan transform group `g` (props `gp` pada waktu lokal group) ke node: dunia = a + g.xy + s·R(r)·(q − a). Opacity DIKALIKAN. */
@@ -66,6 +66,23 @@ fun composeGroup(g: Clip, gp: Props, x: Double, y: Double, s: Double, r: Double,
     val a = Math.toRadians(gp.r); val cs = cos(a) * gp.s; val sn = sin(a) * gp.s
     val dx = x - g.ax; val dy = y - g.ay
     return Props(g.ax + gp.x + cs * dx - sn * dy, g.ay + gp.y + sn * dx + cs * dy, s * gp.s, r + gp.r, o * gp.o)
+}
+
+/** Titik (x, y) di ruang container group `g` -> ruang induknya: a + g.xy + L·(q − a), L = transform group (skala X/Y, skew, rotasi). */
+fun groupPoint(g: Clip, gp: Props, x: Double, y: Double): Pair<Double, Double> {
+    val (ox, oy) = linApply(linOf(gp), x - g.ax, y - g.ay)
+    return (g.ax + gp.x + ox) to (g.ay + gp.y + oy)
+}
+
+/**
+ * Terapkan transform group `g` ke props node `q` (opacity TIDAK dikalikan; pemanggil yang mengurus). Transform seragam memakai jalur lama (eksak);
+ * bila group atau node diregangkan / di-skew, matriks digabung lalu diuraikan kembali (R · K(skx) · S) tanpa mengubah tampilan.
+ */
+fun composeGroupP(g: Clip, gp: Props, q: Props): Props {
+    val (nx, ny) = groupPoint(g, gp, q.x, q.y)
+    if (gp.isUniform() && q.isUniform()) return Props(nx, ny, q.s * gp.s, q.r + gp.r, q.o)
+    val d = linDecompose(linMul(linOf(gp), linOf(q)), q.r + gp.r)
+    return Props(nx, ny, d.s, d.r, q.o, d.ar, d.skx, 0.0)
 }
 
 /** Group-group di scope (terluar -> terdalam) beserta props-nya pada waktu GLOBAL t. */
@@ -105,14 +122,21 @@ fun parentScaleRot(p: Project, scope: List<String>, t: Double): Pair<Double, Dou
 
 /** Geseran di ruang dunia (px kanvas) -> geseran di ruang container scope. */
 fun worldDeltaToLocal(p: Project, scope: List<String>, t: Double, dx: Double, dy: Double): Pair<Double, Double> {
-    val (s, r) = parentScaleRot(p, scope, t); val a = -Math.toRadians(r); val cs = cos(a); val sn = sin(a); val k = 1.0 / s.coerceAtLeast(1e-6)
-    return k * (cs * dx - sn * dy) to k * (sn * dx + cs * dy)
+    val inv = linInv(parentLin(p, scope, t)) ?: return 0.0 to 0.0
+    return linApply(inv, dx, dy)
+}
+
+/** Matriks linear gabungan semua group di scope (terluar · ... · terdalam) pada waktu global t. */
+fun parentLin(p: Project, scope: List<String>, t: Double): DoubleArray {
+    var m = linId()
+    for ((_, gp) in scopeFrames(p, scope, t)) m = linMul(m, linOf(gp))
+    return m
 }
 
 /** Titik (x, y) di ruang container scope -> ruang dunia (kanvas) pada waktu global t. */
 fun worldPoint(p: Project, scope: List<String>, t: Double, x0: Double, y0: Double): Pair<Double, Double> {
     var x = x0; var y = y0
-    for ((g, gp) in scopeFrames(p, scope, t).reversed()) { val q = composeGroup(g, gp, x, y, 1.0, 0.0, 1.0); x = q.x; y = q.y }
+    for ((g, gp) in scopeFrames(p, scope, t).reversed()) { val q = groupPoint(g, gp, x, y); x = q.first; y = q.second }
     return x to y
 }
 
@@ -150,14 +174,12 @@ fun setLocked(p: Project, ids: List<String>, v: Boolean): Project { var q = p; f
  * Untuk group: pindahkan pivot (offset dikompensasi: T2 = T + (A − A2) + M(A2 − A)).
  */
 fun setAnchor(c: Clip, ax: Double, ay: Double, tl: Double): Clip {
-    val animated = listOf("x", "y", "s", "r").any { !c.kf[it].isNullOrEmpty() }
+    val animated = listOf("x", "y", "s", "r", "ar", "skx", "sky").any { !c.kf[it].isNullOrEmpty() }
     if (animated) return c.copy(ax = ax, ay = ay)
-    val a = Math.toRadians(c.base.r); val cs = cos(a); val sn = sin(a); val dx = ax - c.ax; val dy = ay - c.ay
-    if (c.type == GROUP) {
-        val m = c.base.s
-        return c.copy(ax = ax, ay = ay, base = c.base.copy(x = c.base.x - dx + m * (cs * dx - sn * dy), y = c.base.y - dy + m * (sn * dx + cs * dy)))
-    }
-    return c.copy(ax = ax, ay = ay, base = c.base.copy(x = c.base.x + c.base.s * (cs * dx - sn * dy), y = c.base.y + c.base.s * (sn * dx + cs * dy)))
+    val dx = ax - c.ax; val dy = ay - c.ay
+    val (mx, my) = linApply(linOf(Props(0.0, 0.0, c.base.s, c.base.r, 1.0, c.base.ar, c.base.skx, c.base.sky)), dx, dy)
+    if (c.type == GROUP) return c.copy(ax = ax, ay = ay, base = c.base.copy(x = c.base.x - dx + mx, y = c.base.y - dy + my))
+    return c.copy(ax = ax, ay = ay, base = c.base.copy(x = c.base.x + mx, y = c.base.y + my))
 }
 
 /** Durasi klip (batas aman): minimal .2 dtk, maksimal sisa sumber media & tidak menabrak klip berikutnya di baris container yang sama. */
@@ -212,55 +234,64 @@ private fun easeAt(list: List<Kf>?, t: Double): Ease? = list?.firstOrNull { abs(
 private fun bakeNode(n: Clip, g: Clip, shift: Double): Clip {
     val isG = n.type == GROUP
     fun real(pr: Props): Pair<Double, Double> { val f = anchorFold(n, pr); return if (isG) (n.ax + f.x) to (n.ay + f.y) else f.x to f.y }
-    fun place(px: Double, py: Double, gp: Props): Pair<Double, Double> {
-        val a = Math.toRadians(gp.r); val cs = cos(a) * gp.s; val sn = sin(a) * gp.s; val dx = px - g.ax; val dy = py - g.ay
-        return (g.ax + gp.x + cs * dx - sn * dy) to (g.ay + gp.y + sn * dx + cs * dy)
-    }
-    /** posisi dasar baru dari posisi-nyata baru (balik dari [real]) */
-    fun back(qx: Double, qy: Double, s2: Double, r2: Double): Pair<Double, Double> {
+    /** posisi dasar baru dari posisi-nyata baru (balik dari [real]); `lin` = matriks akhir node */
+    fun back(qx: Double, qy: Double, lin: DoubleArray): Pair<Double, Double> {
         if (isG) return (qx - n.ax) to (qy - n.ay)
-        val a = Math.toRadians(r2); val cs = cos(a); val sn = sin(a)
-        return (qx + s2 * (cs * n.ax - sn * n.ay)) to (qy + s2 * (sn * n.ax + cs * n.ay))
+        val (ox, oy) = linApply(lin, n.ax, n.ay)
+        return (qx + ox) to (qy + oy)
+    }
+    /** Props akhir node (di ruang induk group) untuk props node `pr` dan props group `gp`; opacity dikalikan. */
+    fun baked(pr: Props, gp: Props): Props {
+        val rl = real(pr); val q = groupPoint(g, gp, rl.first, rl.second)
+        val d = linDecompose(linMul(linOf(gp), linOf(pr)), pr.r + gp.r)
+        val lin = linOf(d.s, d.s * d.ar, d.skx, 0.0, d.r)
+        val b = back(q.first, q.second, lin)
+        return Props(b.first, b.second, d.s, d.r, pr.o * gp.o, d.ar, d.skx, 0.0)
     }
     val static = g.kf.values.all { it.isEmpty() }
     val kf = n.kf.toMutableMap()
-    if (static) {
-        val gp = propsAt(g, 0.0)
+    val gp0 = propsAt(g, 0.0)
+    if (static && gp0.isUniform()) {
+        // group statis & seragam: s dikali, r ditambah, ar / skew tidak berubah; waktu & easing key anak terjaga
+        val gp = gp0
         fun mapK(k: String, f: (Double) -> Double) { val l = kf[k]; if (!l.isNullOrEmpty()) kf[k] = l.map { it.copy(v = f(it.v)) } }
         mapK("s") { it * gp.s }; mapK("r") { it + gp.r }; mapK("o") { it * gp.o }
-        val times = listOf("x", "y", "s", "r").flatMap { k -> (n.kf[k] ?: emptyList()).map { it.t } }.distinct().sorted()
-        fun posAt(t: Double): Pair<Double, Double> {
-            val pr = propsAt(n, t); val rl = real(pr); val q = place(rl.first, rl.second, gp); return back(q.first, q.second, pr.s * gp.s, pr.r + gp.r)
-        }
+        val times = listOf("x", "y", "s", "r", "ar", "skx", "sky").flatMap { k -> (n.kf[k] ?: emptyList()).map { it.t } }.distinct().sorted()
+        fun posAt(t: Double): Pair<Double, Double> { val b = baked(propsAt(n, t), gp); return b.x to b.y }
         if (times.isNotEmpty()) {
             val xl = n.kf["x"]; val yl = n.kf["y"]
             kf["x"] = times.map { Kf(it, posAt(it).first, easeAt(xl, it) ?: easeAt(yl, it) ?: Ease()) }
             kf["y"] = times.map { Kf(it, posAt(it).second, easeAt(yl, it) ?: easeAt(xl, it) ?: Ease()) }
         }
-        val p0 = propsAt(n, 0.0); val b0 = posAt(0.0)
+        val b0 = posAt(0.0)
         return n.copy(base = n.base.copy(x = b0.first, y = b0.second, s = n.base.s * gp.s, r = n.base.r + gp.r, o = n.base.o * gp.o), kf = kf)
     }
-    // group beranimasi: sampel gabungan
+    // group beranimasi ATAU diregangkan / di-skew: sampel gabungan (antar-sampel linear), animasi anak tetap hidup
     val ts = java.util.TreeSet<Double>()
     n.kf.values.forEach { l -> l.forEach { ts.add(r3(it.t)) } }
     ts.add(0.0); ts.add(r3(n.dur))
     val gks = g.kf.values.flatten().map { it.t - shift }
-    val lo = max(0.0, (gks.minOrNull() ?: 0.0)); val hi = min(n.dur, (gks.maxOrNull() ?: 0.0))
-    if (gks.isNotEmpty() && hi > lo) {
+    var lo = max(0.0, (gks.minOrNull() ?: 0.0)); var hi = min(n.dur, (gks.maxOrNull() ?: 0.0))
+    if (gks.isEmpty()) {
+        // group statis tetapi tidak seragam: matriks gabungan tidak linear terhadap key anak, jadi sampel rapat sepanjang animasi anak
+        val nk = n.kf.values.flatten().map { it.t }
+        if (nk.isNotEmpty()) { lo = max(0.0, nk.min()); hi = min(n.dur, nk.max()) }
+    }
+    if (hi > lo && (gks.isNotEmpty() || n.kf.values.any { it.isNotEmpty() })) {
         val step = max(1.0 / 15, (hi - lo) / 400); var t = lo; while (t < hi) { ts.add(r3(t)); t += step }; ts.add(r3(hi))
     }
     val times = ts.filter { it >= -1e-9 && it <= n.dur + 1e-9 }
-    val outs = HashMap<String, MutableList<Kf>>(); KP.forEach { outs[it] = ArrayList() }
+    val keys = listOf("x", "y", "s", "r", "o", "ar", "skx", "sky")
+    val outs = HashMap<String, MutableList<Kf>>(); keys.forEach { outs[it] = ArrayList() }
     for (t in times) {
-        val gp = propsAt(g, t + shift); val pr = propsAt(n, t); val rl = real(pr); val q = place(rl.first, rl.second, gp)
-        val s2 = pr.s * gp.s; val r2 = pr.r + gp.r; val b = back(q.first, q.second, s2, r2)
-        val vals = mapOf("x" to b.first, "y" to b.second, "s" to s2, "r" to r2, "o" to pr.o * gp.o)
-        for (k in KP) outs[k]!!.add(Kf(t, vals[k]!!, easeAt(n.kf[k], t) ?: LINEAR))
+        val b = baked(propsAt(n, t), propsAt(g, t + shift))
+        val vals = mapOf("x" to b.x, "y" to b.y, "s" to b.s, "r" to b.r, "o" to b.o, "ar" to b.ar, "skx" to b.skx, "sky" to b.sky)
+        for (k in keys) outs[k]!!.add(Kf(t, vals[k]!!, easeAt(n.kf[k], t) ?: LINEAR))
     }
-    for (k in KP) kf[k] = outs[k]!!
+    for (k in keys) kf[k] = outs[k]!!
     val first = times.firstOrNull() ?: 0.0
-    val g0 = propsAt(g, first + shift); val p0 = propsAt(n, first); val rl0 = real(p0); val q0 = place(rl0.first, rl0.second, g0); val b0 = back(q0.first, q0.second, p0.s * g0.s, p0.r + g0.r)
-    return n.copy(base = Base(b0.first, b0.second, p0.s * g0.s, p0.r + g0.r, p0.o * g0.o), kf = kf)
+    val b0 = baked(propsAt(n, first), propsAt(g, first + shift))
+    return n.copy(base = Base(b0.x, b0.y, b0.s, b0.r, b0.o, b0.ar, b0.skx, b0.sky), kf = kf)
 }
 
 /**

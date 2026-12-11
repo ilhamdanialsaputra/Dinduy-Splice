@@ -148,11 +148,27 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
             }
         }
     }
-    /** Hapus aset media beserta file, proxy, dan cache-nya. */
+    /**
+     * Hapus aset dari pustaka. File, proxy, dan thumbnail ikut dihapus HANYA bila tidak dipakai proyek mana pun;
+     * kalau masih dipakai, entri pustaka saja yang hilang (proyek tidak kehilangan media).
+     */
     fun deleteAssets(ids: List<String>) = scope.launch {
         val gone = assets.filter { it.id in ids }
-        repo.deleteAssets(ids)
-        withContext(Dispatchers.IO) { for (a in gone) { a.path?.let { ProxyStore.remove(ctx, it); runCatching { File(it).delete() } }; a.thumb?.let { runCatching { File(it).delete(); File("$it.hd").delete() } } } }
+        if (gone.isEmpty()) return@launch
+        val used = HashSet<String>()
+        projects.forEach { p -> p.leafClips().forEach { c -> c.m?.path?.let { used.add(it) }; c.m?.thumb?.let { used.add(it) } } }
+        repo.deleteAssets(gone.map { it.id })
+        var kept = 0
+        withContext(Dispatchers.IO) {
+            for (a in gone) {
+                val path = a.path; val thumb = a.thumb
+                if (path != null && path in used) kept++
+                else if (path != null) { ProxyStore.remove(ctx, path); runCatching { File(path).delete() } }
+                if (thumb != null && thumb !in used) runCatching { File(thumb).delete(); File("$thumb.hd").delete() }
+            }
+        }
+        val n = gone.size
+        Toasts.show(if (kept > 0) "Removed $n from library · $kept still used in projects" else if (n > 1) "$n items deleted" else "Item deleted")
     }
     fun duplicate(ids: List<String>) = scope.launch {
         projects.filter { it.id in ids }.forEach { p ->
@@ -1214,6 +1230,8 @@ fun MediaPickerPage(
     hint: (List<Asset>) -> String? = { null }, onAdd: (List<Asset>) -> Unit,
 ) {
     val sel = remember { mutableStateListOf<String>() }; val pick = rememberPicker(app); val m = LocalMotion.current; val c = MaterialTheme.colorScheme
+    var confirming by remember { mutableStateOf(false) }
+    LaunchedEffect(sel.size) { confirming = false }
     Box(Modifier.fillMaxSize().background(c.surface)) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 8.dp, end = 8.dp, top = statusTop() + 8.dp, bottom = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1230,8 +1248,16 @@ fun MediaPickerPage(
             AnimatedVisibility(sel.isNotEmpty(), enter = scaleIn(m.bounce(2)) + fadeIn(), exit = scaleOut() + fadeOut()) {
                 val chosen = app.allAssets().filter { it.id in sel }.sortedBy { sel.indexOf(it.id) }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    hint(chosen)?.let { Text(it, Modifier.clip(RoundedCornerShape(16.dp)).background(c.inverseSurface.copy(alpha = .88f)).padding(horizontal = 14.dp, vertical = 7.dp), color = c.inverseOnSurface, fontSize = 13.sp, fontWeight = FontWeight(650)) }
-                    Btn(cta(sel.size), { onAdd(chosen) }, icon = ctaIcon)
+                    val own = chosen.filter { it.kind != "sample" }
+                    val note = if (confirming) "Delete ${own.size} from your media? Clips already in projects keep their media." else hint(chosen)
+                    note?.let { Text(it, Modifier.clip(RoundedCornerShape(16.dp)).background(c.inverseSurface.copy(alpha = .88f)).padding(horizontal = 14.dp, vertical = 7.dp), color = c.inverseOnSurface, fontSize = 13.sp, fontWeight = FontWeight(650)) }
+                    if (confirming && own.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Btn("Cancel", { confirming = false }, kind = BK.Tonal)
+                        Btn("Delete ${own.size}", { val ids = own.map { it.id }; confirming = false; sel.removeAll(ids); app.deleteAssets(ids) }, icon = Icons.Rounded.Delete, kind = BK.Danger)
+                    } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Btn(cta(sel.size), { onAdd(chosen) }, icon = ctaIcon)
+                        if (own.isNotEmpty()) IBtn(Icons.Rounded.Delete, { confirming = true }, tonal = true, size = 56.dp, tint = c.error)
+                    }
                 }
             }
         }

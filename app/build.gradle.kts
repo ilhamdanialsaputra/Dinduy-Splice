@@ -32,6 +32,7 @@ android {
     kotlin { jvmToolchain(17) }
     buildFeatures { compose = true }
     lint { checkReleaseBuilds = false; abortOnError = false }
+    testOptions { unitTests.isReturnDefaultValues = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
@@ -55,4 +56,5 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.work.runtime)
     implementation(libs.coroutines.android)
+    testImplementation(libs.junit)
 }
