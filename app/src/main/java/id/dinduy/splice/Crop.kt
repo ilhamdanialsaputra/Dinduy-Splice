@@ -326,7 +326,7 @@ fun openCrop(ed: EditorState, id: String) {
     ed.railOpen = false; ed.inspSel.remove(id + "#crop")
     ed.openPanel(PanelSpec(.40f, onClose = {
         ed.cropId = null; ed.cropAspect = null; ed.cropAspectKey = "free"; ed.cropActive = false; ed.cropSnap = 0; ed.lockId = null; ed.commit()
-    }, fromDock = true, dp = 380f, flat = true, morph = true) { CropPanel(ed, id) })
+    }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { CropPanel(ed, id) })
     ed.cropId = id; ed.lockId = id
 }
 
@@ -374,7 +374,7 @@ private fun ColumnScope.CropBody(ed: EditorState, id: String) {
     val ik = id + "#crop"
     var selKey by remember(id) { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
-    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 22.dp + navBottom()), Alignment.Center) {
+    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
         MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
             PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }

@@ -74,7 +74,7 @@ fun openObjectPanel(ed: EditorState) {
     if (ed.playing) ed.pause()
     val single = ed.selIds.singleOrNull()?.let { ed.clipOf(it)?.isGroup == true } == true
     // ringkas: tinggi mengikuti isi (multi: header + rel; group tunggal: + baris keyframe), sama gaya dengan inspektur klip
-    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 316f else 232f, flat = true, morph = true) { ObjectPanel(ed) })
+    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 322f else 240f, flat = true, morph = true) { ObjectPanel(ed) })
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {
@@ -106,29 +106,28 @@ private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?) {
     }
 }
 
-/** Baris animasi untuk SATU group: prev / play / next / tombol keyframe (keyframe group memengaruhi seluruh anggotanya). */
+/** Baris transport untuk SATU group: [play] [status keyframe] [pill ‹ › ◇] (keyframe group memengaruhi seluruh anggotanya). Bahasa yang sama dengan KeyStrip klip. */
 @Composable
 private fun GroupKeyStrip(ed: EditorState, id: String) {
     val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
-    MorphPart(sch, "strip", true, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), bg = { cs.surfaceContainerHigh }, hasBg = true, radius = 26.dp) { GroupKeyStripBody(ed, id, sch) }
-}
-
-@Composable
-private fun GroupKeyStripBody(ed: EditorState, id: String, sch: MorphChannel?) {
-    val cs = MaterialTheme.colorScheme
+    val laneBg = { cs.surfaceContainerHigh }
     val times = ed.allKfObj(id); val prevT = times.lastOrNull { it < ed.tc - .03 }; val nextT = times.firstOrNull { it > ed.tc + .03 }
     val at = !ed.playing && times.any { abs(it - ed.tc) < .04 }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).morphBg({ cs.surfaceContainerHigh }, 26.dp, MorphRole(sch, "strip", true)).padding(start = 12.dp, end = 5.dp, top = 5.dp, bottom = 5.dp)) {
-        val base = if (times.isEmpty()) "No keyframes yet" else if (at) "On keyframe" else "${times.size} keyframe" + (if (times.size > 1) "s" else "")
-        StatusLine(if (ed.isAuto(id)) "$base · Auto" else base, times.isNotEmpty(), at)
-        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(22.dp, 8.dp, 8.dp, 22.dp), enabled = prevT != null) { prevT?.let { ed.animC(it) } }
-            BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(14.dp) else RoundedCornerShape(22.dp), w = if (ed.playing) 60.dp else 52.dp, primary = true) { ed.toggle() }
-            BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 22.dp, 22.dp, 8.dp), enabled = nextT != null) { nextT?.let { ed.animC(it) } }
-            KeyButton(at, Modifier.weight(1f).padding(start = 5.dp)) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp).height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+        MorphPart(sch, "tile", true) { PlayToggle(ed.playing, { ed.toggle() }) }
+        Spacer(Modifier.width(10.dp))
+        MorphPart(sch, "strip", true, Modifier.weight(1f).fillMaxHeight(), bg = laneBg, hasBg = true, radius = 22.dp) {
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).morphBg(laneBg, 22.dp, MorphRole(sch, "strip", true)).padding(horizontal = 16.dp), Alignment.CenterStart) {
+                val base = if (times.isEmpty()) "No keyframes yet" else if (at) "On keyframe" else "${times.size} keyframe" + (if (times.size > 1) "s" else "")
+                StatusLine(if (ed.isAuto(id)) "$base · Auto" else base, times.isNotEmpty(), at)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        MorphPart(sch, "kpill", true) {
+            KeyPillBody(times.isNotEmpty(), prevT != null, nextT != null, at, { prevT?.let { ed.animC(it) } }, { nextT?.let { ed.animC(it) } }, {
                 if (ed.playing) ed.pause(); ed.keyObj(id)
                 ed.allKfObj(id).any { abs(it - ed.tc) < .04 }
-            }
+            })
         }
     }
 }

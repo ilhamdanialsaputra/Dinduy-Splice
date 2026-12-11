@@ -192,7 +192,7 @@ fun openFx(ed: EditorState, id: String, mode: String) {
         ed.fxId = null; ed.fxMode = ""; ed.fxActive = false; ed.fxSnap = 0; ed.pickMode = false; ed.lockId = null
         if (mode == "warp") ed.modify(id) { cleanWarp(it) }
         ed.commit()
-    }, fromDock = true, dp = 380f, flat = true, morph = true) { FxPanel(ed, id, mode) })
+    }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode) })
     ed.fxId = id; ed.fxMode = mode; ed.lockId = id
     when (mode) {
         "mask" -> hint("mask", "Pick a shape · drag to move · pinch to resize and rotate")
@@ -222,7 +222,7 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String) {
     val ik = "$id#$mode"
     var selKey by remember(id, mode) { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
-    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 22.dp + navBottom()), Alignment.Center) {
+    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
         MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
             PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }

@@ -247,7 +247,7 @@ private fun adjustItems(ed: EditorState, id: String): Pair<List<RailItem>, Int> 
             }
             val sl = RailSlider({ cur() }, p.min, p.max, p.step, p.def,
                 { v -> val eid = ensureEfx(ed, id, type) ?: return@RailSlider; ed.setProp(id, efxKey(eid, p.k), v) },
-                { ed.commit() }, { efxFmt(p.k, cur()) })
+                { ed.commit() }, { efxFmt(p.k, cur()) }, railTrack(p.k))
             out += RailItem(
                 "$type:${p.k}", p.label, efxParamIcon(p.k), false, sl,
                 curveSeg = { val c = ed.clipOf(id); val e = eff(); if (c == null || e == null) -1 else segAt(c, efxKey(e.id, p.k), ed.tc - c.start) },
@@ -260,7 +260,7 @@ private fun adjustItems(ed: EditorState, id: String): Pair<List<RailItem>, Int> 
 
 fun openAdjust(ed: EditorState, id: String) {
     val c = prepTool(ed, id) ?: return
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = 380f, flat = true, morph = true) { AdjustPanel(ed, id) })
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { AdjustPanel(ed, id) })
     if (!c.isGroup) ed.lockId = id
 }
 
@@ -276,7 +276,7 @@ fun AdjustPanel(ed: EditorState, id: String) {
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, type, "Adjust", Icons.Rounded.Tune)
         KeyStrip(ed, id)
-        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 22.dp + navBottom()), Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
             MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
                 PropRail(items, idx, split, false, {}) { selKey = items[it].key; ed.inspSel[ik] = selKey }

@@ -44,7 +44,7 @@ private fun kfRadius(a: Double, morph: Float): Float {
     return (gem + (cookie - gem) * morph).toFloat()
 }
 
-private fun kfPath(c: Offset, r: Float, morph: Float): Path {
+internal fun kfPath(c: Offset, r: Float, morph: Float): Path {
     val p = Path(); val n = 44
     for (i in 0 until n) {
         val a = i.toDouble() / n * PI * 2; val rr = kfRadius(a, morph) * r

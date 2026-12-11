@@ -1,3 +1,46 @@
+# Gabungan: sheet v3 + header / split / trim dari sesi "main 26"
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. Dasar yang sama (Fase 1 blend + sheet v2); `Editor.kt` dari main 26, sisanya dari sheet v3.
+
+## Dari main 26 (`Editor.kt`)
+- Header editor ringkas 40dp: split button rasio | Export, nama project tanpa wadah (pensil kecil), tombol samping meluncur keluar saat ganti nama (`HeaderSlot`, `HeaderAction`, `SplitHalf`).
+- Animasi morph putus saat split klip (`SplitFx`, `CutShape`); klip tanpa bayangan saat diangkat.
+- Trim kiri / kanan: klip sesudahnya ikut terdorong (`pushFollow`), batas kiri mengikuti sisa media.
+- Tinggi area atas `statusTop() + 52.dp`, `PreparingPill` disesuaikan.
+
+## Dari sheet v3
+- Semua file lain (`Transport.kt`, `Rail.kt`, `Inspector.kt`, `Keyframes.kt`, `ObjectsUI.kt`, `FilterUI.kt`, `EffectsUI.kt`, `Crop.kt`, `FxUI.kt`): tidak ada yang diubah.
+
+---
+
+# Sheet v3: lebih lega, satu baris transport, animasi baru
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. File: `Transport.kt` (baru), `Rail.kt` (ditulis ulang), `Inspector.kt`, `Keyframes.kt`, `ObjectsUI.kt`, `FilterUI.kt`, `EffectsUI.kt`, `Crop.kt`, `FxUI.kt`.
+
+## "Kotak atas" dibubarkan
+- Kartu lama (kartu > scrub + kartu > prev/play/next/Keyframe) diganti SATU baris tanpa pembungkus: `[play] [lane waktu] [pill keyframe]` (`Transport.kt`).
+- Play: bulat primer, glyph play<->pause sama dengan tombol play utama, jadi squircle tertiary saat memutar. Tombol play idle terbang ke sini (morph "tile").
+- Lane: scrub + film / penggaris / gelombang + titik keyframe, 68 dp, tepi memudar. Timeline idle menyusut jadi lane ini.
+- Pill keyframe: awalnya hanya bulatan ◇. Begitu klip punya keyframe / penanda, pill memekar ke kiri memunculkan ‹ ›; ◇ tidak pernah bergeser. ◇ morph hollow+plus -> cookie penuh (tertiary), ledakan 8 kepingan.
+- Panel group memakai bahasa yang sama (play, status, pill).
+
+## Rel properti
+- Chip angka: polos saat default, jadi chip tonal saat diubah (ketuk = reset), membesar saat slider disentuh.
+- Pindah alat: panggung bergeser pendek sumbu-X + fade (bukan geser selebar layar).
+- Deretan alat: SATU blob seleksi meluncur dan melar searah gerak (tepi depan cepat, belakang menyusul), lalu mengendap jadi squircle.
+- Slider Adjust bertrek gradien: Exposure/Brightness gelap->terang, Saturation/Vibrance, Hue pelangi, Temperature biru->amber, Tint hijau->magenta (`railTrack`).
+- Header: judul 19sp, status berganti dengan gulungan vertikal, tombol menekan dengan pegas.
+
+## Tinggi sheet
+- Konstanta `SHEET_TOOL_DP` (332), `SHEET_EFFECTS_DP` (396), `SHEET_BOTTOM_DP` di `Rail.kt`. Sheet lebih pendek dari sebelumnya (380/440) = stage lebih luas.
+
+## Cek di perangkat
+- Morph buka/tutup sheet: play idle -> play, timeline -> lane, pill tumbuh. Halaman Motion curve: lane -> grafik, play & pill memudar.
+- Pill memekar saat key pertama ditambah; lebar lane menyesuaikan.
+- Blob seleksi saat banyak alat (scroll) dan saat sheet baru terbuka (tumbuh bergiliran).
+
+---
+
 # Fase 1: blend mode (per klip dan per group)
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. File baru: `Blend.kt`, `GlBlend.kt`, `BlendUI.kt`, `BlendTest.kt`. File diubah: `Model.kt`, `Engine.kt`, `GlCompositor.kt`, `EnginePreview.kt`, `Objects.kt`, `Editor.kt`.
