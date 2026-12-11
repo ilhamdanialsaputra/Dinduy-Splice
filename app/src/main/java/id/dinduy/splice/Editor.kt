@@ -46,6 +46,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.FilterVintage
+import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -2400,7 +2402,12 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
                                     if (isAud) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, if (sc?.au?.mute == true) "Unmute" else "Mute") { ed.toggleMute() }
                                     else DockTool(Icons.Rounded.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
-                                    if (!isAud) DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selClip?.let { openEffects(ed, it.id) } }
+                                    if (!isAud) {
+                                        // dipecah seperti YouTube Create: Filters & Adjust satu ketuk, Effects = tumpukan lengkap
+                                        DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selClip?.let { openFilters(ed, it.id) } }
+                                        DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selClip?.let { openAdjust(ed, it.id) } }
+                                        DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selClip?.let { openEffects(ed, it.id) } }
+                                    }
                                     if (!isAud) {
                                         val fxOk = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true
                                         DockTool(Icons.Rounded.Gesture, "Mask", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "mask") } }
@@ -2417,6 +2424,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                 4 -> ToolRow {
                                     DockTool(Icons.Rounded.Layers, "Open") { (ed.sel as? ClipSel)?.let { ed.enter(it.id) } }
                                     DockTool(Icons.Rounded.Tune, "Edit") { openObjectPanel(ed) }
+                                    DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selIds.singleOrNull()?.let { openFilters(ed, it) } }
+                                    DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selIds.singleOrNull()?.let { openAdjust(ed, it) } }
                                     DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selIds.singleOrNull()?.let { openEffects(ed, it) } }
                                     DockTool(Icons.Rounded.LayersClear, "Ungroup") { ed.ungroupSel() }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }

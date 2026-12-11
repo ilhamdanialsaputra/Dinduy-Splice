@@ -50,18 +50,19 @@ private val CHIP_GAP = 6.dp
 /** PropDef untuk parameter efek (dipakai rel dan halaman Motion curve). */
 internal fun efxPropDef(c: Clip, k: String): PropDef? {
     val p = efxParam(c, k) ?: return null
-    return PropDef(k, p.label, p.min, p.max, p.step, efxParamIcon(p.k)) { v ->
-        when (p.k) {
-            "rad" -> v.roundToInt().toString()
-            "hue" -> "${v.roundToInt()}°"
-            "ex" -> String.format(java.util.Locale.US, "%+.2f", v)
-            "ct", "sat", "amt" -> "${(v * 100).roundToInt()}%"
-            else -> (v * 100).roundToInt().toString()
-        }
-    }
+    return PropDef(k, p.label, p.min, p.max, p.step, efxParamIcon(p.k)) { v -> efxFmt(p.k, v) }
 }
 
-private fun efxParamIcon(k: String) = when (k) {
+/** Format angka parameter efek (dipakai rel efek, sheet Adjust, dan halaman Motion curve). */
+internal fun efxFmt(k: String, v: Double): String = when (k) {
+    "rad" -> v.roundToInt().toString()
+    "hue" -> "${v.roundToInt()}°"
+    "ex" -> String.format(java.util.Locale.US, "%+.2f", v)
+    "ct", "sat", "amt" -> "${(v * 100).roundToInt()}%"
+    else -> (v * 100).roundToInt().toString()
+}
+
+internal fun efxParamIcon(k: String) = when (k) {
     "rad" -> Icons.Rounded.BlurOn; "ex" -> Icons.Rounded.Exposure; "br" -> Icons.Rounded.LightMode; "ct" -> Icons.Rounded.Contrast
     "hi" -> Icons.Rounded.WbSunny; "sd" -> Icons.Rounded.DarkMode; "sat" -> Icons.Rounded.InvertColors; "vib" -> Icons.Rounded.Colorize
     "hue" -> Icons.Rounded.Palette; "tmp" -> Icons.Rounded.Thermostat; "tnt" -> Icons.Rounded.Tonality; "amt" -> Icons.Rounded.Opacity
@@ -72,9 +73,9 @@ private fun efxIcon(type: String) = when (type) {
     EFX_FILTER -> Icons.Rounded.FilterVintage; EFX_CURVE -> Icons.Rounded.Timeline; else -> Icons.Rounded.Gradient
 }
 
-private fun efxAllowed(ed: EditorState, id: String): Boolean { if (ed.project.isLockedId(id)) { ed.lockedToast(); return false }; return true }
+internal fun efxAllowed(ed: EditorState, id: String): Boolean { if (ed.project.isLockedId(id)) { ed.lockedToast(); return false }; return true }
 
-private fun efxEdit(ed: EditorState, id: String, f: (Clip) -> Clip) {
+internal fun efxEdit(ed: EditorState, id: String, f: (Clip) -> Clip) {
     if (!efxAllowed(ed, id)) return
     ed.modify(id, f); ed.hap.click(); ed.commit()
 }
@@ -88,7 +89,7 @@ fun openEffects(ed: EditorState, id: String) {
     if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2))
     if (!c.isGroup) ed.sel = ClipSel(id)
     ed.railOpen = false
-    ed.openPanel(PanelSpec(.46f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = 424f, flat = true, morph = true) { EffectsPanel(ed, id) })
+    ed.openPanel(PanelSpec(.46f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = 440f, flat = true, morph = true) { EffectsPanel(ed, id) })
     if (!c.isGroup) ed.lockId = id
 }
 
@@ -102,7 +103,7 @@ fun EffectsPanel(ed: EditorState, id: String) {
     fun select(e: String) { selId = e; ed.inspSel["$id#efx"] = e }
 
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, c.type, c.name, Icons.Rounded.AutoAwesome)
+        InspHeader(ed, id, c.type, "Effects", Icons.Rounded.AutoAwesome)
         KeyStrip(ed, id)
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 18.dp + navBottom()), Alignment.Center) {
             // baris efek + rel = SATU bagian morph "rail": tumbuh dari capsule dock dan ikut ke halaman kurva bersama-sama
@@ -118,14 +119,14 @@ fun EffectsPanel(ed: EditorState, id: String) {
                         }
                     }
                     // tinggi tetap (label + capsule rel), supaya tidak melompat saat daftar masih kosong
-                    Box(Modifier.fillMaxWidth().height(134.dp * LocalSheetScale.current), Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(148.dp * LocalSheetScale.current), Alignment.Center) {
                         if (cur == null) Text("Pick an effect to start", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight(650))
                         else key(cur.id) {
-                            if (cur.type == EFX_CURVE) CurveEditor(ed, id, c, cur)
-                            else Column(Modifier.fillMaxWidth()) {
-                                if (cur.type == EFX_FILTER) PresetRow(ed, id, cur)
-                                if (cur.type == EFX_LUT) LutRow(ed, id, cur)
-                                EffectRail(ed, id, c, cur)
+                            when (cur.type) {
+                                EFX_CURVE -> CurveEditor(ed, id, c, cur)
+                                // filter: deretan thumbnail (sama dengan sheet Filters) + slider kekuatan
+                                EFX_FILTER -> FilterPicker(ed, id, cur, removeOnNone = true)
+                                else -> EffectRail(ed, id, c, cur)
                             }
                         }
                     }
@@ -151,6 +152,7 @@ private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
         val k = efxKey(e.id, p.k)
         efxPropDef(c, k)?.let { items += propItem(ed, id, it, c) }
     }
+    if (e.type == EFX_LUT) items.add(0, RailItem("src", "File", Icons.Rounded.UploadFile, e.ref.isNotEmpty()) { LutRow(ed, id, e, Modifier.weight(1f)) })
     items += RailItem("remove", "Remove", Icons.Rounded.Delete, false) {
         Text("Remove effect", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
         IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, sel = true, size = 40.dp)
@@ -224,19 +226,9 @@ private fun EffectRow(
     }
 }
 
-/** Preset filter: satu ketuk langsung terpasang. */
-@Composable
-private fun PresetRow(ed: EditorState, id: String, e: Effect) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP)) {
-        COLOR_PRESETS.forEach { p ->
-            Chip(p.name, { efxEdit(ed, id) { setEfxRef(it, e.id, presetRef(p.id)) } }, on = e.ref == presetRef(p.id), height = 40.dp * LocalSheetScale.current)
-        }
-    }
-}
-
 /** Impor file .cube (disalin ke penyimpanan aplikasi) dan pilih dari yang sudah diimpor. */
 @Composable
-private fun LutRow(ed: EditorState, id: String, e: Effect) {
+private fun LutRow(ed: EditorState, id: String, e: Effect, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var luts by remember { mutableStateOf(LutStore.list()) }
@@ -261,7 +253,7 @@ private fun LutRow(ed: EditorState, id: String, e: Effect) {
                 .onFailure { Toasts.show(it.message ?: "Could not import this LUT") }
         }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP)) {
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP), verticalAlignment = Alignment.CenterVertically) {
         Chip("Import .cube", { pick.launch(arrayOf("*/*")) }, icon = Icons.Rounded.UploadFile, height = 40.dp * LocalSheetScale.current)
         if (e.ref.isNotEmpty() && e.ref !in luts) Chip("Missing: ${LutStore.label(e.ref)}", {}, on = true, height = 40.dp * LocalSheetScale.current)
         luts.forEach { ref -> Chip(LutStore.label(ref), { efxEdit(ed, id) { setEfxRef(it, e.id, ref) } }, on = e.ref == ref, height = 40.dp * LocalSheetScale.current) }

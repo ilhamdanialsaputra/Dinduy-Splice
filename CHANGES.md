@@ -1,3 +1,37 @@
+# Sheet dirombak: simpel ala YouTube Create, kontrol tetap lengkap
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. File: `Rail.kt`, `Inspector.kt`, `FilterUI.kt` (baru), `EffectsUI.kt`, `ObjectsUI.kt`, `Crop.kt`, `FxUI.kt`, `Editor.kt`, `res/drawable-nodpi/filter_sample.jpg` (baru).
+
+## 1. Rel properti (dipakai SEMUA sheet: Edit, Crop, Mask/Key/Warp, Effects, objek/group, Adjust)
+- Pola lama (kotak -> capsule melar + penggaris + tombol `<`) diganti pola "panggung + alat":
+  - **Bawah**: tombol bulat berlabel. Terpilih morph lingkaran -> squircle primer (pegas). Nilai yang sudah diubah tampil sebagai angka di dalam tombolnya.
+  - **Atas**: panggung kontrol alat terpilih. Pindah alat = panggung bergeser seperti halaman + sedikit skala (tanpa fade).
+- Slider baru `ExpressiveSlider` (M3 Expressive): trek pil, gagang batang dengan celah, menebal + memanjang saat disentuh.
+  - Default di tengah rentang (Brightness, Hue, posisi, dll) = isian tumbuh dari titik default (slider terpusat).
+  - Geser relatif dari mana saja (gagang tidak melompat), magnet + haptik di default, **ketuk dua kali = reset**, ketuk angka = reset.
+- Tombol kurva tetap ada: muncul di kanan panggung saat playhead di antara dua keyframe.
+- API `PropRail(...)` tidak berubah, jadi semua pemanggil ikut tanpa diubah. `open/onOpen` tetap diterima (tidak dipakai lagi).
+
+## 2. Header sheet
+- `SheetHeader`: undo/redo ikon polos di kiri, **judul di tengah** + status, tombol selesai di kanan. Kotak ikon jenis klip dibuang.
+- Judul = nama alat (Crop, Effects, Mask, Key, Warp, Filters, Adjust); sheet Edit tetap memakai nama klip.
+- Pasangan morph (judul/undo/redo/selesai) dipertahankan. Header sheet biasa (Transition/Canvas/Export) ikut dirapikan.
+
+## 3. Dipecah di dock
+- Alat klip: **Filters** dan **Adjust** baru di samping Effects (juga di dock group).
+- **Filters**: deretan thumbnail foto contoh yang diwarnai dengan fungsi preset yang sama dengan render (hasil di thumbnail = hasil di video), ubin "Original" menghapus filter, slider Strength. Terpilih: sudut membulat + lencana centang meletup.
+- **Adjust**: Exposure, Brightness, Contrast, Highlights, Shadows | Saturation, Vibrance, Hue, Temperature, Tint langsung jadi alat. Efek Light/Color dibuat otomatis saat pertama digeser (dinyalakan bila sedang mati). Keyframe, auto-keyframe, dan kurva tetap jalan.
+- **Effects** tetap untuk kontrol penuh (urutan, blur, curves, LUT, beberapa efek). Filter di sini juga memakai thumbnail; LUT kini berupa alat "File" di rel.
+
+## 4. Tinggi sheet
+- Edit/Crop/Mask/Key/Warp/Adjust 380 dp, Effects 440, objek 316 (satu) / 232 (banyak), Filters 252.
+
+## Cek di perangkat
+- Ikon `FilterVintage`, `Exposure`, `UploadFile` dari material-icons-extended.
+- Thumbnail filter dibuat sekali di thread latar (192 px) lalu di-cache.
+
+---
+
 # Fase 1: color adjustment
 
 - Efek **Light**: Exposure, Brightness, Contrast, Highlights, Shadows (nilai brightness/contrast lama tampil sama).

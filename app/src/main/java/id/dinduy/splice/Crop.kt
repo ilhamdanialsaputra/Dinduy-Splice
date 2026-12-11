@@ -326,7 +326,7 @@ fun openCrop(ed: EditorState, id: String) {
     ed.railOpen = false; ed.inspSel.remove(id + "#crop")
     ed.openPanel(PanelSpec(.40f, onClose = {
         ed.cropId = null; ed.cropAspect = null; ed.cropAspectKey = "free"; ed.cropActive = false; ed.cropSnap = 0; ed.lockId = null; ed.commit()
-    }, fromDock = true, dp = 316f, flat = true, morph = true) { CropPanel(ed, id) })
+    }, fromDock = true, dp = 380f, flat = true, morph = true) { CropPanel(ed, id) })
     ed.cropId = id; ed.lockId = id
 }
 
@@ -338,7 +338,7 @@ fun CropPanel(ed: EditorState, id: String) {
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, "media", cname, Icons.Rounded.Crop)
+        InspHeader(ed, id, "media", "Crop", Icons.Rounded.Crop)
         KeyStrip(ed, id)
         CropBody(ed, id)
     }

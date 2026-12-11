@@ -109,6 +109,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.animation.scaleIn
@@ -207,16 +208,16 @@ fun SizeBtn(ed: EditorState) = HeadBtn(if (ed.panelBig) Icons.Rounded.UnfoldLess
 @Composable
 fun DoneBtn(ed: EditorState) = HeadBtn(Icons.Rounded.Check, { ed.closePanel() }, shape = RoundedCornerShape(18.dp), size = androidx.compose.ui.unit.DpSize(48.dp, 44.dp), done = true)
 
-/** Header halaman panel biasa (Transition / Canvas / Export). */
+/** Header halaman panel biasa (Transition / Canvas / Export): judul di tengah, batal (opsional) kiri, selesai kanan. */
 @Composable
 fun PanelPageHead(ed: EditorState, title: String, sub: String, onCancel: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Column(Modifier.weight(1f).padding(start = 6.dp)) {
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight(850), letterSpacing = (-.44).sp, maxLines = 1)
+    Box(Modifier.fillMaxWidth().height(56.dp).padding(start = 8.dp, end = 10.dp, bottom = 4.dp)) {
+        if (onCancel != null) Box(Modifier.align(Alignment.CenterStart)) { GhostBtn(Icons.Rounded.Close, true, onCancel) }
+        Column(Modifier.align(Alignment.Center).padding(horizontal = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight(850), letterSpacing = (-.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             if (sub.isNotEmpty()) StatusLine(sub, true, false)
         }
-        if (onCancel != null) HeadBtn(Icons.Rounded.Close, onCancel)
-        DoneBtn(ed)
+        Box(Modifier.align(Alignment.CenterEnd)) { DoneBtn(ed) }
     }
 }
 
@@ -266,8 +267,8 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
     ed.railOpen = focus && ed.clipOf(id)?.type == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
     ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
-    // tinggi pas isi: ruang atas 8 (tanpa pegangan) + header 48 + strip animasi 128 + rel 86 + napas bawah 22 (+ nav bar otomatis); tidak ada baris tombol lagi di bawah rel
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 316f, flat = true, morph = true) { InspectorPanel(ed, id, tab, focus) })
+    // tinggi pas isi: ruang atas 8 + header 52 + strip animasi 128 + rel (panggung 64 + alat 82) + napas bawah 22 (+ nav bar otomatis)
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = 380f, flat = true, morph = true) { InspectorPanel(ed, id, tab, focus) })
     ed.lockId = id
 }
 
@@ -292,27 +293,45 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
     }
 }
 
-/** Header satu baris: ikon jenis klip, nama + status keyframe, undo / redo / selesai. */
+/**
+ * Header sheet yang ringkas: undo / redo (ikon polos) di kiri, judul + status di TENGAH, tombol selesai di kanan.
+ * Tiap komponen tetap pasangan morph: judul <- jam, undo/redo <- undo/redo idle, centang <- centang dock.
+ */
 @Composable
-internal fun InspHeader(ed: EditorState, id: String, type: String, name: String, iconOverride: ImageVector? = null) {
-    val cs = MaterialTheme.colorScheme
-    val icon = iconOverride ?: when (type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> Icons.Rounded.Movie }
+internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () -> Unit) {
     val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        // tiap komponen header adalah pasangan morph: ikon klip <- tombol play, nama <- jam, undo/redo <- undo/redo idle, centang <- centang dock
-        MorphPart(sch, "tile", true) { MorphPart(bch, "tile", false) {
-            Box(Modifier.size(sdp(40f)).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(icon, tint = cs.onPrimaryContainer, size = sicon(22f)) }
-        } }
-        MorphPart(sch, "title", true, Modifier.weight(1f).padding(start = 8.dp)) { MorphPart(bch, "title", false) {
-            Column(Modifier.fillMaxWidth()) {
-                Text(name, fontSize = ssp(18f), fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                KfStatus(ed, id)
+    Box(Modifier.fillMaxWidth().height(sdp(52f)).padding(start = 8.dp, end = 10.dp, bottom = 2.dp)) {
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            MorphPart(sch, "undo", true) { MorphPart(bch, "undo", false) { GhostBtn(Icons.AutoMirrored.Rounded.Undo, ed.canUndo) { ed.undo() } } }
+            MorphPart(sch, "redo", true) { MorphPart(bch, "redo", false) { GhostBtn(Icons.AutoMirrored.Rounded.Redo, ed.canRedo) { ed.redo() } } }
+        }
+        MorphPart(sch, "title", true, Modifier.align(Alignment.Center).padding(horizontal = 92.dp).fillMaxWidth()) { MorphPart(bch, "title", false) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(title, fontSize = ssp(18f), fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                status()
             }
         } }
-        MorphPart(sch, "undo", true) { MorphPart(bch, "undo", false) { HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp)) } }
-        MorphPart(sch, "redo", true) { MorphPart(bch, "redo", false) { HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(7.dp, 20.dp, 20.dp, 7.dp)) } }
-        MorphPart(sch, "done", true) { MorphPart(bch, "done", false) { DoneBtn(ed) } }
+        Box(Modifier.align(Alignment.CenterEnd)) { MorphPart(sch, "done", true) { MorphPart(bch, "done", false) { DoneBtn(ed) } } }
     }
+}
+
+/** Tombol ikon tanpa latar (undo / redo): sedikit elemen, tetap mudah dijangkau jempol. */
+@Composable
+internal fun GhostBtn(icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pr by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pr) .84f else 1f, spring(.5f, 700f), label = "gb")
+    Box(Modifier.size(sdp(42f)).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).background(if (pr) cs.surfaceContainerHighest else Color.Transparent)
+        .clickable(src, null, enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
+        Ic(icon, tint = if (enabled) cs.onSurface else cs.outline.copy(alpha = .6f), size = sicon(22f))
+    }
+}
+
+/** Header inspektur / crop / efek / mask: nama klip di tengah + status keyframe. [iconOverride] dipertahankan untuk kompatibilitas pemanggil. */
+@Composable
+internal fun InspHeader(ed: EditorState, id: String, type: String, name: String, iconOverride: ImageVector? = null) {
+    SheetHeader(ed, name) { KfStatus(ed, id) }
 }
 
 /** Satu kartu untuk semua kontrol animasi: garis waktu klip (scrub) + prev / play / next / keyframe. */

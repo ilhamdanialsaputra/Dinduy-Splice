@@ -192,7 +192,7 @@ fun openFx(ed: EditorState, id: String, mode: String) {
         ed.fxId = null; ed.fxMode = ""; ed.fxActive = false; ed.fxSnap = 0; ed.pickMode = false; ed.lockId = null
         if (mode == "warp") ed.modify(id) { cleanWarp(it) }
         ed.commit()
-    }, fromDock = true, dp = 316f, flat = true, morph = true) { FxPanel(ed, id, mode) })
+    }, fromDock = true, dp = 380f, flat = true, morph = true) { FxPanel(ed, id, mode) })
     ed.fxId = id; ed.fxMode = mode; ed.lockId = id
     when (mode) {
         "mask" -> hint("mask", "Pick a shape · drag to move · pinch to resize and rotate")
@@ -209,7 +209,7 @@ fun FxPanel(ed: EditorState, id: String, mode: String) {
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, "media", cname, when (mode) { "mask" -> Icons.Rounded.Gesture; "key" -> Icons.Rounded.Colorize; else -> Icons.Rounded.GridOn })
+        InspHeader(ed, id, "media", when (mode) { "mask" -> "Mask"; "key" -> "Key"; else -> "Warp" }, when (mode) { "mask" -> Icons.Rounded.Gesture; "key" -> Icons.Rounded.Colorize; else -> Icons.Rounded.GridOn })
         KeyStrip(ed, id)
         FxBody(ed, id, mode)
     }

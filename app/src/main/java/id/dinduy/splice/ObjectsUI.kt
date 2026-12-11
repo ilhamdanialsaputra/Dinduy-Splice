@@ -74,7 +74,7 @@ fun openObjectPanel(ed: EditorState) {
     if (ed.playing) ed.pause()
     val single = ed.selIds.singleOrNull()?.let { ed.clipOf(it)?.isGroup == true } == true
     // ringkas: tinggi mengikuti isi (multi: header + rel; group tunggal: + baris keyframe), sama gaya dengan inspektur klip
-    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 252f else 168f, flat = true, morph = true) { ObjectPanel(ed) })
+    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 316f else 232f, flat = true, morph = true) { ObjectPanel(ed) })
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {
@@ -99,19 +99,10 @@ fun ObjectPanel(ed: EditorState) {
 
 @Composable
 private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?) {
-    val cs = MaterialTheme.colorScheme
     val title = if (single != null) (ed.clipOf(single)?.name ?: "Group") else "${ids.size} objects"
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        val sch = LocalSheetMorph.current
-        MorphPart(sch, "tile", true) { Box(Modifier.size(sdp(36f)).clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 7.dp)).background(cs.primaryContainer), Alignment.Center) { Ic(Icons.Rounded.Layers, tint = cs.onPrimaryContainer, size = 20.dp) } }
-        MorphPart(sch, "title", true, Modifier.weight(1f).padding(start = 6.dp)) { Column(Modifier.fillMaxWidth()) {
-            Text(title, fontSize = ssp(17f), fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val n = ids.sumOf { ed.clipOf(it)?.let { c -> if (c.isGroup) c.leafCount() else 1 } ?: 0 }
-            StatusLine(if (ids.size > 1 && single == null) "$n clips · select Group to animate together" else if (n == 1) "1 clip" else "$n clips", true, false)
-        } }
-        MorphPart(sch, "undo", true) { HeadBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, ed.canUndo, RoundedCornerShape(20.dp, 7.dp, 7.dp, 20.dp)) }
-        MorphPart(sch, "redo", true) { HeadBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, ed.canRedo, RoundedCornerShape(7.dp, 20.dp, 20.dp, 7.dp)) }
-        MorphPart(sch, "done", true) { DoneBtn(ed) }
+    SheetHeader(ed, title) {
+        val n = ids.sumOf { ed.clipOf(it)?.let { c -> if (c.isGroup) c.leafCount() else 1 } ?: 0 }
+        StatusLine(if (ids.size > 1 && single == null) "$n clips · select Group to animate together" else if (n == 1) "1 clip" else "$n clips", true, false)
     }
 }
 
