@@ -74,7 +74,7 @@ fun openObjectPanel(ed: EditorState) {
     if (ed.playing) ed.pause()
     val single = ed.selIds.singleOrNull()?.let { ed.clipOf(it)?.isGroup == true } == true
     // ringkas: tinggi mengikuti isi (multi: header + rel; group tunggal: + baris keyframe), sama gaya dengan inspektur klip
-    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 316f else 232f, flat = true, morph = true) { ObjectPanel(ed) })
+    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = if (single) 352f else 268f, flat = true, morph = true) { ObjectPanel(ed) })
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {

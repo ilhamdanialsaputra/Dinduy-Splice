@@ -1,7 +1,7 @@
 # Balik: kotak transport desain lama (KeyStrip), rel v3 tetap
 
 Belum dikompilasi: kirim log `e:` bila build gagal. Baris `[play] [lane] [pill]` (`Transport.kt`) dibuang. Kembali ke kartu lama: kartu scrub + kartu prev / play / next / Keyframe (`KeyStrip`, `KeyScrub`, `KeyBar`, `BarBtn`, `KeyButton` di `Inspector.kt`, juga strip group di `ObjectsUI.kt`).
-- Tinggi sheet dikembalikan ke 380 / 440 (`SHEET_TOOL_DP`, `SHEET_EFFECTS_DP`) dan jarak bawah 22, supaya kartu lama muat. Panel objek 316 / 232.
+- Tinggi sheet 416 / 476 (`SHEET_TOOL_DP`, `SHEET_EFFECTS_DP`) dan jarak bawah 22, supaya kartu lama + rel v3 muat (label alat tidak terpotong). Panel objek 352 / 268.
 - Tetap dari v3: rel properti, blob seleksi, chip angka, slider Adjust bertrek warna, header sheet (judul 19sp, status bergulung), tombol header.
 
 ---
