@@ -12,6 +12,7 @@ class App : Application() {
             runCatching { File(filesDir, "crash.txt").writeText(android.util.Log.getStackTraceString(e)) }
             prev?.uncaughtException(t, e)
         }
+        LutStore.dir = File(filesDir, "luts")
         ExportWorker.ensureChannel(this)
     }
 }

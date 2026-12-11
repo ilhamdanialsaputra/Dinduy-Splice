@@ -632,6 +632,13 @@ class EditorState(val app: AppState, first: Project) {
         if (isArmed(c) && isKeyable(c, k) && autoNoted.add(id)) Toasts.show("Auto-keyframe on for this clip")
         return false
     }
+    /** Titik kurva warna: satu gestur mengubah satu kanal sekaligus (lihat setCurveChannel). */
+    fun editCurve(id: String, effectId: String, ch: String, f: (Clip, Double) -> Clip) {
+        if (project.isLockedId(id)) { lockedToast(); return }
+        if (autoGuard(id, efxKey(effectId, "${ch}0"))) return
+        val now = tc
+        project = project.mapClip(id) { f(it, now) }
+    }
     private var basicWarnAt = 0L
     /** Preview jatuh ke jalur Canvas (GL gagal): mask, key warna, dan warp tidak digambar. Beri tahu user (throttle 4 dtk). */
     fun warnBasicPreview(always: Boolean = false) {

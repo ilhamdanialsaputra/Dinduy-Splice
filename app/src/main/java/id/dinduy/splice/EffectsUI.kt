@@ -1,6 +1,17 @@
 package id.dinduy.splice
 
 import androidx.compose.animation.animateColorAsState
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.Canvas
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.provider.OpenableColumns
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,14 +53,24 @@ internal fun efxPropDef(c: Clip, k: String): PropDef? {
     return PropDef(k, p.label, p.min, p.max, p.step, efxParamIcon(p.k)) { v ->
         when (p.k) {
             "rad" -> v.roundToInt().toString()
-            "br" -> (v * 100).roundToInt().toString()
-            else -> (v * 100).roundToInt().toString() + "%"
+            "hue" -> "${v.roundToInt()}°"
+            "ex" -> String.format(java.util.Locale.US, "%+.2f", v)
+            "ct", "sat", "amt" -> "${(v * 100).roundToInt()}%"
+            else -> (v * 100).roundToInt().toString()
         }
     }
 }
 
-private fun efxParamIcon(k: String) = when (k) { "rad" -> Icons.Rounded.BlurOn; "br" -> Icons.Rounded.LightMode; else -> Icons.Rounded.Contrast }
-private fun efxIcon(type: String) = if (type == EFX_BLUR) Icons.Rounded.BlurOn else Icons.Rounded.LightMode
+private fun efxParamIcon(k: String) = when (k) {
+    "rad" -> Icons.Rounded.BlurOn; "ex" -> Icons.Rounded.Exposure; "br" -> Icons.Rounded.LightMode; "ct" -> Icons.Rounded.Contrast
+    "hi" -> Icons.Rounded.WbSunny; "sd" -> Icons.Rounded.DarkMode; "sat" -> Icons.Rounded.InvertColors; "vib" -> Icons.Rounded.Colorize
+    "hue" -> Icons.Rounded.Palette; "tmp" -> Icons.Rounded.Thermostat; "tnt" -> Icons.Rounded.Tonality; "amt" -> Icons.Rounded.Opacity
+    else -> Icons.Rounded.Timeline
+}
+private fun efxIcon(type: String) = when (type) {
+    EFX_BLUR -> Icons.Rounded.BlurOn; EFX_BC -> Icons.Rounded.LightMode; EFX_COLOR -> Icons.Rounded.Palette
+    EFX_FILTER -> Icons.Rounded.FilterVintage; EFX_CURVE -> Icons.Rounded.Timeline; else -> Icons.Rounded.Gradient
+}
 
 private fun efxAllowed(ed: EditorState, id: String): Boolean { if (ed.project.isLockedId(id)) { ed.lockedToast(); return false }; return true }
 
@@ -67,7 +88,7 @@ fun openEffects(ed: EditorState, id: String) {
     if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2))
     if (!c.isGroup) ed.sel = ClipSel(id)
     ed.railOpen = false
-    ed.openPanel(PanelSpec(.46f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = 376f, flat = true, morph = true) { EffectsPanel(ed, id) })
+    ed.openPanel(PanelSpec(.46f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = 424f, flat = true, morph = true) { EffectsPanel(ed, id) })
     if (!c.isGroup) ed.lockId = id
 }
 
@@ -97,9 +118,16 @@ fun EffectsPanel(ed: EditorState, id: String) {
                         }
                     }
                     // tinggi tetap (label + capsule rel), supaya tidak melompat saat daftar masih kosong
-                    Box(Modifier.fillMaxWidth().height(86.dp * LocalSheetScale.current), Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(134.dp * LocalSheetScale.current), Alignment.Center) {
                         if (cur == null) Text("Pick an effect to start", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight(650))
-                        else key(cur.id) { EffectRail(ed, id, c, cur) }
+                        else key(cur.id) {
+                            if (cur.type == EFX_CURVE) CurveEditor(ed, id, c, cur)
+                            else Column(Modifier.fillMaxWidth()) {
+                                if (cur.type == EFX_FILTER) PresetRow(ed, id, cur)
+                                if (cur.type == EFX_LUT) LutRow(ed, id, cur)
+                                EffectRail(ed, id, c, cur)
+                            }
+                        }
                     }
                 }
             } }
@@ -192,6 +220,127 @@ private fun EffectRow(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Preset filter: satu ketuk langsung terpasang. */
+@Composable
+private fun PresetRow(ed: EditorState, id: String, e: Effect) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP)) {
+        COLOR_PRESETS.forEach { p ->
+            Chip(p.name, { efxEdit(ed, id) { setEfxRef(it, e.id, presetRef(p.id)) } }, on = e.ref == presetRef(p.id), height = 40.dp * LocalSheetScale.current)
+        }
+    }
+}
+
+/** Impor file .cube (disalin ke penyimpanan aplikasi) dan pilih dari yang sudah diimpor. */
+@Composable
+private fun LutRow(ed: EditorState, id: String, e: Effect) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var luts by remember { mutableStateOf(LutStore.list()) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { q -> if (q.moveToFirst()) q.getString(0) else null } ?: "LUT.cube"
+                    require(name.endsWith(".cube", true)) { "Pick a .cube file" }
+                    val bytes = checkNotNull(ctx.contentResolver.openInputStream(uri)) { "Could not open the file" }.use { ins ->
+                        // InputStream.readNBytes baru ada di API 33, minSdk 31
+                        val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(65536)
+                        while (out.size() <= LUT_MAX_BYTES) { val n = ins.read(buf); if (n < 0) break; out.write(buf, 0, n) }
+                        out.toByteArray()
+                    }
+                    require(bytes.size <= LUT_MAX_BYTES) { "LUT file is too large" }
+                    LutStore.import(name, bytes.decodeToString())
+                }
+            }
+            res.onSuccess { ref -> luts = LutStore.list(); efxEdit(ed, id) { setEfxRef(it, e.id, ref) } }
+                .onFailure { Toasts.show(it.message ?: "Could not import this LUT") }
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP)) {
+        Chip("Import .cube", { pick.launch(arrayOf("*/*")) }, icon = Icons.Rounded.UploadFile, height = 40.dp * LocalSheetScale.current)
+        if (e.ref.isNotEmpty() && e.ref !in luts) Chip("Missing: ${LutStore.label(e.ref)}", {}, on = true, height = 40.dp * LocalSheetScale.current)
+        luts.forEach { ref -> Chip(LutStore.label(ref), { efxEdit(ed, id) { setEfxRef(it, e.id, ref) } }, on = e.ref == ref, height = 40.dp * LocalSheetScale.current) }
+    }
+}
+
+private const val LUT_MAX_BYTES = 12 * 1024 * 1024
+
+/** Grafik kurva: pilih kanal, lalu geser salah satu dari lima titik ke arah mana pun. Titik bisa di-keyframe. */
+@Composable
+private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
+    val cs = MaterialTheme.colorScheme
+    var ch by remember { mutableStateOf(ed.inspSel["$id#crv#${e.id}"] ?: "m") }
+    val tl = (ed.tc - c.start).coerceIn(0.0, c.dur)
+    val keys = curveKeys(e.id, ch)
+    val now = keys.map { evalProp(c, it, tl).toFloat() }
+    val ys = now.take(CURVE_PTS); val xs = now.drop(CURVE_PTS)
+    // segmen easing: key pertama di kanal ini yang nilainya berubah di sekitar playhead
+    val seg = keys.firstNotNullOfOrNull { k -> segAt(c, k, ed.tc - c.start).takeIf { it >= 0 }?.let { k to it } }
+    val line = when (ch) { "r" -> Color(0xFFE5484D); "g" -> Color(0xFF30A46C); "b" -> Color(0xFF3E8BFF); else -> cs.primary }
+    Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+            CURVE_CHANNELS.forEach { k ->
+                Box(
+                    Modifier.width(44.dp).weight(1f).padding(vertical = 1.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (k == ch) cs.primary else cs.surfaceContainerHighest)
+                        .clickable { ed.hap.tick(); ch = k; ed.inspSel["$id#crv#${e.id}"] = k },
+                    Alignment.Center,
+                ) { Text(if (k == "m") "All" else k.uppercase(), color = if (k == ch) cs.onPrimary else cs.onSurface, fontSize = 12.sp, fontWeight = FontWeight(700)) }
+            }
+        }
+        Canvas(
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh)
+                .pointerInput(id, e.id, ch) {
+                    val pad = 10.dp.toPx()
+                    var idx = -1
+                    var grab = Offset.Zero   // jarak titik ke jari, supaya titik tidak melompat saat dipegang
+                    detectDragGestures(
+                        onDragStart = start@{ o ->
+                            idx = -1
+                            val cc = ed.clipOf(id) ?: return@start
+                            if (!efxAllowed(ed, id)) return@start
+                            val t = (ed.tc - cc.start).coerceIn(0.0, cc.dur)
+                            val v = curveKeys(e.id, ch).map { evalProp(cc, it, t).toFloat() }
+                            val w = size.width - 2 * pad; val h = size.height - 2 * pad
+                            val spots = List(CURVE_PTS) { Offset(pad + v[CURVE_PTS + it] * w, pad + (1f - v[it]) * h) }
+                            idx = spots.indices.minByOrNull { (spots[it] - o).getDistanceSquared() } ?: -1
+                            if (idx >= 0) { grab = spots[idx] - o; ed.hap.tick() }
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            if (idx >= 0) {
+                                val p = change.position + grab
+                                val x = ((p.x - pad) / (size.width - 2 * pad)).toDouble()
+                                val y = 1.0 - (p.y - pad) / (size.height - 2 * pad)
+                                ed.editCurve(id, e.id, ch) { cl, t -> moveCurvePoint(cl, e.id, ch, idx, x, y, t) }
+                            }
+                        },
+                        onDragEnd = { ed.commit() }, onDragCancel = { ed.commit() },
+                    )
+                },
+        ) {
+            val pad = 10.dp.toPx()
+            val w = size.width - 2 * pad; val h = size.height - 2 * pad
+            fun at(x: Float, y: Float) = Offset(pad + x * w, pad + (1f - y) * h)
+            for (i in 0 until CURVE_PTS) { val x = i / (CURVE_PTS - 1f); drawLine(cs.outlineVariant, at(x, 0f), at(x, 1f), 1.dp.toPx()) }
+            drawLine(cs.outlineVariant, at(0f, 0f), at(1f, 1f), 1.dp.toPx())
+            var prev = at(0f, curveAt(xs, ys, 0f))
+            for (i in 1..64) { val next = at(i / 64f, curveAt(xs, ys, i / 64f)); drawLine(line, prev, next, 2.5.dp.toPx()); prev = next }
+            for (i in 0 until CURVE_PTS) drawCircle(line, 5.dp.toPx(), at(xs[i], ys[i]))
+        }
+        Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+            IBtn(Icons.Rounded.Refresh, {
+                val flat = List(CURVE_PTS) { it / (CURVE_PTS - 1.0) }
+                ed.editCurve(id, e.id, ch) { cl, t -> setCurveChannel(cl, e.id, ch, flat, flat, t) }
+                ed.hap.click(); ed.commit()
+            }, tonal = true, size = 40.dp * LocalSheetScale.current)
+            if (seg != null) IBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, seg.first, seg.second) }, sel = true, size = 40.dp * LocalSheetScale.current)
+            IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, tonal = true, size = 40.dp * LocalSheetScale.current)
         }
     }
 }

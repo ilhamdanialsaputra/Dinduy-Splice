@@ -547,9 +547,12 @@ class Painter {
         cv.drawRenderNode(node)
     }
 
+    /** sisi terpanjang bitmap kerja efek software */
+    var softLong = 360f
+
     /** Untuk canvas bitmap (frame preview gerak): gambar ke bitmap kecil, olah, lalu tempel. */
     private fun drawSoftFx(cv: android.graphics.Canvas, passes: List<FxPass>, W: Float, H: Float, body: (android.graphics.Canvas) -> Unit) {
-        val s = min(1f, 360f / max(W, H))
+        val s = min(1f, softLong / max(W, H))
         val w = max(1, (W * s).roundToInt()); val h = max(1, (H * s).roundToInt())
         var bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp); c.scale(w / W, h / H); body(c)
@@ -563,22 +566,17 @@ class Painter {
                     buf.rewind(); bmp.copyPixelsFromBuffer(buf)
                 }
             }
-            EFX_BC -> {
-                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                android.graphics.Canvas(out).drawBitmap(bmp, 0f, 0f, Paint().apply { colorFilter = bcFilter(p) })
-                bmp.recycle(); bmp = out
+            else -> colorFnOf(p)?.let { fn ->
+                val buf = java.nio.IntBuffer.allocate(w * h); bmp.copyPixelsToBuffer(buf)
+                gradePixels(buf.array(), fn)
+                buf.rewind(); bmp.copyPixelsFromBuffer(buf)
             }
         }
         cv.drawBitmap(bmp, null, RectF(0f, 0f, W, H), Paint(Paint.FILTER_BITMAP_FLAG))
         bmp.recycle()
     }
 
-    private fun bcFilter(p: FxPass): ColorMatrixColorFilter {
-        val c = p.b; val o = 255f * (.5f - .5f * c + p.a)
-        return ColorMatrixColorFilter(floatArrayOf(c, 0f, 0f, 0f, o,  0f, c, 0f, 0f, o,  0f, 0f, c, 0f, o,  0f, 0f, 0f, 1f, 0f))
-    }
-
-    /** Padanan shader di GlEffects: blur sigma = radius / 2, lalu kecerahan & kontras. Ukuran dalam piksel kanvas. */
+    /** Padanan shader di GlEffects: blur sigma = radius / 2, efek warna didekati matriks (khusus thumbnail). Ukuran dalam piksel kanvas. */
     private fun renderEffectOf(passes: List<FxPass>): RenderEffect? {
         var out: RenderEffect? = null
         for (p in passes) {
@@ -588,8 +586,7 @@ class Painter {
                     val r = (p.a * .5f - .5f) / .57735f
                     if (r <= 0f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
                 }
-                EFX_BC -> RenderEffect.createColorFilterEffect(bcFilter(p))
-                else -> null
+                else -> colorFnOf(p)?.let { RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(colorMatrixApprox(it))) }
             } ?: continue
             val prev = out
             out = if (prev == null) next else RenderEffect.createChainEffect(next, prev)

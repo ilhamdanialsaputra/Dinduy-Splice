@@ -930,7 +930,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
     // kurva crop dipakai bersama: semua properti crop yang punya key di waktu yang sama ikut berubah
     fun write(e: Ease) {
-        val linked = if (k in CK) CK else if (isWarpKey(k)) WKEYS.toList() else listOf(k)
+        val linked = if (k in CK) CK else if (isWarpKey(k)) WKEYS.toList() else curveSiblings(c0, k) ?: listOf(k)
         ed.modify(id) { cl -> cl.copy(kf = cl.kf.mapValues { (kk, list) ->
             if (kk == k) list.mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q }
             else if (kk in linked) list.map { q -> if (abs(q.t - a.t) < .0015) q.copy(ease = e) else q }

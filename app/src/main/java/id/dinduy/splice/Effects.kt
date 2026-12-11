@@ -11,7 +11,8 @@ import kotlin.math.abs
  * Efek yang dimatikan atau bernilai netral tidak ikut dirender.
  * ===================================================================================== */
 
-@Serializable data class Effect(val id: String, val type: String, val on: Boolean = true, val p: Map<String, Double> = emptyMap())
+/** [ref] = LUT yang dipakai (efek Filter / LUT), lihat LutStore. Proyek lama: kosong. */
+@Serializable data class Effect(val id: String, val type: String, val on: Boolean = true, val p: Map<String, Double> = emptyMap(), val ref: String = "")
 
 /** [def] = nilai netral (titik reset slider), [init] = nilai saat efek baru ditambahkan. */
 class EfxParam(val k: String, val label: String, val min: Double, val max: Double, val step: Double, val def: Double, val init: Double = def)
@@ -19,14 +20,38 @@ class EfxDef(val type: String, val name: String, val params: List<EfxParam>)
 
 const val EFX_BLUR = "blur"
 const val EFX_BC = "bc"
+const val EFX_COLOR = "col"
+const val EFX_FILTER = "flt"
+const val EFX_CURVE = "crv"
+const val EFX_LUT = "lut"
 const val EFX_MAX = 8
 
 val EFX_DEFS: List<EfxDef> = listOf(
     EfxDef(EFX_BLUR, "Blur", listOf(EfxParam("rad", "Blur radius", 0.0, 100.0, 1.0, 0.0, 16.0))),
+    // urutan parameter Light dan Color = urutan array yang dibaca shader dan ColorGrade.kt
     EfxDef(EFX_BC, "Light", listOf(
+        EfxParam("ex", "Exposure", -2.0, 2.0, .01, 0.0),
         EfxParam("br", "Brightness", -1.0, 1.0, .01, 0.0),
         EfxParam("ct", "Contrast", 0.0, 2.0, .01, 1.0),
+        EfxParam("hi", "Highlights", -1.0, 1.0, .01, 0.0),
+        EfxParam("sd", "Shadows", -1.0, 1.0, .01, 0.0),
     )),
+    EfxDef(EFX_COLOR, "Color", listOf(
+        EfxParam("sat", "Saturation", 0.0, 2.0, .01, 1.0),
+        EfxParam("vib", "Vibrance", -1.0, 1.0, .01, 0.0),
+        EfxParam("hue", "Hue", -180.0, 180.0, 1.0, 0.0),
+        EfxParam("tmp", "Temperature", -1.0, 1.0, .01, 0.0),
+        EfxParam("tnt", "Tint", -1.0, 1.0, .01, 0.0),
+    )),
+    EfxDef(EFX_FILTER, "Filter", listOf(EfxParam("amt", "Strength", 0.0, 1.0, .01, 0.0, 1.0))),
+    // per kanal: nilai y tiap titik, lalu posisi x-nya (urutan ini dibaca curveTable)
+    EfxDef(EFX_CURVE, "Curves", CURVE_CHANNELS.flatMap { ch ->
+        val name = if (ch == "m") "All" else ch.uppercase()
+        listOf("" to "level", "x" to "position").flatMap { (axis, what) ->
+            List(CURVE_PTS) { i -> EfxParam("$ch$axis$i", "$name curve ${i + 1} $what", 0.0, 1.0, .01, i / (CURVE_PTS - 1.0)) }
+        }
+    }),
+    EfxDef(EFX_LUT, "LUT", listOf(EfxParam("amt", "Strength", 0.0, 1.0, .01, 0.0, 1.0))),
 )
 fun efxDef(type: String): EfxDef? = EFX_DEFS.firstOrNull { it.type == type }
 
@@ -56,7 +81,8 @@ fun efxSetBase(c: Clip, k: String, v: Double): Clip {
 fun addEfx(c: Clip, type: String, id: String = uid("e")): Clip {
     val d = efxDef(type) ?: return c
     if (c.efx.size >= EFX_MAX) return c
-    return c.copy(efx = c.efx + Effect(id, type, true, d.params.associate { it.k to it.init }))
+    val ref = if (type == EFX_FILTER) presetRef(COLOR_PRESETS.first().id) else ""
+    return c.copy(efx = c.efx + Effect(id, type, true, d.params.associate { it.k to it.init }, ref))
 }
 
 /** Hapus efek beserta semua keyframe-nya. */
@@ -72,10 +98,56 @@ fun moveEfx(c: Clip, id: String, to: Int): Clip {
 
 fun toggleEfx(c: Clip, id: String): Clip = c.copy(efx = c.efx.map { if (it.id == id) it.copy(on = !it.on) else it })
 
+fun setEfxRef(c: Clip, id: String, ref: String): Clip = c.copy(efx = c.efx.map { if (it.id == id) it.copy(ref = ref) else it })
+
+/* ---------------- titik kurva ---------------- */
+
+const val CURVE_GAP = .02
+
+/** Semua key satu kanal: 5 level lalu 5 posisi. */
+fun curveKeys(effectId: String, ch: String): List<String> =
+    List(CURVE_PTS) { efxKey(effectId, "$ch$it") } + List(CURVE_PTS) { efxKey(effectId, "${ch}x$it") }
+
+/** Kanal yang sama dengan key kurva [k]; null bila [k] bukan titik kurva. */
+fun curveSiblings(c: Clip, k: String): List<String>? {
+    val e = efxOf(c, k) ?: return null
+    return if (e.type != EFX_CURVE) null else curveKeys(e.id, efxParamName(k).take(1))
+}
+
+/**
+ * Tulis satu kanal kurva lewat setPropAt (auto-keyframe berlaku). Pada klip armed, kesepuluh key kanal
+ * disamakan waktunya supaya easing satu segmen berlaku untuk seluruh bentuk kurva.
+ */
+fun setCurveChannel(c: Clip, effectId: String, ch: String, ys: List<Double>, xs: List<Double>, tNow: Double): Clip {
+    val keys = curveKeys(effectId, ch)
+    if (keys.any { autoKeyBlocked(c, it, tNow) }) return c
+    val values = ys + xs
+    val tl = (tNow - c.start).coerceIn(0.0, c.dur)
+    var out = c
+    keys.forEachIndexed { j, k -> if (abs(evalProp(out, k, tl) - values[j]) > 1e-9) out = setPropAt(out, k, values[j], tNow) }
+    if (keys.any { !out.kf[it].isNullOrEmpty() }) {
+        val times = keys.flatMap { out.kf[it].orEmpty().map { q -> q.t } }.distinct()
+        for (t in times) for (k in keys) if (kfNear(out, k, t) < 0) out = upsertKf(out, k, t, evalProp(out, k, t))
+    }
+    return out
+}
+
+/** Geser titik [i] ke (x, y); x dijepit di antara tetangganya. */
+fun moveCurvePoint(c: Clip, effectId: String, ch: String, i: Int, x: Double, y: Double, tNow: Double): Clip {
+    val tl = (tNow - c.start).coerceIn(0.0, c.dur)
+    val now = curveKeys(effectId, ch).map { evalProp(c, it, tl) }
+    val ys = now.take(CURVE_PTS).toMutableList(); val xs = now.drop(CURVE_PTS).toMutableList()
+    val lo = if (i == 0) 0.0 else xs[i - 1] + CURVE_GAP
+    val hi = if (i == CURVE_PTS - 1) 1.0 else xs[i + 1] - CURVE_GAP
+    xs[i] = x.coerceIn(lo, maxOf(lo, hi)); ys[i] = y.coerceIn(0.0, 1.0)
+    return setCurveChannel(c, effectId, ch, ys, xs, tNow)
+}
+
 /* ---------------- evaluasi per frame ---------------- */
 
 /** Satu langkah render yang sudah dievaluasi. */
-data class FxPass(val type: String, val a: Float, val b: Float = 0f)
+/** [a] = radius blur / kekuatan filter, [v] = nilai efek warna, [ref] = LUT. */
+data class FxPass(val type: String, val a: Float = 0f, val v: List<Float> = emptyList(), val ref: String = "")
 
 /** Langkah render pada waktu lokal tl; null bila tidak ada yang perlu digambar. */
 fun effectsAt(c: Clip, tl: Double): List<FxPass>? {
@@ -86,7 +158,12 @@ fun effectsAt(c: Clip, tl: Double): List<FxPass>? {
         fun v(n: String) = evalProp(c, efxKey(e.id, n), tl)
         val pass = when (e.type) {
             EFX_BLUR -> { val r = v("rad"); if (r < .5) null else FxPass(e.type, r.toFloat()) }
-            EFX_BC -> { val br = v("br"); val ct = v("ct"); if (abs(br) < .005 && abs(ct - 1.0) < .005) null else FxPass(e.type, br.toFloat(), ct.toFloat()) }
+            EFX_BC, EFX_COLOR, EFX_CURVE -> {
+                val ps = efxDef(e.type)!!.params
+                val vals = ps.map { v(it.k) }
+                if (ps.indices.all { abs(vals[it] - ps[it].def) < .005 }) null else FxPass(e.type, v = vals.map { it.toFloat() })
+            }
+            EFX_FILTER, EFX_LUT -> { val amt = v("amt"); if (amt < .005 || e.ref.isEmpty()) null else FxPass(e.type, amt.toFloat(), ref = e.ref) }
             else -> null
         } ?: continue
         (out ?: ArrayList<FxPass>().also { out = it }).add(pass)

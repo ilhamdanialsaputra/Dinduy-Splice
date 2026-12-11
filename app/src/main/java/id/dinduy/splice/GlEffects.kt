@@ -1,6 +1,8 @@
 package id.dinduy.splice
 
 import android.opengl.GLES20
+import android.opengl.GLES30
+import java.nio.ByteBuffer
 import kotlin.math.*
 
 /* =====================================================================================
@@ -17,16 +19,55 @@ void main() { vUv = aPos; gl_Position = vec4(aPos * 2.0 - 1.0, 0.0, 1.0); }
 
 private const val FX_FS = """#version 300 es
 precision highp float;
+precision highp sampler3D;
 uniform sampler2D uTex;
+uniform sampler2D uCurve;
+uniform sampler3D uLut;
+uniform float uV[5];
+uniform float uAmt;
+uniform vec3 uLutMin;
+uniform vec3 uLutScale;
+uniform float uLutSize;
 uniform int uMode;
 uniform vec4 uBounds;
 uniform vec2 uStep;
 uniform float uSigma;
 uniform int uTaps;
-uniform vec2 uArg;
 in vec2 vUv;
 out vec4 oColor;
 vec4 smp(vec2 uv) { return texture(uTex, clamp(uv, uBounds.xy, uBounds.zw)); }
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+// kembaran gradeLight / gradeColor di ColorGrade.kt
+vec3 light(vec3 c) {
+    c = clamp(c * exp2(uV[0]), 0.0, 1.0);
+    float l = dot(c, LUMA);
+    float ws = 1.0 - smoothstep(0.0, 0.6, l);
+    float wh = smoothstep(0.4, 1.0, l);
+    c += uV[4] * ws * (uV[4] > 0.0 ? 1.0 - c : c) * 0.35;
+    c += uV[3] * wh * (uV[3] > 0.0 ? 1.0 - c : c) * 0.35;
+    return (c - 0.5) * uV[2] + 0.5 + uV[1];
+}
+vec3 color(vec3 c) {
+    c = clamp(c * vec3(1.0 + 0.2 * uV[3], 1.0 - 0.2 * uV[4], 1.0 - 0.2 * uV[3]), 0.0, 1.0);
+    float co = cos(radians(uV[2]));
+    float si = sin(radians(uV[2]));
+    c = clamp(vec3(
+        dot(c, vec3(0.213 + co * 0.787 - si * 0.213, 0.715 - co * 0.715 - si * 0.715, 0.072 - co * 0.072 + si * 0.928)),
+        dot(c, vec3(0.213 - co * 0.213 + si * 0.143, 0.715 + co * 0.285 + si * 0.140, 0.072 - co * 0.072 - si * 0.283)),
+        dot(c, vec3(0.213 - co * 0.213 - si * 0.787, 0.715 - co * 0.715 + si * 0.715, 0.072 + co * 0.928 + si * 0.072))), 0.0, 1.0);
+    c = clamp(mix(vec3(dot(c, LUMA)), c, uV[0]), 0.0, 1.0);
+    float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    return mix(vec3(dot(c, LUMA)), c, 1.0 + uV[1] * (1.0 - sat));
+}
+vec3 curves(vec3 c) {
+    vec3 u = c * (255.0 / 256.0) + 0.5 / 256.0;
+    return vec3(texture(uCurve, vec2(u.r, 0.5)).r, texture(uCurve, vec2(u.g, 0.5)).g, texture(uCurve, vec2(u.b, 0.5)).b);
+}
+vec3 lut(vec3 c) {
+    vec3 u = clamp((c - uLutMin) * uLutScale, 0.0, 1.0);
+    vec3 t = texture(uLut, u * ((uLutSize - 1.0) / uLutSize) + 0.5 / uLutSize).rgb;
+    return mix(c, t, uAmt);
+}
 void main() {
     if (uMode == 1) {
         vec4 sum = smp(vUv);
@@ -38,11 +79,14 @@ void main() {
             wsum += 2.0 * w;
         }
         oColor = sum / wsum;
-    } else if (uMode == 2) {
+    } else if (uMode >= 2) {
         vec4 c = smp(vUv);
-        vec3 rgb = c.a > 0.0001 ? c.rgb / c.a : vec3(0.0);
-        rgb = clamp((rgb - 0.5) * uArg.y + 0.5 + uArg.x, 0.0, 1.0);
-        oColor = vec4(rgb * c.a, c.a);
+        vec3 rgb = c.a > 0.0001 ? clamp(c.rgb / c.a, 0.0, 1.0) : vec3(0.0);
+        if (uMode == 2) rgb = light(rgb);
+        else if (uMode == 3) rgb = color(rgb);
+        else if (uMode == 4) rgb = curves(rgb);
+        else rgb = lut(rgb);
+        oColor = vec4(clamp(rgb, 0.0, 1.0) * c.a, c.a);
     } else {
         oColor = smp(vUv);
     }
@@ -54,7 +98,12 @@ internal class GlEffects(private val quad: GlQuad) {
     private val bufs = HashMap<String, Buf>()
     private val prog: Int
     private val uMode: Int; private val uBounds: Int; private val uStep: Int
-    private val uSigma: Int; private val uTaps: Int; private val uArg: Int
+    private val uSigma: Int; private val uTaps: Int; private val uV: Int; private val uAmt: Int
+    private val uLutMin: Int; private val uLutScale: Int; private val uLutSize: Int
+    /** tekstur LUT 3D per referensi, dan satu tekstur 256x1 untuk kurva (diunggah ulang hanya saat titiknya berubah) */
+    private val luts = HashMap<String, Int>()
+    private var curveTex = 0
+    private var curveVals: List<Float>? = null
 
     init {
         val vs = glShader(GLES20.GL_VERTEX_SHADER, FX_VS); val fs = glShader(GLES20.GL_FRAGMENT_SHADER, FX_FS)
@@ -64,8 +113,10 @@ internal class GlEffects(private val quad: GlQuad) {
         GLES20.glDeleteShader(vs); GLES20.glDeleteShader(fs)
         prog = p
         fun u(n: String) = GLES20.glGetUniformLocation(p, n)
-        uMode = u("uMode"); uBounds = u("uBounds"); uStep = u("uStep"); uSigma = u("uSigma"); uTaps = u("uTaps"); uArg = u("uArg")
-        GLES20.glUseProgram(p); GLES20.glUniform1i(u("uTex"), 0)
+        uMode = u("uMode"); uBounds = u("uBounds"); uStep = u("uStep"); uSigma = u("uSigma"); uTaps = u("uTaps"); uV = u("uV"); uAmt = u("uAmt")
+        uLutMin = u("uLutMin"); uLutScale = u("uLutScale"); uLutSize = u("uLutSize")
+        // sampler beda jenis wajib beda unit (unit 1 dipakai mask pen di GlCompositor)
+        GLES20.glUseProgram(p); GLES20.glUniform1i(u("uTex"), 0); GLES20.glUniform1i(u("uCurve"), 2); GLES20.glUniform1i(u("uLut"), 3)
     }
 
     /** FBO bernama, dibuat sekali dan dipakai ulang antar frame. null bila gagal. Binding framebuffer dikembalikan. */
@@ -113,12 +164,52 @@ internal class GlEffects(private val quad: GlQuad) {
             val dst = buf(if (n % 2 == 0) "pp0" else "pp1", vw, vh) ?: break
             val done = when (p.type) {
                 EFX_BLUR -> blur(cur, dst, vw, vh, p.a * k * .5f)
-                EFX_BC -> { GLES20.glUniform2f(uArg, p.a, p.b); pass(cur, dst, 2); true }
+                EFX_BC, EFX_COLOR -> { GLES20.glUniform1fv(uV, 5, p.v.toFloatArray(), 0); pass(cur, dst, if (p.type == EFX_BC) 2 else 3); true }
+                EFX_CURVE -> { bindCurve(p.v); pass(cur, dst, 4); true }
+                EFX_FILTER, EFX_LUT -> if (bindLut(p.ref)) { GLES20.glUniform1f(uAmt, p.a); pass(cur, dst, 5); true } else false
                 else -> false
             }
             if (done) { cur = dst.tex; n++ }
         }
         return cur
+    }
+
+    private fun bytes(rgb: FloatArray): ByteBuffer {
+        val bb = ByteBuffer.allocateDirect(rgb.size / 3 * 4)
+        for (i in 0 until rgb.size / 3) {
+            for (k in 0..2) bb.put((rgb[i * 3 + k].coerceIn(0f, 1f) * 255f).roundToInt().toByte())
+            bb.put(-1)
+        }
+        bb.position(0)
+        return bb
+    }
+
+    private fun bindCurve(v: List<Float>) {
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        if (curveTex == 0) { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); curveTex = ids[0]; curveVals = null }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, curveTex)
+        if (curveVals != v) {
+            glTexInit(GLES20.GL_TEXTURE_2D)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 256, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bytes(curveTable(v)))
+            curveVals = v
+        }
+    }
+
+    private fun bindLut(ref: String): Boolean {
+        val lut = LutStore.get(ref) ?: return false
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+        val tex = luts[ref]
+        if (tex != null) GLES20.glBindTexture(GLES30.GL_TEXTURE_3D, tex)
+        else {
+            val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); luts[ref] = ids[0]
+            GLES20.glBindTexture(GLES30.GL_TEXTURE_3D, ids[0]); glTexInit(GLES30.GL_TEXTURE_3D)
+            GLES20.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES20.GL_CLAMP_TO_EDGE)
+            GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGBA8, lut.size, lut.size, lut.size, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bytes(lut.data))
+        }
+        GLES20.glUniform3f(uLutMin, lut.min[0], lut.min[1], lut.min[2])
+        GLES20.glUniform3f(uLutScale, 1f / (lut.max[0] - lut.min[0]), 1f / (lut.max[1] - lut.min[1]), 1f / (lut.max[2] - lut.min[2]))
+        GLES20.glUniform1f(uLutSize, lut.size.toFloat())
+        return true
     }
 
     /** Gaussian terpisah. Radius besar: perkecil bertahap (setengah demi setengah) dulu supaya jumlah sampel tetap sedikit. */
@@ -152,6 +243,9 @@ internal class GlEffects(private val quad: GlQuad) {
             if (b.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(b.tex), 0)
         }
         bufs.clear()
+        for (t in luts.values) GLES20.glDeleteTextures(1, intArrayOf(t), 0)
+        luts.clear()
+        if (curveTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(curveTex), 0); curveTex = 0 }
         GLES20.glDeleteProgram(prog)
     }
 }

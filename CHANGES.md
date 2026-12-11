@@ -1,3 +1,17 @@
+# Fase 1: color adjustment
+
+- Efek **Light**: Exposure, Brightness, Contrast, Highlights, Shadows (nilai brightness/contrast lama tampil sama).
+- Efek **Color**: Saturation, Vibrance, Hue, Temperature, Tint.
+- Efek **Filter**: preset satu ketuk (B&W, Noir, Sepia, Vintage, Warm, Cool, Vivid, Fade, Cinematic) + Strength.
+- Efek **Curves**: kanal All/R/G/B, lima titik per kanal, geser bebas, bisa di-keyframe, dengan tombol easing (Motion curve) per segmen.
+- Efek **LUT**: impor `.cube` 3D (ukuran 2-65, maks 12 MB) + Strength. File disalin ke `filesDir/luts`.
+- `ColorGrade.kt` (baru, murni): matematika warna, preset, kurva, parser LUT. Kembaran shader di `GlEffects.kt`.
+- Proyek lama tetap terbaca: `Effect.ref` default kosong, parameter baru default netral.
+- `ThumbRender.kt` (baru): thumbnail ber-efek warna dirender di thread latar dengan rumus yang sama; pendekatan matriks hanya tampil sesaat sebelum jadi.
+- Test: `ColorGradeTest.kt`.
+
+---
+
 # Gabungan: main (terbaru) + Fase 0 + Fase 1 bagian 1
 
 Dasar: versi Fase 1. Perubahan main yang dibuat selama Fase 1 dikerjakan ikut dimasukkan:

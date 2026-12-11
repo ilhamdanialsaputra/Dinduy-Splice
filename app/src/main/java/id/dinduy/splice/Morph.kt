@@ -121,7 +121,7 @@ fun NewMorphOverlay(nm: NewMorph, frames: FrameProvider) {
             val path = android.graphics.Path().apply { addRoundRect(android.graphics.RectF(r.left, r.top, r.right, r.bottom), rr, rr, android.graphics.Path.Direction.CW) }
             n.save(); n.clipPath(path)
             n.saveLayerAlpha(r.left, r.top, r.right, r.bottom, (la * 255).toInt())
-            n.translate(ox, oy); n.scale(k, k); painter.draw(n, pr, 0.0, frames, effects = true)
+            n.translate(ox, oy); n.scale(k, k); ThumbRender.draw(n, painter, pr, frames)
             n.restore(); n.restore()
         }
         val lb = (1f - sstep(0f, .3f, er)) * a

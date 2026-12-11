@@ -997,7 +997,7 @@ fun ProjectThumb(app: AppState, p: Project, modifier: Modifier, cover: Boolean =
         val k = if (cover) max((size.width - pad * 2) / W, (size.height - pad * 2) / H) else min((size.width - pad * 2) / W, (size.height - pad * 2) / H); if (k <= 0f) return@Canvas
         drawIntoCanvas { cv ->
             val n = cv.nativeCanvas; n.save(); if (cover) n.clipRect(0f, 0f, size.width, size.height); n.translate(size.width / 2 - W * k / 2, size.height / 2 - H * k / 2); n.scale(k, k)
-            painter.draw(n, p, 0.0, app.thumbs, effects = true); n.restore()
+            ThumbRender.draw(n, painter, p, app.thumbs); n.restore()
         }
     }
 }
