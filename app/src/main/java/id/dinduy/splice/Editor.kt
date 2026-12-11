@@ -1131,19 +1131,21 @@ class EditorState(val app: AppState, first: Project) {
         if (tSide == 'r') {
             val sn = snapEdge(tStart + tDur + dt, c); showSnap(sn.second); val nd = sn.first - tStart
             val mx = if (c.type == "media") (c.m!!.srcDur - c.inn) / c.speed else 3600.0
-            val lim = tNext?.let { it.start - tStart } ?: Double.POSITIVE_INFINITY
-            val hi = max(.2, min(mx, lim)); val nd2 = r3(min(max(nd, .2), hi))
+            // memanjang ke kanan TIDAK lagi berhenti di klip sebelah (mis. yang tersambung transisi): klip sesudahnya ikut terdorong.
+            // Batas hanya sisa media (klip media); teks / shape bebas.
+            val hi = max(.2, mx); val nd2 = r3(min(max(nd, .2), hi))
             trOver = if (nd > hi + 1e-6) 1 else if (nd < .2 - 1e-6) -1 else 0
             modify(tId) { it.copy(dur = nd2) }
+            pushFollow(tStart + nd2)
         } else {
             val sn = snapEdge(tStart + dt, c); showSnap(sn.second)
             val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0
             val media = c.type == "media" || c.type == GROUP
             // batas kiri yang sebenarnya = sisa media di depan in-point (bukan tepi klip sebelumnya / 00:00)
-            val lo = if (media) min(tStart - tIn / c.speed, endF - .2) else min(minS, endF - .2); val hi = endF - .2
+            val lo = if (media) min(tStart - tIn / c.speed, endF - .2) else Double.NEGATIVE_INFINITY; val hi = endF - .2
             val want = r3(min(max(sn.first, lo), hi))
             trOver = if (sn.first > hi + 1e-6) 1 else if (sn.first < lo - 1e-6) -1 else 0
-            // Seperti CapCut: bila tepi kiri sudah mentok (00:00 atau klip sebelumnya) tapi media masih ada di depan,
+            // Seperti CapCut: bila tepi kiri sudah mentok (00:00 atau klip sebelumnya) tapi media masih ada di depan (teks / shape: tanpa batas),
             // klip TETAP memanjang: awalnya diam di tepi itu dan sisa panjangnya mendorong klip ke belakang (ke kanan).
             // Key tersimpan dalam waktu LOKAL: digeser (startLama - want) supaya tetap menempel pada isi media yang sama.
             val ns2 = r3(max(want, minS)); val nd2 = r3(endF - want)
