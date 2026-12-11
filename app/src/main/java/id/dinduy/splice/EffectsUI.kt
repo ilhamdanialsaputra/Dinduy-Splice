@@ -83,18 +83,36 @@ fun EffectsPanel(ed: EditorState, id: String) {
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, c.name, Icons.Rounded.AutoAwesome)
         KeyStrip(ed, id)
-        EffectRow(ed, id, c, cur?.id, adding || c.efx.isEmpty(), { select(it); adding = false }, { adding = !adding }) { type ->
-            if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects")
-            else {
-                val nid = uid("e")
-                efxEdit(ed, id) { addEfx(it, type, nid) }
-                select(nid); adding = false
-            }
-        }
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 18.dp + navBottom()), Alignment.Center) {
-            if (cur == null) Text("Pick an effect to start", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight(650))
-            else key(cur.id) { EffectRail(ed, id, c, cur) }
+            // baris efek + rel = SATU bagian morph "rail": tumbuh dari capsule dock dan ikut ke halaman kurva bersama-sama
+            val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
+            MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
+                    EffectRow(ed, id, c, cur?.id, adding || c.efx.isEmpty(), { select(it); adding = false }, { adding = !adding }) { type ->
+                        if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects")
+                        else {
+                            val nid = uid("e")
+                            efxEdit(ed, id) { addEfx(it, type, nid) }
+                            select(nid); adding = false
+                        }
+                    }
+                    // tinggi tetap (label + capsule rel), supaya tidak melompat saat daftar masih kosong
+                    Box(Modifier.fillMaxWidth().height(86.dp * LocalSheetScale.current), Alignment.Center) {
+                        if (cur == null) Text("Pick an effect to start", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight(650))
+                        else key(cur.id) { EffectRail(ed, id, c, cur) }
+                    }
+                }
+            } }
         }
+    }
+}
+
+/** Tumbuh bergiliran saat sheet naik, rumus yang sama dengan tile PropRail. */
+private fun Modifier.efxGrow(ch: MorphChannel?, i: Int): Modifier = graphicsLayer {
+    val gm = ch?.grow("rail") ?: 1f
+    if (gm < 1f) {
+        val dly = minOf(i, 7) * .05f; val q = sstep(0f, 1f, ((gm - dly) / (1f - dly)).coerceIn(0f, 1f)); val k = .55f + .45f * q
+        scaleX = k; scaleY = k; alpha = q
     }
 }
 
@@ -122,26 +140,27 @@ private fun EffectRow(
     onSelect: (String) -> Unit, onToggleAdd: () -> Unit, onAdd: (String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val sch = LocalSheetMorph.current
     val stride = with(LocalDensity.current) { (CHIP_W + CHIP_GAP).toPx() }
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragX by remember { mutableFloatStateOf(0f) }
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (c.efx.isNotEmpty()) Box(
-            Modifier.padding(end = CHIP_GAP).size(44.dp).clip(CircleShape).background(cs.primaryContainer).clickable { ed.hap.tick(); onToggleAdd() },
+            Modifier.padding(end = CHIP_GAP).size(44.dp).efxGrow(sch, 0).clip(CircleShape).background(cs.primaryContainer).clickable { ed.hap.tick(); onToggleAdd() },
             Alignment.Center,
         ) { Ic(if (adding) Icons.Rounded.Close else Icons.Rounded.Add, tint = cs.onPrimaryContainer, size = 24.dp) }
 
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP), verticalAlignment = Alignment.CenterVertically) {
-            if (adding) EFX_DEFS.forEach { d -> Chip(d.name, { onAdd(d.type) }, icon = efxIcon(d.type), height = 44.dp) }
-            else c.efx.forEach { e ->
+            if (adding) EFX_DEFS.forEachIndexed { i, d -> Chip(d.name, { onAdd(d.type) }, Modifier.efxGrow(sch, i + 1), icon = efxIcon(d.type), height = 44.dp) }
+            else c.efx.forEachIndexed { i, e ->
                 key(e.id) {
                     val on = e.id == selected
                     val dragging = dragId == e.id
                     val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHighest, tween(220), label = "efx-bg")
                     val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "efx-fg")
                     Row(
-                        Modifier.width(CHIP_W).height(44.dp).zIndex(if (dragging) 1f else 0f)
+                        Modifier.width(CHIP_W).height(44.dp).zIndex(if (dragging) 1f else 0f).efxGrow(sch, i + 1)
                             .graphicsLayer { if (dragging) { translationX = dragX; scaleX = 1.06f; scaleY = 1.06f } }
                             .clip(RoundedCornerShape(if (on) 22.dp else 14.dp)).background(bg)
                             .pointerInput(e.id) {
