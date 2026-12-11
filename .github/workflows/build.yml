@@ -32,6 +32,21 @@ jobs:
           grep -E '^e: ' build.log | sed 's#file:///home/runner/work/[^/]*/[^/]*/##' | head -150
           echo "-----"
           grep -E 'What went wrong' -A6 build.log | head -30
+      - name: Unit tests (logika murni, tidak menggagalkan build APK)
+        id: ut
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest --console=plain 2>&1 | tee test.log
+      - name: Ringkasan unit test
+        if: always()
+        shell: bash
+        run: |
+          echo "outcome: ${{ steps.ut.outcome }}"
+          grep -E '^e: ' test.log | sed 's#file:///home/runner/work/[^/]*/[^/]*/##' | head -80 || true
+          grep -E ' FAILED|tests completed|AssertionError|expected:' test.log | head -80 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -40,3 +55,5 @@ jobs:
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*.apk
             build.log
+            test.log
+            app/build/reports/tests/testDebugUnitTest/**
