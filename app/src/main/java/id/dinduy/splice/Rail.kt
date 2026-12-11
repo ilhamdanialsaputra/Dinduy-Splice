@@ -89,12 +89,12 @@ internal class RailItem(
     val control: (@Composable RowScope.() -> Unit)? = null,
 )
 
-/** Tinggi isi sheet (dp, belum termasuk bilah navigasi): header 56 + transport 76 + rel 152 + napas. Dipakai openInspector / Crop / Mask / Key / Warp / Adjust. */
-internal const val SHEET_TOOL_DP = 332f
+/** Tinggi isi sheet (dp, belum termasuk bilah navigasi): header 56 + kartu KeyStrip lama + rel + napas. Dipakai openInspector / Crop / Mask / Key / Warp / Adjust. */
+internal const val SHEET_TOOL_DP = 380f
 /** Sheet Effects = di atas + baris efek 60 + panggung yang lebih tinggi. */
-internal const val SHEET_EFFECTS_DP = 396f
+internal const val SHEET_EFFECTS_DP = 440f
 /** Jarak bawah rel ke dasar sheet (belum termasuk bilah navigasi). */
-internal const val SHEET_BOTTOM_DP = 16f
+internal const val SHEET_BOTTOM_DP = 22f
 
 private val RAIL_EASE = CubicBezierEasing(.2f, 0f, 0f, 1f)
 internal const val CTRL_H = 72f     // dp: panggung kontrol (slider / kontrol mini)

@@ -353,6 +353,22 @@ internal fun InspHeader(ed: EditorState, id: String, type: String, name: String,
     SheetHeader(ed, name) { KfStatus(ed, id) }
 }
 
+/** Satu kartu untuk semua kontrol animasi: garis waktu klip (scrub) + prev / play / next / keyframe. */
+@Composable
+internal fun KeyStrip(ed: EditorState, id: String) {
+    val cs = MaterialTheme.colorScheme
+    val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
+    val bgc = { cs.surfaceContainerHigh }
+    // kartu ini = WADAH tujuan timeline (kanal sheet) dan WADAH asal grafik curva (kanal sub)
+    MorphPart(sch, "strip", true, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), bg = bgc, hasBg = true, radius = 28.dp) {
+        MorphPart(bch, "strip", false, bg = bgc, radius = 28.dp) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).morphBg(bgc, 28.dp, MorphRole(sch, "strip", true), MorphRole(bch, "strip", false)).padding(6.dp)) {
+                KeyScrub(ed, id); KeyBar(ed, id)
+            }
+        }
+    }
+}
+
 @Composable
 fun KfStatus(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
@@ -634,11 +650,11 @@ fun KeyScrub(ed: EditorState, id: String) {
     val style = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(700)) }
     val bStyle = remember(cs.onPrimary) { TextStyle(color = cs.onPrimary, fontSize = 11.sp, fontWeight = FontWeight(800)) }
     val tipStyle = remember(cs.onTertiary) { TextStyle(color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
-    val tert = cs.tertiary; val surf = cs.surfaceContainerHigh; val prim = cs.primary; val onV = cs.onSurfaceVariant; val sec = cs.secondary
+    val tert = cs.tertiary; val surf = cs.surface; val prim = cs.primary; val onV = cs.onSurfaceVariant; val sec = cs.secondary
     val beat = rememberBeat(ed)
     val kLift by animateFloatAsState(if (ed.kd?.id == id) 1f else 0f, m.bounce(2), label = "kslift")
     val peaks = rememberPeaks(ed.clipOf(id)?.takeIf { it.isAudioOnly }?.m?.path)
-    Box(Modifier.fillMaxSize().pointerInput(id) {
+    Box(Modifier.fillMaxWidth().height(sdp(78f)).clip(RoundedCornerShape(23.dp, 23.dp, 9.dp, 9.dp)).background(cs.surface).pointerInput(id) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             // saat play, strip ini jadi PAD ketuk: sentuhan menjatuhkan penanda di waktu itu dan play tidak putus (geser = batal, jadi scrub)
@@ -652,7 +668,7 @@ fun KeyScrub(ed: EditorState, id: String) {
             val isV = c0.type == "media" && c0.m?.kind == "video" && c0.m.path != null; val headTop = (if (isV) 2 else 28) * dn
             val inHead = abs(x0 - w / 2f) <= 34 * dn && down.position.y >= headTop - 4 * dn && down.position.y <= headTop + 26 * dn
             // menyentuh sebuah titik keyframe (di baris bawah strip) = bisa di-drag; di tempat lain = scrub playhead
-            val grp = if (down.position.y > size.height - 38 * dn) kGroups(c0, t0, w, span, dn).firstOrNull { abs(it.x - x0) <= 26 * dn } else null
+            val grp = if (down.position.y > size.height - 42 * dn) kGroups(c0, t0, w, span, dn).firstOrNull { abs(it.x - x0) <= 26 * dn } else null
             // titik keyframe baru "terangkat" (bisa di-drag) setelah ditahan KF_HOLD_MS tanpa bergeser; geser sebelum itu = scrub playhead
             var armed = grp != null
             try {
@@ -681,7 +697,7 @@ fun KeyScrub(ed: EditorState, id: String) {
                         if (kmode) { ed.kfEnd(); break }
                         if (moved) ed.magnetEnd(0.0)
                         if (!moved && inHead) ed.markToggle()
-                        if (!moved && ch.position.y > size.height - 32 * dn) {
+                        if (!moved && ch.position.y > size.height - 34 * dn) {
                             val cur = (ed.tc - c0.start).coerceIn(0.0, c0.dur)
                             kGroups(c0, cur, w, span, dn).firstOrNull { abs(it.x - ch.position.x) <= 20 * dn }?.let { g ->
                                 val a = g.ts.first(); val z = g.ts.last()
@@ -714,7 +730,7 @@ fun KeyScrub(ed: EditorState, id: String) {
             // klip video: frame demi frame MENGGANTIKAN ruler (frame asli di waktunya, ikut zoom/geser); klip lain tetap pakai ruler waktu
             val vm = c.m; val isVid = c.type == "media" && vm != null && vm.kind == "video" && vm.path != null
             if (isVid && vm != null) {
-                val top = 5.dp.toPx(); val th = 34.dp.toPx(); val x0 = half - (cur * p).toFloat(); val x1 = x0 + (c.dur * p).toFloat()
+                val top = 4.dp.toPx(); val th = (40f * ssc).dp.toPx(); val x0 = half - (cur * p).toFloat(); val x1 = x0 + (c.dur * p).toFloat()
                 drawRoundRect(onV.copy(alpha = .12f), Offset(max(0f, x0), top), Size((min(w, x1) - max(0f, x0)).coerceAtLeast(0f), th), CornerRadius(4.dp.toPx()))
                 translate(0f, top) { drawFilmStrip("ks:$id", vm, c.inn, c.speed, x0, th, p, x0, x1, 0f, w) }
             } else {
@@ -734,7 +750,7 @@ fun KeyScrub(ed: EditorState, id: String) {
             }
             // klip audio: gelombang di strip (tinggi bar = gain nyata, jadi kurva volume / fade terlihat); keyframe volume duduk di atasnya
             if (c.isAudioOnly) {
-                val wTop = 18.dp.toPx(); val wH = 26.dp.toPx(); val wx0 = half - (cur * p).toFloat()
+                val wTop = 24.dp.toPx(); val wH = (30f * ssc).dp.toPx(); val wx0 = half - (cur * p).toFloat()
                 if (peaks != null) drawWaveform(peaks, c, p, wx0, wTop, wH, 0f, w, half, onV.copy(alpha = .5f), onV, tert, live = true)
                 else drawWaveSkeleton(c, p, wx0, wTop, wH, 0f, w, onV.copy(alpha = .38f))
             }
@@ -752,7 +768,7 @@ fun KeyScrub(ed: EditorState, id: String) {
             val bw0 = (5f + 4f * b.coerceAtLeast(0f)).dp.toPx()
             drawRoundRect(bc, Offset(half - bw0 / 2f, pt), Size(bw0, bh - pt - 5.dp.toPx()), CornerRadius(bw0 / 2f))
             drawBeatHead(Offset(half, pt + 4.5.dp.toPx() + 3.dp.toPx() * b.coerceAtLeast(0f)), 8.dp.toPx(), (4.5f + 3.5f * b.coerceAtLeast(0f)).dp.toPx(), 4f - 2f * b.coerceIn(0f, 1f), b, bc)   // kepala: ketuk = penanda
-            val cy = bh - 14.dp.toPx(); val reach = 30.dp.toPx(); val u = ed.kd
+            val cy = bh - 19.dp.toPx(); val reach = 30.dp.toPx(); val u = ed.kd
             val gs = kGroups(c, cur, w, span, density)
             // garis sambung dihitung dari SEMUA keyframe (bukan hanya yang terlihat): tidak putus saat zoom / geser, dan tetap melintang walau kedua ujungnya di luar layar
             val ats = kfTimesVisible(c).sorted(); val lo = -40.dp.toPx(); val hi = w + 40.dp.toPx()
@@ -763,7 +779,7 @@ fun KeyScrub(ed: EditorState, id: String) {
             for (g in gs) {
                 val isDrag = u != null && u.id == id && g.ts.any { gt -> u.ts.any { abs(it + u.delta - gt) < .0015 } }
                 val morph = if (isDrag) 1f else kfProximity(g.x, half, reach)
-                drawKfMarker(Offset(g.x, cy), 7.dp.toPx(), morph, if (isDrag) kLift else 0f, tert, surf, surf)
+                drawKfMarker(Offset(g.x, cy), (8f * (1f + (ssc - 1f) * .4f)).dp.toPx(), morph, if (isDrag) kLift else 0f, tert, surf, surf)
                 if (g.ts.size > 1) {
                     val lbl = g.ts.size.toString(); val r = tm.measure(lbl, bStyle); val bw = max(18.dp.toPx(), r.size.width + 10.dp.toPx())
                     drawRoundRect(prim, Offset(g.x + 8.dp.toPx(), cy - 22.dp.toPx()), Size(bw, 16.dp.toPx()), CornerRadius(9.dp.toPx()))
@@ -776,10 +792,93 @@ fun KeyScrub(ed: EditorState, id: String) {
                     drawTextSafe(tm, lbl, Offset(bx + 8.dp.toPx(), 2.dp.toPx() + (bhh - r.size.height) / 2), tipStyle)
                 }
             }
-            // tepi lane memudar ke warna wadah: isi lane terasa "keluar-masuk" saat digeser
-            val edge = 22.dp.toPx()
-            drawRect(Brush.horizontalGradient(listOf(surf, surf.copy(alpha = 0f)), startX = 0f, endX = edge), Offset.Zero, Size(edge, size.height))
-            drawRect(Brush.horizontalGradient(listOf(surf.copy(alpha = 0f), surf), startX = w - edge, endX = w), Offset(w - edge, 0f), Size(edge, size.height))
+        }
+    }
+}
+
+@Composable
+internal fun BarBtn(icon: ImageVector, shape: RoundedCornerShape, w: Dp = 36.dp, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val ss = LocalSheetScale.current
+    val ww by animateDpAsState(w * ss, m.bounce(2), label = "bw")
+    Box(Modifier.size(ww, (50f * ss).dp).clip(shape).background(if (primary) cs.primary else cs.surface).clickable(enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
+        Ic(icon, tint = if (primary) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = sicon(if (primary) 26f else 22f))
+    }
+}
+
+@Composable
+fun KeyBar(ed: EditorState, id: String) {
+    val c = ed.clipOf(id) ?: return
+    val times = ed.navPoints(c); val prevT = times.lastOrNull { it < ed.tc - .03 }; val nextT = times.firstOrNull { it > ed.tc + .03 }
+    val at = !ed.playing && ed.allKf(c).any { abs(it - ed.tc) < .04 }   // tombol key hanya menyala untuk keyframe, bukan penanda
+    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        BarBtn(Icons.Rounded.ChevronLeft, RoundedCornerShape(25.dp, 8.dp, 8.dp, 25.dp), w = 40.dp, enabled = prevT != null) { prevT?.let { ed.animC(it) } }
+        BarBtn(if (ed.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ed.playing) RoundedCornerShape(15.dp) else RoundedCornerShape(25.dp), w = if (ed.playing) 64.dp else 56.dp, primary = true) { ed.toggle() }
+        BarBtn(Icons.Rounded.ChevronRight, RoundedCornerShape(8.dp, 25.dp, 25.dp, 8.dp), w = 40.dp, enabled = nextT != null) { nextT?.let { ed.animC(it) } }
+        KeyButton(at, Modifier.weight(1f).padding(start = 5.dp)) {
+            if (ed.playing) ed.pause(); ed.keyNow(id)
+            val cc = ed.clipOf(id); cc != null && ed.allKf(cc).any { abs(it - ed.tc) < .04 }
+        }
+    }
+}
+
+private fun gemR(a: Double): Double = 40 / (Math.pow(Math.pow(abs(cos(a)), 2.6) + Math.pow(abs(sin(a)), 2.6), 1 / 2.6))
+private fun cookieR(a: Double): Double = 45 + 4 * cos(9 * a)
+
+@Composable
+fun KeyButton(want: Boolean, modifier: Modifier, onTap: () -> Boolean) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    var on by remember { mutableStateOf(false) }
+    LaunchedEffect(want) { if (want != on) { delay(140); on = want } }
+    val prog = remember { Animatable(0f) }
+    LaunchedEffect(on) { prog.animateTo(if (on) 1f else 0f, spring(.53f, 260f)) }
+    val r by animateDpAsState(if (on) 15.dp else 25.dp, m.bounce(2), label = "kr")
+    val burst = remember { Animatable(1f) }; var burstOn by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    val pop = remember { Animatable(1f) }
+    Box(modifier.height(sdp(50f)).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(cs.primary).clickable {
+        hap.confirm(); val v = onTap(); on = v
+        if (!m.reduced) scope.launch {
+            burstOn = v; burst.snapTo(0f); launch { burst.animateTo(1f, tween(m.d3)) }
+            pop.snapTo(1f); pop.animateTo(.6f, tween(m.d3 / 4)); pop.animateTo(1.12f, tween(m.d3 / 3)); pop.animateTo(1f, tween(m.d3 / 3))
+        }
+    }) {
+        Canvas(Modifier.matchParentSize()) {
+            val rr = prog.value.coerceIn(0f, 1f) * size.width * 1.5f
+            if (rr > 0f) drawCircle(cs.tertiary, rr, Offset(25.dp.toPx(), size.height / 2))
+        }
+        Box(Modifier.align(Alignment.CenterStart).padding(horizontal = 9.dp).size(32.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val k = size.minDimension / 100f; val x = prog.value
+                val path = Path()
+                for (i in 0 until 90) {
+                    val a = i / 90.0 * PI * 2; val rd = cookieR(a) + (gemR(a - PI / 4) - cookieR(a)) * x
+                    val px = (cos(a) * rd).toFloat(); val py = (sin(a) * rd).toFloat(); if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                translate(size.width / 2, size.height / 2) { rotate(x * 180f, Offset.Zero) { scale(k, k, Offset.Zero) { drawPath(path, cs.surface) } } }
+                val bc = androidx.compose.ui.graphics.lerp(cs.primary, cs.tertiary, x.coerceIn(0f, 1f))
+                val bw = 16.dp.toPx(); val bt = 3.dp.toPx()
+                drawRoundRect(bc, Offset(size.width / 2 - bw / 2, size.height / 2 - bt / 2), Size(bw, bt), CornerRadius(bt / 2))
+                rotate(90f + (x * 270f), Offset(size.width / 2, size.height / 2)) { drawRoundRect(bc, Offset(size.width / 2 - bw / 2, size.height / 2 - bt / 2), Size(bw, bt), CornerRadius(bt / 2)) }
+            }
+        }
+        Box(Modifier.matchParentSize().padding(start = 50.dp, end = 8.dp), Alignment.Center) {
+            AnimatedContent(on, transitionSpec = { (slideInVertically(m.bounce(2)) { it } + fadeIn()) togetherWith (slideOutVertically(m.bounce(2)) { -it } + fadeOut()) }, label = "kt") { o ->
+                Text(if (o) "Remove" else "Keyframe", color = if (o) cs.surface else cs.onPrimary, fontWeight = FontWeight(850), fontSize = ssp(14f), maxLines = 1)
+            }
+        }
+        Canvas(Modifier.matchParentSize()) {
+            val b = burst.value; if (b < 1f) {
+                val q = if (burstOn) b else 1f - b
+                for (i in 0 until 8) {
+                    val a = i / 8f * (PI * 2).toFloat(); val dst = 34.dp.toPx() * q
+                    val bx = 25.dp.toPx()
+                    withTransform({ translate(bx + cos(a) * dst, size.height / 2 + sin(a) * dst); rotate(180f * q, Offset.Zero) }) {
+                        val sz = 10.dp.toPx() * (1.2f * (1f - q)); drawRoundRect(cs.tertiary.copy(alpha = (1f - q * .4f)), Offset(-sz / 2, -sz / 2), Size(sz, sz), CornerRadius(3.dp.toPx()))
+                    }
+                }
+            }
         }
     }
 }
