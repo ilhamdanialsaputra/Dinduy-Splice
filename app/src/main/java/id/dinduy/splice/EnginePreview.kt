@@ -437,9 +437,9 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     private fun doPick(p: Project, ls: List<Layer>, q: PickReq): Int? {
         val l = ls.firstOrNull { it.c.id == q.id } ?: return null
-        val kFx = l.fx; val kCp = l.cp; val kO = l.o; val kEfx = l.efx; val kGfx = l.gfx
+        val kFx = l.fx; val kCp = l.cp; val kO = l.o; val kEfx = l.efx; val kGfx = l.gfx; val kBm = l.bm
         try {
-            l.fx = null; l.cp = null; l.o = 1.0; l.efx = null; l.gfx = emptyList()
+            l.fx = null; l.cp = null; l.o = 1.0; l.efx = null; l.gfx = emptyList(); l.bm = BM_NORMAL
             comp.render(p.copy(canvas = p.canvas.copy(bg = 0)), listOf(l), stage, vw, vh)
             val cx = Math.round(q.x).coerceIn(1, max(2, vw - 2)); val cy = (vh - 1 - Math.round(q.y)).coerceIn(1, max(2, vh - 2))
             val buf = java.nio.ByteBuffer.allocateDirect(3 * 3 * 4).order(java.nio.ByteOrder.nativeOrder())
@@ -450,7 +450,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             val af = a / 9f / 255f
             fun un(v: Int) = ((v / 9f) / 255f / af).coerceIn(0f, 1f)
             return (0xFF shl 24) or ((un(r) * 255).toInt() shl 16) or ((un(g) * 255).toInt() shl 8) or (un(b) * 255).toInt()
-        } finally { l.fx = kFx; l.cp = kCp; l.o = kO; l.efx = kEfx; l.gfx = kGfx }
+        } finally { l.fx = kFx; l.cp = kCp; l.o = kO; l.efx = kEfx; l.gfx = kGfx; l.bm = kBm }
     }
     fun setStage(k: Float, cx: Float, cy: Float, aw: Float, ah: Float) { stage = GlStage(k, cx, cy, aw, ah, true); requestRender() }
     fun markMissing(path: String, ok: Boolean) { if (ok) missingSet.remove(path) else missingSet.add(path); requestRender() }

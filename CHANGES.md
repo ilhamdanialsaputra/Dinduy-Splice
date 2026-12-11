@@ -1,3 +1,41 @@
+# Fase 1: blend mode (per klip dan per group)
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. File baru: `Blend.kt`, `GlBlend.kt`, `BlendUI.kt`, `BlendTest.kt`. File diubah: `Model.kt`, `Engine.kt`, `GlCompositor.kt`, `EnginePreview.kt`, `Objects.kt`, `Editor.kt`.
+
+## Mode
+Normal, Multiply, Screen, Overlay, Soft light, Hard light, Add, Darken, Lighten, Difference, Color dodge, Color burn. Rumus mengikuti W3C Compositing and Blending Level 1 (sama dengan Photoshop / After Effects untuk mode per kanal). Mode bukan properti keyframe (nilainya diskret).
+
+## Model
+- `Clip.bm: String = "normal"`. Proyek lama tidak berubah: field hilang -> "normal", id yang tidak dikenal -> Normal. Klip audio selalu Normal.
+- `Layer.bm` dan `GroupFx.bm` (kode `BM_*`) dibawa dari `renderFrame`. Group ber-blend wajib lewat FBO (`viaFbo`), jadi isinya jadi SATU gambar dulu baru di-blend.
+- `Blend.kt` (baru, murni): daftar mode, `blendChannel` (rumus per kanal), `blendOver` (komposit premultiplied), `setBlend`. Kembaran shader.
+
+## Render (GPU, preview = export)
+- `GlBlend.kt` (baru): shader sendiri, dipisah dari `GlEffects` supaya kalau gagal dikompilasi efek warna tetap jalan dan layer ber-blend digambar sebagai Normal.
+- Alur satu layer / group: gambar ke buffer sendiri (opacity 1) -> efek di-apply -> salin isi framebuffer tujuan (`glBlitFramebuffer`, hanya kotak kanvas) -> satu pass layar penuh membaca keduanya lewat `texelFetch` dan MENIMPA framebuffer tujuan.
+- Rumus: `co = (1-ab)·cs + as·ab·B(Cb,Cs) + (1-as)·cb`, `ao = as + ab·(1-as)` (premultiplied). Opacity layer / group menskala source sebelum rumus.
+- Urutan dengan efek: efek klip dulu, baru blend. Group: efek group, lalu (bila ada transisi geser/skala/putar/clip) digambar dulu ke buffer kosong, baru blend.
+- Layer di dalam group yang lewat FBO di-blend terhadap isi group saja (terisolasi). Group biasa tanpa FBO tetap "pass-through": anaknya di-blend dengan semua yang ada di bawah group. Beri group opacity < 100% atau mode apa pun dan group berubah jadi terisolasi.
+- Buffer tangkapan, scratch, dan backdrop dibuat hanya saat ada layer ber-blend (tidak ada biaya untuk proyek tanpa blend). Biaya per layer ber-blend: 1 tangkapan + 1 salinan + 1 pass layar penuh.
+- Jalur Canvas (cadangan bila GL gagal, thumbnail kartu): `Painter` memakai `BlendMode` Android lewat `saveLayer`. Efek klip membungkus layer di RenderNode, jadi blend dipasang di luar RenderNode itu. Tanpa `effects = true` group tidak digambar sebagai satu objek, jadi blend group hanya tampil di jalur ber-efek.
+- Eyedropper (`doPick`) mematikan blend sebentar, sama seperti efek.
+
+## UI
+- Dock klip dan group: tombol **Blend** (di samping Effects) membuka sheet `BlendUI.kt`: deretan ubin dengan contoh kecil yang digambar memakai `BlendMode` Compose, ubin terpilih membulat + lencana centang, petunjuk satu baris di bawahnya. Ketuk ubin = langsung berlaku, satu langkah undo. Klip terkunci menampilkan toast "Locked".
+- Ungroup: anak yang masih Normal mewarisi mode group (anak dengan mode sendiri tidak diubah). Sama seperti efek group, ini pendekatan: hasilnya tidak identik dengan group utuh.
+
+## Test
+`BlendTest.kt`: rumus tiap mode (nilai tahu, tepi dodge / burn, overlay = hard light terbalik, rentang 0..1), komposit premultiplied (opak di atas opak = rumus per kanal, backdrop atau source transparan, opacity, merah 50% x putih), proyek lama tanpa `bm`, round-trip JSON, `renderFrame` (mode layer, group ber-blend jadi satu objek, group biasa tetap datar), dan ungroup.
+
+## Cek di perangkat
+- Urutan nyata: klip teks atau shape terang di atas video, coba Multiply / Screen / Overlay, bandingkan dengan thumbnail ubin.
+- Blend + efek (Blur / Adjust) di klip yang sama, dan blend + transisi (leaf: lewat tangkapan layer; group: lewat buffer scratch).
+- Group ber-blend dengan 2+ anak: harus tampil sebagai satu gambar (anak yang saling menimpa tidak saling di-blend).
+- Hasil export harus sama dengan preview (jalur GL yang sama). Pantau fps preview dengan 2 dan 3 layer ber-blend lewat Settings > Diagnostics (catat untuk Fase 6).
+- Bila `shader blend gagal` muncul di Diagnostics: kirim isi pesannya, layer ber-blend digambar sebagai Normal sampai diperbaiki.
+
+---
+
 # Sheet dirombak: simpel ala YouTube Create, kontrol tetap lengkap
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. File: `Rail.kt`, `Inspector.kt`, `FilterUI.kt` (baru), `EffectsUI.kt`, `ObjectsUI.kt`, `Crop.kt`, `FxUI.kt`, `Editor.kt`, `res/drawable-nodpi/filter_sample.jpg` (baru).

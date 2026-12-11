@@ -79,6 +79,8 @@ internal class GlCompositor(private val env: CompEnv) {
     private var curFbo = 0
     private val fxM = FloatArray(16)
     private var effects: GlEffects? = null
+    /** blend mode (Blend.kt): null bila shader gagal dikompilasi -> layer ber-blend digambar sebagai Normal */
+    private var blender: GlBlend? = null
     /** kotak kanvas dalam piksel GL (x, y, lebar, tinggi) untuk scissor dan batas sampel efek */
     private val sc = IntArray(4)
     private val fxClip = Clip("fx", "media", "fx", 0.0, 1.0)
@@ -97,6 +99,7 @@ internal class GlCompositor(private val env: CompEnv) {
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         // shader efek gagal dikompilasi -> kompositor tetap jalan, hanya tanpa efek
         effects = runCatching { GlEffects(quad) }.onFailure { Diag.warn("shader efek gagal", it) }.getOrNull()
+        blender = runCatching { GlBlend(quad) }.onFailure { Diag.warn("shader blend gagal", it) }.getOrNull()
         curProg = null; ready = true
     }
 
@@ -105,11 +108,12 @@ internal class GlCompositor(private val env: CompEnv) {
         runCatching { clearCaches() }
         runCatching { releaseFbos() }
         runCatching { effects?.release() }; effects = null
+        runCatching { blender?.release() }; blender = null
         runCatching { pOes.delete(); p2d.delete(); quad.delete(); mesh.delete() }
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; curFbo = 0; curProg = null }
+    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; blender = null; curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -207,7 +211,44 @@ internal class GlCompositor(private val env: CompEnv) {
         val tex = applyEffects(f.tex, fx.efx, st)
         // komposit tekstur group ke kotak kanvas (efek group: geser/skala/putar/clip/opacity berlaku pada SELURUH isi)
         val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, fx.dx, fx.dy, fx.dr, fx.sm, fx.clip, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        if (fx.bm != BM_NORMAL && blender != null) {
+            // hasil group sudah utuh di `tex`; bila bertransformasi (transisi), gambar dulu ke buffer kosong, baru di-blend
+            var t = tex
+            val moved = fx.dx != 0.0 || fx.dy != 0.0 || fx.dr != 0.0 || fx.sm != 1.0 || fx.clip != null
+            var ready = true
+            if (moved) {
+                val sc2 = blender?.scratch(vw, vh)
+                if (sc2 == null) ready = false
+                else {
+                    val keep = curFbo
+                    bindFbo(sc2.first)
+                    GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+                    GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                    GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+                    composite(tex, ly, 1.0, W, H, st)
+                    bindFbo(keep)
+                    t = sc2.second
+                }
+            }
+            if (ready && blendTo(t, fx.bm, fx.o)) return
+        }
         composite(tex, ly, fx.o, W, H, st)
+    }
+
+    /**
+     * Blend [tex] (premultiplied, seukuran viewport) dengan isi framebuffer aktif memakai [mode], lalu pulihkan state GL.
+     * false bila gagal (belum ada yang digambar): pemanggil menempel biasa.
+     */
+    private fun blendTo(tex: Int, mode: Int, o: Double): Boolean {
+        val b = blender ?: return false
+        val ok = b.apply(tex, curFbo, vw, vh, mode, o.coerceIn(0.0, 1.0).toFloat(), sc)
+        bindFbo(curFbo)
+        GLES20.glViewport(0, 0, vw, vh)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(sc[0], sc[1], sc[2], sc[3])
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        curProg = null
+        return ok
     }
 
     /** Tempel tekstur seukuran viewport (isi kotak kanvas) ke framebuffer aktif. */
@@ -238,7 +279,8 @@ internal class GlCompositor(private val env: CompEnv) {
 
     /** Layer ber-efek: gambar dulu ke tangkapan (opacity 1), olah, baru tempel dengan opacity layer. */
     private fun drawWithEffects(l: Layer, W: Float, H: Float, st: GlStage) {
-        val cap = if (l.efx != null) effects?.capture(vw, vh) else null
+        val bm = if (blender != null) l.bm else BM_NORMAL
+        val cap = if (l.efx != null) effects?.capture(vw, vh) else if (bm != BM_NORMAL) blender?.capture(vw, vh) else null
         if (cap == null) { drawLayer0(l, W, H, st); return }
         val parent = curFbo
         bindFbo(cap.first)
@@ -248,6 +290,8 @@ internal class GlCompositor(private val env: CompEnv) {
         val o = l.o
         try { l.o = 1.0; drawLayer0(l, W, H, st) } finally { l.o = o; bindFbo(parent) }
         val tex = applyEffects(cap.second, l.efx, st)
+        // layer ber-blend: hasil (sudah ber-efek) di-blend dengan isi di bawahnya; gagal -> ditempel Normal
+        if (bm != BM_NORMAL && blendTo(tex, bm, o)) return
         val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, null, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         composite(tex, ly, o, W, H, st)
     }

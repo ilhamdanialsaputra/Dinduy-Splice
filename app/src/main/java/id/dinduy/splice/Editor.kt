@@ -48,6 +48,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.FilterVintage
 import androidx.compose.material.icons.rounded.Exposure
+import androidx.compose.material.icons.rounded.Tonality
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -2407,6 +2408,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                         DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selClip?.let { openFilters(ed, it.id) } }
                                         DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selClip?.let { openAdjust(ed, it.id) } }
                                         DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selClip?.let { openEffects(ed, it.id) } }
+                                        DockTool(Icons.Rounded.Tonality, "Blend") { ed.selClip?.let { openBlend(ed, it.id) } }
                                     }
                                     if (!isAud) {
                                         val fxOk = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true
@@ -2427,6 +2429,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selIds.singleOrNull()?.let { openFilters(ed, it) } }
                                     DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selIds.singleOrNull()?.let { openAdjust(ed, it) } }
                                     DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selIds.singleOrNull()?.let { openEffects(ed, it) } }
+                                    DockTool(Icons.Rounded.Tonality, "Blend") { ed.selIds.singleOrNull()?.let { openBlend(ed, it) } }
                                     DockTool(Icons.Rounded.LayersClear, "Ungroup") { ed.ungroupSel() }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
                                     DockTool(Icons.Rounded.FlipToFront, "Layer") { ed.layer("forward") }

@@ -62,6 +62,8 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val fx: FxSpec? = null,
     /** tumpukan efek (lihat Effects.kt): klip media / teks / shape / group. Proyek lama: kosong. */
     val efx: List<Effect> = emptyList(),
+    /** blend mode (id dari BLEND_MODES, lihat Blend.kt). Klip / group dirender dulu, baru di-blend dengan isi di bawahnya. Proyek lama: "normal". */
+    val bm: String = "normal",
 )
 /** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
 @Serializable data class Grp(
@@ -754,7 +756,7 @@ fun extractAudio(p: Project, id: String): Pair<Project, String>? {
     if (src.type != "media" || m.kind != "video" || m.path == null) return null
     val a = src.copy(
         id = uid("c"), name = src.name.ifBlank { "Clip" } + " · Audio", trans = null, base = Base(), ax = 0.0, ay = 0.0, hidden = false, locked = false,
-        kf = src.kf.filterKeys { it == "v" }, au = src.au.copy(mute = false), fx = null, efx = emptyList(),
+        kf = src.kf.filterKeys { it == "v" }, au = src.au.copy(mute = false), fx = null, efx = emptyList(), bm = "normal",
         m = m.copy(kind = "audio", thumb = null, w = 0, h = 0, fit = "cover", cl = 0.0, ct = 0.0, cr = 0.0, cb = 0.0, cq = 0.0),
     )
     val q = p.mapClip(id) { it.copy(au = it.au.copy(mute = true)) }

@@ -66,7 +66,9 @@ import kotlin.math.*
  * ===================================================================================== */
 
 /** Efek tingkat group yang harus tampil sebagai SATU objek (pre-komposisi ke tekstur offscreen): transisi ber-clip/skala/rotasi, atau opacity group. */
-class GroupFx(val id: String, val dx: Double, val dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, val o: Double, val efx: List<FxPass>? = null)
+class GroupFx(val id: String, val dx: Double, val dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, val o: Double, val efx: List<FxPass>? = null,
+              /** blend mode group (kode BM_*): hasil group dihitung utuh dulu, baru di-blend dengan isi di bawahnya */
+              val bm: Int = BM_NORMAL)
 
 /**
  * Satu layer = satu klip DAUN. Transform sudah dikomposisi dengan semua group leluhur (jalur datar / flatten).
@@ -86,6 +88,8 @@ class Layer(
     var ar: Double = 1.0, var skx: Double = 0.0, var sky: Double = 0.0,
     /** tumpukan efek yang sudah dievaluasi, atau null. `var`: eyedropper mematikannya sebentar. */
     var efx: List<FxPass>? = null,
+    /** blend mode layer (kode BM_*), BM_NORMAL = source-over biasa. `var`: eyedropper mematikannya sebentar. */
+    var bm: Int = BM_NORMAL,
 ) {
     /** Matriks linear layer (tanpa efek transisi): R · K(skx, sky) · S(s, s·ar). */
     fun lin(): DoubleArray = linOf(s, s * ar, skx, sky, r)
@@ -150,8 +154,10 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 if (count > 0) {
                     val needFx = clip != null || dr != 0.0 || sm != 1.0
                     val gefx = effectsAt(c, tl)
-                    val viaFbo = needFx || gefx != null || (gp.o < .999 && count >= 2)
-                    val fx = if (viaFbo) GroupFx(c.id, dx, dy, dr, sm, clip, gp.o, gefx) else null
+                    val gbm = c.bmCode
+                    // blend mode wajib lewat FBO: isi group harus jadi SATU gambar dulu sebelum di-blend
+                    val viaFbo = needFx || gefx != null || gbm != BM_NORMAL || (gp.o < .999 && count >= 2)
+                    val fx = if (viaFbo) GroupFx(c.id, dx, dy, dr, sm, clip, gp.o, gefx, gbm) else null
                     for (i in start until ctx.out.size) {
                         val l = ctx.out[i]
                         if (fx != null) l.gfx = listOf(fx) + l.gfx
@@ -167,7 +173,7 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
                 cp = if (c.type == "media") cropAt(c, tl) else null, fx = if (c.type == "media") fxAt(c, tl) else null,
-                ar = q.ar, skx = q.skx, sky = q.sky, efx = effectsAt(c, tl)))
+                ar = q.ar, skx = q.skx, sky = q.sky, efx = effectsAt(c, tl), bm = c.bmCode))
             ctx.keys.add(key)
         }
     }
@@ -520,16 +526,41 @@ class Painter {
         cv.restore()
     }
 
+    /* Blend mode jalur Canvas (cadangan bila GL gagal, dan thumbnail): objek digambar ke layer sementara lalu ditempel dengan BlendMode Android. */
+    private val blendPaint = Paint()
+    private fun androidBlend(code: Int): BlendMode? = when (code) {
+        BM_MULTIPLY -> BlendMode.MULTIPLY; BM_SCREEN -> BlendMode.SCREEN; BM_OVERLAY -> BlendMode.OVERLAY
+        BM_SOFT_LIGHT -> BlendMode.SOFT_LIGHT; BM_HARD_LIGHT -> BlendMode.HARD_LIGHT; BM_ADD -> BlendMode.PLUS
+        BM_DARKEN -> BlendMode.DARKEN; BM_LIGHTEN -> BlendMode.LIGHTEN; BM_DIFFERENCE -> BlendMode.DIFFERENCE
+        BM_COLOR_DODGE -> BlendMode.COLOR_DODGE; BM_COLOR_BURN -> BlendMode.COLOR_BURN
+        else -> null
+    }
+    /** Buka layer ber-blend; true = pemanggil wajib `cv.restore()` setelah menggambar. */
+    private fun beginBlend(cv: android.graphics.Canvas, code: Int, o: Double): Boolean {
+        val m = androidBlend(code) ?: return false
+        blendPaint.reset(); blendPaint.blendMode = m; blendPaint.alpha = (o.coerceIn(0.0, 1.0) * 255).roundToInt()
+        cv.saveLayer(null, blendPaint)
+        return true
+    }
+
     /** Sama urutannya dengan GlCompositor.drawSeq: efek group membungkus seluruh anaknya, efek klip membungkus layernya. */
     private fun drawSeqFx(cv: android.graphics.Canvas, ls: List<Layer>, depth: Int, W: Float, H: Float, fp: FrameProvider, thumb: Boolean) {
         var i = 0
         while (i < ls.size) {
             val l = ls[i]
-            if (l.gfx.size <= depth) { withEffects(cv, l.efx, W, H) { c -> drawLayer(c, l, W, H, fp, thumb) }; i++; continue }
+            if (l.gfx.size <= depth) {
+                // blend DI LUAR efek: efek membungkus layer di RenderNode sendiri, jadi blend harus membungkus RenderNode itu
+                val bl = beginBlend(cv, l.bm, 1.0)
+                withEffects(cv, l.efx, W, H) { c -> drawLayer(c, l, W, H, fp, thumb, blend = false) }
+                if (bl) cv.restore()
+                i++; continue
+            }
             val gid = l.gfx[depth].id; var j = i + 1
             while (j < ls.size && ls[j].gfx.size > depth && ls[j].gfx[depth].id == gid) j++
             val run = ls.subList(i, j)
+            val gbl = beginBlend(cv, l.gfx[depth].bm, l.gfx[depth].o)
             withEffects(cv, l.gfx[depth].efx, W, H) { c -> drawSeqFx(c, run, depth + 1, W, H, fp, thumb) }
+            if (gbl) cv.restore()
             i = j
         }
     }
@@ -594,12 +625,14 @@ class Painter {
         return out
     }
 
-    private fun drawLayer(cv: android.graphics.Canvas, l: Layer, W: Float, H: Float, fp: FrameProvider, thumb: Boolean) {
+    private fun drawLayer(cv: android.graphics.Canvas, l: Layer, W: Float, H: Float, fp: FrameProvider, thumb: Boolean, blend: Boolean = true) {
         val (bw, bh) = boxOf(l, W, H)
         cv.save()
         cv.translate(W / 2 + (l.x + l.dx).toFloat(), H / 2 + (l.y + l.dy).toFloat())
         val dl = l.drawLin(); mtx.setValues(floatArrayOf(dl[0].toFloat(), dl[2].toFloat(), 0f, dl[1].toFloat(), dl[3].toFloat(), 0f, 0f, 0f, 1f)); cv.concat(mtx)
-        if (l.o < .999) cv.saveLayerAlpha(null, (l.o.coerceIn(0.0, 1.0) * 255).roundToInt())
+        // layer ber-blend: opacity ikut di paint layer; jalur efek (blend = false) sudah membungkusnya dari luar
+        val bl = blend && beginBlend(cv, l.bm, l.o)
+        if (!bl && l.o < .999) cv.saveLayerAlpha(null, (l.o.coerceIn(0.0, 1.0) * 255).roundToInt())
         when (val k = l.clip) {
             is Circ -> { tmp.reset(); tmp.addCircle(0f, 0f, (k.pct / 100 * sqrt((bw * bw + bh * bh) / 2.0)).toFloat().coerceAtLeast(0f), Path.Direction.CW); cv.clipPath(tmp) }
             is Inset -> {
@@ -615,7 +648,7 @@ class Painter {
             tmp.reset(); tmp.addRoundRect(rect, cr5[4], cr5[4], Path.Direction.CW); cv.clipPath(tmp)
         }
         drawContent(cv, l, bw, bh, fp, thumb)
-        if (l.o < .999) cv.restore()
+        if (bl || l.o < .999) cv.restore()
         cv.restore()
     }
 
