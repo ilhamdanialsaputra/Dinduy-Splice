@@ -308,7 +308,7 @@ private class ExportSession(
                     Diag.warn("export attempt $attempt gagal", e); Diag.exportLog("attempt $attempt gagal: ${e.message}")
                     if (attempt == 1) throw e
                     attempt++
-                    note = if (p.usesGlOnlyFx()) "Compatibility mode: masks, keying and warp are skipped" else "Switched to compatibility mode (slower)"
+                    note = if (p.usesGlOnlyFx()) "Compatibility mode: masks, keying, warp and effects are skipped" else "Switched to compatibility mode (slower)"
                     progMax = max(progMax, 0.08f); publish(ExportPhase.Preparing, progMax, true)
                 }
             }
@@ -702,7 +702,7 @@ class ExportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     nm.notify(NOTIF_ID, notif("${run.phase.name} $pc%", pc))
                 }
             }
-            val warn = if (ExportBus.usedFallback && p.usesGlOnlyFx()) "Exported in compatibility mode: masks, color keying and warp are not applied in this video." else null
+            val warn = if (ExportBus.usedFallback && p.usesGlOnlyFx()) "Exported in compatibility mode: masks, color keying, warp and effects are not applied in this video." else null
             ExportBus.state.value = ExportState.Done(uri.toString(), p.name, warn)
             nm.notify(NOTIF_ID + 1, notif("Export finished", 100, false, uri)); Result.success()
         } catch (e: CancellationException) {

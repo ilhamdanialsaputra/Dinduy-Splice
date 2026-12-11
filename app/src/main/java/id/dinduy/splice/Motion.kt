@@ -37,7 +37,7 @@ object MotionStore {
     private const val SECONDS = 10.0
     private const val SHORT_SIDE = 540
     private const val LONG_MAX = 1280
-    private const val VER = "v2"
+    private const val VER = "v3"
     private const val DONE = "done"
     const val FRAME_MS = 1000L / FPS
     /** frame minimal yang harus siap sebelum kartu mulai bergerak (~0,3 dtk): cukup untuk tidak langsung tersendat, tetap terasa instan */
@@ -134,7 +134,7 @@ object MotionStore {
                 currentCoroutineContext().ensureActive()
                 // editor memutar / export / panas: lepas decoder dan tunggu, lalu lanjut dari frame ini
                 if (Perf.backgroundPaused()) { pool.close(); while (Perf.backgroundPaused()) delay(300) }
-                painter.draw(cv, p, i.toDouble() / FPS, frames)
+                painter.draw(cv, p, i.toDouble() / FPS, frames, effects = true)
                 val f = c.file(i); val tmp = File(c.dir, f.name + ".part")
                 tmp.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 84, it) }
                 if (!tmp.renameTo(f)) error("rename")

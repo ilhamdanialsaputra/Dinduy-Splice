@@ -66,7 +66,7 @@ import kotlin.math.*
  * ===================================================================================== */
 
 /** Efek tingkat group yang harus tampil sebagai SATU objek (pre-komposisi ke tekstur offscreen): transisi ber-clip/skala/rotasi, atau opacity group. */
-class GroupFx(val id: String, val dx: Double, val dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, val o: Double)
+class GroupFx(val id: String, val dx: Double, val dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, val o: Double, val efx: List<FxPass>? = null)
 
 /**
  * Satu layer = satu klip DAUN. Transform sudah dikomposisi dengan semua group leluhur (jalur datar / flatten).
@@ -84,6 +84,8 @@ class Layer(
     var fx: FxFrame? = null,
     /** rasio skala Y/X (1 = proporsional) dan skew X/Y (derajat), sudah dikomposisi dengan group leluhur */
     var ar: Double = 1.0, var skx: Double = 0.0, var sky: Double = 0.0,
+    /** tumpukan efek yang sudah dievaluasi, atau null. `var`: eyedropper mematikannya sebentar. */
+    var efx: List<FxPass>? = null,
 ) {
     /** Matriks linear layer (tanpa efek transisi): R · K(skx, sky) · S(s, s·ar). */
     fun lin(): DoubleArray = linOf(s, s * ar, skx, sky, r)
@@ -147,8 +149,9 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 val count = ctx.out.size - start
                 if (count > 0) {
                     val needFx = clip != null || dr != 0.0 || sm != 1.0
-                    val viaFbo = needFx || (gp.o < .999 && count >= 2)
-                    val fx = if (viaFbo) GroupFx(c.id, dx, dy, dr, sm, clip, gp.o) else null
+                    val gefx = effectsAt(c, tl)
+                    val viaFbo = needFx || gefx != null || (gp.o < .999 && count >= 2)
+                    val fx = if (viaFbo) GroupFx(c.id, dx, dy, dr, sm, clip, gp.o, gefx) else null
                     for (i in start until ctx.out.size) {
                         val l = ctx.out[i]
                         if (fx != null) l.gfx = listOf(fx) + l.gfx
@@ -164,7 +167,7 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
                 cp = if (c.type == "media") cropAt(c, tl) else null, fx = if (c.type == "media") fxAt(c, tl) else null,
-                ar = q.ar, skx = q.skx, sky = q.sky))
+                ar = q.ar, skx = q.skx, sky = q.sky, efx = effectsAt(c, tl)))
             ctx.keys.add(key)
         }
     }
@@ -507,11 +510,91 @@ class Painter {
     fun frameOf(l: Layer, W: Float, H: Float, out: FloatArray) { val (bw, bh) = boxOf(l, W, H); cropLocalInto(l.cp, bw, bh, out) }
     private fun setupText(l: Layer) { val t = l.c.tx!!; txt.textSize = l.ts.toFloat().coerceAtLeast(1f); txt.typeface = typeface(t.font, l.tw); txt.color = t.color }
 
-    fun draw(cv: android.graphics.Canvas, p: Project, t: Double, fp: FrameProvider, thumb: Boolean = false, layers: List<Layer> = renderFrame(p, t)) {
+    fun draw(cv: android.graphics.Canvas, p: Project, t: Double, fp: FrameProvider, thumb: Boolean = false, layers: List<Layer> = renderFrame(p, t), effects: Boolean = false) {
         val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
         cv.save(); cv.clipRect(0f, 0f, W, H); cv.drawColor(p.canvas.bg)
-        for (l in (if (layers.size > 1) layers.sortedBy { it.z } else layers)) drawLayer(cv, l, W, H, fp, thumb)
+        val ordered = if (layers.size > 1) layers.sortedBy { it.z } else layers
+        // canvas hardware memakai RenderEffect, canvas bitmap memakai versi software
+        if (effects) drawSeqFx(cv, ordered, 0, W, H, fp, thumb)
+        else for (l in ordered) drawLayer(cv, l, W, H, fp, thumb)
         cv.restore()
+    }
+
+    /** Sama urutannya dengan GlCompositor.drawSeq: efek group membungkus seluruh anaknya, efek klip membungkus layernya. */
+    private fun drawSeqFx(cv: android.graphics.Canvas, ls: List<Layer>, depth: Int, W: Float, H: Float, fp: FrameProvider, thumb: Boolean) {
+        var i = 0
+        while (i < ls.size) {
+            val l = ls[i]
+            if (l.gfx.size <= depth) { withEffects(cv, l.efx, W, H) { c -> drawLayer(c, l, W, H, fp, thumb) }; i++; continue }
+            val gid = l.gfx[depth].id; var j = i + 1
+            while (j < ls.size && ls[j].gfx.size > depth && ls[j].gfx[depth].id == gid) j++
+            val run = ls.subList(i, j)
+            withEffects(cv, l.gfx[depth].efx, W, H) { c -> drawSeqFx(c, run, depth + 1, W, H, fp, thumb) }
+            i = j
+        }
+    }
+
+    private fun withEffects(cv: android.graphics.Canvas, passes: List<FxPass>?, W: Float, H: Float, body: (android.graphics.Canvas) -> Unit) {
+        if (passes == null) { body(cv); return }
+        if (!cv.isHardwareAccelerated) { drawSoftFx(cv, passes, W, H, body); return }
+        val effect = renderEffectOf(passes)
+        if (effect == null) { body(cv); return }
+        val node = RenderNode("efx")
+        node.setPosition(0, 0, W.roundToInt(), H.roundToInt())
+        node.setRenderEffect(effect)
+        val rc = node.beginRecording()
+        try { body(rc) } finally { node.endRecording() }
+        cv.drawRenderNode(node)
+    }
+
+    /** Untuk canvas bitmap (frame preview gerak): gambar ke bitmap kecil, olah, lalu tempel. */
+    private fun drawSoftFx(cv: android.graphics.Canvas, passes: List<FxPass>, W: Float, H: Float, body: (android.graphics.Canvas) -> Unit) {
+        val s = min(1f, 360f / max(W, H))
+        val w = max(1, (W * s).roundToInt()); val h = max(1, (H * s).roundToInt())
+        var bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp); c.scale(w / W, h / H); body(c)
+        for (p in passes) when (p.type) {
+            EFX_BLUR -> {
+                val r = (p.a * .5f * s).roundToInt()
+                if (r > 0) {
+                    // salin mentah (premultiplied): semua kanal diperlakukan sama
+                    val buf = java.nio.IntBuffer.allocate(w * h); bmp.copyPixelsToBuffer(buf)
+                    boxBlur(buf.array(), w, h, r)
+                    buf.rewind(); bmp.copyPixelsFromBuffer(buf)
+                }
+            }
+            EFX_BC -> {
+                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                android.graphics.Canvas(out).drawBitmap(bmp, 0f, 0f, Paint().apply { colorFilter = bcFilter(p) })
+                bmp.recycle(); bmp = out
+            }
+        }
+        cv.drawBitmap(bmp, null, RectF(0f, 0f, W, H), Paint(Paint.FILTER_BITMAP_FLAG))
+        bmp.recycle()
+    }
+
+    private fun bcFilter(p: FxPass): ColorMatrixColorFilter {
+        val c = p.b; val o = 255f * (.5f - .5f * c + p.a)
+        return ColorMatrixColorFilter(floatArrayOf(c, 0f, 0f, 0f, o,  0f, c, 0f, 0f, o,  0f, 0f, c, 0f, o,  0f, 0f, 0f, 1f, 0f))
+    }
+
+    /** Padanan shader di GlEffects: blur sigma = radius / 2, lalu kecerahan & kontras. Ukuran dalam piksel kanvas. */
+    private fun renderEffectOf(passes: List<FxPass>): RenderEffect? {
+        var out: RenderEffect? = null
+        for (p in passes) {
+            val next = when (p.type) {
+                EFX_BLUR -> {
+                    // radius Android -> sigma = 0.57735 * radius + 0.5
+                    val r = (p.a * .5f - .5f) / .57735f
+                    if (r <= 0f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+                }
+                EFX_BC -> RenderEffect.createColorFilterEffect(bcFilter(p))
+                else -> null
+            } ?: continue
+            val prev = out
+            out = if (prev == null) next else RenderEffect.createChainEffect(next, prev)
+        }
+        return out
     }
 
     private fun drawLayer(cv: android.graphics.Canvas, l: Layer, W: Float, H: Float, fp: FrameProvider, thumb: Boolean) {

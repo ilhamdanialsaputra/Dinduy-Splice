@@ -407,7 +407,7 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 }
                 drawIntoCanvas { cv ->
                     val n = cv.nativeCanvas; n.saveLayerAlpha(cl, ct, cr, cb, (a * 255).toInt()); val cr0 = (ci?.thumbR?.invoke() ?: 0f) * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(cl, ct, cr, cb), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
-                    painter.draw(n, pr, 0.0, thumb.frames)
+                    painter.draw(n, pr, 0.0, thumb.frames, effects = true)
                     if (liveFrame != null && !page.closing) {
                         val fade = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = ((1f - sstep(0f, .45f, q)) * 255).toInt() }
                         n.drawBitmap(liveFrame, null, android.graphics.RectF(0f, 0f, pr.canvas.w.toFloat(), pr.canvas.h.toFloat()), fade)

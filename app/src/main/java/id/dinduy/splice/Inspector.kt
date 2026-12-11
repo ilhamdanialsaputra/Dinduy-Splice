@@ -465,7 +465,7 @@ private fun PropDial(ed: EditorState, id: String, def: PropDef) {
 internal fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailItem {
     val a = c?.kf?.get(d.k) ?: emptyList(); val moving = a.any { abs(it.v - a[0].v) > 1e-6 }
     fun cur(): Double { val cc = ed.clipOf(id) ?: return d.min; return valOf(cc, d.k, (ed.tc - cc.start).coerceIn(0.0, cc.dur)) }
-    val sl = RailSlider({ cur() }, d.min, d.max, d.step, PDEF[d.k], { ed.setProp(id, d.k, it) }, { ed.commit() }, { d.f(cur()) })
+    val sl = RailSlider({ cur() }, d.min, d.max, d.step, PDEF[d.k] ?: c?.let { efxParam(it, d.k)?.def }, { ed.setProp(id, d.k, it) }, { ed.commit() }, { d.f(cur()) })
     // tombol kurva muncul di dalam capsule (kanan) bila posisi sekarang ada di antara dua keyframe
     return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving, sl,
         curveSeg = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, d.k, ed.tc - cc.start) },
@@ -913,7 +913,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val c0 = ed.clipOf(id)
     val arr0 = c0?.kf?.get(k)
     if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.panelBack() }; return }
-    val a = arr0[i]; val b = arr0[i + 1]; val pm = propDef(k)
+    val a = arr0[i]; val b = arr0[i + 1]; val pm = propDef(k) ?: efxPropDef(c0, k)
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val scope = rememberCoroutineScope(); val hap = LocalHaptics.current
     val bch = LocalSubMorph.current
     var ease by remember { mutableStateOf(a.ease) }

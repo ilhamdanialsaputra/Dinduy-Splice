@@ -69,10 +69,12 @@ fun warpActive(c: Clip): Boolean {
 }
 
 /** Klip ini memakai efek yang HANYA digambar jalur GL (mask, key warna, warp). Jalur Canvas (fallback) mengabaikannya. */
-fun needsGlFx(c: Clip): Boolean = c.type == "media" && c.fx != null && (maskActive(c) || keyActive(c) || warpActive(c))
+fun needsGlFx(c: Clip): Boolean = hasActiveEfx(c) || (c.type == "media" && c.fx != null && (maskActive(c) || keyActive(c) || warpActive(c)))
 
 /** Ada klip daun (visible) yang memakai efek khusus GL? Dipakai untuk memperingatkan user saat preview/export jatuh ke jalur Canvas. */
-fun Project.usesGlOnlyFx(): Boolean = leafClips().any { !it.hidden && needsGlFx(it) }
+fun Project.usesGlOnlyFx(): Boolean = leafClips().any { !it.hidden && needsGlFx(it) } || tracks.any { t -> t.clips.any { groupHasEfx(it) } }
+
+private fun groupHasEfx(c: Clip): Boolean = c.isGroup && !c.hidden && (hasActiveEfx(c) || c.children.any { t -> t.clips.any { groupHasEfx(it) } })
 
 const val WARP_MIN = 3
 const val WARP_MAX = 5

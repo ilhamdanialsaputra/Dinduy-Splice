@@ -314,7 +314,10 @@ fun ungroup(p: Project, gid: String, scope: List<String> = emptyList()): Pair<Pr
             val d = s - aS
             val trimmed = c.copy(start = r3(s), dur = r3(e - s), trans = null,
                 inn = if (c.type == "media" || c.type == GROUP) c.inn + d * c.speed else c.inn, kf = if (d > 1e-9) shiftKf(c.kf, -d) else c.kf)
-            val baked = bakeNode(trimmed, g, trimmed.start - g.start).copy(gid = null)
+            // efek group diwariskan ke tiap anak; key efek group tidak ikut memicu sampling transform
+            val plain = g.copy(kf = g.kf.filterKeys { !isEfxKey(it) }, efx = emptyList())
+            val shift = trimmed.start - g.start
+            val baked = inheritEfx(bakeNode(trimmed, plain, shift), g, shift).copy(gid = null)
             out.add(baked); ids.add(baked.id)
         }
         if (out.isNotEmpty()) newRows.add(Track(uid("t"), out.sortedBy { it.start }))

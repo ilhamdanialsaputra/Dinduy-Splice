@@ -78,6 +78,9 @@ internal class GlCompositor(private val env: CompEnv) {
     private val fbos = ArrayList<Fbo>()
     private var curFbo = 0
     private val fxM = FloatArray(16)
+    private var effects: GlEffects? = null
+    /** kotak kanvas dalam piksel GL (x, y, lebar, tinggi) untuk scissor dan batas sampel efek */
+    private val sc = IntArray(4)
     private val fxClip = Clip("fx", "media", "fx", 0.0, 1.0)
     private val fp = object : FrameProvider {
         override fun frame(l: Layer): Bitmap? = null
@@ -92,6 +95,8 @@ internal class GlCompositor(private val env: CompEnv) {
         val bb = java.nio.ByteBuffer.allocateDirect(4); bb.put(byteArrayOf(-1, -1, -1, -1)); bb.position(0)
         GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bb)
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        // shader efek gagal dikompilasi -> kompositor tetap jalan, hanya tanpa efek
+        effects = runCatching { GlEffects(quad) }.onFailure { Diag.warn("shader efek gagal", it) }.getOrNull()
         curProg = null; ready = true
     }
 
@@ -99,11 +104,12 @@ internal class GlCompositor(private val env: CompEnv) {
         if (!ready) return
         runCatching { clearCaches() }
         runCatching { releaseFbos() }
+        runCatching { effects?.release() }; effects = null
         runCatching { pOes.delete(); p2d.delete(); quad.delete(); mesh.delete() }
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); curFbo = 0; curProg = null }
+    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -123,7 +129,8 @@ internal class GlCompositor(private val env: CompEnv) {
         val x0 = floor(st.cx - hw).toInt().coerceIn(0, vw); val x1 = ceil(st.cx + hw).toInt().coerceIn(0, vw)
         val y0 = floor(st.cy - hh).toInt().coerceIn(0, vh); val y1 = ceil(st.cy + hh).toInt().coerceIn(0, vh)
         if (x1 > x0 && y1 > y0) {
-            GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(x0, vh - y1, x1 - x0, y1 - y0)
+            sc[0] = x0; sc[1] = vh - y1; sc[2] = x1 - x0; sc[3] = y1 - y0
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(sc[0], sc[1], sc[2], sc[3])
             val bg = p.canvas.bg
             val ba = ((bg ushr 24) and 0xFF) / 255f
             GLES20.glClearColor(((bg shr 16) and 0xFF) / 255f * ba, ((bg shr 8) and 0xFF) / 255f * ba, (bg and 0xFF) / 255f * ba, ba)
@@ -197,16 +204,52 @@ internal class GlCompositor(private val env: CompEnv) {
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         drawSeq(run, depth + 1, W, H, st)
         bindFbo(parent)
+        val tex = applyEffects(f.tex, fx.efx, st)
         // komposit tekstur group ke kotak kanvas (efek group: geser/skala/putar/clip/opacity berlaku pada SELURUH isi)
+        val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, fx.dx, fx.dy, fx.dr, fx.sm, fx.clip, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        composite(tex, ly, fx.o, W, H, st)
+    }
+
+    /** Tempel tekstur seukuran viewport (isi kotak kanvas) ke framebuffer aktif. */
+    private fun composite(tex: Int, ly: Layer, o: Double, W: Float, H: Float, st: GlStage) {
         val k = st.k
         val sx0 = st.cx - W / 2f * k; val sx1 = st.cx + W / 2f * k; val sy0 = st.cy - H / 2f * k; val sy1 = st.cy + H / 2f * k
         java.util.Arrays.fill(fxM, 0f)
         fxM[0] = (sx1 - sx0) / vw; fxM[12] = sx0 / vw
         fxM[5] = (sy1 - sy0) / vh; fxM[13] = 1f - sy1 / vh
         fxM[10] = 1f; fxM[15] = 1f
-        val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, fx.dx, fx.dy, fx.dr, fx.sm, fx.clip, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         setMvp(ly, st)
-        issue(p2d, false, f.tex, fxM, -W / 2, -H / 2, W / 2, H / 2, 1f, 1f, 1f, fx.o.coerceIn(0.0, 1.0).toFloat(), W / 2, H / 2, ly, W, H)
+        issue(p2d, false, tex, fxM, -W / 2, -H / 2, W / 2, H / 2, 1f, 1f, 1f, o.coerceIn(0.0, 1.0).toFloat(), W / 2, H / 2, ly, W, H)
+    }
+
+    /** Jalankan tumpukan efek, lalu pulihkan state GL. Framebuffer tujuan = [curFbo]. */
+    private fun applyEffects(src: Int, passes: List<FxPass>?, st: GlStage): Int {
+        val fxr = effects
+        if (passes == null || fxr == null) return src
+        val bounds = floatArrayOf((sc[0] + .5f) / vw, (sc[1] + .5f) / vh, (sc[0] + sc[2] - .5f) / vw, (sc[1] + sc[3] - .5f) / vh)
+        val out = fxr.apply(src, vw, vh, bounds, passes, st.k)
+        bindFbo(curFbo)
+        GLES20.glViewport(0, 0, vw, vh)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(sc[0], sc[1], sc[2], sc[3])
+        curProg = null
+        return out
+    }
+
+    /** Layer ber-efek: gambar dulu ke tangkapan (opacity 1), olah, baru tempel dengan opacity layer. */
+    private fun drawWithEffects(l: Layer, W: Float, H: Float, st: GlStage) {
+        val cap = if (l.efx != null) effects?.capture(vw, vh) else null
+        if (cap == null) { drawLayer0(l, W, H, st); return }
+        val parent = curFbo
+        bindFbo(cap.first)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        val o = l.o
+        try { l.o = 1.0; drawLayer0(l, W, H, st) } finally { l.o = o; bindFbo(parent) }
+        val tex = applyEffects(cap.second, l.efx, st)
+        val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, null, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        composite(tex, ly, o, W, H, st)
     }
 
 
@@ -248,10 +291,10 @@ internal class GlCompositor(private val env: CompEnv) {
             // hantu: bagian yang tertutup mask tetap terlihat samar supaya jelas apa yang dipotong
             val mt0 = fxl.mt; val o0 = l.o
             fxl.mt = 0; l.o = o0 * .3
-            drawLayer0(l, W, H, st)
+            drawWithEffects(l, W, H, st)
             fxl.mt = mt0; l.o = o0
         }
-        drawLayer0(l, W, H, st)
+        drawWithEffects(l, W, H, st)
     }
 
     private fun drawLayer0(l: Layer, W: Float, H: Float, st: GlStage) {
