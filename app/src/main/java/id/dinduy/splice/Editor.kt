@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
@@ -171,6 +172,8 @@ class DragUi(val id: String, val ox: Float, val oy: Float, val slot: Drop?)
 class SettleUi(val id: String, val dx: Float, val dy: Float)
 /** drag titik keyframe yang sedang berlangsung: `ts` = waktu-waktu awal (lokal klip), `delta` = geseran sekarang (dtk) */
 class KdUi(val id: String, val ts: List<Double>, val delta: Double)
+/** animasi potong: `a` = belahan kiri (id lama), `b` = belahan kanan (klip baru). ClipView menggambar "morph putus" di titik potong. */
+class SplitFx(val a: String, val b: String)
 /** [flat]: latar sama dengan latar editor (bukan kartu bottom sheet) dan tanpa pegangan sheet. [dp] != null: tinggi sheet normal PERSIS sebesar itu (tanpa nav bar; ditambahkan otomatis), bukan pecahan layar. */
 /** [morph] true = inspektur / panel objek: tidak ada "bingkai sheet"; tiap komponen idle bermorph ke komponen sheet (lihat SheetMorph.kt). false = bottom sheet biasa yang naik dari bawah. */
 class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val dp: Float? = null, val flat: Boolean = false, val morph: Boolean = false, val content: @Composable () -> Unit)
@@ -213,6 +216,7 @@ class EditorState(val app: AppState, first: Project) {
     /** id klip yang sedang di-trim (untuk gagang + label durasi) */
     var trimming by mutableStateOf<String?>(null)
     var kd by mutableStateOf<KdUi?>(null)
+    var splitFx by mutableStateOf<SplitFx?>(null)
     var guideV by mutableStateOf(false); var guideH by mutableStateOf(false)
     var tlHpx by mutableIntStateOf(0)
     /** scope = id group dari akar ke group yang sedang dibuka (kosong = proyek). Hanya state tampilan, TIDAK disimpan ke disk. */
@@ -780,7 +784,10 @@ class EditorState(val app: AppState, first: Project) {
     fun split() {
         val r = splitClip(project, tc, (sel as? ClipSel)?.id, scope)
         if (r == null) { Toasts.show("Move the playhead over a clip to split"); return }
-        project = r.first; commit(); sel = ClipSel(r.second); Toasts.show("Split"); hap.heavy()
+        project = r.first
+        val nf = project.find(r.second); val lid = nf?.let { project.rowsAt(it.path).getOrNull(it.ti)?.clips?.getOrNull(it.ci - 1)?.id }
+        splitFx = if (lid != null) SplitFx(lid, r.second) else null
+        commit(); sel = ClipSel(r.second); Toasts.show("Split"); hap.heavy()
     }
     fun duplicate() {
         val s = sel
@@ -1101,6 +1108,8 @@ class EditorState(val app: AppState, first: Project) {
     /* ---------- trim ---------- */
     private var tId = ""; private var tSide = 'r'; private var tStart = 0.0; private var tDur = 0.0; private var tIn = 0.0
     private var tPrev: Clip? = null; private var tNext: Clip? = null
+    /** klip-klip sesudahnya di baris yang sama (posisi awal): didorong ke kanan bila trim kiri memanjangkan klip melewati tepi kirinya */
+    private var tFollow: List<Clip> = emptyList()
     /** key klip saat trim dimulai: trim kiri selalu menghitung ulang dari sini (tanpa akumulasi pembulatan) */
     private var tKf0: Map<String, List<Kf>> = emptyMap()
     /** auto-scroll saat trim: waktu playhead saat mulai, posisi jari terakhir, dan apakah tepi sudah mentok (-1 bawah, +1 atas, 0 bebas) */
@@ -1110,7 +1119,7 @@ class EditorState(val app: AppState, first: Project) {
         if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
         val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf
         tTc0 = tc; trDx = 0f; trPx = 0f; trW = 0f; trArmed = false; trOver = 0
-        val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); hap.tick()
+        val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); tFollow = tr.clips.drop(f.ci + 1); hap.tick()
     }
     fun trimMove(dxPx: Float, d: Float, px: Float = trPx, w: Float = trW) {
         val c = clipOf(tId) ?: return
@@ -1128,14 +1137,27 @@ class EditorState(val app: AppState, first: Project) {
             modify(tId) { it.copy(dur = nd2) }
         } else {
             val sn = snapEdge(tStart + dt, c); showSnap(sn.second)
-            val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0; val bk = if (c.type == "media" || c.type == GROUP) tIn / c.speed else Double.POSITIVE_INFINITY
-            val lo = min(max(minS, tStart - bk), endF - .2); val hi = endF - .2
-            val ns = min(max(sn.first, lo), hi)
+            val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0
+            val media = c.type == "media" || c.type == GROUP
+            // batas kiri yang sebenarnya = sisa media di depan in-point (bukan tepi klip sebelumnya / 00:00)
+            val lo = if (media) min(tStart - tIn / c.speed, endF - .2) else min(minS, endF - .2); val hi = endF - .2
+            val want = r3(min(max(sn.first, lo), hi))
             trOver = if (sn.first > hi + 1e-6) 1 else if (sn.first < lo - 1e-6) -1 else 0
-            // key tersimpan dalam waktu LOKAL (relatif start): geser sebesar (startLama - startBaru) supaya waktu ABSOLUT-nya tetap.
-            // Key di luar rentang baru tidak dihapus (waktu lokal boleh negatif / > dur) dan muncul lagi bila klip dipanjangkan.
-            val ns2 = r3(ns)
-            modify(tId) { it.copy(start = ns2, dur = r3(endF - ns2), inn = if (it.type == "media" || it.type == GROUP) max(0.0, tIn + (ns2 - tStart) * it.speed) else it.inn, kf = shiftKf(tKf0, tStart - ns2)) }
+            // Seperti CapCut: bila tepi kiri sudah mentok (00:00 atau klip sebelumnya) tapi media masih ada di depan,
+            // klip TETAP memanjang: awalnya diam di tepi itu dan sisa panjangnya mendorong klip ke belakang (ke kanan).
+            // Key tersimpan dalam waktu LOKAL: digeser (startLama - want) supaya tetap menempel pada isi media yang sama.
+            val ns2 = r3(max(want, minS)); val nd2 = r3(endF - want)
+            modify(tId) { it.copy(start = ns2, dur = nd2, inn = if (media) max(0.0, tIn + (want - tStart) * it.speed) else it.inn, kf = shiftKf(tKf0, tStart - want)) }
+            pushFollow(ns2 + nd2)
+        }
+    }
+    /** dorong klip sesudahnya bila bertabrakan (berantai); bila klip menyusut lagi, mereka kembali ke posisi awalnya */
+    private fun pushFollow(end0: Double) {
+        var e = end0
+        for (o in tFollow) {
+            val s0 = r3(max(o.start, e)); val cur = clipOf(o.id) ?: continue
+            if (abs(cur.start - s0) > 1e-9) modify(o.id) { it.copy(start = s0) }
+            e = s0 + o.dur
         }
     }
     /** dipanggil tiap frame selama trim: jari di dekat tepi kiri/kanan = timeline ikut bergulir (kecepatan proporsional), berhenti bila tepi klip sudah mentok */
@@ -1148,7 +1170,7 @@ class EditorState(val app: AppState, first: Project) {
         seekTo(t + dir.coerceIn(-1.5f, 1.5f) * (420.0 / pps) / 60)
         if (t != before) trimMove(trDx, trD)
     }
-    fun trimEnd() { snapLine = null; trimming = null; commit() }
+    fun trimEnd() { snapLine = null; trimming = null; tFollow = emptyList(); commit() }
 
     /* ---------- stage ---------- */
     fun pick(px: Float, py: Float, g: StageGeo, only: String? = null): Layer? {
@@ -1733,9 +1755,19 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
     val kLift by animateFloatAsState(if (kdMine) 1f else 0f, m.bounce(2), label = "klift")
     val tInA by animateFloatAsState(inD.toFloat() / 2f, m.bounce(1), label = "tin")
     val tOutA by animateFloatAsState(outD.toFloat() / 2f, m.bounce(1), label = "tout")
-    val pop = remember { Animatable(.88f) }
+    // belahan kanan hasil potong tidak "muncul" (pop): ia lahir dari klip yang sama lewat morph putus di bawah
+    val pop = remember { Animatable(if (ed.splitFx?.b == c.id) 1f else .88f) }
     LaunchedEffect(Unit) { pop.animateTo(1f, m.bounce<Float>(2)) }
-    val clipShape = RoundedCornerShape(rad.coerceAtLeast(0.dp))
+    // ---- morph putus saat dipotong: sudut di titik potong 0 (masih menyatu) -> membulat seperti ujung kapsul sambil merenggang -> mengendap rapat ----
+    val fx = ed.splitFx
+    val fxSide = if (fx == null) 0 else if (fx.a == c.id) 1 else if (fx.b == c.id) 2 else 0
+    val cutP = remember(if (fxSide != 0) fx else null) { Animatable(if (fxSide != 0) 0f else 1f) }
+    LaunchedEffect(cutP) {
+        if (cutP.value < 1f) { cutP.animateTo(1f, tween(560, easing = CubicBezierEasing(.25f, 0f, 0f, 1f))); if (ed.splitFx === fx) ed.splitFx = null }
+    }
+    val cutSide = if (fxSide == 1 && winOff + wPx >= fullPx) 1 else if (fxSide == 2 && winOff == 0) 2 else 0
+    val cp = if (cutSide == 0) 1f else cutP.value
+    val clipShape: androidx.compose.ui.graphics.Shape = if (cp >= 1f) RoundedCornerShape(rad.coerceAtLeast(0.dp)) else CutShape(rad.coerceAtLeast(0.dp), cp, cutSide == 1)
 
     // meluncur ke posisi akhir setelah dilepas (lihat EditorState.dragEnd): klip tidak lompat, ia "mendarat"
     val ox = remember { Animatable(0f) }; val oy = remember { Animatable(0f) }
@@ -1764,7 +1796,8 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         translationX = tx; translationY = ty
         val sc = (1f + .06f * lift) * pop.value; scaleX = sc; scaleY = sc
         rotationZ = if (mine) (ed.dragVel * .22f).coerceIn(-5f, 5f) else tilt.value
-        shadowElevation = (if (selected) 3.dp.toPx() else 0f) + 18.dp.toPx() * lift
+        // tanpa bayangan saat diangkat (cukup membesar sedikit + miring)
+        shadowElevation = 0f
         this.shape = clipShape; clip = false
         alpha = ((pop.value - .88f) / .06f).coerceIn(0f, 1f) * (if (c.hidden) .42f else 1f)
     }.clip(clipShape).background(bg)) {
@@ -1879,6 +1912,24 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
     }
 }
 
+/**
+ * Bentuk klip selama morph putus (setelah dipotong). [p] 0..1, [cutRight] = titik potong di sisi kanan (belahan kiri).
+ * Sudut di sisi potong: 0 (menyatu) -> setengah tinggi (ujung kapsul, saat "putus") -> radius normal. Tepi potong tertarik masuk
+ * beberapa dp lalu kembali rapat, jadi kedua belahan terlihat merenggang sesaat. Tanpa pantulan.
+ */
+private class CutShape(val r: Dp, val p: Float, val cutRight: Boolean) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.Outline {
+        val rp = with(density) { r.toPx() }; val half = size.height / 2f
+        val rin = (half * sstep(0f, .45f, p) + (rp - half) * sstep(.4f, 1f, p)).coerceIn(0f, half)
+        val gap = with(density) { 5.dp.toPx() } * sin(PI.toFloat() * p.coerceIn(0f, 1f)).coerceAtLeast(0f)
+        val l = if (cutRight) 0f else gap; val rr = max(l + 1f, size.width - if (cutRight) gap else 0f)
+        val ro = CornerRadius(rp); val ri = CornerRadius(rin)
+        return androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(l, 0f, rr, size.height,
+            topLeftCornerRadius = if (cutRight) ro else ri, topRightCornerRadius = if (cutRight) ri else ro,
+            bottomRightCornerRadius = if (cutRight) ri else ro, bottomLeftCornerRadius = if (cutRight) ro else ri))
+    }
+}
+
 private class CRef(val ti: Int, val ci: Int, val tr: Track, val c: Clip)
 
 /** Satu klip di timeline: posisi (waktu & baris) beranimasi pegas, kecuali saat di-trim / baru dilepas dari drag. */
@@ -1889,7 +1940,7 @@ private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boole
     val shift by remember(c.id, ti) { derivedStateOf { if (ed.drag?.id == c.id) 0f else ed.rowShift(ti) } }
     val rowT = ti + shift
     val xs = remember { Animatable(c.start.toFloat()) }; val rs = remember { Animatable(rowT) }
-    val snapNow = ed.trimming == c.id || ed.settle?.id == c.id
+    val snapNow = ed.trimming != null || ed.settle?.id == c.id
     LaunchedEffect(c.start, rowT) {
         if (snapNow) { xs.snapTo(c.start.toFloat()); rs.snapTo(rowT) }
         else {
@@ -2531,7 +2582,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
     val view = androidx.compose.ui.platform.LocalView.current
     val sh = LocalConfiguration.current.screenHeightDp; val dnS = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawRect(cs.surface, alpha = MorphHub.surfaceAlpha()) }) {
-        val H = maxHeight; val topH = statusTop() + 62.dp
+        val H = maxHeight; val topH = statusTop() + 52.dp
         Column(Modifier.fillMaxSize()) {
             // transisi dari New project: top bar turun, wadah stage menunggu wadah morph tiba
             Box(Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.05f, .6f, e); translationY = -(1f - e) * 56.dp.toPx() }) { EditorTop(ed, onBack) }
@@ -2628,7 +2679,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                     })
             }
         }
-        PreparingPill(ed, Modifier.align(Alignment.TopCenter).padding(top = statusTop() + 72.dp))
+        PreparingPill(ed, Modifier.align(Alignment.TopCenter).padding(top = statusTop() + 62.dp))
         OptimizingOverlay(ed)
     }
 }
@@ -2731,38 +2782,84 @@ private fun SheetPanel(ed: EditorState, spec: PanelSpec, normal: Float, full: Fl
     }
 }
 
+/**
+ * Header editor (ringkas, 40dp): [kembali] [nama project] [rasio | Export].
+ * Rasio dan Export digabung jadi SATU split button: dua belahan yang saling menempel (sudut dalam kecil, sudut luar kapsul).
+ * Semua gerak header digerakkan satu progres `e` (0 = diam, 1 = mengganti nama) dengan pegas teredam kritis: mulus, tanpa memantul.
+ * Saat mengganti nama, tombol kiri & kanan meluncur keluar tepi sambil menyusut, dan wadah nama melebar mengisi ruangnya.
+ */
 @Composable
 private fun EditorTop(ed: EditorState, onBack: () -> Unit) {
-    val m = LocalMotion.current
     var editing by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = statusTop() + 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        // saat mengganti nama, tombol di kiri & kanan MENYINGKIR ke tepi (menyusut pegas) memberi ruang; wadah nama melebar mengisi ruang itu
-        AnimatedVisibility(!editing,
-            enter = fadeIn(tween(200, 90)) + expandHorizontally(m.spatial(2), expandFrom = Alignment.Start),
-            exit = fadeOut(tween(80)) + shrinkHorizontally(m.spatial(2), shrinkTowards = Alignment.Start)) {
-            Row(verticalAlignment = Alignment.CenterVertically) { IBtn(Icons.AutoMirrored.Rounded.ArrowBack, onBack); Spacer(Modifier.width(4.dp)) }
-        }
+    val e by animateFloatAsState(if (editing) 1f else 0f, spring(1f, 420f, .0005f), label = "hdr")
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = statusTop() + 6.dp, bottom = 6.dp).height(40.dp).clipToBounds(),
+        verticalAlignment = Alignment.CenterVertically) {
+        HeaderSlot(e, true) { Row(verticalAlignment = Alignment.CenterVertically) { IBtn(Icons.AutoMirrored.Rounded.ArrowBack, onBack, size = 40.dp); Spacer(Modifier.width(2.dp)) } }
         ProjectName(ed, Modifier.weight(1f), editing) { editing = it }
-        AnimatedVisibility(!editing,
-            enter = fadeIn(tween(200, 90)) + expandHorizontally(m.spatial(2), expandFrom = Alignment.End),
-            exit = fadeOut(tween(80)) + shrinkHorizontally(m.spatial(2), shrinkTowards = Alignment.End)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.width(8.dp)); Chip(ed.project.canvas.rid, { openCanvasPanel(ed) }, icon = Icons.Rounded.AspectRatio)
-                Spacer(Modifier.width(4.dp)); Btn("Export", { openExportPanel(ed) }, size = BS.Sm)
+        HeaderSlot(e, false) { Row(verticalAlignment = Alignment.CenterVertically) { Spacer(Modifier.width(8.dp)); HeaderAction(ed) } }
+    }
+}
+
+/** Slot samping header: lebar ikut menyusut (1-e), isi meluncur ke luar tepi (dipotong Row), memudar & mengecil sedikit. */
+@Composable
+private fun HeaderSlot(e: Float, start: Boolean, content: @Composable () -> Unit) {
+    Box(Modifier.layout { mea, c ->
+        val pl = mea.measure(c.copy(minWidth = 0)); val k = (1f - e).coerceIn(0f, 1f)
+        val w = (pl.width * k).roundToInt()
+        layout(w, pl.height) {
+            pl.placeWithLayer(if (start) w - pl.width else 0, 0) {
+                alpha = sstep(.3f, 1f, k); val sc = .86f + .14f * k; scaleX = sc; scaleY = sc
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (start) 0f else 1f, .5f)
             }
+        }
+    }) { content() }
+}
+
+/** Split button rasio | Export. Label rasio berganti dengan geser vertikal halus; lebar belahan ikut menyesuaikan dengan pegas. */
+@Composable
+private fun HeaderAction(ed: EditorState) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    Row(Modifier.height(40.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        SplitHalf(true, cs.surfaceContainerHighest, cs.onSurface, { hap.tick(); openCanvasPanel(ed) }) {
+            Ic(Icons.Rounded.AspectRatio, size = 18.dp); Spacer(Modifier.width(6.dp))
+            AnimatedContent(ed.project.canvas.rid, label = "rid", transitionSpec = {
+                (slideInVertically(spring(1f, 500f)) { it / 2 } + fadeIn(tween(200, 60))) togetherWith
+                    (slideOutVertically(spring(1f, 500f)) { -it / 2 } + fadeOut(tween(110))) using
+                    androidx.compose.animation.SizeTransform(clip = false) { _, _ -> spring(1f, 500f) }
+            }) { rid -> Text(rid, fontSize = 13.sp, fontWeight = FontWeight(750), style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false) }
+        }
+        SplitHalf(false, cs.primary, cs.onPrimary, { hap.tick(); openExportPanel(ed) }) {
+            Ic(Icons.Rounded.FileUpload, size = 18.dp); Spacer(Modifier.width(6.dp))
+            Text("Export", fontSize = 13.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false)
         }
     }
 }
 
+/** Satu belahan split button. Ditekan: sudut dalam membulat, sudut luar sedikit menajam, belahan mengecil tipis (pegas halus, nyaris tanpa pantul). */
+@Composable
+private fun SplitHalf(lead: Boolean, color: Color, fg: Color, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+    val k by animateFloatAsState(if (pr) 1f else 0f, spring(.9f, 700f, .001f), label = "half")
+    val col by animateColorAsState(color, tween(220), label = "halfc")
+    val inner = (4f + 10f * k).dp; val outer = (20f - 6f * k).dp
+    val shape = if (lead) RoundedCornerShape(outer, inner, inner, outer) else RoundedCornerShape(inner, outer, outer, inner)
+    CompositionLocalProvider(LocalContentColor provides fg) {
+        Row(Modifier.fillMaxHeight().graphicsLayer { val sc = 1f - .05f * k; scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (lead) 1f else 0f, .5f) }
+            .clip(shape).background(col).clickable(src, null, onClick = onClick)
+            .padding(start = if (lead) 14.dp else 12.dp, end = if (lead) 12.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
 /**
- * Nama project: SATU wadah yang benar-benar berubah bentuk. Diam = pil tonal berisi nama + pensil. Diketuk = wadah yang sama
- * melebar (tombol lain menyingkir), warna naik ke tonal tertinggi, sudut sedikit menajam, garis fokus tumbuh, dan pensil digantikan
- * kontrol edit (hapus, penghitung, centang) yang tumbuh dari ujung kanan. Teks semua terpilih supaya langsung bisa diganti.
+ * Nama project: diam = judul polos + pensil kecil (tanpa wadah, jadi header bersih). Ditekan = wadah tipis muncul.
+ * Diketuk = wadah yang sama memuai mengisi header (tombol lain menyingkir), warna naik ke tonal tertinggi, dan pensil digantikan
+ * kontrol edit (hapus, penghitung, centang) yang tumbuh dari ujung kanan. Semua gerak teredam kritis (tanpa pantul).
  * Selesai: centang / Done di keyboard / ketuk di luar = simpan. Back = batal. Nama kosong = nama lama dipertahankan.
  */
 @Composable
 private fun ProjectName(ed: EditorState, modifier: Modifier, editing: Boolean, onEditing: (Boolean) -> Unit) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current; val focus = LocalFocusManager.current
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val focus = LocalFocusManager.current
     val name = ed.project.name; val max = 40
     var focused by remember { mutableStateOf(false) }
     var tf by remember { mutableStateOf(TextFieldValue(name)) }
@@ -2775,41 +2872,42 @@ private fun ProjectName(ed: EditorState, modifier: Modifier, editing: Boolean, o
         focus.clearFocus()
     }
     BackHandler(enabled = editing) { finish(false) }
-    val bg by animateColorAsState(if (editing) cs.surfaceContainerHighest else cs.surfaceContainer, tween(260), label = "nbg")
-    val rad by animateDpAsState(if (editing) 18.dp else 24.dp, m.bounce(1), label = "nrad")
     val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pr && !editing) .97f else 1f, m.bounce(1), label = "npr")
+    val bg by animateColorAsState(if (editing) cs.surfaceContainerHighest else if (pr) cs.surfaceContainerHigh else cs.surfaceContainerHigh.copy(alpha = 0f), tween(220), label = "nbg")
+    val rad by animateDpAsState(if (editing) 14.dp else 20.dp, spring(1f, 500f), label = "nrad")
+    val press by animateFloatAsState(if (pr && !editing) .97f else 1f, spring(.9f, 700f, .001f), label = "npr")
+    val smooth = spring<androidx.compose.ui.unit.IntSize>(1f, 520f, androidx.compose.ui.unit.IntSize(1, 1))
     val shape = RoundedCornerShape(rad.coerceAtLeast(0.dp))
     Row(
-        modifier.height(48.dp).graphicsLayer { scaleX = press; scaleY = press }.clip(shape).background(bg)
+        modifier.fillMaxHeight().graphicsLayer { scaleX = press; scaleY = press }.clip(shape).background(bg)
             .clickable(src, null, enabled = !editing) { tf = TextFieldValue(name, TextRange(0, name.length)); onEditing(true); hap.tick() }
-            .padding(start = 16.dp, end = 6.dp),
+            .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (!editing) Text(name, color = cs.onSurface, fontSize = 17.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Box(Modifier.weight(1f, fill = editing), contentAlignment = Alignment.CenterStart) {
+            if (!editing) Text(name, color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             else BasicTextField(tf, { tf = it.copy(text = it.text.replace("\n", " ").take(max)) },
                 Modifier.fillMaxWidth().focusRequester(fr).onFocusChanged { if (it.isFocused) focused = true else if (focused) finish(true) },
-                textStyle = TextStyle(color = cs.onSurface, fontSize = 17.sp, fontWeight = FontWeight(750)), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
+                textStyle = TextStyle(color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(750)), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { finish(true) }),
-                decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (tf.text.isEmpty()) Text("Project name", color = cs.onSurfaceVariant.copy(alpha = .6f), fontSize = 17.sp, fontWeight = FontWeight(650)); inner() } })
+                decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (tf.text.isEmpty()) Text("Project name", color = cs.onSurfaceVariant.copy(alpha = .6f), fontSize = 16.sp, fontWeight = FontWeight(650)); inner() } })
         }
-        // pensil: menyusut hilang saat edit
-        AnimatedVisibility(!editing, enter = fadeIn(tween(160, 120)) + expandHorizontally(m.spatial(2)), exit = fadeOut(tween(70)) + shrinkHorizontally(m.spatial(2))) {
-            Row { Spacer(Modifier.width(8.dp)); Ic(Icons.Rounded.Edit, tint = cs.onSurfaceVariant, size = 16.dp); Spacer(Modifier.width(10.dp)) }
+        // pensil kecil tepat di sebelah nama: menyusut hilang saat edit
+        AnimatedVisibility(!editing, enter = fadeIn(tween(180, 100)) + expandHorizontally(smooth), exit = fadeOut(tween(90)) + shrinkHorizontally(smooth)) {
+            Row { Spacer(Modifier.width(6.dp)); Ic(Icons.Rounded.Edit, tint = cs.onSurfaceVariant.copy(alpha = .7f), size = 14.dp); Spacer(Modifier.width(8.dp)) }
         }
         // kontrol edit: tumbuh dari ujung kanan
-        AnimatedVisibility(editing, enter = fadeIn(tween(180, 110)) + expandHorizontally(m.spatial(2), expandFrom = Alignment.End), exit = fadeOut(tween(70)) + shrinkHorizontally(m.spatial(2), shrinkTowards = Alignment.End)) {
+        AnimatedVisibility(editing, enter = fadeIn(tween(200, 110)) + expandHorizontally(smooth, expandFrom = Alignment.End), exit = fadeOut(tween(90)) + shrinkHorizontally(smooth, shrinkTowards = Alignment.End)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width(6.dp))
-                if (tf.text.isNotEmpty()) MorphSurface({ tf = TextFieldValue(""); hap.tick() }, Modifier.size(30.dp), rest = 15.dp, pressed = 9.dp, scale = .88f, color = cs.surfaceContainerHigh) {
-                    Ic(Icons.Rounded.Close, tint = cs.onSurfaceVariant, size = 18.dp)
+                if (tf.text.isNotEmpty()) MorphSurface({ tf = TextFieldValue(""); hap.tick() }, Modifier.size(28.dp), rest = 14.dp, pressed = 9.dp, scale = .9f, color = cs.surfaceContainerHigh) {
+                    Ic(Icons.Rounded.Close, tint = cs.onSurfaceVariant, size = 16.dp)
                 }
                 Spacer(Modifier.width(6.dp))
                 Text("${tf.text.length}/$max", color = if (tf.text.length >= max - 2) cs.error else cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(700), style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
                 Spacer(Modifier.width(6.dp))
-                MorphSurface({ finish(true) }, Modifier.size(38.dp), rest = 14.dp, pressed = 10.dp, scale = .9f, color = cs.primary) {
-                    Ic(Icons.Rounded.Check, tint = cs.onPrimary, size = 22.dp)
+                MorphSurface({ finish(true) }, Modifier.size(32.dp), rest = 12.dp, pressed = 9.dp, scale = .92f, color = cs.primary) {
+                    Ic(Icons.Rounded.Check, tint = cs.onPrimary, size = 20.dp)
                 }
             }
         }
