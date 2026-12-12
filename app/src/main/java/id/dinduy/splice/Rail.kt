@@ -90,9 +90,9 @@ internal class RailItem(
 )
 
 /** Tinggi isi sheet (dp, belum termasuk bilah navigasi): header 56 + kartu KeyStrip lama + rel + napas. Dipakai openInspector / Crop / Mask / Key / Warp / Adjust. */
-internal const val SHEET_TOOL_DP = 416f
+internal const val SHEET_TOOL_DP = 460f
 /** Sheet Effects = di atas + baris efek 60 + panggung yang lebih tinggi. */
-internal const val SHEET_EFFECTS_DP = 476f
+internal const val SHEET_EFFECTS_DP = 520f
 /** Jarak bawah rel ke dasar sheet (belum termasuk bilah navigasi). */
 internal const val SHEET_BOTTOM_DP = 22f
 
@@ -138,6 +138,7 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
     val hap = LocalHaptics.current
     val si = sel.coerceIn(0, n - 1)
     Column(Modifier.fillMaxWidth()) {
+        ToolDial(items, si, split) { i -> if (i != si) { hap.tick(); onSel(i) } }
         Box(Modifier.fillMaxWidth().height((CTRL_H * ss).dp).clipToBounds().graphicsLayer {
             val gm = growCh?.grow("rail") ?: 1f
             if (gm < 1f) { val q = sstep(.2f, 1f, gm); alpha = q; translationY = (1f - q) * 18f * density }
@@ -153,7 +154,6 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
                 label = "rail-stage",
             ) { i -> items.getOrNull(i)?.let { ControlStage(it) } }
         }
-        ToolDial(items, si, split) { i -> if (i != si) { hap.tick(); onSel(i) } }
     }
 }
 
@@ -192,14 +192,6 @@ private fun RowScope.SliderStage(item: RailItem, sl: RailSlider) {
         )
     }
     ExpressiveSlider(sl, Modifier.weight(1f), onActive = { active = it })
-    if (cw.value > .5f) Box(Modifier.width(cw).fillMaxHeight(), Alignment.Center) {
-        val fa = (cw / sdp(44f)).coerceIn(0f, 1.2f)
-        Box(
-            Modifier.requiredSize(sdp(44f)).graphicsLayer { scaleX = .5f + .5f * fa; scaleY = .5f + .5f * fa; alpha = fa.coerceIn(0f, 1f) }
-                .clip(RoundedCornerShape(16.dp)).background(cs.primaryContainer).clickable { hap.tick(); curveCb?.invoke(lastSeg[0]) },
-            Alignment.Center,
-        ) { Ic(Icons.Rounded.ShowChart, tint = cs.onPrimaryContainer, size = sicon(22f)) }
-    }
 }
 
 /**
@@ -278,7 +270,7 @@ internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onA
     }) {
         val cy = size.height / 2f
         val g = grow.coerceAtLeast(0f)
-        val trk = (16f + 8f * g).dp.toPx(); val thW = (4f + 1.5f * g).dp.toPx(); val thH = (40f + 10f * g).dp.toPx()
+        val trk = (4f + 2f * g).dp.toPx(); val thW = (4f + 1.5f * g).dp.toPx(); val thH = (40f + 10f * g).dp.toPx()
         val pad = 12.dp.toPx(); val x = pad + fr * (size.width - 2 * pad)
         val gap = 6.dp.toPx(); val top = cy - trk / 2f; val rOut = trk / 2f; val rIn = 3.dp.toPx()
         val lx = x - thW / 2f - gap; val rx = x + thW / 2f + gap
@@ -312,7 +304,7 @@ internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onA
             // titik henti di ujung kanan (penanda M3 Expressive)
             if (gb == null && size.width - rOut > rx + 4.dp.toPx()) drawCircle(dotOff.copy(alpha = .7f), 2.dp.toPx(), Offset(size.width - rOut, cy))
         }
-        drawRoundRect(handle, Offset(x - thW / 2f, cy - thH / 2f), Size(thW, thH), CornerRadius(thW / 2f))
+        drawCircle(handle, (12f + 3f * g).dp.toPx(), Offset(x, cy))
     }
 }
 
@@ -333,10 +325,23 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), contentAlignment = Alignment.TopCenter) {
         val dn = LocalDensity.current.density
         val vw = constraints.maxWidth.toFloat()
-        val cellW = TOOL_W * ss * dn; val divW = DIV_W * dn; val lead = LEAD * dn; val dia = TOOL_D * ss * dn
+        val cellW = TOOL_W * ss * dn; val divW = DIV_W * dn; val lead = (vw - cellW) / 2f; val dia = TOOL_D * ss * dn
         fun cx(i: Int) = lead + i * cellW + (if (split in 1..i && split < n) divW else 0f)
         val tl0 = cx(si) + (cellW - dia) / 2f
         val bl = remember { Animatable(tl0) }; val br = remember { Animatable(tl0 + dia) }
+        val dragged = remember { BooleanArray(1) }
+        val pick by rememberUpdatedState(onPick)
+        fun at(i: Int) = (cx(i) + cellW / 2f - vw / 2f).roundToInt()
+        LaunchedEffect(sc) { sc.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged[0] = true } }
+        LaunchedEffect(vw, n, split) {
+            androidx.compose.runtime.snapshotFlow { sc.value }.collect { v -> if (dragged[0]) pick((0 until n).minBy { abs(at(it) - v) }) }
+        }
+        val sel by rememberUpdatedState(si)
+        LaunchedEffect(vw, n, split) {
+            androidx.compose.runtime.snapshotFlow { sc.isScrollInProgress }.collect { busy ->
+                if (!busy && dragged[0]) { dragged[0] = false; launch { sc.animateScrollTo(at(sel), spring(1f, 400f)) } }
+            }
+        }
         LaunchedEffect(si, vw, n, split) {
             val tl = cx(si) + (cellW - dia) / 2f; val tr = tl + dia
             val t = (cx(si) + cellW / 2f - vw / 2f).roundToInt().coerceAtLeast(0)
@@ -345,7 +350,7 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
                 val right = tl > bl.value
                 launch { bl.animateTo(tl, spring(if (right) 1f else .8f, if (right) 170f else 780f)) }
                 launch { br.animateTo(tr, spring(if (right) .8f else 1f, if (right) 780f else 170f)) }
-                sc.animateScrollTo(t, spring(1f, 320f))
+                if (!dragged[0]) sc.animateScrollTo(t, spring(1f, 320f))
             }
         }
         Box(Modifier.horizontalScroll(sc)) {
@@ -353,7 +358,7 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
                 val gm = growCh?.grow("rail") ?: 1f
                 for (i in 0 until n) {
                     val q = growQ(gm, i)
-                    if (q > .01f) drawCircle(gray.copy(alpha = gray.alpha * q), dia / 2f * (.55f + .45f * q), Offset(cx(i) + cellW / 2f, dia / 2f))
+                    if (q > .01f) drawCircle(gray.copy(alpha = 0f), dia / 2f, Offset(cx(i) + cellW / 2f, dia / 2f))
                 }
                 val qs = growQ(gm, si)
                 val l = bl.value; val r = br.value
@@ -361,9 +366,9 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
                 val h = dia * (1f - .1f * stretch / 2f)
                 val k = .55f + .45f * qs
                 val hw = (r - l) / 2f * k; val hh = h / 2f * k; val mx = (l + r) / 2f
-                if (qs > .01f && hw > 1f) drawRoundRect(prim.copy(alpha = qs), Offset(mx - hw, dia / 2f - hh), Size(hw * 2f, hh * 2f), CornerRadius(minOf(18f * ss * dn * k, hh, hw)))
+                if (qs > .01f && hw > 1f) drawRoundRect(prim.copy(alpha = qs), Offset(mx - hw, dia / 2f - hh), Size(hw * 2f, hh * 2f), CornerRadius(minOf(hh, hw)), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
             }
-            Row(Modifier.padding(horizontal = LEAD.dp), verticalAlignment = Alignment.Top) {
+            Row(Modifier.padding(horizontal = (lead / dn).dp), verticalAlignment = Alignment.Top) {
                 items.forEachIndexed { i, item ->
                     if (i == split && split in 1 until n) Box(Modifier.width(DIV_W.dp).height((TOOL_D * ss).dp), Alignment.Center) {
                         Box(Modifier.size(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
@@ -390,7 +395,7 @@ private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, onCl
     val pressed by src.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) .86f else 1f, spring(.5f, 700f), label = "tc-p")
     val lift by animateFloatAsState(if (selected) 1f else 0f, spring(.6f, 380f), label = "tc-k")
-    val fg by animateColorAsState(if (selected) cs.onPrimary else if (modified) cs.primary else cs.onSurface, tween(150), label = "tc-fg")
+    val fg by animateColorAsState(if (selected) cs.onSurface else if (modified) cs.primary else cs.onSurface, tween(150), label = "tc-fg")
     val lab by animateColorAsState(if (selected) cs.onSurface else cs.onSurfaceVariant, tween(200), label = "tc-l")
     val showNum = sl != null && modified
     Column(modifier.clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -402,7 +407,7 @@ private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, onCl
                 if (num && sl != null) Text(sl.text(), color = fg, fontSize = ssp(12.5f), fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
                 else Box(Modifier.size(sicon(24f)), Alignment.Center) {
                     Ic(item.icon, tint = fg, size = sicon(24f))
-                    if (item.mark && sl == null) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(8.dp).clip(CircleShape).background(if (selected) cs.onPrimary else cs.tertiary))
+                    if (item.mark && sl == null) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(8.dp).clip(CircleShape).background(cs.tertiary))
                 }
             }
         }

@@ -2700,8 +2700,12 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                     panelDp = { if (isMorph) max(mainDp, subDp) else sheetH() },
                     idle = {
                         Column {
+                            val kfMenu = remember { mutableStateOf(false) }
+                            val kfId = (ed.sel as? ClipSel)?.id?.takeIf { ed.clipOf(it) != null }
+                            Box { Column {
                             Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
-                                MorphPart(sheetCh, "title", false, Modifier.align(Alignment.CenterStart)) { TimeText(ed) }
+                                if (kfId == null) MorphPart(sheetCh, "title", false, Modifier.align(Alignment.CenterStart)) { TimeText(ed) }
+                                else MorphPart(sheetCh, "kfbtn", false, Modifier.align(Alignment.CenterStart)) { KfControls(ed, kfId, kfMenu) }
                                 Box(Modifier.align(Alignment.Center)) { MorphPart(sheetCh, "tile", false) { PlayButton(ed.playing) { hap.click(); ed.toggle() } } }
                                 Row(Modifier.align(Alignment.CenterEnd)) {
                                     MorphPart(sheetCh, "undo", false) { IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo) }
@@ -2712,6 +2716,9 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                             // timeline = WADAH yang tumbuh/menyusut jadi kartu key strip inspektur (lihat MorphPart "strip")
                             MorphPart(sheetCh, "strip", false, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp), bg = tlIdle, radius = 28.dp) {
                                 Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.fillMaxSize())
+                            }
+                            }
+                            if (kfId != null) CurveMenu(ed, kfId, kfMenu, Modifier.matchParentSize())
                             }
                             Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) { Dock(ed, onPickMedia, onAudio, onRecord) }
                         }
