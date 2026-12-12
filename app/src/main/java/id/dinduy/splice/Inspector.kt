@@ -2,6 +2,37 @@
 
 package id.dinduy.splice
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.*
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import kotlin.math.abs
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clipToBounds
@@ -308,31 +339,70 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
     val type = ctype
     if (type == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, type, cname, if (caud) AIcons.Wave else null)
-        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
+        InspHeader(ed, id, type, "Edit", if (caud) AIcons.Wave else null)
         InspBody(ed, id, type, startTab, focus)
     }
 }
 
 /**
- * Header sheet yang ringkas: undo / redo (ikon polos) di kiri, judul + status di TENGAH, tombol selesai di kanan.
- * Tiap komponen tetap pasangan morph: judul <- jam, undo/redo <- undo/redo idle, centang <- centang dock.
+ * Bagian atas sheet (gaya YouTube Create), tinggi tepat SheetDims.HEAD: seekbar tipis + tombol play/pause, lalu judul di tengah (di atas ikon).
+ * Judul media dan penanda jumlah keyframe sengaja tidak ada ([status] dipertahankan hanya demi kompatibilitas pemanggil).
+ * Pasangan morph: play <- tombol play idle ("tile"), judul <- label tombol dock yang dipencet ("title").
  */
 @Composable
 internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () -> Unit) {
-    val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
-    Box(Modifier.fillMaxWidth().height(sdp(56f)).padding(start = 8.dp, end = 14.dp, bottom = 2.dp)) {
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-            MorphPart(sch, "undo", true) { MorphPart(bch, "undo", false) { GhostBtn(Icons.AutoMirrored.Rounded.Undo, ed.canUndo) { ed.undo() } } }
-            MorphPart(sch, "redo", true) { MorphPart(bch, "redo", false) { GhostBtn(Icons.AutoMirrored.Rounded.Redo, ed.canRedo) { ed.redo() } } }
+    val sch = LocalSheetMorph.current
+    Column(Modifier.fillMaxWidth().padding(top = SheetDims.TOP_PAD.dp)) {
+        MorphPart(sch, "seek", true, Modifier.fillMaxWidth().height(SheetDims.SEEK_H.dp).padding(horizontal = 24.dp)) { SeekBar(ed) }
+        Box(Modifier.fillMaxWidth().height(SheetDims.PLAY_H.dp), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
+        Box(Modifier.fillMaxWidth().height(SheetDims.TITLE_H.dp), Alignment.Center) {
+            MorphPart(sch, "title", true) { Text(title, fontSize = 22.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
         }
-        MorphPart(sch, "title", true, Modifier.align(Alignment.Center).padding(horizontal = 96.dp).fillMaxWidth()) { MorphPart(bch, "title", false) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(title, fontSize = ssp(19f), fontWeight = FontWeight(800), letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                status()
+    }
+}
+
+/** Seekbar tipis: trek 3dp, gagang bulat; geser / ketuk untuk memindahkan playhead (memutar otomatis berhenti). */
+@Composable
+internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
+    var down by remember { mutableStateOf(false) }
+    val g by animateFloatAsState(if (down) 1f else 0f, if (m.reduced) tween(100) else spring(.5f, 600f), label = "sk")
+    val track = cs.onSurface.copy(alpha = .2f); val fill = cs.onSurface.copy(alpha = .55f); val handle = cs.onSurface
+    Canvas(modifier.fillMaxSize().pointerInput(ed) {
+        awaitEachGesture {
+            val d = awaitFirstDown(requireUnconsumed = false); down = true
+            if (ed.playing) ed.pause()
+            val pad = 10.dp.toPx()
+            fun at(x: Float) { val f = ((x - pad) / (size.width - 2 * pad).coerceAtLeast(1f)).coerceIn(0f, 1f); ed.seekTo(f * ed.project.dur()) }
+            at(d.position.x)
+            while (true) {
+                val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
+                if (!ch.pressed) break
+                at(ch.position.x); ch.consume()
             }
-        } }
-        if (ed.subs.isNotEmpty() || ed.panel?.morph != true) Box(Modifier.align(Alignment.CenterEnd)) { MorphPart(sch, "done", true) { MorphPart(bch, "done", false) { DoneBtn(ed) } } }
+            down = false
+        }
+    }) {
+        val pad = 10.dp.toPx(); val cy = size.height / 2f; val trk = 3.dp.toPx()
+        val dur = ed.project.dur().coerceAtLeast(1e-6); val f = (ed.t / dur).toFloat().coerceIn(0f, 1f)
+        val x = pad + f * (size.width - 2 * pad)
+        drawRoundRect(track, Offset(pad, cy - trk / 2), Size(size.width - 2 * pad, trk), CornerRadius(trk / 2))
+        if (x - pad > 1f) drawRoundRect(fill, Offset(pad, cy - trk / 2), Size(x - pad, trk), CornerRadius(trk / 2))
+        drawCircle(handle, (8f + 2f * g).dp.toPx(), Offset(x, cy))
+    }
+}
+
+/** Play / pause polos (segitiga putih seperti YouTube Create); ikon bertukar dengan pegas. */
+@Composable
+internal fun SheetPlay(ed: EditorState) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val m = LocalMotion.current
+    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+    val k by animateFloatAsState(if (pr) .84f else 1f, if (m.reduced) tween(80) else spring(.45f, 600f), label = "sp")
+    val on = ed.playing
+    Box(Modifier.size(48.dp).graphicsLayer { scaleX = k; scaleY = k }.clip(CircleShape).clickable(src, null) { hap.click(); ed.toggle() }, Alignment.Center) {
+        androidx.compose.animation.Crossfade(on, animationSpec = tween(if (m.reduced) 60 else 140), label = "sp-i") { pl ->
+            Ic(if (pl) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tint = cs.onSurface, size = 34.dp)
+        }
     }
 }
 
@@ -361,78 +431,152 @@ private fun changedCurves(ed: EditorState, id: String): List<Pair<String, Int>> 
     return c.kf.keys.mapNotNull { k -> segAt(c, k, ed.tc - c.start).takeIf { it >= 0 }?.let { k to it } }
 }
 
-/** Satu tombol keyframe segitiga (+ / -) dan tombol kurva yang tumbuh di sampingnya bila ada perubahan A -> B. */
+private fun kfLerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+private fun <T> xSpring(m: Motion, z: Float, k: Float): androidx.compose.animation.core.FiniteAnimationSpec<T> = if (m.reduced) tween(110) else spring(z, k)
+
+/**
+ * Badge kiri tombol play. Tanpa klip terpilih = pil timer (waktu / total). Klip terpilih = pil itu BERUBAH BENTUK (ukuran mengecil, sudut
+ * mengeras, berputar 45 derajat) jadi tombol keyframe belah ketupat dengan + / - di dalamnya (+ = tambah di playhead, - = hapus).
+ * Bila ada variabel yang berubah dari keyframe A ke B, tombol kurva kecil MEMBELAH keluar dari belakang belah ketupat, dan menyatu lagi saat hilang.
+ * Keyframe hanya ditambah / dihapus dari tombol ini. Klip grup memakai keyframe objek (keyObj) sehingga anggotanya ikut.
+ */
 @Composable
-internal fun KfControls(ed: EditorState, id: String, menu: MutableState<Boolean>) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    val c = ed.clipOf(id) ?: return
-    val at = !ed.playing && ed.allKf(c).any { abs(it - ed.tc) < .04 }
-    val p by animateFloatAsState(if (at) 1f else 0f, spring(.45f, 300f), label = "tri")
-    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val down by src.collectIsPressedAsState()
-    val press by animateFloatAsState(if (down) .8f else 1f, spring(.35f, 600f), label = "tri-p")
-    val has = changedCurves(ed, id).isNotEmpty()
+internal fun KfBadge(ed: EditorState, id: String?, menu: MutableState<Boolean>, sch: MorphChannel?, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val m = LocalMotion.current
+    val c = id?.let { ed.clipOf(it) }
+    val kfm by animateFloatAsState(if (c != null) 1f else 0f, xSpring(m, .62f, 360f), label = "kfm")
+    val times = if (c == null) emptyList() else if (c.isGroup) ed.allKfObj(c.id) else ed.allKf(c)
+    val at = !ed.playing && times.any { abs(it - ed.tc) < .04 }
+    val atP by animateFloatAsState(if (at) 1f else 0f, xSpring(m, .42f, 420f), label = "kfat")
+    val has = c != null && id != null && changedCurves(ed, id).isNotEmpty()
     LaunchedEffect(has) { if (!has) menu.value = false }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Canvas(Modifier.size(48.dp).graphicsLayer { scaleX = press; scaleY = press }.clickable(src, null) {
-            hap.confirm(); if (ed.playing) ed.pause(); ed.keyNow(id)
-        }) {
-            val w = size.width; val mid = Offset(w / 2, w / 2)
-            rotate(180f * p, mid) {
-                val tri = Path().apply { moveTo(w / 2, w * .1f); lineTo(w * .93f, w * .8f); lineTo(w * .07f, w * .8f); close() }
-                val col = androidx.compose.ui.graphics.lerp(cs.primary, cs.tertiary, p.coerceIn(0f, 1f))
-                drawPath(tri, col); drawPath(tri, col, style = Stroke(7.dp.toPx(), join = StrokeJoin.Round))
-            }
-            // tanda ikut pindah ke pusat massa segitiga; batang tegak berputar lalu lenyap (+ -> -)
-            val o = Offset(w / 2, w * (.57f - .14f * p)); val h = 7.dp.toPx(); val t = 3.dp.toPx()
-            rotate(180f * p, o) {
-                drawLine(cs.onPrimary, o - Offset(h, 0f), o + Offset(h, 0f), t, StrokeCap.Round)
-                val v = h * (1f - p).coerceIn(0f, 1f)
-                if (v > .5f) drawLine(cs.onPrimary, o - Offset(0f, v), o + Offset(0f, v), t, StrokeCap.Round)
+    val cvs by animateFloatAsState(if (has) 1f else 0f, xSpring(m, .55f, 420f), label = "cvs")
+    val src = remember { MutableInteractionSource() }
+    val down by src.collectIsPressedAsState()
+    val press by animateFloatAsState(if (down) .84f else 1f, xSpring(m, .35f, 600f), label = "kfp")
+    val pop = remember { Animatable(1f) }
+    LaunchedEffect(at) { if (c != null && !m.reduced) { pop.snapTo(.72f); pop.animateTo(1f, spring(.32f, 520f)) } }
+    val tBg by animateColorAsState(if (ed.playing) cs.tertiaryContainer else cs.surfaceContainerHigh, tween(320), label = "kb-bg")
+    val tRad by animateDpAsState(if (ed.playing) 14.dp else 22.dp, xSpring(m, .5f, 380f), label = "kb-r")
+    val kfCol = androidx.compose.ui.graphics.lerp(cs.primary, cs.tertiary, atP.coerceIn(0f, 1f))
+    val onCol = androidx.compose.ui.graphics.lerp(cs.onPrimary, cs.onTertiary, atP.coerceIn(0f, 1f))
+    Row(modifier.morphOut(sch), verticalAlignment = Alignment.CenterVertically) {
+        Layout(
+            content = {
+                Canvas(Modifier.fillMaxSize()) {
+                    val k = kfm.coerceIn(0f, 1.1f); val kk = k.coerceIn(0f, 1f)
+                    val side = 28.dp.toPx()
+                    val sw = kfLerp(size.width, side, kk); val sh = kfLerp(size.height, side, kk)
+                    val rad = kfLerp(tRad.toPx(), 9.dp.toPx(), kk)
+                    val col = androidx.compose.ui.graphics.lerp(tBg, kfCol, kk)
+                    rotate(45f * k, center) { drawRoundRect(col, Offset(center.x - sw / 2f, center.y - sh / 2f), Size(sw, sh), CornerRadius(rad)) }
+                }
+                Box(Modifier.graphicsLayer { alpha = 1f - sstep(0f, .35f, kfm) }) { TimeText(ed, bare = true) }
+                Canvas(Modifier.size(24.dp).graphicsLayer { alpha = sstep(.4f, .9f, kfm); val q = (kfm * pop.value).coerceAtLeast(0f); scaleX = q; scaleY = q }) {
+                    val cx = size.width / 2f; val cy = size.height / 2f; val h = 6.5.dp.toPx(); val t = 2.6.dp.toPx()
+                    val ap = atP.coerceIn(-.2f, 1.2f)
+                    // + berputar 180 derajat jadi -, batang tegak menyusut (pegas ekspresif)
+                    rotate(180f * ap, Offset(cx, cy)) {
+                        drawLine(onCol, Offset(cx - h, cy), Offset(cx + h, cy), t, StrokeCap.Round)
+                        val v = h * (1f - ap).coerceIn(0f, 1.2f)
+                        if (v > .5f) drawLine(onCol, Offset(cx, cy - v), Offset(cx, cy + v), t, StrokeCap.Round)
+                    }
+                }
+            },
+            modifier = Modifier.graphicsLayer { val q = press * (if (c != null) pop.value else 1f); scaleX = q; scaleY = q }
+                .clickable(src, null, enabled = c != null) {
+                    val cc = c ?: return@clickable
+                    hap.confirm(); if (ed.playing) ed.pause()
+                    if (cc.isGroup) ed.keyObj(cc.id) else ed.keyNow(cc.id)
+                },
+        ) { ms, cons ->
+            val timer = ms[1].measure(Constraints())
+            val dia = 46.dp.roundToPx(); val k = kfm.coerceIn(0f, 1f)
+            val w = kfLerp(timer.width.toFloat(), dia.toFloat(), k).toInt(); val h = kfLerp(timer.height.toFloat(), dia.toFloat(), k).toInt()
+            val shape = ms[0].measure(Constraints.fixed(w, h)); val glyph = ms[2].measure(Constraints())
+            layout(w, h) {
+                shape.place(0, 0); timer.place((w - timer.width) / 2, (h - timer.height) / 2); glyph.place((w - glyph.width) / 2, (h - glyph.height) / 2)
             }
         }
-        androidx.compose.animation.AnimatedVisibility(has,
-            enter = scaleIn(spring(.45f, 420f)) + fadeIn(), exit = scaleOut() + fadeOut()) {
-            val r by animateDpAsState(if (menu.value) 12.dp else 22.dp, spring(.5f, 400f), label = "cv-r")
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(if (menu.value) cs.primary else cs.primaryContainer)
-                .clickable { hap.tick(); menu.value = !menu.value }, Alignment.Center) {
-                Ic(if (menu.value) Icons.Rounded.Close else Icons.Rounded.ShowChart, tint = if (menu.value) cs.onPrimary else cs.onPrimaryContainer, size = 22.dp)
+        // tombol kurva: membelah keluar dari belakang belah ketupat (zIndex di belakang), kecil supaya tidak jumbo
+        Box(Modifier.zIndex(-1f).width((40.dp) * cvs.coerceIn(0f, 1f)).height(34.dp), Alignment.CenterStart) {
+            val r by animateDpAsState(if (menu.value) 11.dp else 17.dp, xSpring(m, .5f, 400f), label = "cv-r")
+            Box(Modifier.requiredSize(34.dp).graphicsLayer {
+                val q = cvs.coerceIn(0f, 1.2f)
+                translationX = -(1f - q) * 30.dp.toPx() + 4.dp.toPx() * q.coerceAtMost(1f)
+                val sc = .45f + .55f * q; scaleX = sc; scaleY = sc; alpha = sstep(0f, .45f, cvs)
+            }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(if (menu.value) cs.primary else cs.primaryContainer)
+                .clickable(enabled = has) { hap.tick(); menu.value = !menu.value }, Alignment.Center) {
+                Ic(if (menu.value) Icons.Rounded.Close else Icons.Rounded.ShowChart, tint = if (menu.value) cs.onPrimary else cs.onPrimaryContainer, size = 20.dp)
             }
         }
     }
 }
 
-/** Daftar kurva yang mengembang (morph) dari tombol kurva ke atas area timeline. */
+private class CRow(val k: String, val i: Int, val all: Boolean, val ease: Ease, val label: String, val icon: ImageVector)
+
+private val CURVE_ID = mapOf("x" to "Kanan-kiri", "y" to "Atas-bawah", "s" to "Ukuran", "r" to "Rotasi", "o" to "Opasitas")
+
+/**
+ * WADAH timeline. Normal: menampilkan timeline. Tombol kurva ditekan: SELURUH wadah ini berubah (warna, sudut) jadi daftar kurva; timeline memudar
+ * keluar lebih dulu, baris masuk bergiliran. Pilih baris -> baris itu menjadi pasangan morph ("crow") panel kurva, yang dibuka sebagai satu sheet.
+ * Wadah ini juga pasangan wadah sheet ("tl"), jadi membuka alat apa pun memorphkan wadah yang sama.
+ */
 @Composable
-internal fun CurveMenu(ed: EditorState, id: String, menu: MutableState<Boolean>, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    val p by animateFloatAsState(if (menu.value) 1f else 0f, spring(.72f, 320f), label = "cm")
-    if (p < .01f) return
-    val list = changedCurves(ed, id)
-    if (list.isEmpty()) return
-    val c = ed.clipOf(id) ?: return
-    val rows: List<Triple<String, Int, Boolean>> = (if (list.size > 1) listOf(Triple(list[0].first, list[0].second, true)) else emptyList()) +
-        list.map { Triple(it.first, it.second, false) }
-    BoxWithConstraints(modifier) {
-        val q = p.coerceIn(0f, 1f)
-        val fullW = maxWidth - 16.dp; val fullH = minOf(maxHeight - 56.dp, (rows.size * 49 + 13).dp)
-        Column(Modifier.offset(x = 66.dp + (8.dp - 66.dp) * q, y = 2.dp + 52.dp * q)
-            .size(44.dp + (fullW - 44.dp) * p, 44.dp + (fullH - 44.dp) * p.coerceAtLeast(0f))
-            .clip(RoundedCornerShape(22.dp + 6.dp * q)).background(cs.surfaceContainerHigh)
-            .verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            rows.forEachIndexed { n, (k, i, all) ->
-                val ease = c.kf[k]?.getOrNull(i)?.ease ?: return@forEachIndexed
-                val def = propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k)
-                val top = if (n == 0) 22.dp else 8.dp; val bot = if (n == rows.lastIndex) 22.dp else 8.dp
-                Row(Modifier.fillMaxWidth().height(46.dp).graphicsLayer {
-                    val a = sstep(.25f + n.coerceAtMost(5) * .08f, .65f + n.coerceAtMost(5) * .08f, q); alpha = a; translationY = (1f - a) * 24.dp.toPx()
-                }.clip(RoundedCornerShape(top, top, bot, bot)).background(if (all) cs.primaryContainer else cs.surface)
-                    .clickable { hap.click(); menu.value = false; val fromTl = ed.panel == null; if (fromTl) openInspector(ed, id); openCurve(ed, id, k, i, all, fromTl) }
-                    .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val fg = if (all) cs.onPrimaryContainer else cs.onSurface
-                    Ic(if (all) Icons.Rounded.AllInclusive else def?.icon ?: Icons.Rounded.Tune, tint = fg, size = 22.dp)
-                    Text(if (all) "All curves" else def?.l ?: k, Modifier.weight(1f), color = fg, fontSize = 15.sp, fontWeight = FontWeight(800), maxLines = 1)
-                    Canvas(Modifier.size(46.dp, 28.dp)) { drawMiniEase(ease, if (all) fg else cs.primary, 3.dp.toPx()) }
+internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boolean>, sch: MorphChannel?, tlBg: Color, modifier: Modifier, timeline: @Composable () -> Unit) {
+    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val p by animateFloatAsState(if (open.value) 1f else 0f, xSpring(m, .8f, 300f), label = "cl")
+    var pick by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(open.value) { if (!open.value) pick = -1 }
+    BackHandler(enabled = open.value && ed.panel == null) { open.value = false }
+    val c = id?.let { ed.clipOf(it) }
+    val rows: List<CRow> = if (c == null || id == null) emptyList() else {
+        val list = changedCurves(ed, id)
+        val base = list.mapNotNull { (k, i) ->
+            val ease = c.kf[k]?.getOrNull(i)?.ease ?: return@mapNotNull null
+            val def = propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k)
+            CRow(k, i, false, ease, CURVE_ID[k] ?: def?.l ?: k, def?.icon ?: Icons.Rounded.Tune)
+        }
+        if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "Semua", Icons.Rounded.AllInclusive)) + base else base
+    }
+    val hold = remember { arrayOf<List<CRow>>(emptyList()) }; if (rows.isNotEmpty()) hold[0] = rows
+    val shown = if (rows.isNotEmpty()) rows else hold[0]
+    val pc = p.coerceIn(0f, 1f)
+    MorphFrame(sch, "tl", false, modifier, bg = { androidx.compose.ui.graphics.lerp(tlBg, cs.surfaceContainerHighest, pc) }, radius = (28f + 4f * pc).dp) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().morphOut(sch).graphicsLayer { alpha = 1f - sstep(0f, .4f, p) }) { timeline() }
+            if (p > .01f || open.value) {
+                val ctrl = ed.panel == null
+                Column(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}.verticalScroll(rememberScrollState()).morphOut(sch).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    shown.forEachIndexed { n, r ->
+                        val top = if (n == 0) 22.dp else 8.dp; val bot = if (n == shown.lastIndex) 22.dp else 8.dp
+                        val rowBg = if (r.all) cs.primaryContainer else cs.surface
+                        val fg = if (r.all) cs.onPrimaryContainer else cs.onSurface
+                        val stagger = n.coerceAtMost(6) * .08f
+                        val selected = pick == n
+                        val body: @Composable (Modifier) -> Unit = { bm ->
+                            Row(bm.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Box(Modifier.size(32.dp).clip(CircleShape).background(if (r.all) cs.primary.copy(alpha = .16f) else cs.primaryContainer), Alignment.Center) {
+                                    Ic(r.icon, tint = if (r.all) cs.onPrimaryContainer else cs.onPrimaryContainer, size = 18.dp)
+                                }
+                                Text(r.label, Modifier.weight(1f), color = fg, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
+                                Canvas(Modifier.size(52.dp, 28.dp)) { drawMiniEase(r.ease, if (r.all) fg else cs.primary, 3.dp.toPx()) }
+                            }
+                        }
+                        val click = Modifier.clickable(enabled = ctrl && pick < 0) {
+                            hap.click(); pick = n
+                            if (id != null) openCurve(ed, id, r.k, r.i, r.all)
+                        }
+                        Box(Modifier.graphicsLayer {
+                            val a = sstep(.2f + stagger, .6f + stagger, p); alpha = a; translationY = (1f - a) * 22.dp.toPx()
+                            if (pick >= 0 && !selected) alpha *= 1f - sstep(0f, .5f, sch?.p() ?: 0f)
+                        }) {
+                            if (selected) MorphPart(sch, "crow", false, Modifier.fillMaxWidth(), bg = { rowBg }, radius = 18.dp) {
+                                body(Modifier.clip(RoundedCornerShape(18.dp)).morphBg({ rowBg }, 18.dp, MorphRole(sch, "crow", false)))
+                            } else body(Modifier.clip(RoundedCornerShape(top, top, bot, bot)).background(rowBg).then(click))
+                        }
+                    }
                 }
             }
         }
@@ -822,6 +966,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMiniEase(e: Eas
 
 fun openCurve(ed: EditorState, id: String, k: String, i: Int, all: Boolean = false, toTimeline: Boolean = false) {
     if (ed.playing) ed.pause(); val t0 = ed.t
+    // dari timeline (belum ada sheet): SATU panel kurva (bukan inspektur + sub-halaman); barisnya morph jadi panel ini
+    if (ed.panel == null) {
+        ed.openPanel(PanelSpec(.62f, onClose = { ed.commit(); ed.seekTo(t0) }, fromDock = false, flat = true, morph = true, page = true) { CurvePage(ed, id, k, i, all) })
+        return
+    }
     ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0); if (toTimeline) ed.closePanel() }, frac = .62f) { CurvePage(ed, id, k, i, all) }
 }
 
@@ -846,10 +995,10 @@ private fun CurvePct(u: () -> Float, ease: () -> Ease) {
 fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Boolean = false) {
     val c0 = ed.clipOf(id)
     val arr0 = c0?.kf?.get(k)
-    if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.panelBack() }; return }
+    if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.back() }; return }
     val a = arr0[i]; val b = arr0[i + 1]; val pm = propDef(k) ?: efxPropDef(c0, k) ?: stylePropDef(k)
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val scope = rememberCoroutineScope(); val hap = LocalHaptics.current
-    val bch = LocalSubMorph.current
+    val bch = LocalSubMorph.current; val sch = LocalSheetMorph.current
     var ease by remember { mutableStateOf(a.ease) }
     var saved by remember { mutableStateOf(a.ease) }
     val orig = remember { a.ease }
@@ -922,15 +1071,16 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Boolean = fal
     }) {
         // ---- header ringkas ----
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            MorphPart(bch, "tile", true) { IBtn(Icons.Rounded.ChevronLeft, { ed.panelBack() }, size = 40.dp) }
+            MorphPart(bch, "tile", true) { IBtn(Icons.Rounded.ChevronLeft, { ed.back() }, size = 40.dp) }
             MorphPart(bch, "title", true, Modifier.weight(1f).padding(start = 6.dp)) { Text(pm?.l ?: k, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1) }
             MorphPart(bch, "refresh", true) { IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 40.dp) }
             MorphPart(bch, "undo", true) { IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); if (hist.isNotEmpty()) { fut.add(saved); jump(hist.removeAt(hist.lastIndex)) } }, enabled = hist.isNotEmpty(), size = 40.dp) }
             MorphPart(bch, "redo", true) { IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); if (fut.isNotEmpty()) { hist.add(saved); jump(fut.removeAt(fut.lastIndex)) } }, enabled = fut.isNotEmpty(), size = 40.dp) }
         }
         // ---- grafik interaktif: mengisi sisa tinggi, jadi tidak ada scroll vertikal ----
-        MorphPart(bch, "strip", true, Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp)) {
-        Column(Modifier.fillMaxSize()) {
+        MorphPart(sch, "crow", true, Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp), bg = { cs.surfaceContainerHigh }, hasBg = true, radius = 28.dp) {
+        MorphPart(bch, "strip", true, Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).morphBg({ cs.surfaceContainerHigh }, 28.dp, MorphRole(sch, "crow", true))) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 CurvePct({ u }, { ease })
                 Spacer(Modifier.weight(1f))
@@ -1023,6 +1173,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Boolean = fal
                     drawKfMarker(bp, 9f * dn * ((ip - .6f) / .4f).coerceIn(0f, 1f), 1f, 0f, cs.primary, cs.surface, cs.surface)
                 }
             }
+        }
         }
         }
         // ---- slider bounce hanya muncul untuk preset Spring ----

@@ -199,7 +199,7 @@ private fun prepTool(ed: EditorState, id: String): Clip? {
 fun openFilters(ed: EditorState, id: String) {
     val c = prepTool(ed, id) ?: return
     // tinggi: atas 8 + header 52 + thumbnail 92 + kekuatan 54 + bawah 18
-    ed.openPanel(PanelSpec(.34f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = 252f, flat = true, morph = true) { FiltersPanel(ed, id) })
+    ed.openPanel(PanelSpec(.34f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FiltersPanel(ed, id) })
     if (!c.isGroup) ed.lockId = id
 }
 
@@ -213,7 +213,7 @@ fun FiltersPanel(ed: EditorState, id: String) {
             val name = if (e == null) "Original" else colorPreset(presetIdOf(e))?.name ?: "Filter"
             StatusLine(if (e != null && !e.on) "$name · hidden" else name, e != null && e.on, false)
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 18.dp + navBottom()), Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 0.dp), Alignment.Center) {
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { FilterPicker(ed, id, e) }
         }
     }
@@ -275,7 +275,6 @@ fun AdjustPanel(ed: EditorState, id: String) {
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, type, "Adjust", Icons.Rounded.Tune)
-        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
             MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {

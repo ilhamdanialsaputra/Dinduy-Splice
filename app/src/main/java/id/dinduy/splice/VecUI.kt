@@ -95,7 +95,6 @@ fun VecPanel(ed: EditorState, id: String, text: Boolean) {
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, if (text) "text" else "shape", if (text) "Curve" else "Points", if (text) Icons.Rounded.Timeline else Icons.Rounded.Gesture)
-        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
         VecBody(ed, id, text)
     }
 }

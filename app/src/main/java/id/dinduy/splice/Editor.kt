@@ -176,7 +176,10 @@ class KdUi(val id: String, val ts: List<Double>, val delta: Double)
 class SplitFx(val a: String, val b: String)
 /** [flat]: latar sama dengan latar editor (bukan kartu bottom sheet) dan tanpa pegangan sheet. [dp] != null: tinggi sheet normal PERSIS sebesar itu (tanpa nav bar; ditambahkan otomatis), bukan pecahan layar. */
 /** [morph] true = inspektur / panel objek: tidak ada "bingkai sheet"; tiap komponen idle bermorph ke komponen sheet (lihat SheetMorph.kt). false = bottom sheet biasa yang naik dari bawah. */
-class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val dp: Float? = null, val flat: Boolean = false, val morph: Boolean = false, val content: @Composable () -> Unit)
+class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val dp: Float? = null, val flat: Boolean = false, val morph: Boolean = false, val page: Boolean = false, val content: @Composable () -> Unit)
+
+/** Tombol dock yang baru dipencet (labelnya): ikon + labelnya menjadi PASANGAN morph cincin ikon + judul sheet. Dibersihkan saat sheet selesai menutup. */
+object DockPress { var key by mutableStateOf<String?>(null); var panelOpen: () -> Boolean = { false } }
 /** `frac` != null: halaman sub memakai tinggi sheet sendiri (pecahan tinggi layar, bukan layar penuh) dan transisinya morph vertikal */
 class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val frac: Float?, val content: @Composable () -> Unit)
 
@@ -1597,7 +1600,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
 
 /** Waktu: satu pil kecil (sekarang di atas, total di bawah). Berubah bentuk + warna saat memutar. */
 @Composable
-fun TimeText(ed: EditorState, modifier: Modifier = Modifier) {
+fun TimeText(ed: EditorState, modifier: Modifier = Modifier, bare: Boolean = false) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current; val playing = ed.playing
     val bg by animateColorAsState(if (playing) c.tertiaryContainer else c.surfaceContainerHigh, tween(320), label = "tb")
     val fg by animateColorAsState(if (playing) c.onTertiaryContainer else c.onSurface, tween(320), label = "tf")
@@ -1605,7 +1608,7 @@ fun TimeText(ed: EditorState, modifier: Modifier = Modifier) {
     val fps = ed.project.fps
     fun short(v: Double) = fmtTc(v, fps).let { if (it.startsWith("00:")) it.substring(3) else it }
     val num = TextStyle(fontFeatureSettings = "tnum")
-    Column(modifier.clip(RoundedCornerShape(r)).background(bg).padding(horizontal = 14.dp, vertical = 6.dp)) {
+    Column((if (bare) modifier else modifier.clip(RoundedCornerShape(r)).background(bg)).padding(horizontal = 14.dp, vertical = 6.dp)) {
         Text(short(ed.t), color = fg, style = num, fontSize = 16.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
         Text(short(ed.project.dur()), color = fg.copy(alpha = .62f), style = num, fontSize = 11.sp, fontWeight = FontWeight(650), maxLines = 1, softWrap = false)
     }
@@ -2081,7 +2084,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     LaunchedEffect(sa) { if (sa != null) { prog.animateTo(1f, spring<Float>(.78f, 175f, .0005f)); if (ed.scopeAnim === sa) ed.scopeAnim = null } }
     val tlBg by animateColorAsState(cs.timelinePanel(ed.scope.isNotEmpty()), tween(380), label = "tlbg")
     val sheetMorph = LocalSheetMorph.current
-    Box(modifier.clip(RoundedCornerShape(28.dp)).morphBg({ tlBg }, 28.dp, MorphRole(sheetMorph, "strip", false)).onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
+    Box(modifier.clip(RoundedCornerShape(28.dp)).onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
         // masuk group: level induk tetap tampak di luar jendela, lalu menyingkir (didorong menjauh) memberi ruang group yang tumbuh
         if (sa != null && sa.enter) ScopeGhost(ed, sa, prog, above = false)
         // SEMUA isi level ini (jalur, klip, hatch) satu wadah. Masuk group: isi TIDAK diskalakan (tidak ada peregangan); ia hanya dibuka oleh
@@ -2462,8 +2465,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(64.dp) + 24.dp + navBottom()), Alignment.BottomCenter) {
         Row(Modifier.padding(bottom = 14.dp + navBottom()).size(w, h).onGloballyPositioned { MorphHub.nm?.dock = it.boundsInRoot() }, verticalAlignment = Alignment.Bottom) {
             val sch = LocalSheetMorph.current
-            MorphPart(sch, "rail", false, Modifier.weight(1f).fillMaxHeight(), bg = { capBg }, radius = rad) {
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(rad)).morphBg({ capBg }, rad, MorphRole(sch, "rail", false)), Alignment.BottomCenter) {
+            MorphPart(sch, "dock", false, Modifier.weight(1f).fillMaxHeight(), bg = { capBg }, radius = rad) {
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(rad)).morphBg({ capBg }, rad, MorphRole(sch, "dock", false)), Alignment.BottomCenter) {
                 CompositionLocalProvider(LocalContentColor provides fg) {
                     // isi 1: menu / pil Add (memudar saat capsule melebar)
                     if (g01 < .6f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(0f, .4f, grow.coerceIn(0f, 1f)) }, Alignment.BottomCenter) {
@@ -2571,11 +2574,16 @@ private fun DockItem(on: Boolean, i: Int, icon: androidx.compose.ui.graphics.vec
 /** Satu alat di dalam capsule: pil tonal yang memuai (morph) saat ditekan. */
 @Composable
 private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    MorphSurface(onClick, Modifier.size(62.dp, 54.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }, rest = 27.dp, pressed = 14.dp, scale = .9f, enabled = enabled,
+    val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
+    val me = DockPress.key == label
+    MorphSurface({ DockPress.key = label; onClick(); if (!DockPress.panelOpen()) DockPress.key = null }, Modifier.size(62.dp, 54.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }, rest = 27.dp, pressed = 14.dp, scale = .9f, enabled = enabled,
         color = if (danger && enabled) cs.errorContainer.copy(alpha = .45f) else Color.Transparent) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp); Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = if (danger) cs.error else cs.onSurfaceVariant, maxLines = 1)
+            // yang dipencet: ikon -> cincin ikon terpilih, label -> judul sheet (pasangan morph)
+            if (me) MorphPart(sch, "ico", false) { Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp) }
+            else Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp)
+            if (me) MorphPart(sch, "title", false) { Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = if (danger) cs.error else cs.onSurfaceVariant, maxLines = 1) }
+            else Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = if (danger) cs.error else cs.onSurfaceVariant, maxLines = 1)
         }
     }
 }
@@ -2615,7 +2623,7 @@ private fun DoneBox(badge: Int, grow: Float, live: Boolean, onClick: () -> Unit)
 @Composable
 fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose.ui.geometry.Rect) -> Unit = {}, onPickMedia: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    SideEffect { ed.hap = hap }
+    SideEffect { ed.hap = hap; DockPress.panelOpen = { ed.panel != null } }
     BackHandler(enabled = ed.panel != null || ed.menu || ed.multiActive || ed.scope.isNotEmpty() || ed.rec != null) { ed.back() }
     // audio: pemilih file audio (salin ke app lalu jadi klip di playhead) + izin mikrofon untuk Record voice
     val ctx = LocalContext.current
@@ -2654,16 +2662,16 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                     mounted = pn
                     // inspektur / panel objek: pegas membal halus (komponen tumbuh, sedikit melewati ukuran akhir lalu mengendap);
                     // sheet lain: naik dari bawah, hampir kritis (tanpa membal) supaya mulus
-                    reveal.animateTo(1f, if (pn.morph) spring<Float>(.78f, 190f, .0005f) else spring<Float>(.92f, 260f, .0005f))
+                    reveal.animateTo(1f, if (m.reduced) tween(180) else if (pn.morph) spring<Float>(.78f, 190f, .0005f) else spring<Float>(.92f, 260f, .0005f))
                     idleGone = true
                 } else {
                     idleGone = false
-                    reveal.animateTo(0f, spring<Float>(1f, if (mounted?.morph == true) 240f else 320f, .0005f)); mounted = null; ready[0] = false
+                    reveal.animateTo(0f, if (m.reduced) tween(160) else spring<Float>(1f, if (mounted?.morph == true) 240f else 320f, .0005f)); mounted = null; ready[0] = false; DockPress.key = null
                     sub.snapTo(0f)
                 }
             }
             val subOn = ed.subs.isNotEmpty()
-            LaunchedEffect(subOn) { sub.animateTo(if (subOn) 1f else 0f, spring<Float>(.84f, 230f, .0005f)) }
+            LaunchedEffect(subOn) { sub.animateTo(if (subOn) 1f else 0f, if (m.reduced) tween(160) else spring<Float>(.84f, 230f, .0005f)) }
             val spec = ed.panel ?: mounted
             val subFrac = ed.subs.lastOrNull()?.frac
             val navDp = navBottom().value
@@ -2700,25 +2708,24 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                     panelDp = { if (isMorph) max(mainDp, subDp) else sheetH() },
                     idle = {
                         Column {
-                            val kfMenu = remember { mutableStateOf(false) }
+                            val curveOpen = remember { mutableStateOf(false) }
                             val kfId = (ed.sel as? ClipSel)?.id?.takeIf { ed.clipOf(it) != null }
-                            Box { Column {
-                            Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
-                                if (kfId == null) MorphPart(sheetCh, "title", false, Modifier.align(Alignment.CenterStart)) { TimeText(ed) }
-                                else MorphPart(sheetCh, "kfbtn", false, Modifier.align(Alignment.CenterStart)) { KfControls(ed, kfId, kfMenu) }
-                                Box(Modifier.align(Alignment.Center)) { MorphPart(sheetCh, "tile", false) { PlayButton(ed.playing) { hap.click(); ed.toggle() } } }
-                                Row(Modifier.align(Alignment.CenterEnd)) {
-                                    MorphPart(sheetCh, "undo", false) { IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo) }
-                                    MorphPart(sheetCh, "redo", false) { IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo) }
+                            val tlBgA by animateColorAsState(cs.timelinePanel(ed.scope.isNotEmpty()), tween(380), label = "tlbg2")
+                            Column {
+                                Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
+                                    // badge timer <-> tombol keyframe (belah ketupat) + tombol kurva yang membelah dari situ
+                                    KfBadge(ed, kfId, curveOpen, sheetCh, Modifier.align(Alignment.CenterStart))
+                                    Box(Modifier.align(Alignment.Center)) { MorphPart(sheetCh, "tile", false) { PlayButton(ed.playing) { hap.click(); ed.toggle() } } }
+                                    Row(Modifier.align(Alignment.CenterEnd).morphOut(sheetCh)) {
+                                        IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo)
+                                        IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo)
+                                    }
                                 }
-                            }
-                            Box(Modifier.morphFade(sheetCh)) { Breadcrumb(ed) }
-                            // timeline = WADAH yang tumbuh/menyusut jadi kartu key strip inspektur (lihat MorphPart "strip")
-                            MorphPart(sheetCh, "strip", false, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp), bg = tlIdle, radius = 28.dp) {
-                                Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.fillMaxSize())
-                            }
-                            }
-                            if (kfId != null) CurveMenu(ed, kfId, kfMenu, Modifier.matchParentSize())
+                                Box(Modifier.morphOut(sheetCh)) { Breadcrumb(ed) }
+                                // timeline = WADAH yang berubah bentuk jadi wadah sheet (MorphFrame "tl"), atau jadi daftar kurva
+                                TimelineHost(ed, kfId, curveOpen, sheetCh, tlBgA, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp)) {
+                                    Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.fillMaxSize())
+                                }
                             }
                             Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) { Dock(ed, onPickMedia, onAudio, onRecord) }
                         }
@@ -2780,11 +2787,15 @@ private fun SheetRegion(
 }
 
 /**
- * Sheet morph (inspektur klip / panel objek). Halaman utama dan sub-halaman (Motion curve) sama-sama berukuran tetap & menempel di dasar;
- * perpindahan di antaranya memakai kanal morph sendiri (`sub`): header, key strip, dan rel tiap-tiap bermorph ke pasangan di halaman curva.
+ * Sheet morph (semua sheet alat: inspektur, crop, efek, adjust, FX, vektor, objek, kurva dari timeline).
+ *  - Kartu sheet = MorphFrame "tl": pasangan wadah timeline (posisi, tinggi, sudut, warna ikut berubah). Sudut bawahnya "bleed" ke luar layar.
+ *  - Bilah bawah: Batal <- capsule dock ("dock"), Selesai <- tombol centang dock ("done").
+ *  - Halaman utama dan sub-halaman (Motion curve) berukuran tetap & menempel di dasar; perpindahan di antaranya memakai kanal `sub`.
  */
 @Composable
 private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, mainDp: Float, subDp: Float) {
+    val cs = MaterialTheme.colorScheme
+    val sch = LocalSheetMorph.current
     val subCh = remember { MorphChannel().also { it.p = { sub.value } } }
     val holder = remember { arrayOfNulls<SubSpec>(1) }
     val cur = ed.subs.lastOrNull(); if (cur != null) holder[0] = cur
@@ -2792,28 +2803,38 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
     val orig = remember(spec) { ed.project }   // untuk tombol Batal
     val showMain by remember { derivedStateOf { ed.subs.isEmpty() || sub.value < .999f } }
     val showSub by remember { derivedStateOf { ed.subs.isNotEmpty() || sub.value > .001f } }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
-        CompositionLocalProvider(LocalSubMorph provides subCh) {
-            if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) {
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) { spec.content() }
-                    SheetBar({ ed.live(orig); ed.commit(); ed.closePanel() }, { ed.closePanel() })
+    MorphFrame(sch, "tl", true, Modifier.fillMaxSize(), bg = { cs.surfaceContainerLow }, radius = 32.dp, bleed = 40.dp) {
+        Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
+            CompositionLocalProvider(LocalSubMorph provides (if (spec.page) null else subCh)) {
+                if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart)) {
+                    Column(Modifier.fillMaxSize().morphOut(if (spec.page) null else subCh, 0f, .3f)) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) { spec.content() }
+                        if (!spec.page) SheetBar(sch, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.closePanel() })
+                    }
                 }
+                if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { subSpec.content() }
             }
-            if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { subSpec.content() }
         }
     }
 }
 
-/** Bilah bawah sheet: Batal (kembalikan seperti saat dibuka) dan Selesai. */
+/** Bilah bawah sheet (gaya YouTube Create): "Batal" pil gelap di kiri, "Selesai" pil putih di kanan. Tingginya = SheetDims.BAR_H (+ bilah navigasi). */
 @Composable
-private fun SheetBar(onCancel: () -> Unit, onDone: () -> Unit) {
+private fun SheetBar(sch: MorphChannel?, onCancel: () -> Unit, onDone: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navBottom() + 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        listOf(false, true).forEach { done ->
-            Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(if (done) cs.primary else cs.surfaceContainerHigh)
-                .clickable { hap.click(); if (done) onDone() else onCancel() }.padding(horizontal = 28.dp), Alignment.Center) {
-                Text(if (done) "Done" else "Cancel", color = if (done) cs.onPrimary else cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(800))
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + navBottom()), horizontalArrangement = Arrangement.SpaceBetween) {
+        MorphFrame(sch, "dock", true, Modifier.height(48.dp), bg = { cs.surfaceContainerHighest }, radius = 24.dp) {
+            val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+            val k by animateFloatAsState(if (pr) .94f else 1f, spring(.5f, 700f), label = "cb")
+            Box(Modifier.fillMaxHeight().graphicsLayer { scaleX = k; scaleY = k }.clip(RoundedCornerShape(24.dp)).clickable(src, null) { hap.click(); onCancel() }.padding(horizontal = 26.dp).morphInAt(sch, 2), Alignment.Center) {
+                Text("Batal", color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(600))
+            }
+        }
+        MorphPart(sch, "done", true) {
+            val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+            val k by animateFloatAsState(if (pr) .94f else 1f, spring(.5f, 700f), label = "sb")
+            Box(Modifier.height(48.dp).graphicsLayer { scaleX = k; scaleY = k }.clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(src, null) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
+                Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700))
             }
         }
     }

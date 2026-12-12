@@ -47,18 +47,21 @@ class MorphPart {
     var bg: (() -> Color)? = null
     var radius: Dp = 0.dp
     var hasBg = false
+    var bleed: Dp = 0.dp   // tambahan tinggi di bawah wadah (menyembunyikan sudut bawah sheet di luar layar)
 }
 
 private class MCfg(val delay: Float, val inA: Float, val inB: Float, val outA: Float, val outB: Float)
 
 private fun cfgOf(key: String): MCfg = when (key) {
-    "strip" -> MCfg(0f, .30f, .72f, 0f, .30f)
+    "tl" -> MCfg(0f, .30f, .72f, 0f, .26f)
+    "dock" -> MCfg(.02f, .30f, .74f, 0f, .30f)
     "rail" -> MCfg(.07f, .08f, .45f, 0f, .26f)
-    "title" -> MCfg(.03f, .28f, .78f, 0f, .34f)
-    "tile" -> MCfg(0f, .22f, .70f, 0f, .38f)
+    "title" -> MCfg(.03f, .20f, .72f, 0f, .30f)
+    "ico" -> MCfg(.05f, .20f, .72f, 0f, .30f)
+    "tile" -> MCfg(0f, .18f, .66f, 0f, .34f)
+    "seek" -> MCfg(.04f, .30f, .78f, 0f, .30f)
     "done" -> MCfg(.05f, .22f, .70f, 0f, .34f)
-    "undo" -> MCfg(.04f, .24f, .72f, 0f, .34f)
-    "redo" -> MCfg(.07f, .24f, .72f, 0f, .34f)
+    "crow" -> MCfg(0f, .22f, .70f, 0f, .30f)
     else -> MCfg(0f, .35f, .80f, .05f, .45f)
 }
 
@@ -149,7 +152,8 @@ class MorphChannel {
             val ra = rectOf(pa) ?: continue; val pb = b[key]; val rb = rectOf(pb) ?: continue
             val q = pk(key); val t = q.coerceIn(0f, 1.12f)
             val l = mlerp(ra.left, rb.left, t); val tp = mlerp(ra.top, rb.top, t)
-            val r = mlerp(ra.right, rb.right, t); val bt = mlerp(ra.bottom, rb.bottom, t)
+            val r = mlerp(ra.right, rb.right, t)
+            val bt = mlerp(ra.bottom, rb.bottom, t) + with(scope) { mlerp(pa.bleed.toPx(), (pb?.bleed ?: pa.bleed).toPx(), t.coerceIn(0f, 1f)) }
             with(scope) {
                 val rad = mlerp(pa.radius.toPx(), (pb?.radius ?: pa.radius).toPx(), t.coerceIn(0f, 1f))
                 val ca = pa.bg!!.invoke()
@@ -171,12 +175,12 @@ class MorphChannel {
 @Composable
 fun MorphPart(
     ch: MorphChannel?, key: String, isB: Boolean, modifier: Modifier = Modifier,
-    bg: (() -> Color)? = null, hasBg: Boolean = false, radius: Dp = 0.dp, content: @Composable () -> Unit,
+    bg: (() -> Color)? = null, hasBg: Boolean = false, radius: Dp = 0.dp, bleed: Dp = 0.dp, content: @Composable () -> Unit,
 ) {
     if (ch == null) { Box(modifier, propagateMinConstraints = true) { content() }; return }
     val part = remember(ch, key, isB) { ch.part(key, isB) }
     DisposableEffect(ch, key, isB) { onDispose { ch.drop(key, isB, part) } }
-    part.bg = bg; part.hasBg = hasBg; part.radius = radius
+    part.bg = bg; part.hasBg = hasBg; part.radius = radius; part.bleed = bleed
     Box(modifier.onGloballyPositioned { part.lc = it }, propagateMinConstraints = true) {
         Box(Modifier.graphicsLayer { ch.apply(this, key, isB) }, propagateMinConstraints = true) { content() }
     }
@@ -199,3 +203,33 @@ fun Modifier.morphFade(ch: MorphChannel?): Modifier = if (ch == null) this else 
 
 /** Komponen halaman tujuan tanpa pasangan: muncul (memudar masuk) seiring progres kanal. */
 fun Modifier.morphIn(ch: MorphChannel?): Modifier = if (ch == null) this else graphicsLayer { alpha = sstep(.4f, .9f, ch.p()) }
+
+/**
+ * WADAH bersama (kartu) tanpa memindahkan isinya: hanya mendaftarkan rect + warna + radius ke kanal, yang menggambar wadah
+ * yang benar-benar berubah bentuk (posisi, ukuran, sudut, warna) dari wadah asal ke wadah tujuan. Isi di dalamnya diatur
+ * pemanggil (isi lama memudar di tempat, isi baru masuk bergiliran). Kartu menggambar dirinya sendiri hanya bila kanal tidak sedang memakai wadah.
+ */
+@Composable
+fun MorphFrame(
+    ch: MorphChannel?, key: String, isB: Boolean, modifier: Modifier = Modifier,
+    bg: () -> Color, radius: Dp, bleed: Dp = 0.dp, content: @Composable () -> Unit,
+) {
+    if (ch == null) { Box(modifier.drawBehind { val c = bg(); drawRoundRect(c, Offset.Zero, Size(size.width, size.height + bleed.toPx()), CornerRadius(radius.toPx())) }) { content() }; return }
+    val part = remember(ch, key, isB) { ch.part(key, isB) }
+    DisposableEffect(ch, key, isB) { onDispose { ch.drop(key, isB, part) } }
+    part.bg = bg; part.hasBg = true; part.radius = radius; part.bleed = bleed
+    Box(modifier.onGloballyPositioned { part.lc = it }.drawBehind {
+        val live = ch.containerLive(key); val al = if (isB) ch.bgInAlpha(key) else if (live) 0f else 1f
+        if (al > .004f) { val c = bg(); drawRoundRect(c.copy(alpha = c.alpha * al), Offset.Zero, Size(size.width, size.height + bleed.toPx()), CornerRadius(radius.toPx())) }
+    }) { content() }
+}
+
+/** Isi sisi asal yang tidak punya pasangan: memudar CEPAT di tempat (lebih dulu dari isi baru, tidak pernah tumpang tindih). */
+fun Modifier.morphOut(ch: MorphChannel?, from: Float = 0f, to: Float = .3f): Modifier =
+    if (ch == null) this else graphicsLayer { alpha = 1f - sstep(from, to, ch.p()) }
+
+/** Isi sisi tujuan tanpa pasangan: masuk setelah isi lama hilang; [i] menggeser jeda supaya bergiliran. */
+fun Modifier.morphInAt(ch: MorphChannel?, i: Int = 0): Modifier = if (ch == null) this else graphicsLayer {
+    val d = .30f + i.coerceAtMost(6) * .05f; val q = sstep(d, d + .38f, ch.p())
+    alpha = q; translationY = (1f - q) * 14f * density
+}

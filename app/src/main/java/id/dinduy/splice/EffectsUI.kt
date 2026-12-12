@@ -104,7 +104,6 @@ fun EffectsPanel(ed: EditorState, id: String) {
 
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, "Effects", Icons.Rounded.AutoAwesome)
-        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
             // baris efek + rel = SATU bagian morph "rail": tumbuh dari capsule dock dan ikut ke halaman kurva bersama-sama
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
@@ -119,7 +118,7 @@ fun EffectsPanel(ed: EditorState, id: String) {
                         }
                     }
                     // tinggi tetap (label + capsule rel), supaya tidak melompat saat daftar masih kosong
-                    Box(Modifier.fillMaxWidth().height(156.dp * LocalSheetScale.current), Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height((SheetDims.DIAL_H + SheetDims.STAGE_H).dp), Alignment.Center) {
                         if (cur == null) Text("Pick an effect to start", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight(650))
                         else key(cur.id) {
                             when (cur.type) {

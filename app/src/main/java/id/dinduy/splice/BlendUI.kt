@@ -130,7 +130,7 @@ fun openBlend(ed: EditorState, id: String) {
     if (!c.isGroup) ed.sel = ClipSel(id)
     ed.railOpen = false
     // tinggi: atas 8 + header 52 + ubin 92 + petunjuk 54 + bawah 18 (sama dengan sheet Filters)
-    ed.openPanel(PanelSpec(.34f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = 252f, flat = true, morph = true) { BlendPanel(ed, id) })
+    ed.openPanel(PanelSpec(.34f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { BlendPanel(ed, id) })
     if (!c.isGroup) ed.lockId = id
 }
 
@@ -142,7 +142,7 @@ fun BlendPanel(ed: EditorState, id: String) {
     val def = blendDef(c.bm)
     Column(Modifier.fillMaxSize()) {
         SheetHeader(ed, "Blend") { StatusLine(def.name, def.code != BM_NORMAL, false) }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 18.dp + navBottom()), Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 0.dp), Alignment.Center) {
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth()) {
                     BlendStrip(def.id) { pid -> if (pid != def.id) efxEdit(ed, id) { setBlend(it, pid) } }

@@ -210,7 +210,6 @@ fun FxPanel(ed: EditorState, id: String, mode: String) {
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, "media", when (mode) { "mask" -> "Mask"; "key" -> "Key"; else -> "Warp" }, when (mode) { "mask" -> Icons.Rounded.Gesture; "key" -> Icons.Rounded.Colorize; else -> Icons.Rounded.GridOn })
-        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
         FxBody(ed, id, mode)
     }
 }
