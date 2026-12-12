@@ -409,6 +409,10 @@ fun RecBar(ed: EditorState) {
         MorphSurface({ rec.togglePause(); hap.click() }, Modifier.size(44.dp), rest = 22.dp, pressed = 12.dp, scale = .9f, color = cs.surfaceContainerHighest) {
             Ic(if (paused) AIcons.Mic else AIcons.Pause, tint = cs.onSurface, size = 22.dp)
         }
+        Box(Modifier.width(6.dp))
+        MorphSurface({ hap.confirm(); ed.stopRec() }, Modifier.size(44.dp), rest = 14.dp, pressed = 10.dp, scale = .9f, color = cs.primary) {
+            Ic(Icons.Rounded.Stop, tint = cs.onPrimary, size = 24.dp)
+        }
         Box(Modifier.width(4.dp))
     }
 }

@@ -849,7 +849,7 @@ class EditorState(val app: AppState, first: Project) {
     private fun popChild() { val c = panel ?: return; val p = c.parent ?: return; if (playing) pause(); panel = p; panelDragDp = null; c.onClose(); lockId = c.parentLock }
     fun panelSub(onClose: () -> Unit = {}, frac: Float? = null, content: @Composable () -> Unit) { subs.add(SubSpec(onClose, panelBig, frac, content)); panelBig = frac == null; panelDragDp = null }
     fun panelBack() { if (subs.isEmpty()) return; val r = subs.removeAt(subs.lastIndex); r.onClose(); panelBig = r.bigBefore; panelDragDp = null }
-    fun back(): Boolean { if (rec != null) { stopRec(); return true }; if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel?.parent != null) { popChild(); return true }; if (panel != null) { closePanel(); return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
+    fun back(): Boolean { if (rec != null) { stopRec(); return true }; if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel?.parent != null) { popChild(); return true }; if (panel != null) { closePanel(); return true }; if (sel != null) { sel = null; return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
 
     /* ---------- penanda (marker) ---------- */
     /** penanda dalam waktu container (scope aktif); di scope kosong sama dengan waktu global. Selisih container-global itu konstan. */
@@ -2463,7 +2463,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val selIsGroup = (ed.sel as? ClipSel)?.let { ed.clipOf(it.id)?.isGroup == true } == true
     val s = if (ed.rec != null) 6 else if (ed.menu) 1 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
     val tool = s >= 2
-    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2, 4, 5, 6 -> minOf(sw - 32.dp, 392.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
+    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2, 4, 5, 6 -> minOf(sw - 24.dp, 480.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
     val th = if (s == 1) 262.dp else 64.dp
     val rad = if (s == 1) 30.dp else 32.dp
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
@@ -2516,6 +2516,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                 2 -> ToolRow {
                                     val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
                                     DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
+                                    DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     if (isAud) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, if (sc?.au?.mute == true) "Unmute" else "Mute") { ed.toggleMute() }
                                     else DockTool(Icons.Rounded.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
                                     if (!isAud) {
@@ -2532,7 +2533,6 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                         DockTool(Icons.Rounded.GridOn, "Warp", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "warp") } }
                                     }
                                     if (isVid) DockTool(AIcons.Wave, "Extract") { ed.extractSelAudio() }
-                                    DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
                                     DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
                                     DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
@@ -2552,6 +2552,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
                                 }
                                 5 -> ToolRow {
+                                    DockTool(Icons.Rounded.Close, "Cancel") { ed.exitMulti() }
                                     DockTool(Icons.Rounded.Layers, "Group", enabled = nSel > 1) { ed.groupSel() }
                                     DockTool(Icons.Rounded.Tune, "Edit", enabled = nSel > 0) { openObjectPanel(ed) }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy", enabled = nSel > 0) { ed.duplicate() }
@@ -2567,8 +2568,6 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                 }
             }
             }
-            Spacer(Modifier.width(8.dp * bl))
-            if (bl > .01f) MorphPart(sch, "done", false) { DoneBox(nSel.takeIf { gs == 5 } ?: 0, bl, tool) { hap.confirm(); when (gs) { 5 -> ed.exitMulti(); 6 -> ed.stopRec(); else -> ed.sel = null } } }
         }
     }
 }
@@ -2619,28 +2618,13 @@ private fun ToolRow(tools: @Composable RowScope.() -> Unit) {
     }
 }
 
-/** Tombol centang: KOTAK bersudut tumpul (bukan scallop). Lebarnya tumbuh dari 0 saat capsule melebar; sudut makin tajam saat ditekan. */
-@Composable
-private fun DoneBox(badge: Int, grow: Float, live: Boolean, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val a = sstep(.2f, .7f, grow.coerceIn(0f, 1f))
-    MorphSurface(onClick, Modifier.width(64.dp * grow).height(64.dp).graphicsLayer { alpha = a }, rest = 22.dp, pressed = 14.dp, scale = .92f, color = cs.primary, enabled = live) {
-        Box(Modifier.requiredSize(64.dp).graphicsLayer { val q = .6f + .4f * grow.coerceIn(0f, 1f); scaleX = q; scaleY = q }, Alignment.Center) {
-            Ic(Icons.Rounded.Check, tint = cs.onPrimary, size = 30.dp)
-            if (badge > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp).defaultMinSize(20.dp, 20.dp).clip(CircleShape).background(cs.tertiary), Alignment.Center) {
-                Text(badge.toString(), color = cs.onTertiary, fontSize = 11.sp, fontWeight = FontWeight(850), modifier = Modifier.padding(horizontal = 4.dp))
-            }
-        }
-    }
-}
-
 /* ================= halaman editor ================= */
 
 @Composable
 fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose.ui.geometry.Rect) -> Unit = {}, onPickMedia: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     SideEffect { ed.hap = hap; DockPress.panelOpen = { ed.panel != null } }
-    BackHandler(enabled = ed.panel != null || ed.menu || ed.multiActive || ed.scope.isNotEmpty() || ed.rec != null) { ed.back() }
+    BackHandler(enabled = ed.panel != null || ed.menu || ed.multiActive || ed.sel != null || ed.scope.isNotEmpty() || ed.rec != null) { ed.back() }
     // audio: pemilih file audio (salin ke app lalu jadi klip di playhead) + izin mikrofon untuk Record voice
     val ctx = LocalContext.current
     val audioPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> ed.importAudio(uris) }

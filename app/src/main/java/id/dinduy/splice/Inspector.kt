@@ -2,6 +2,8 @@
 
 package id.dinduy.splice
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
@@ -504,9 +506,13 @@ private val CURVE_ID = mapOf("x" to "Kanan-kiri", "y" to "Atas-bawah", "s" to "U
 @Composable
 internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boolean>, sch: MorphChannel?, tlBg: Color, modifier: Modifier, timeline: @Composable () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    val p by animateFloatAsState(if (open.value) 1f else 0f, xSpring(m, .8f, 300f), label = "cl")
+    val p by animateFloatAsState(if (open.value) 1f else 0f, if (open.value) xSpring(m, .8f, 300f) else xSpring(m, 1f, 170f), label = "cl")
     var pick by remember { mutableIntStateOf(-1) }
     LaunchedEffect(open.value) { if (!open.value) pick = -1 }
+    // sheet kurva sudah ditutup: tunggu morph balik selesai, lalu lepas pilihan supaya baris bisa ditekan lagi
+    LaunchedEffect(ed.panel == null, pick) {
+        if (ed.panel == null && pick >= 0) { snapshotFlow { sch?.p() ?: 0f }.first { it <= .01f }; pick = -1 }
+    }
     BackHandler(enabled = open.value && ed.panel == null) { open.value = false }
     val c = id?.let { ed.clipOf(it) }
     val rows: List<CRow> = if (c == null || id == null) emptyList() else {
@@ -523,7 +529,9 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
     val pc = p.coerceIn(0f, 1f)
     MorphFrame(sch, "tl", false, modifier, bg = { androidx.compose.ui.graphics.lerp(tlBg, cs.surfaceContainerHighest, pc) }, radius = (28f + 4f * pc).dp) {
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().morphOut(sch).graphicsLayer { alpha = 1f - sstep(0f, .4f, p) }) { timeline() }
+            Box(Modifier.fillMaxSize().morphOut(sch).graphicsLayer {
+                alpha = 1f - sstep(.05f, .7f, p); val k = 1f - .1f * p.coerceIn(0f, 1f); scaleX = k; scaleY = k; translationY = -18.dp.toPx() * p
+            }) { timeline() }
             if (p > .01f || open.value) {
                 val ctrl = ed.panel == null
                 Column(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}.verticalScroll(rememberScrollState()).morphOut(sch).padding(8.dp),
@@ -548,7 +556,8 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
                             if (id != null) openCurve(ed, id, r.k, r.i, r.all)
                         }
                         Box(Modifier.graphicsLayer {
-                            val a = sstep(.2f + stagger, .6f + stagger, p); alpha = a; translationY = (1f - a) * 22.dp.toPx()
+                            val a = sstep(.1f + stagger, .65f + stagger, p); alpha = a; translationY = (1f - a) * 40.dp.toPx()
+                            val k = .86f + .14f * a; scaleX = k; scaleY = k; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
                             if (pick >= 0 && !selected) alpha *= 1f - sstep(0f, .5f, sch?.p() ?: 0f)
                         }) {
                             if (selected) MorphPart(sch, "crow", false, Modifier.fillMaxWidth(), bg = { rowBg }, radius = 18.dp) {
