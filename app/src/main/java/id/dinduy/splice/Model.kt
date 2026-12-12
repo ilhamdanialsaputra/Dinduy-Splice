@@ -288,10 +288,24 @@ fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
 
 fun r3(v: Double) = (v * 1000).roundToInt() / 1000.0
 
+/**
+ * Toleransi "satu keyframe" (detik): dua waktu yang selisihnya di bawah ini dianggap key yang sama (tambah/hapus/perbarui di playhead,
+ * indikator "playhead di atas key", deteksi segmen kurva). Default .04; MENGECIL mengikuti zoom timeline (lihat forPps), jadi saat
+ * zoom-in key yang sangat berdekatan tetap terpisah dan playhead hanya dianggap "di atas key" bila benar-benar menempel.
+ */
+object KfTol {
+    @JvmField var eps = .04
+    fun forPps(ppsDp: Float) { eps = (6.0 / ppsDp.coerceAtLeast(1f)).coerceIn(.004, .04) }
+}
+
 fun upsertKf(c: Clip, k: String, t: Double, v: Double): Clip {
     val a = (c.kf[k] ?: emptyList()).toMutableList()
-    val i = a.indexOfFirst { abs(it.t - t) < .04 }
-    if (i >= 0) a[i] = a[i].copy(v = v) else { a.add(Kf(r3(t), v)); a.sortBy { it.t } }
+    val i = a.indexOfFirst { abs(it.t - t) < KfTol.eps }
+    if (i >= 0) a[i] = a[i].copy(v = v) else {
+        // key baru DI ANTARA dua key (membelah segmen) mewarisi kurva key kirinya, supaya separuh kanan tidak diam-diam kembali ke kurva bawaan
+        val eps = KfTol.eps; val left = a.lastOrNull { it.t < t - eps }; val hasRight = a.any { it.t > t + eps }
+        a.add(Kf(r3(t), v, if (left != null && hasRight) left.ease else Ease())); a.sortBy { it.t }
+    }
     return c.copy(kf = c.kf + (k to a))
 }
 
@@ -326,7 +340,7 @@ private fun snapshotKeys(c0: Clip, t: Double): Clip {
  * SATU fungsi murni untuk semua jalur ubah-nilai (stage, inspektur, multi-select, group):
  *  - properti non-keyable, atau klip belum armed (belum punya key sama sekali) -> ubah nilai dasar (base), tidak ada key;
  *  - klip armed + properti keyable -> auto-keyframe di playhead:
- *      sudah ada key di t (toleransi .04 dtk, sama dengan upsertKf) -> perbarui key itu;
+ *      sudah ada key di t (toleransi KfTol.eps (default .04 dtk, mengecil saat zoom-in), sama dengan upsertKf) -> perbarui key itu;
  *      belum ada -> buat snapshot di t untuk semua keyedProps (nilai yang berlaku), lalu terapkan perubahan.
  *  - klip armed tapi playhead di luar rentang klip -> klip dikembalikan apa adanya (pemanggil memberi toast; lihat autoKeyBlocked).
  * Satu gestur = satu key: update berikutnya di playhead yang sama menemukan key tadi dan hanya memperbaruinya.
@@ -352,7 +366,7 @@ private fun seedKeys(c0: Clip, k: String): Clip {
     return c
 }
 
-fun kfNear(c: Clip, k: String, tl: Double) = (c.kf[k] ?: emptyList()).indexOfFirst { abs(it.t - tl) < .04 }
+fun kfNear(c: Clip, k: String, tl: Double) = (c.kf[k] ?: emptyList()).indexOfFirst { abs(it.t - tl) < KfTol.eps }
 
 fun toggleKeyProp(c: Clip, k: String, tl2: Double): Clip {
     val a = (c.kf[k] ?: emptyList()).toMutableList(); val i = kfNear(c, k, tl2)
@@ -363,10 +377,10 @@ fun toggleKeyProp(c: Clip, k: String, tl2: Double): Clip {
 fun keyHere(c0: Clip, tNow: Double): Clip {
     val t = (tNow - c0.start).coerceIn(0.0, c0.dur)
     val k0 = keyedProps(c0).first()
-    if (!c0.kf[k0].isNullOrEmpty() && c0.kf[k0]!!.any { abs(it.t - t) < .04 }) {
+    if (!c0.kf[k0].isNullOrEmpty() && c0.kf[k0]!!.any { abs(it.t - t) < KfTol.eps }) {
         var c = c0
         keyedProps(c0).forEach { k ->
-            val a = (c.kf[k] ?: emptyList()).toMutableList(); val i = a.indexOfFirst { abs(it.t - t) < .04 }
+            val a = (c.kf[k] ?: emptyList()).toMutableList(); val i = a.indexOfFirst { abs(it.t - t) < KfTol.eps }
             if (i >= 0) { val v = a[i].v; a.removeAt(i); c = c.copy(kf = c.kf + (k to a)); if (a.isEmpty()) c = setBase(c, k, v) }
         }
         return c

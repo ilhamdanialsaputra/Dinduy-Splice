@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -306,8 +307,12 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
 }
 
 internal fun segAt(c: Clip, k: String, tl: Double): Int {
-    val a = c.kf[k] ?: return -1
-    for (i in a.size - 2 downTo 0) if (tl >= a[i].t - .04) return if (abs(a[i + 1].v - a[i].v) > 1e-6) i else -1
+    val a = c.kf[k] ?: return -1; val eps = KfTol.eps
+    for (i in a.size - 2 downTo 0) if (tl >= a[i].t - eps) {
+        // setelah key TERAKHIR tidak ada segmen lagi (tidak ada key tujuan), jadi tidak ada kurva: playhead di luar ujung kanan segmen terakhir = -1
+        if (i == a.size - 2 && tl > a[i + 1].t + eps) return -1
+        return if (abs(a[i + 1].v - a[i].v) > 1e-6) i else -1
+    }
     return -1
 }
 
@@ -407,9 +412,22 @@ internal fun InspHeader(ed: EditorState, id: String, type: String, name: String,
 }
 
 /** Kurva yang benar-benar berubah di segmen playhead: (kunci properti, indeks segmen). */
-private fun changedCurves(ed: EditorState, id: String): List<Pair<String, Int>> {
+internal fun changedCurves(ed: EditorState, id: String): List<Pair<String, Int>> {
     val c = ed.clipOf(id) ?: return emptyList()
     return c.kf.keys.mapNotNull { k -> segAt(c, k, ed.tc - c.start).takeIf { it >= 0 }?.let { k to it } }
+}
+
+/** true bila semua kurva di segmen playhead sudah kurva bawaan (tidak ada yang perlu direset). */
+internal fun curvesAreDefault(ed: EditorState, id: String): Boolean {
+    val c = ed.clipOf(id) ?: return true
+    return changedCurves(ed, id).all { (k, i) -> c.kf[k]?.getOrNull(i)?.ease == Ease() }
+}
+
+/** Kembalikan semua kurva di segmen playhead ke kurva bawaan (satu langkah undo). */
+internal fun resetCurves(ed: EditorState, id: String) {
+    val list = changedCurves(ed, id).toSet(); if (list.isEmpty()) return
+    ed.modify(id) { cl -> cl.copy(kf = cl.kf.mapValues { (k, arr) -> arr.mapIndexed { j, q -> if ((k to j) in list) q.copy(ease = Ease()) else q } }) }
+    ed.commit()
 }
 
 private fun kfLerp(a: Float, b: Float, t: Float) = a + (b - a) * t
@@ -427,10 +445,11 @@ internal fun KfBadge(ed: EditorState, id: String?, menu: MutableState<Boolean>, 
     val c = id?.let { ed.clipOf(it) }
     val kfm by animateFloatAsState(if (c != null) 1f else 0f, xSpring(m, .62f, 360f), label = "kfm")
     val times = if (c == null) emptyList() else if (c.isGroup) ed.allKfObj(c.id) else ed.allKf(c)
-    val at = !ed.playing && times.any { abs(it - ed.tc) < .04 }
+    val at = !ed.playing && times.any { abs(it - ed.tc) < KfTol.eps }
     val atP by animateFloatAsState(if (at) 1f else 0f, xSpring(m, .42f, 420f), label = "kfat")
     val has = c != null && id != null && changedCurves(ed, id).isNotEmpty()
-    LaunchedEffect(has) { if (!has) menu.value = false }
+    // daftar kurva tidak boleh menutup sendiri selama Play (playhead menyentuh ujung segmen sesaat): hanya saat berhenti
+    LaunchedEffect(has, ed.playing) { if (!has && !ed.playing) menu.value = false }
     val cvs by animateFloatAsState(if (has) 1f else 0f, xSpring(m, .55f, 420f), label = "cvs")
     val src = remember { MutableInteractionSource() }
     val down by src.collectIsPressedAsState()
@@ -499,23 +518,32 @@ private class CRow(val k: String, val i: Int, val all: Boolean, val ease: Ease, 
 private val CURVE_ID = mapOf("x" to "Kanan-kiri", "y" to "Atas-bawah", "s" to "Ukuran", "r" to "Rotasi", "o" to "Opasitas")
 
 /**
- * WADAH timeline. Normal: menampilkan timeline. Tombol kurva ditekan: SELURUH wadah ini berubah (warna, sudut) jadi daftar kurva; timeline memudar
- * keluar lebih dulu, baris masuk bergiliran. Pilih baris -> baris itu menjadi pasangan morph ("crow") panel kurva, yang dibuka sebagai satu sheet.
+ * WADAH timeline. Normal: menampilkan timeline. Tombol kurva ditekan: SELURUH wadah ini berubah (warna, sudut) jadi daftar kurva.
+ * Isi timeline mengecil ke tengah dan memudar cepat; tiap baris kurva TUMBUH dari jalur tipis (seperti klip di timeline) jadi kartu penuh
+ * (tinggi, lebar, warna berubah dari warna klip ke warna baris), isinya baru muncul setelah bentuknya hampir jadi. Baris bergiliran tipis
+ * tapi SEMUANYA selesai bersamaan dengan wadah. Pilih baris -> baris itu menjadi pasangan morph ("crow") panel kurva, yang dibuka sebagai satu sheet.
  * Wadah ini juga pasangan wadah sheet ("tl"), jadi membuka alat apa pun memorphkan wadah yang sama.
+ *
+ * Selama daftar terbuka: tombol Play memutar HANYA segmen antara dua keyframe (diulang), lewat [EditorState.playLoopRange].
  */
 @Composable
 internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boolean>, sch: MorphChannel?, tlBg: Color, modifier: Modifier, timeline: @Composable () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    val p by animateFloatAsState(if (open.value) 1f else 0f, if (open.value) xSpring(m, .8f, 300f) else xSpring(m, 1f, 170f), label = "cl")
+    // buka: pegas sedikit membal (mekar); tutup: hampir kritis supaya kembali bersih
+    val p by animateFloatAsState(if (open.value) 1f else 0f, if (open.value) xSpring(m, .8f, 260f) else xSpring(m, 1f, 200f), label = "cl")
     var pick by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(open.value) { if (!open.value) pick = -1 }
+    var wasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(open.value) {
+        if (!open.value) { pick = -1; if (wasOpen && ed.playing) ed.pause() }   // daftar ditutup saat Play segmen: berhenti, jangan lanjut memutar rentang lama
+        wasOpen = open.value
+    }
     // sheet kurva sudah ditutup: tunggu morph balik selesai, lalu lepas pilihan supaya baris bisa ditekan lagi
     LaunchedEffect(ed.panel == null, pick) {
         if (ed.panel == null && pick >= 0) { snapshotFlow { sch?.p() ?: 0f }.first { it <= .01f }; pick = -1 }
     }
     BackHandler(enabled = open.value && ed.panel == null) { open.value = false }
     val c = id?.let { ed.clipOf(it) }
-    val rows: List<CRow> = if (c == null || id == null) emptyList() else {
+    val live: List<CRow> = if (c == null || id == null) emptyList() else {
         val list = changedCurves(ed, id)
         val base = list.mapNotNull { (k, i) ->
             val ease = c.kf[k]?.getOrNull(i)?.ease ?: return@mapNotNull null
@@ -524,13 +552,28 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
         }
         if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "Semua", Icons.Rounded.AllInclusive)) + base else base
     }
+    // selama Play daftar dibekukan: baris tidak berganti saat playhead menyentuh ujung segmen
+    val frozen = remember(ed.playing) { live }
+    val rows = if (ed.playing && open.value) frozen else live
     val hold = remember { arrayOf<List<CRow>>(emptyList()) }; if (rows.isNotEmpty()) hold[0] = rows
     val shown = if (rows.isNotEmpty()) rows else hold[0]
+    // rentang putar: irisan semua segmen yang tampil = keyframe sebelum playhead -> keyframe sesudahnya (waktu GLOBAL)
+    val range: Pair<Double, Double>? = if (!open.value || c == null || rows.isEmpty()) null else {
+        var lo = Double.NEGATIVE_INFINITY; var hi = Double.POSITIVE_INFINITY
+        for (r in rows) {
+            val arr = c.kf[r.k] ?: continue; val x = arr.getOrNull(r.i) ?: continue; val y = arr.getOrNull(r.i + 1) ?: continue
+            lo = max(lo, x.t); hi = min(hi, y.t)
+        }
+        if (lo.isFinite() && hi.isFinite() && hi - lo > .05) ed.toGlobal(c.start + lo) to ed.toGlobal(c.start + hi) else null
+    }
+    SideEffect { ed.playLoopRange = range }
+    DisposableEffect(Unit) { onDispose { ed.playLoopRange = null } }
     val pc = p.coerceIn(0f, 1f)
-    MorphFrame(sch, "tl", false, modifier, bg = { androidx.compose.ui.graphics.lerp(tlBg, cs.surfaceContainerHighest, pc) }, radius = (28f + 4f * pc).dp) {
+    MorphFrame(sch, "tl", false, modifier, bg = { androidx.compose.ui.graphics.lerp(tlBg, cs.surfaceContainerHighest, p.coerceIn(0f, 1f)) }, radius = (28f + 4f * pc).dp) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().morphOut(sch).graphicsLayer {
-                alpha = 1f - sstep(.05f, .7f, p); val k = 1f - .1f * p.coerceIn(0f, 1f); scaleX = k; scaleY = k; translationY = -18.dp.toPx() * p
+                val e = p.coerceIn(0f, 1f)
+                alpha = 1f - sstep(0f, .5f, e); val k = 1f - .08f * e; scaleX = k; scaleY = k
             }) { timeline() }
             if (p > .01f || open.value) {
                 val ctrl = ed.panel == null
@@ -540,15 +583,19 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
                         val top = if (n == 0) 22.dp else 8.dp; val bot = if (n == shown.lastIndex) 22.dp else 8.dp
                         val rowBg = if (r.all) cs.primaryContainer else cs.surface
                         val fg = if (r.all) cs.onPrimaryContainer else cs.onSurface
-                        val stagger = n.coerceAtMost(6) * .08f
+                        val d0 = n.coerceAtMost(6) * .055f
+                        // progres baris: tiap baris mulai bergiliran, tapi semuanya selesai bersamaan (0..1, boleh sedikit > 1 karena pegas)
+                        val rp: () -> Float = { ((p - .06f - d0) / (.94f - d0)).coerceIn(0f, 1.1f) }
                         val selected = pick == n
                         val body: @Composable (Modifier) -> Unit = { bm ->
-                            Row(bm.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Box(Modifier.size(32.dp).clip(CircleShape).background(if (r.all) cs.primary.copy(alpha = .16f) else cs.primaryContainer), Alignment.Center) {
-                                    Ic(r.icon, tint = if (r.all) cs.onPrimaryContainer else cs.onPrimaryContainer, size = 18.dp)
+                            Box(bm.fillMaxWidth().height(48.dp)) {
+                                Row(Modifier.fillMaxSize().padding(horizontal = 10.dp).graphicsLayer { alpha = sstep(.5f, .95f, rp()) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Box(Modifier.size(32.dp).clip(CircleShape).background(if (r.all) cs.primary.copy(alpha = .16f) else cs.primaryContainer), Alignment.Center) {
+                                        Ic(r.icon, tint = cs.onPrimaryContainer, size = 18.dp)
+                                    }
+                                    Text(r.label, Modifier.weight(1f), color = fg, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
+                                    Canvas(Modifier.size(52.dp, 28.dp)) { drawMiniEase(r.ease, if (r.all) fg else cs.primary, 3.dp.toPx()) }
                                 }
-                                Text(r.label, Modifier.weight(1f), color = fg, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
-                                Canvas(Modifier.size(52.dp, 28.dp)) { drawMiniEase(r.ease, if (r.all) fg else cs.primary, 3.dp.toPx()) }
                             }
                         }
                         val click = Modifier.clickable(enabled = ctrl && pick < 0) {
@@ -556,13 +603,15 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
                             if (id != null) openCurve(ed, id, r.k, r.i, r.all)
                         }
                         Box(Modifier.graphicsLayer {
-                            val a = sstep(.1f + stagger, .65f + stagger, p); alpha = a; translationY = (1f - a) * 40.dp.toPx()
-                            val k = .86f + .14f * a; scaleX = k; scaleY = k; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
+                            val q = rp(); val e = if (q <= 1f) sstep(0f, 1f, q) else q
+                            // baris tumbuh dari jalur tipis (seperti klip) jadi kartu penuh
+                            alpha = sstep(0f, .3f, q); scaleY = .3f + .7f * e; scaleX = .9f + .1f * e; translationY = (1f - e.coerceAtMost(1f)) * 10.dp.toPx()
                             if (pick >= 0 && !selected) alpha *= 1f - sstep(0f, .5f, sch?.p() ?: 0f)
                         }) {
                             if (selected) MorphPart(sch, "crow", false, Modifier.fillMaxWidth(), bg = { rowBg }, radius = 18.dp) {
                                 body(Modifier.clip(RoundedCornerShape(18.dp)).morphBg({ rowBg }, 18.dp, MorphRole(sch, "crow", false)))
-                            } else body(Modifier.clip(RoundedCornerShape(top, top, bot, bot)).background(rowBg).then(click))
+                            } else body(Modifier.clip(RoundedCornerShape(top, top, bot, bot))
+                                .drawBehind { drawRect(androidx.compose.ui.graphics.lerp(cs.primaryContainer, rowBg, sstep(.1f, .75f, rp()))) }.then(click))
                         }
                     }
                 }
@@ -574,7 +623,7 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
 @Composable
 fun KfStatus(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
-    val times = ed.allKf(c); val at = times.any { abs(it - ed.tc) < .04 }; val idx = times.count { it <= ed.tc + .04 }
+    val times = ed.allKf(c); val at = times.any { abs(it - ed.tc) < KfTol.eps }; val idx = times.count { it <= ed.tc + KfTol.eps }
     val auto = isArmed(c)   // klip sudah punya key -> perubahan berikutnya auto-keyframe di playhead
     val base = if (times.isEmpty()) (if (auto) "Keys outside this clip" else "No keyframes yet") else if (at) "On keyframe $idx of ${times.size}" else if (times.size == 1) "1 keyframe" else "${times.size} keyframes"
     StatusLine(if (auto) "$base · Auto" else base, times.isNotEmpty(), at)
@@ -1070,7 +1119,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Boolean = fal
         MorphPart(sch, "crow", true, Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp), bg = { cs.surfaceContainerHigh }, hasBg = true, radius = 28.dp) {
         MorphPart(bch, "strip", true, Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).morphBg({ cs.surfaceContainerHigh }, 28.dp, MorphRole(sch, "crow", true))) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 CurvePct({ u }, { ease })
                 Spacer(Modifier.weight(1f))
                 IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 44.dp)

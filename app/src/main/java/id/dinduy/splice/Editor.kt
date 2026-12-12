@@ -61,6 +61,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Animation
@@ -443,7 +444,10 @@ class EditorState(val app: AppState, first: Project) {
      * Rentang putar (waktu global) klip yang sedang dipilih / diinspeksi. Selama ada, Play hanya memutar di dalam
      * klip itu (berhenti, atau mengulang bila "Loop playback" menyala, di ujung klip). null = putar seluruh proyek.
      */
+    /** Rentang putar sementara (waktu GLOBAL) dari daftar kurva: Play hanya memutar (dan mengulang) antara dua keyframe, bukan seluruh klip / proyek. */
+    var playLoopRange: Pair<Double, Double>? = null
     private fun playRange(): Pair<Double, Double>? {
+        playLoopRange?.let { return it }
         val id = lockId ?: (sel as? ClipSel)?.id ?: return null
         if (!exists(id)) return null
         val c = clipOf(id) ?: return null
@@ -481,7 +485,7 @@ class EditorState(val app: AppState, first: Project) {
                 val nt = androidx.compose.runtime.withFrameNanos { ns -> if (engine.clock.running) engine.clock.now(ns) else -1.0 }
                 if (nt < 0.0) continue
                 if (nt >= end) {
-                    if (st.loop && end > begin) { seekTo(begin); engine.play(project, begin); continue }
+                    if ((st.loop || playLoopRange != null) && end > begin) { seekTo(begin); engine.play(project, begin); continue }
                     pause(); seekTo(end); break
                 }
                 seekTo(nt)
@@ -891,7 +895,7 @@ class EditorState(val app: AppState, first: Project) {
     fun magnetBegin(ppsPx: Float, on: Boolean = true) {
         mgOn = on; mgJob?.cancel(); mgPps = ppsPx; mgRaw = t; mgOff = 0.0; mgLock = null; mgSpeed = 0f; mgEvt = SystemClock.uptimeMillis(); mgNs = 0L; snapMark = null
         val rel = 26.0 * dens / ppsPx.coerceAtLeast(1f)
-        mgIgnore = project.markers.minByOrNull { abs(it - t) }?.takeIf { abs(it - t) <= rel }
+        mgIgnore = magnetPts().minByOrNull { abs(it - t) }?.takeIf { abs(it - t) <= rel }
         mgJob = cscope.launch {
             while (true) {
                 val ns = androidx.compose.runtime.withFrameNanos { it }
@@ -904,11 +908,19 @@ class EditorState(val app: AppState, first: Project) {
     fun magnetMove(raw: Double, ppsPx: Float, speedPxS: Float) {
         mgRaw = raw; mgPps = ppsPx; mgSpeed = abs(speedPxS); mgEvt = SystemClock.uptimeMillis(); magnetStep(0.0)
     }
+    /** titik tarik magnet (waktu GLOBAL): penanda + semua keyframe klip terpilih, supaya playhead bisa menempel tepat di key pada zoom apa pun */
+    private fun magnetPts(): List<Double> {
+        val mk = project.markers
+        val id = (sel as? ClipSel)?.id ?: return mk
+        val c = clipOf(id) ?: return mk
+        val ks = if (c.isGroup) allKfObj(c.id) else allKf(c)
+        return if (ks.isEmpty()) mk else mk + ks.map { toGlobal(it) }
+    }
     private fun magnetStep(dt: Double) {
         val pps = mgPps.toDouble().coerceAtLeast(1.0); val d = dens.toDouble().coerceAtLeast(.5)
         val vDp = if (SystemClock.uptimeMillis() - mgEvt > 90L) 0.0 else mgSpeed / d     // dp/dtk; jari diam = 0
         val capR = 14.0 * d / pps; val relR = 26.0 * d / pps                              // detik
-        val mk = project.markers
+        val mk = magnetPts()
         mgIgnore?.let { if (abs(it - mgRaw) > relR) mgIgnore = null }
         var lock = mgLock
         if (!st.snap || !mgOn || mk.isEmpty()) lock = null
@@ -1002,7 +1014,12 @@ class EditorState(val app: AppState, first: Project) {
             tr.clips.forEach { c ->
                 val x0 = xOf(c.start); val x1 = xOf(c.start + c.dur)
                 if (x < x0 || x > x1) return@forEach
-                if (y >= top + (CH.value - 28f) * d) for (kt in kfTimesVisible(c)) { val kx = x0 + (x1 - x0) * (kt / c.dur).toFloat(); if (abs(x - kx) <= 16 * d) return Hit(HitKind.Kd, c, kfT = kt) }
+                if (y >= top + (CH.value - 28f) * d) {
+                    // key TERDEKAT ke jari yang menang, dengan jangkauan kecil (12dp): zoom-in / pinch di dekat key tidak lagi "tertelan" hitbox-nya
+                    var bestKt = Double.NaN; var bestD = 12f * d
+                    for (kt in kfTimesVisible(c)) { val kx = x0 + (x1 - x0) * (kt / c.dur).toFloat(); val dd = abs(x - kx); if (dd <= bestD) { bestD = dd; bestKt = kt } }
+                    if (!bestKt.isNaN()) return Hit(HitKind.Kd, c, kfT = bestKt)
+                }
                 return Hit(HitKind.Clip, c)
             }
         }
@@ -1722,7 +1739,7 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
     Canvas(modifier) {
         val w = size.width; val phX = w / 2; val ppsPx = ed.pps * density; val t = ed.tc; val fps = ed.project.fps.coerceAtLeast(1); val fr = 1.0 / fps
         // (langkah mayor, jumlah subdivisi) -> semua tick selalu jatuh tepat di batas frame
-        val steps = listOf(5 * fr to 5, 10 * fr to 5, 15 * fr to 3, 30 * fr to 6, 1.0 to 5, 2.0 to 4, 5.0 to 5, 10.0 to 5, 15.0 to 3, 30.0 to 6, 60.0 to 6, 120.0 to 4, 300.0 to 5)
+        val steps = listOf(1 * fr to 1, 2 * fr to 2, 5 * fr to 5, 10 * fr to 5, 15 * fr to 3, 30 * fr to 6, 1.0 to 5, 2.0 to 4, 5.0 to 5, 10.0 to 5, 15.0 to 3, 30.0 to 6, 60.0 to 6, 120.0 to 4, 300.0 to 5)
         val (step, n) = steps.firstOrNull { it.first * ed.pps >= 72 } ?: steps.last(); val minor = step / n
         val t0 = t - phX / ppsPx; val t1 = t + (w - phX) / ppsPx
         var i = ceil(max(0.0, t0) / minor - 1e-6).toInt()
@@ -2373,7 +2390,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 if (pressed.size >= 2) {
                     val dd = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
                     if (mode != "pinch") { if (mode == "scrub") ed.magnetCancel(); if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); if (mode == "kd") ed.kfEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
-                    ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 2400f); ev.changes.forEach { it.consume() }; continue
+                    ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 6000f); KfTol.forPps(ed.pps); ev.changes.forEach { it.consume() }; continue
                 }
                 if (mode == "pinch") { if (pressed.isEmpty()) break else continue }
                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
@@ -2456,14 +2473,17 @@ private fun Crumb(label: String, active: Boolean, onLong: (() -> Unit)?, onClick
     }
 }
 
+/** Aksi dock saat daftar kurva aktif: capsule berubah jadi tombol Back + Reset (kurva segmen ini kembali ke bawaan). */
+class DockCurve(val onBack: () -> Unit, val onReset: () -> Unit, val canReset: Boolean)
+
 @Composable
-fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: () -> Unit) {
+fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: () -> Unit, curve: DockCurve? = null) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val sw = LocalConfiguration.current.screenWidthDp.dp
     val selIsGroup = (ed.sel as? ClipSel)?.let { ed.clipOf(it.id)?.isGroup == true } == true
-    val s = if (ed.rec != null) 6 else if (ed.menu) 1 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
+    val s = if (ed.rec != null) 6 else if (curve != null) 7 else if (ed.menu) 1 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
     val tool = s >= 2
-    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2, 4, 5, 6 -> minOf(sw - 24.dp, 480.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
+    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2, 4, 5, 6 -> minOf(sw - 24.dp, 480.dp); 7 -> minOf(sw - 48.dp, 360.dp); 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
     val th = if (s == 1) 262.dp else 64.dp
     val rad = if (s == 1) 30.dp else 32.dp
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
@@ -2473,6 +2493,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val grow by animateFloatAsState(if (tool) 1f else 0f, m.spatial(2), label = "dkg")
     val blob by animateFloatAsState(if (tool) 1f else 0f, spring(.62f, 330f), label = "dkb")
     val lastTool = remember { IntArray(1) { 2 } }; if (tool) lastTool[0] = s
+    // aksi kurva terakhir: tetap tersedia selama animasi keluar (saat curve sudah null)
+    val lastCurve = remember { arrayOfNulls<DockCurve>(1) }; if (curve != null) lastCurve[0] = curve
     val gs = if (tool) s else lastTool[0]
     val g01 = grow.coerceIn(0f, 1f); val bl = blob.coerceIn(0f, 1.12f)
     val capBg = androidx.compose.ui.graphics.lerp(cs.primaryContainer, cs.surfaceContainerHigh, g01)
@@ -2511,8 +2533,13 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                         val q = sstep(.3f, .85f, grow.coerceIn(0f, 1f)); alpha = q; scaleX = .9f + .1f * q; scaleY = .9f + .1f * q
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f)
                     }) {
-                        AnimatedContent(gs, transitionSpec = { fadeIn(tween(180, 60)) togetherWith fadeOut(tween(110)) }, label = "dk") { k ->
+                        AnimatedContent(gs, transitionSpec = {
+                            // ke / dari mode kurva: isi lama menciut & memudar, isi baru mekar dari tengah (capsule ikut menyempit / melebar)
+                            if (initialState == 7 || targetState == 7) (fadeIn(tween(240, 90)) + androidx.compose.animation.scaleIn(tween(300, 90), .86f)) togetherWith (fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(180), .9f))
+                            else fadeIn(tween(180, 60)) togetherWith fadeOut(tween(110))
+                        }, label = "dk") { k ->
                             when (k) {
+                                7 -> lastCurve[0]?.let { CurveDockBar(it) }
                                 2 -> ToolRow {
                                     val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
                                     DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
@@ -2599,6 +2626,26 @@ private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
             else Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp)
             if (me) MorphPart(sch, "title", false) { Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = if (danger) cs.error else cs.onSurfaceVariant, maxLines = 1) }
             else Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = if (danger) cs.error else cs.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+/** Isi capsule saat daftar kurva aktif: Back (tutup daftar) + Reset (semua kurva segmen ini ke bawaan; nonaktif bila sudah bawaan). */
+@Composable
+private fun CurveDockBar(cv: DockCurve) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxSize().padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        MorphSurface(cv.onBack, Modifier.weight(1f).fillMaxHeight(), rest = 24.dp, pressed = 12.dp, scale = .94f, color = cs.surfaceContainerHighest) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 22.dp); Text("Back", fontWeight = FontWeight(750), fontSize = 15.sp, maxLines = 1, softWrap = false)
+            }
+        }
+        MorphSurface(cv.onReset, Modifier.weight(1.5f).fillMaxHeight().graphicsLayer { alpha = if (cv.canReset) 1f else .4f }, rest = 24.dp, pressed = 12.dp, scale = .94f, enabled = cv.canReset, color = cs.primary) {
+            CompositionLocalProvider(LocalContentColor provides cs.onPrimary) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Ic(Icons.Rounded.Refresh, size = 22.dp); Text("Reset curves", fontWeight = FontWeight(750), fontSize = 15.sp, maxLines = 1, softWrap = false)
+                }
+            }
         }
     }
 }
@@ -2729,7 +2776,13 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                                     Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.fillMaxSize())
                                 }
                             }
-                            Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) { Dock(ed, onPickMedia, onAudio, onRecord) }
+                            Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) {
+                                // daftar kurva aktif: dock berubah jadi Back + Reset curves
+                                val dockCurve = if (curveOpen.value && kfId != null) {
+                                    DockCurve({ curveOpen.value = false }, { hap.confirm(); resetCurves(ed, kfId) }, !ed.playing && !curvesAreDefault(ed, kfId))
+                                } else null
+                                Dock(ed, onPickMedia, onAudio, onRecord, dockCurve)
+                            }
                         }
                     },
                     sheet = {

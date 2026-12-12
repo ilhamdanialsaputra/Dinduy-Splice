@@ -1,3 +1,32 @@
+# Daftar kurva: morph mulus, dock Back + Reset curves, Play per segmen, keyframe lebih presisi
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
+
+## Daftar kurva (timeline utama -> daftar kurva)
+- `Inspector.kt` `TimelineHost`: isi timeline mengecil ke tengah + memudar cepat; tiap baris kurva TUMBUH dari jalur tipis (tinggi / lebar / warna dari warna klip ke warna baris), isinya muncul belakangan; baris mulai bergiliran tapi selesai bersamaan dengan wadah. Pegas buka sedikit membal, tutup hampir kritis.
+- Dock (`Editor.kt` `Dock`, keadaan `7`): saat daftar kurva aktif capsule menyempit dan isinya berubah jadi **Back** (tutup daftar) + **Reset curves** (semua kurva segmen playhead kembali ke bawaan, satu langkah undo; nonaktif bila sudah bawaan atau sedang Play). Add keyframe dihapus dari dock karena redundan dengan badge keyframe.
+- Tombol Play tetap bisa dipencet saat daftar kurva aktif: hanya memutar (dan mengulang) segmen antara dua keyframe (`EditorState.playLoopRange`, irisan semua segmen yang tampil). Selama Play daftar dibekukan dan tidak menutup sendiri; menutup daftar saat Play = pause.
+
+## Key baru membelah segmen
+- `upsertKf`: key baru DI ANTARA dua key mewarisi kurva key kirinya (sebelumnya separuh kanan diam-diam kembali ke kurva bawaan).
+
+## Bug tombol kurva
+- `segAt`: playhead SETELAH keyframe terakhir tidak lagi menampilkan tombol kurva (tidak ada key tujuan -> tidak ada segmen).
+
+## Keyframe & zoom lebih presisi
+- `KfTol.eps` (`Model.kt`): toleransi "satu keyframe" yang tadinya tetap .04 dtk kini mengecil mengikuti zoom (6dp / pps, batas .004 - .04). Dipakai upsert / tambah-hapus key / indikator "di atas key" / deteksi segmen.
+- Hitbox keyframe di timeline: jangkauan 16dp -> 12dp dan key TERDEKAT yang menang (bukan yang pertama).
+- Zoom maksimum 2400 -> 6000 dp/dtk; penggaris menampilkan tick per frame saat sangat zoom-in.
+- Magnet scrub di penggaris kini juga menarik ke keyframe klip terpilih (bukan hanya penanda), jadi playhead bisa mendarat tepat di key (juga key yang tidak jatuh di grid frame).
+
+## Sheet kurva
+- Tombol play / pause di pojok kanan atas diberi jarak dari bingkai (padding kanan 14dp, atas 10dp).
+
+## File yang diubah
+`Model.kt`, `Inspector.kt`, `Editor.kt`.
+
+---
+
 # Teks kaya, animasi teks, fill / stroke shape, titik vektor
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. Semua fitur **opsional dan non-destruktif**: data baru ada di `TextSpec.ext` / `ShapeSpec.ext` (null = proyek lama, digambar lewat jalur lama persis, tampilan identik). Data kaya dibuat malas saat user pertama kali menyentuh kontrolnya.
