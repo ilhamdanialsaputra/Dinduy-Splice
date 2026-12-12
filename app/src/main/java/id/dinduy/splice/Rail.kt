@@ -1,5 +1,6 @@
 package id.dinduy.splice
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
@@ -295,8 +296,8 @@ internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onA
 
 /**
  * Deretan ikon bulat gaya YouTube Create. Digeser kiri-kanan; ikon yang melewati tengah otomatis TERPILIH (snap + haptik) dan
- * ditandai SATU cincin putih di tengah yang melar-morph dari ikon ke ikon. Ukuran tiap ikon mengikuti jaraknya dari tengah (terpilih paling besar, yang di samping
- * lebih kecil), terus-menerus selama digeser. Ikon tidak pernah berganti jadi angka: nilai yang sudah diubah ditandai titik kecil di pojok ikon.
+ * ditandai SATU cincin putih cair yang memanjang menuju
+ * tombol tujuan lalu mengumpul lagi. Ukuran ikon tetap. Ikon tidak pernah berganti jadi angka: nilai yang sudah diubah ditandai titik kecil di pojok ikon.
  * Cincin = pasangan morph "ico" (tumbuh dari ikon dock yang ditekan).
  */
 @Composable
@@ -331,29 +332,46 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
             else if (!dragged[0]) sc.animateScrollTo(t, if (m.reduced) spring(1f, 900f) else spring(1f, 320f))
         }
         val ringD = TOOL_D
-        // Cincin pilihan MORPH mengikuti geseran: sisi depan melar lebih dulu ke ikon tujuan (jadi kapsul),
-        // sisi belakang menyusul, lalu mengendap jadi lingkaran lagi. Digambar dari posisi scroll, jadi selalu pas dengan jari.
+        // Cincin CAIR: dua ujung (kepala cepat, ekor kental) sama-sama menuju tombol terpilih, dalam satuan indeks tombol.
+        // Geser / lompat jauh -> ujungnya terpisah sehingga cincin memanjang melewati beberapa tombol sekaligus, lalu mengumpul lagi.
+        val head = remember { Animatable(si.toFloat()) }
+        val tail = remember { Animatable(si.toFloat()) }
+        LaunchedEffect(si) {
+            launch { head.animateTo(si.toFloat(), if (m.reduced) spring(1f, 900f) else spring(.82f, 420f)) }
+            launch { tail.animateTo(si.toFloat(), if (m.reduced) spring(1f, 900f) else spring(.9f, 90f)) }
+        }
+        val blob = remember { Path() }
         MorphPart(growCh, "ico", true, Modifier.align(Alignment.TopCenter).padding(top = 2.dp).size(ringD.dp)) {
             Canvas(Modifier.fillMaxSize()) {
                 val gm = growCh?.grow("rail") ?: 1f
                 val q = growQ(gm, si)
                 if (q <= .01f) return@Canvas
                 val r = size.minDimension / 2f * (.6f + .4f * q) - 1.dp.toPx()
-                // posisi scroll yang menaruh sel i tepat di tengah
-                fun stop(i: Int) = cx(i) + cellW / 2f - vw / 2f
-                val v = sc.value.toFloat().coerceIn(stop(0), stop(n - 1).coerceAtLeast(stop(0)))
-                var i = 0
-                while (i < n - 2 && v >= stop(i + 1)) i++
-                val span = if (n > 1) stop(i + 1) - stop(i) else 0f
-                val t = if (span > 0f) ((v - stop(i)) / span).coerceIn(0f, 1f) else 0f
-                val from = if (n > 1) stop(i) - v else 0f
-                val left = center.x + from + span * sstep(.3f, 1f, t) - r
-                val right = center.x + from + span * sstep(0f, .7f, t) + r
-                val h = 2f * r * (1f - .16f * kotlin.math.sin(Math.PI * t).toFloat())
-                drawRoundRect(
-                    ring.copy(alpha = q), Offset(left, center.y - h / 2f), Size(right - left, h), CornerRadius(h / 2f),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
-                )
+                // posisi indeks pecahan -> x di layar (ikut bergeser bersama ikon)
+                fun at(p: Float): Float {
+                    val i = p.toInt().coerceIn(0, (n - 2).coerceAtLeast(0))
+                    val a = cx(i); val b = if (n > 1) cx(i + 1) else a
+                    return center.x + a + (b - a) * (p - i) + cellW / 2f - vw / 2f - sc.value
+                }
+                val h = head.value
+                val t = tail.value.coerceIn(h - 3.5f, h + 3.5f)
+                val xh = at(h); val xt = at(t)
+                val s = (abs(xh - xt) / (cellW * 2f)).coerceIn(0f, 1f)   // seberapa melar
+                val rh = r * (1f - .08f * s); val rt = r * (1f - .30f * s)
+                val xa = min(xh, xt); val xb = max(xh, xt)
+                val ra = if (xh <= xt) rh else rt; val rb = if (xh <= xt) rt else rh
+                val w = min(ra, rb) * (1f - .42f * s)   // pinggang menyempit di tengah seperti tetesan yang tertarik
+                val d = xb - xa; val mid = xa + d / 2f; val y = center.y
+                blob.reset()
+                blob.moveTo(xa, y - ra)
+                blob.cubicTo(xa + d * .3f, y - ra, mid - d * .2f, y - w, mid, y - w)
+                blob.cubicTo(mid + d * .2f, y - w, xb - d * .3f, y - rb, xb, y - rb)
+                blob.arcTo(Rect(xb - rb, y - rb, xb + rb, y + rb), -90f, 180f, false)
+                blob.cubicTo(xb - d * .3f, y + rb, mid + d * .2f, y + w, mid, y + w)
+                blob.cubicTo(mid - d * .2f, y + w, xa + d * .3f, y + ra, xa, y + ra)
+                blob.arcTo(Rect(xa - ra, y - ra, xa + ra, y + ra), 90f, 180f, false)
+                blob.close()
+                drawPath(blob, ring.copy(alpha = q), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
             }
         }
         Box(Modifier.fillMaxSize().horizontalScroll(sc)) {
@@ -364,13 +382,9 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
                     }
                     key(item.key) {
                         ToolCell(item, i == si, Modifier.width(TOOL_W.dp).padding(top = 2.dp).graphicsLayer {
-                            // ukuran mengikuti jarak ke tengah, kontinu saat digeser
-                            val center = cx(i) + cellW / 2f - (sc.value + vw / 2f)
-                            val d = (abs(center) / cellW).coerceIn(0f, 1f)
-                            var k = 1f - .26f * d
+                            // ukuran ikon TETAP saat digeser; hanya animasi tumbuh saat sheet dibuka
                             val gm = growCh?.grow("rail") ?: 1f
-                            if (gm < 1f) { val q = growQ(gm, i); k *= .55f + .45f * q; alpha = q }
-                            scaleX = k; scaleY = k
+                            if (gm < 1f) { val q = growQ(gm, i); val k = .55f + .45f * q; scaleX = k; scaleY = k; alpha = q }
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, (ringD / 2f) / (ringD + 22f))
                         }) { onPick(i) }
                     }
