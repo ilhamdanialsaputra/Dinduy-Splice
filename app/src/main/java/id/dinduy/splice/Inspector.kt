@@ -292,18 +292,28 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
 /* ================= inspector ================= */
 
 /**
- * Buka inspektur untuk satu klip. Selama inspektur terbuka, preview dikunci ke klip ini (`ed.lockId`):
- * objek lain tidak bisa disentuh/dipilih di stage maupun timeline, sampai sheet ditutup.
+ * Buka satu BAGIAN inspektur untuk satu klip. Dulu "Edit" menumpuk semuanya di satu rel; sekarang tiap alat dock membuka bagiannya sendiri
+ * (Transform, Text, Style, Animate, Shape, Audio, Time, Arrange), semuanya memakai rel + header + strip keyframe yang sama.
+ * Selama inspektur terbuka, preview dikunci ke klip ini (`ed.lockId`): objek lain tidak bisa disentuh/dipilih di stage maupun timeline, sampai sheet ditutup.
+ * [section] kosong = bagian bawaan (Audio untuk klip suara, Transform untuk lainnya; [tab] = 1 membuka bagian gaya: Text untuk teks, Style untuk shape).
  */
-fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false, fromDock: Boolean = true) {
+fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false, fromDock: Boolean = true, section: String = "") {
     if (ed.playing) ed.pause()
-    ed.clipOf(id)?.let { c -> if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2)) }
+    val c0 = ed.clipOf(id)
+    c0?.let { c -> if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2)) }
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
-    ed.railOpen = focus && ed.clipOf(id)?.type == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
-    ed.inspSel.remove(id)   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
+    val sec = section.ifEmpty { if (c0?.isAudioOnly == true) "audio" else if (tab == 1 && c0?.type == "text") "text" else if (tab == 1 && c0?.type == "shape") "style" else "xform" }
+    ed.railOpen = focus && sec == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
+    ed.inspSel.remove("$id#insp#$sec")   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
     // tinggi pas isi: ruang atas 8 + header 52 + strip animasi 128 + rel (panggung 64 + alat 82) + napas bawah 22 (+ nav bar otomatis)
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, tab, focus) })
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, sec, focus) })
     ed.lockId = id
+}
+
+/** Judul sheet = label tombol dock yang membukanya (pasangan morph "title"). */
+internal fun inspLabel(sec: String) = when (sec) {
+    "xform" -> "Transform"; "text" -> "Text"; "style" -> "Style"; "anim" -> "Animate"; "shape" -> "Shape"
+    "audio" -> "Audio"; "time" -> "Time"; "arrange" -> "Arrange"; else -> "Edit"
 }
 
 internal fun segAt(c: Clip, k: String, tl: Double): Int {
@@ -317,7 +327,7 @@ internal fun segAt(c: Clip, k: String, tl: Double): Int {
 }
 
 @Composable
-fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
+fun InspectorPanel(ed: EditorState, id: String, section: String, focus: Boolean) {
     // hanya baca type & nama (derived): geseran slider/dial tidak me-recompose seluruh sheet
     val ctype by remember(id) { derivedStateOf { ed.clipOf(id)?.type } }
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
@@ -325,8 +335,8 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
     val type = ctype
     if (type == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, type, "Edit", if (caud) AIcons.Wave else null)
-        InspBody(ed, id, type, startTab, focus)
+        InspHeader(ed, id, type, inspLabel(section), if (caud) AIcons.Wave else null)
+        InspBody(ed, id, type, section, focus)
     }
 }
 
@@ -761,28 +771,75 @@ internal fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailIt
         onCurve = { seg -> openCurve(ed, id, d.k, seg) })
 }
 
-/** Badan inspektur: SATU rel tombol (Arrange + gaya klip + kelola, dipisah titik). Isi kontrol selalu di dalam capsule tombolnya. */
-@Composable
-private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, startTab: Int, focus: Boolean) {
-    val c = ed.clipOf(id) ?: return
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    // teks: state editor diangkat ke sini supaya tidak hilang saat pindah chip
-    val tf = remember(id) { mutableStateOf(c.tx?.text.orEmpty().let { s -> TextFieldValue(s, if (focus) TextRange(0, s.length) else TextRange(s.length)) }) }
-    val fr = remember { FocusRequester() }
-    if (type == "text") {
-        LaunchedEffect(tf.value.text) { if (tf.value.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.value.text)) }; delay(600); ed.commit() } }
-        LaunchedEffect(Unit) { if (focus) { delay(500); runCatching { fr.requestFocus() } } }
+/** Gabungkan grup item jadi satu daftar + indeks item pertama tiap grup baru (titik pemisah di rel). Grup kosong dilewati. */
+internal fun grouped(vararg g: List<RailItem>): Pair<List<RailItem>, List<Int>> {
+    val items = ArrayList<RailItem>(); val cuts = ArrayList<Int>()
+    g.filter { it.isNotEmpty() }.forEachIndexed { i, l -> if (i > 0) cuts += items.size; items += l }
+    return items to cuts
+}
+
+private val NO_ITEMS: Pair<List<RailItem>, List<Int>> = emptyList<RailItem>() to emptyList()
+
+private fun speedItem(ed: EditorState, id: String): RailItem =
+    RailItem("speed", "Speed", Icons.Rounded.Speed, slider = RailSlider({ ed.clipOf(id)?.speed ?: 1.0 }, .25, 4.0, .05, 1.0, { v ->
+        val c = ed.clipOf(id) ?: return@RailSlider
+        val f = ed.project.find(id); val next = f?.let { ed.project.rowsAt(it.path).getOrNull(it.ti)?.clips?.getOrNull(it.ci + 1) }
+        val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
+        val sp = (v * 100).roundToInt() / 100.0
+        ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
+    }, { ed.commit() }, { "${ed.clipOf(id)?.speed ?: 1.0}x" })) {}
+
+private fun framingItem(ed: EditorState, id: String, c: Clip): RailItem? {
+    if (c.type != "media" || c.isAudioOnly) return null
+    return if (c.m != null && isNative(c.m)) RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
+        Chip("Fit", { ed.fitMedia(id, false) }, Modifier.weight(1f))
+        Chip("Fill", { ed.fitMedia(id, true) }, Modifier.weight(1f))
+    } else RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
+        RailSeg(listOf("cover" to "Fill", "contain" to "Fit"), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, Modifier.weight(1f))
     }
-    val arrange = if (c.isAudioOnly) listOf(propItem(ed, id, XPD["v"]!!, c)) else transformItems(ed, listOf(id), id) { k ->
-        val seg: () -> Int = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, k, ed.tc - cc.start) }
-        val open: (Int) -> Unit = { sg -> openCurve(ed, id, k, sg) }
-        Pair(seg, open)
+}
+
+private fun toneItem(ed: EditorState, id: String, c: Clip): RailItem? {
+    if (c.m?.kind != "sample") return null
+    return RailItem("tone", "Tone", Icons.Rounded.Palette) {
+        val hues = listOf(55, 205, 140, 335, 285, 28, 100, 235); val cols = hues.map { oklch(.7, .14, it.toDouble()) }
+        RailSwatches(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, Modifier.weight(1f), list = cols)
     }
-    val style: List<RailItem> = when (type) {
+}
+
+/**
+ * Isi rel untuk satu bagian inspektur + titik pemisah grup. Tiap bagian hanya memuat satu urusan:
+ *  xform  = posisi & ukuran | putar & miring | opacity | anchor (+ framing / tone untuk media)
+ *  text   = isi, ukuran, berat, font | rata, spasi, baris | kurva
+ *  style  = fill / outline / shadow (teks, + pill) atau fill / stroke (shape)
+ *  anim   = animasi teks (gaya, unit, durasi, easing, urutan, keluar)
+ *  shape  = bentuk, titik | ukuran, stretch
+ *  audio  = volume | pitch, kunci pitch | fade | mute
+ *  time   = speed | durasi
+ *  arrange= urutan layer, visible, lock
+ */
+private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, section: String, tf: MutableState<TextFieldValue>, fr: FocusRequester): Pair<List<RailItem>, List<Int>> {
+    val manage = manageItems(ed, id, c)
+    fun mg(vararg k: String) = manage.filter { it.key in k }
+    val ts: List<RailItem> = if (type == "text") textStyleItems(ed, id, c) else emptyList()
+    val iPaint = ts.indexOfFirst { it.key == "tpaint" }
+    val iAnim = ts.indexOfFirst { it.key == "anim" }
+    val iCurve = ts.indexOfFirst { it.key == "curve" }
+    return when (section) {
+        "xform" -> {
+            if (c.isAudioOnly) return NO_ITEMS
+            val xf = transformItems(ed, listOf(id), id) { k ->
+                val seg: () -> Int = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, k, ed.tc - cc.start) }
+                val open: (Int) -> Unit = { sg -> openCurve(ed, id, k, sg) }
+                Pair(seg, open)
+            }
+            grouped(xf.take(5) + listOfNotNull(framingItem(ed, id, c)), xf.drop(5).take(4), xf.drop(9) + listOfNotNull(toneItem(ed, id, c)), mg("ax", "ay"))
+        }
         "text" -> {
-            val t = c.tx!!
-            listOf(
+            val t = c.tx ?: return NO_ITEMS
+            val head = listOf(
                 RailItem("text", "Text", Icons.Rounded.TextFields) {
+                    val cs = MaterialTheme.colorScheme
                     BasicTextField(tf.value, { tf.value = it }, Modifier.weight(1f).focusRequester(fr),
                         textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), maxLines = 2)
                 },
@@ -790,64 +847,73 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
                 RailItem("font", "Font", Icons.Rounded.Title) {
                     RailSeg(listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono"), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, Modifier.weight(1f))
                 },
-            ) + textStyleItems(ed, id, c) + listOf(
-                RailItem("bg", "Pill", Icons.Rounded.Category) {
+            )
+            grouped(head, if (iPaint > 0) ts.take(iPaint) else emptyList(), if (iCurve >= 0) ts.drop(iCurve) else emptyList())
+        }
+        "style" -> when (type) {
+            "text" -> {
+                val t = c.tx ?: return NO_ITEMS
+                val paint = if (iPaint < 0) emptyList() else ts.subList(iPaint, if (iAnim < iPaint) ts.size else iAnim)
+                val pill = RailItem("bg", "Pill", Icons.Rounded.Category) {
                     Text("Pill background", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
                     RailToggle(t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
-                },
-            )
-        }
-        "shape" -> {
-            val sh = c.sh!!
-            listOf(
-                RailItem("shape", "Shape", Icons.Rounded.Category) {
-                    RailShapes(PRESET_SHAPES, sh.shape, { k -> ed.modify(id) { pruneStyle(it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k))) }; ed.commit() }, Modifier.weight(1f))
-                },
-                RailItem("points", "Points", Icons.Rounded.Gesture, sh.shape == "path") {
-                    Text(if (sh.shape == "path") "Custom path" else "Edit the outline", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
-                    Chip("Edit points", { openVec(ed, id, false) }, icon = Icons.Rounded.Gesture, height = 36.dp)
-                },
-            ) + shapeStyleItems(ed, id, c) + listOf(
-                propItem(ed, id, XPD["ss"]!!, c),
-                RailItem("asp", "Stretch", Icons.Rounded.OpenInFull, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
-            )
-        }
-        else -> {
-            val items = mutableListOf<RailItem>()
-            items += RailItem("speed", "Speed", Icons.Rounded.Speed, slider = RailSlider({ ed.clipOf(id)?.speed ?: 1.0 }, .25, 4.0, .05, 1.0, { v ->
-                val c = ed.clipOf(id) ?: return@RailSlider
-                val f = ed.project.find(id); val next = f?.let { ed.project.rowsAt(it.path).getOrNull(it.ti)?.clips?.getOrNull(it.ci + 1) }
-                val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
-                val sp = (v * 100).roundToInt() / 100.0
-                ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
-            }, { ed.commit() }, { "${ed.clipOf(id)?.speed ?: 1.0}x" })) {}
-            if (c.isAudioOnly) items += audioItems(ed, id, c, false)
-            else if (c.m != null && isNative(c.m)) {
-                items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
-                    Chip("Fit", { ed.fitMedia(id, false) }, Modifier.weight(1f))
-                    Chip("Fill", { ed.fitMedia(id, true) }, Modifier.weight(1f))
                 }
-            } else items += RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
-                RailSeg(listOf("cover" to "Fill", "contain" to "Fit"), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, Modifier.weight(1f))
+                grouped(paint, listOf(pill))
             }
-            if (c.m?.kind == "sample") items += RailItem("tone", "Tone", Icons.Rounded.Palette) {
-                val hues = listOf(55, 205, 140, 335, 285, 28, 100, 235); val cols = hues.map { oklch(.7, .14, it.toDouble()) }
-                RailSwatches(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, Modifier.weight(1f), list = cols)
-            }
-            if (c.type == "media" && c.m?.kind == "video") items += audioItems(ed, id, c, true)
-            items
+            "shape" -> grouped(shapeStyleItems(ed, id, c))
+            else -> NO_ITEMS
         }
+        "anim" -> if (iAnim < 0) NO_ITEMS else grouped(ts.subList(iAnim, if (iCurve < iAnim) ts.size else iCurve))
+        "shape" -> {
+            val sh = c.sh ?: return NO_ITEMS
+            grouped(
+                listOf(
+                    RailItem("shape", "Shape", Icons.Rounded.Category) {
+                        RailShapes(PRESET_SHAPES, sh.shape, { k -> ed.modify(id) { pruneStyle(it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k))) }; ed.commit() }, Modifier.weight(1f))
+                    },
+                    RailItem("points", "Points", Icons.Rounded.Gesture, sh.shape == "path") {
+                        Text(if (sh.shape == "path") "Custom path" else "Edit the outline", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+                        Chip("Edit points", { openVec(ed, id, false) }, icon = Icons.Rounded.Gesture, height = 36.dp)
+                    },
+                ),
+                listOf(
+                    propItem(ed, id, XPD["ss"]!!, c),
+                    RailItem("asp", "Stretch", Icons.Rounded.OpenInFull, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
+                ),
+            )
+        }
+        "audio" -> {
+            if (!(c.isAudioOnly || (c.type == "media" && c.m?.kind == "video"))) return NO_ITEMS
+            val a = audioItems(ed, id, c, true)   // volume, pitch, kunci pitch, fade in, fade out, mute
+            grouped(a.take(1), a.drop(1).take(2), a.drop(3).take(2), a.drop(5))
+        }
+        "time" -> grouped(if (type == "text" || type == "shape") emptyList() else listOf(speedItem(ed, id)), mg("time"))
+        "arrange" -> grouped(mg("layer", "vis", "lock"))
+        else -> NO_ITEMS
     }
-    val manage = manageItems(ed, id, c)
-    val all = arrange + style + manage
-    // pilihan chip diingat di EditorState: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
-    var selKey by remember(id) { mutableStateOf(ed.inspSel[id] ?: if (type == "text" && focus) "text" else if (startTab == 1) style.first().key else arrange.first().key) }
+}
+
+/** Badan inspektur: SATU rel tombol untuk bagian yang dibuka dari dock. Isi kontrol selalu di dalam capsule tombolnya. */
+@Composable
+private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, section: String, focus: Boolean) {
+    val c = ed.clipOf(id) ?: return
+    // teks: state editor diangkat ke sini supaya tidak hilang saat pindah chip
+    val tf = remember(id) { mutableStateOf(c.tx?.text.orEmpty().let { s -> TextFieldValue(s, if (focus) TextRange(0, s.length) else TextRange(s.length)) }) }
+    val fr = remember { FocusRequester() }
+    if (type == "text") {
+        LaunchedEffect(tf.value.text) { if (tf.value.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.value.text)) }; delay(600); ed.commit() } }
+        LaunchedEffect(Unit) { if (focus && section == "text") { delay(500); runCatching { fr.requestFocus() } } }
+    }
+    val (all, cuts) = inspItems(ed, id, c, type, section, tf, fr)
+    // pilihan chip diingat per bagian: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
+    val ik = "$id#insp#$section"
+    var selKey by remember(id, section) { mutableStateOf(ed.inspSel[ik] ?: if (section == "text" && focus) "text" else all.firstOrNull()?.key ?: "") }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol (termasuk tombol kurva) tinggal DI DALAM capsule rel; tidak ada apa-apa di bawahnya.
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
         MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-            PropRail(all, idx, arrange.size, ed.railOpen, { ed.railOpen = it }) { selKey = all[it].key; ed.inspSel[id] = selKey }
+            PropRail(all, idx, 0, ed.railOpen, { ed.railOpen = it }, cuts) { selKey = all[it].key; ed.inspSel[ik] = selKey }
         } }
     }
 }

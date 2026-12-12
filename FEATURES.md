@@ -96,3 +96,8 @@
 - [x] **Shape fill + stroke**: beberapa fill dan stroke sekaligus, gradient linear / radial (titik warna di-keyframe), stroke cap / join / dash.
 - [x] **Shape titik vektor**: Edit points (tambah, hapus, geser, kurvakan; pakai ulang editor pen mask); titik di-keyframe = morph antar bentuk.
 - [ ] Belum dibuild / diuji di perangkat: jalankan `./gradlew testDebugUnitTest` (PaintsTest, VecPathTest, TextAnimTest) lalu coba di perangkat.
+
+## Update: dock Edit dipecah, Effects jadi daftar
+- [x] Dock klip: Edit diganti Transform / Text / Style / Animate / Shape / Audio / Time / Arrange (sesuai tipe klip); group & multi: Transform + Arrange. Animasi morph dock -> sheet tidak berubah.
+- [x] Effects: daftar kartu efek (urutkan dengan tekan-lama + geser, mata nyala/mati), tiap efek & pemilih jenis efek = sheet anak; Add effect = alur 2 langkah (pilih jenis -> editor).
+- [ ] Belum dibuild; cek di perangkat (lihat CHANGES.md bagian terakhir).

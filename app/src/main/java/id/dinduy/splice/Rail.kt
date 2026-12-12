@@ -136,7 +136,7 @@ internal object SheetDims {
     const val DIAL_H = 112f     // cincin 68 + label + napas
     const val STAGE_H = 92f     // panggung slider: sengaja lega, gagang jauh dari ikon
     const val BAR_H = 72f       // Batal / Selesai (12 + 48 + 12)
-    const val EFFECT_ROW = 60f  // baris efek (hanya sheet Effects)
+    const val EFFECT_ROW = 60f  // ruang ekstra sheet Effects (daftar efek / pemilih jenis / editor efek, ketiganya setinggi sama)
     const val TOOL = HEAD + DIAL_H + STAGE_H + BAR_H
     const val EFFECTS = TOOL + EFFECT_ROW
 }
@@ -179,15 +179,17 @@ private fun growQ(gm: Float, i: Int): Float {
  *  - [open] / [onOpen] dipertahankan supaya pemanggil lama tetap jalan; panggung selalu terlihat.
  */
 @Composable
-internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean, onOpen: (Boolean) -> Unit, onSel: (Int) -> Unit) {
+internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean, onOpen: (Boolean) -> Unit, splits: List<Int> = emptyList(), onSel: (Int) -> Unit) {
     val n = items.size
     if (n == 0) return
+    // titik pemisah grup: [split] lama + [splits] tambahan (indeks item pertama tiap grup baru)
+    val cuts = (listOf(split) + splits).filter { it in 1 until n }.distinct().sorted()
     val growCh = LocalSheetMorph.current
     val hap = LocalHaptics.current
     val m = LocalMotion.current
     val si = sel.coerceIn(0, n - 1)
     Column(Modifier.fillMaxWidth()) {
-        ToolDial(items, si, split) { i -> if (i != si) { hap.tick(); onSel(i) } }
+        ToolDial(items, si, cuts) { i -> if (i != si) { hap.tick(); onSel(i) } }
         Box(Modifier.fillMaxWidth().height(SheetDims.STAGE_H.dp).clipToBounds().graphicsLayer {
             val gm = growCh?.grow("rail") ?: 1f
             if (gm < 1f) { val q = sstep(.25f, 1f, gm); alpha = q; translationY = (1f - q) * 18f * density }
@@ -332,7 +334,7 @@ internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onA
  * Cincin = pasangan morph "ico" (tumbuh dari ikon dock yang ditekan).
  */
 @Composable
-private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -> Unit) {
+private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (Int) -> Unit) {
     val growCh = LocalSheetMorph.current
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val sc = rememberScrollState()
@@ -343,21 +345,21 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
         val dn = LocalDensity.current.density
         val vw = constraints.maxWidth.toFloat()
         val cellW = TOOL_W * dn; val divW = DIV_W * dn; val lead = (vw - cellW) / 2f
-        fun cx(i: Int) = lead + i * cellW + (if (split in 1..i && split < n) divW else 0f)   // pusat sel i - cellW/2, di koordinat isi
+        fun cx(i: Int) = lead + i * cellW + cuts.count { it <= i } * divW   // pusat sel i - cellW/2, di koordinat isi
         val dragged = remember { BooleanArray(1) }
         val pick by rememberUpdatedState(onPick)
         fun at(i: Int) = (cx(i) + cellW / 2f - vw / 2f).roundToInt()
         LaunchedEffect(sc) { sc.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged[0] = true } }
-        LaunchedEffect(vw, n, split) {
+        LaunchedEffect(vw, n, cuts) {
             androidx.compose.runtime.snapshotFlow { sc.value }.collect { v -> if (dragged[0]) pick((0 until n).minBy { abs(at(it) - v) }) }
         }
         val sel by rememberUpdatedState(si)
-        LaunchedEffect(vw, n, split) {
+        LaunchedEffect(vw, n, cuts) {
             androidx.compose.runtime.snapshotFlow { sc.isScrollInProgress }.collect { busy ->
                 if (!busy && dragged[0]) { dragged[0] = false; launch { sc.animateScrollTo(at(sel), spring(1f, 400f)) } }
             }
         }
-        LaunchedEffect(si, vw, n, split) {
+        LaunchedEffect(si, vw, n, cuts) {
             val t = at(si).coerceAtLeast(0)
             if (first[0]) { first[0] = false; sc.scrollTo(t) }
             else if (!dragged[0]) sc.animateScrollTo(t, if (m.reduced) spring(1f, 900f) else spring(1f, 320f))
@@ -397,7 +399,7 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
         Box(Modifier.fillMaxSize().horizontalScroll(sc)) {
             Row(Modifier.padding(horizontal = (lead / dn).dp), verticalAlignment = Alignment.Top) {
                 items.forEachIndexed { i, item ->
-                    if (i == split && split in 1 until n) Box(Modifier.width(DIV_W.dp).height((ringD + 4f).dp), Alignment.Center) {
+                    if (i in cuts) Box(Modifier.width(DIV_W.dp).height((ringD + 4f).dp), Alignment.Center) {
                         Box(Modifier.size(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
                     }
                     key(item.key) {

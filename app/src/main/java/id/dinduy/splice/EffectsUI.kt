@@ -31,6 +31,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -94,7 +95,15 @@ internal fun efxEdit(ed: EditorState, id: String, f: (Clip) -> Clip) {
     ed.modify(id, f); ed.hap.click(); ed.commit()
 }
 
-/** Buka sheet efek untuk klip media / teks / shape / group. */
+private val ROW_H = 62.dp
+private val ROW_GAP = 6.dp
+
+/**
+ * Buka sheet efek untuk klip media / teks / shape / group.
+ * Sheet induk = DAFTAR efek (satu kartu lebar per efek, urutan atas -> bawah = urutan render). Satu ketukan membuka efeknya sebagai SHEET ANAK
+ * (parameter di rel, editor kurva, atau pemilih filter); "Add effect" membuka sheet anak pemilih jenis efek, lalu efek barunya langsung terbuka (alur 2 langkah).
+ * Ketiga halaman setinggi sama (SHEET_EFFECTS_DP) supaya perpindahan induk <-> anak tidak melompat.
+ */
 fun openEffects(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     if (c.isAudioOnly) return
@@ -107,47 +116,99 @@ fun openEffects(ed: EditorState, id: String) {
     if (!c.isGroup) ed.lockId = id
 }
 
+/** Sheet anak: satu efek. Tombol Kembali / hapus efek = balik ke daftar. */
+internal fun openEffect(ed: EditorState, id: String, eid: String) {
+    ed.openChild(PanelSpec(.46f, fromDock = true, dp = SHEET_EFFECTS_DP, flat = true, morph = true) { EffectPage(ed, id, eid) })
+}
+
+/** Sheet anak: pilih jenis efek yang akan ditambahkan. */
+internal fun openEffectPicker(ed: EditorState, id: String) {
+    ed.openChild(PanelSpec(.46f, fromDock = true, dp = SHEET_EFFECTS_DP, flat = true, morph = true) { PickerPage(ed, id) })
+}
+
+/** Tambah efek [type] lalu langsung buka editornya. [fromChild]: dipanggil dari sheet pemilih, jadi kembali ke daftar dulu supaya Kembali dari editor jatuh ke daftar. */
+private fun addEffect(ed: EditorState, id: String, type: String, fromChild: Boolean) {
+    val c = ed.clipOf(id) ?: return
+    if (!efxAllowed(ed, id)) return
+    if (c.efx.size >= EFX_MAX) { Toasts.show("Maximum $EFX_MAX effects"); return }
+    val nid = uid("e")
+    efxEdit(ed, id) { addEfx(it, type, nid) }
+    if (fromChild) ed.back()
+    openEffect(ed, id, nid)
+}
+
+private fun efxBlurb(type: String) = when (type) {
+    EFX_BLUR -> "Soften the picture"; EFX_BC -> "Exposure and contrast"; EFX_COLOR -> "Saturation and tint"
+    EFX_FILTER -> "One-tap color looks"; EFX_CURVE -> "Shape the tones"; EFX_LUT -> "Import a .cube look"; else -> ""
+}
+
+/** Ringkasan satu baris untuk kartu efek: apa yang sudah diubah (nilai dasar, bukan nilai di playhead). */
+private fun efxSummary(e: Effect): String {
+    val d = efxDef(e.type) ?: return ""
+    return when (e.type) {
+        EFX_FILTER -> {
+            val pid = if (e.ref.isEmpty()) "none" else e.ref.removePrefix(presetRef(""))
+            (colorPreset(pid)?.name ?: "Filter") + " · " + efxFmt("amt", e.p["amt"] ?: 1.0)
+        }
+        EFX_LUT -> (if (e.ref.isEmpty()) "No file yet" else LutStore.label(e.ref)) + " · " + efxFmt("amt", e.p["amt"] ?: 1.0)
+        EFX_CURVE -> "Tone curve"
+        else -> {
+            val changed = d.params.filter { p -> abs((e.p[p.k] ?: p.def) - p.def) > 1e-6 }
+            if (changed.isEmpty()) "No changes yet" else changed.take(2).joinToString(" · ") { p -> p.label + " " + efxFmt(p.k, e.p[p.k] ?: p.def) }
+        }
+    }
+}
+
+/** Halaman induk: kosong -> langsung pemilih jenis efek (langkah 1 wizard); ada efek -> daftar kartu. */
 @Composable
 fun EffectsPanel(ed: EditorState, id: String) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
-    var selId by remember(id) { mutableStateOf(ed.inspSel["$id#efx"]) }
-    var adding by remember(id) { mutableStateOf(false) }
-    val cur = c.efx.firstOrNull { it.id == selId } ?: c.efx.firstOrNull()
-    fun select(e: String) { selId = e; ed.inspSel["$id#efx"] = e }
-
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, "Effects", Icons.Rounded.AutoAwesome)
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+            // daftar / pemilih = SATU bagian morph "rail": tumbuh dari capsule dock
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxSize()) {
+                if (c.efx.isEmpty()) EffectPicker(ed, id, false) else EffectList(ed, id, c)
+            }
+        }
+    }
+}
+
+/** Halaman anak: pemilih jenis efek. */
+@Composable
+private fun PickerPage(ed: EditorState, id: String) {
+    val c = ed.clipOf(id)
+    if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
+    Column(Modifier.fillMaxSize()) {
+        InspHeader(ed, id, c.type, "Add effect", Icons.Rounded.AutoAwesome)
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxSize()) { EffectPicker(ed, id, true) }
+        }
+    }
+}
+
+/** Halaman anak: satu efek. Efek dihapus (tombol Remove, pilih "None" di filter, undo) -> otomatis kembali ke daftar. */
+@Composable
+private fun EffectPage(ed: EditorState, id: String, eid: String) {
+    val c = ed.clipOf(id)
+    if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
+    val e = c.efx.firstOrNull { it.id == eid }
+    if (e == null) { LaunchedEffect(Unit) { ed.back() }; return }
+    Column(Modifier.fillMaxSize()) {
+        InspHeader(ed, id, c.type, efxDef(e.type)?.name ?: "Effect", efxIcon(e.type))
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
-            // baris efek + rel = SATU bagian morph "rail": tumbuh dari capsule dock dan ikut ke halaman kurva bersama-sama
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
+            // rel efek ikut ke halaman kurva (sub-halaman) bersama-sama, sama seperti sheet alat lain
             MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth()) {
-                    EffectRow(ed, id, c, cur?.id, adding || c.efx.isEmpty(), { select(it); adding = false }, { adding = !adding }) { type ->
-                        if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects")
-                        else {
-                            val nid = uid("e")
-                            efxEdit(ed, id) { addEfx(it, type, nid) }
-                            select(nid); adding = false
-                        }
-                    }
-                    // tinggi tetap (label + capsule rel), supaya tidak melompat saat daftar masih kosong
-                    Box(Modifier.fillMaxWidth().height((SheetDims.DIAL_H + SheetDims.STAGE_H).dp), Alignment.Center) {
-                        AnimatedContent(cur?.id, transitionSpec = {
-                            (slideInVertically(spring(.85f, 400f)) { it / 5 } + fadeIn(tween(200, 60))) togetherWith fadeOut(tween(90))
-                        }, contentAlignment = Alignment.Center, label = "efx-body") { eid ->
-                            val cur = c.efx.firstOrNull { it.id == eid }
-                            Box(Modifier.fillMaxSize(), Alignment.Center) {
-                        if (cur == null) Text("Pick an effect to start", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight(650))
-                        else key(cur.id) {
-                            when (cur.type) {
-                                EFX_CURVE -> CurveEditor(ed, id, c, cur)
-                                // filter: deretan thumbnail (sama dengan sheet Filters) + slider kekuatan
-                                EFX_FILTER -> FilterPicker(ed, id, cur, removeOnNone = true)
-                                else -> EffectRail(ed, id, c, cur)
-                            }
-                        }
-                            }
+                // tinggi tetap (label + capsule rel)
+                Box(Modifier.fillMaxWidth().height((SheetDims.DIAL_H + SheetDims.STAGE_H).dp), Alignment.Center) {
+                    key(e.id) {
+                        when (e.type) {
+                            EFX_CURVE -> CurveEditor(ed, id, c, e)
+                            // filter: deretan thumbnail (sama dengan sheet Filters) + slider kekuatan
+                            EFX_FILTER -> FilterPicker(ed, id, e, removeOnNone = true)
+                            else -> EffectRail(ed, id, c, e)
                         }
                     }
                 }
@@ -173,6 +234,10 @@ private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
         efxPropDef(c, k)?.let { items += propItem(ed, id, it, c) }
     }
     if (e.type == EFX_LUT) items.add(0, RailItem("src", "File", Icons.Rounded.UploadFile, e.ref.isNotEmpty()) { LutRow(ed, id, e, Modifier.weight(1f)) })
+    items += RailItem("on", "Active", if (e.on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, !e.on) {
+        Text(if (e.on) "Effect is on" else "Effect is off", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+        RailToggle(e.on) { efxEdit(ed, id) { toggleEfx(it, e.id) } }
+    }
     items += RailItem("remove", "Remove", Icons.Rounded.Delete, false) {
         Text("Remove effect", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
         IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, sel = true, size = 40.dp)
@@ -180,90 +245,111 @@ private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
     val ik = "$id#efx#${e.id}"
     var selKey by remember { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
-    PropRail(items, idx, items.size - 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
+    PropRail(items, idx, items.size - 2, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
 }
 
-/** Baris efek: kiri diterapkan lebih dulu. Tekan lama lalu geser untuk mengurutkan. Mode tambah mengganti isi dengan pilihan jenis. */
+/** Kisi jenis efek 2 kolom: ikon + nama + satu baris keterangan. Dipakai sebagai pemilih (sheet anak) dan sebagai isi awal saat belum ada efek. */
 @Composable
-private fun EffectRow(
-    ed: EditorState, id: String, c: Clip, selected: String?, adding: Boolean,
-    onSelect: (String) -> Unit, onToggleAdd: () -> Unit, onAdd: (String) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val sch = LocalSheetMorph.current
-    val stride = with(LocalDensity.current) { (CHIP_W + CHIP_GAP).toPx() }
+private fun EffectPicker(ed: EditorState, id: String, fromChild: Boolean) {
+    val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EFX_DEFS.chunked(2).forEachIndexed { r, pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEachIndexed { k, d ->
+                    Row(
+                        Modifier.weight(1f).height(80.dp).efxGrow(sch, r * 2 + k).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHighest)
+                            .clickable { ed.hap.tick(); addEffect(ed, id, d.type, fromChild) }.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(cs.primaryContainer), Alignment.Center) { Ic(efxIcon(d.type), tint = cs.onPrimaryContainer, size = 22.dp) }
+                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                            Text(d.name, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(efxBlurb(d.type), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/**
+ * Daftar efek: tombol "Add effect" di atas (tidak ikut tergulir), lalu satu kartu per efek. Atas = diterapkan lebih dulu.
+ * Ketuk = buka efek (sheet anak), mata = nyala / mati, tekan lama lalu geser vertikal = ubah urutan.
+ */
+@Composable
+private fun EffectList(ed: EditorState, id: String, c: Clip) {
+    val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
+    val stride = with(LocalDensity.current) { (ROW_H + ROW_GAP).toPx() }
     var dragId by remember { mutableStateOf<String?>(null) }
-    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
-    val seen = remember { c.efx.map { it.id }.toMutableSet() }
-
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (c.efx.isNotEmpty()) Box(
-            Modifier.padding(end = CHIP_GAP).size(44.dp).efxGrow(sch, 0).clip(CircleShape).background(cs.primaryContainer).clickable { ed.hap.tick(); onToggleAdd() },
-            Alignment.Center,
-        ) { val turn by animateFloatAsState(if (adding) 45f else 0f, spring(.6f, 450f), label = "efx-add")
-            Ic(Icons.Rounded.Add, Modifier.graphicsLayer { rotationZ = turn }, tint = cs.onPrimaryContainer, size = 24.dp) }
-
-        // daftar <-> pilihan tambah: morph dari sisi tombol +
-        AnimatedContent(adding, Modifier.weight(1f), transitionSpec = {
-            val o = TransformOrigin(0f, .5f)
-            (fadeIn(tween(200, 70)) + scaleIn(spring(.75f, 420f), .7f, o)) togetherWith (fadeOut(tween(100)) + scaleOut(tween(160), .7f, o))
-        }, label = "efx-mode") { adding ->
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP), verticalAlignment = Alignment.CenterVertically) {
-            if (adding) EFX_DEFS.forEachIndexed { i, d -> Chip(d.name, { onAdd(d.type) }, Modifier.efxGrow(sch, i + 1), icon = efxIcon(d.type), height = 44.dp) }
-            else c.efx.forEachIndexed { i, e ->
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).efxGrow(sch, 0).clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
+                .clickable { ed.hap.tick(); if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects") else openEffectPicker(ed, id) }.padding(horizontal = 18.dp),
+            Arrangement.Center, Alignment.CenterVertically,
+        ) {
+            Ic(Icons.Rounded.Add, tint = cs.onPrimaryContainer, size = 22.dp); Spacer(Modifier.width(8.dp))
+            Text("Add effect", color = cs.onPrimaryContainer, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
+            c.efx.forEachIndexed { i, e ->
                 key(e.id) {
-                    val on = e.id == selected
                     val dragging = dragId == e.id
-                    // geser halus saat urutan berubah, tumbuh dari bulat ke capsule saat baru ditambah
+                    // geser halus saat urutan berubah (kartu lain meluncur ke slot barunya)
                     val off = remember { Animatable(0f) }
                     var last by remember { mutableIntStateOf(i) }
-                    val fresh = remember { seen.add(e.id) }
-                    val grow = remember { Animatable(if (fresh) 0f else 1f) }
-                    LaunchedEffect(Unit) { grow.animateTo(1f, spring(.65f, 320f)) }
                     LaunchedEffect(i) {
                         if (last != i) {
                             if (dragId == e.id) last = i
                             else { off.snapTo(off.value + (last - i) * stride); last = i; off.animateTo(0f, spring(.8f, 420f)) }
                         }
                     }
-                    fun drop() { val from = dragX; scope.launch { off.snapTo(from); dragId = null; dragX = 0f; off.animateTo(0f, spring(.7f, 450f)) }; ed.commit() }
-                    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHighest, tween(220), label = "efx-bg")
-                    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "efx-fg")
+                    fun drop() { val from = dragY; scope.launch { off.snapTo(from); dragId = null; dragY = 0f; off.animateTo(0f, spring(.7f, 450f)) }; ed.commit() }
+                    val bg by animateColorAsState(if (dragging) cs.primaryContainer else cs.surfaceContainerHighest, tween(200), label = "efx-card")
                     Row(
-                        Modifier.width(CHIP_W * (.35f + .65f * grow.value.coerceIn(0f, 1.08f))).height(44.dp).zIndex(if (dragging) 1f else 0f).efxGrow(sch, i + 1)
-                            .graphicsLayer { if (dragging) { translationX = dragX; scaleX = 1.06f; scaleY = 1.06f } else translationX = off.value + if (dragId == e.id) 0f else (last - i) * stride }
-                            .clip(RoundedCornerShape(if (on) 22.dp else 14.dp)).background(bg)
+                        Modifier.fillMaxWidth().height(ROW_H).zIndex(if (dragging) 1f else 0f).efxGrow(sch, i + 1)
+                            .graphicsLayer { if (dragging) { translationY = dragY; scaleX = 1.03f; scaleY = 1.03f } else translationY = off.value + if (dragId == e.id) 0f else (last - i) * stride }
+                            .clip(RoundedCornerShape(22.dp)).background(bg)
                             .pointerInput(e.id) {
                                 detectDragGesturesAfterLongPress(
-                                    onDragStart = { if (efxAllowed(ed, id)) { dragId = e.id; dragX = 0f; ed.hap.click(); onSelect(e.id) } },
+                                    onDragStart = { if (efxAllowed(ed, id)) { dragId = e.id; dragY = 0f; ed.hap.click() } },
                                     onDrag = drag@{ ch, d ->
                                         if (dragId != e.id) return@drag
-                                        ch.consume(); dragX += d.x
+                                        ch.consume(); dragY += d.y
                                         val list = ed.clipOf(id)?.efx ?: return@drag
-                                        val i = list.indexOfFirst { it.id == e.id }
-                                        val step = if (dragX > stride / 2 && i < list.size - 1) 1 else if (dragX < -stride / 2 && i > 0) -1 else 0
-                                        if (step != 0) { ed.modify(id) { moveEfx(it, e.id, i + step) }; dragX -= step * stride; ed.hap.tick() }
+                                        val at = list.indexOfFirst { it.id == e.id }
+                                        val step = if (dragY > stride / 2 && at < list.size - 1) 1 else if (dragY < -stride / 2 && at > 0) -1 else 0
+                                        if (step != 0) { ed.modify(id) { moveEfx(it, e.id, at + step) }; dragY -= step * stride; ed.hap.tick() }
                                     },
                                     onDragEnd = { drop() },
                                     onDragCancel = { drop() },
                                 )
                             }
-                            .clickable { ed.hap.tick(); onSelect(e.id) }
-                            .padding(start = 14.dp, end = 4.dp),
+                            .clickable { ed.hap.tick(); openEffect(ed, id, e.id) }
+                            .padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            efxDef(e.type)?.name ?: e.type, Modifier.weight(1f).graphicsLayer { alpha = if (e.on) 1f else .45f },
-                            color = fg, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Box(Modifier.size(36.dp).clip(CircleShape).clickable { efxEdit(ed, id) { toggleEfx(it, e.id) } }, Alignment.Center) {
-                            Ic(if (e.on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, tint = fg, size = 20.dp)
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(if (e.on) cs.primaryContainer else cs.surfaceContainerHigh), Alignment.Center) {
+                            Ic(efxIcon(e.type), tint = if (e.on) cs.onPrimaryContainer else cs.onSurfaceVariant, size = 22.dp)
                         }
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = if (e.on) 1f else .5f }) {
+                            Text(efxDef(e.type)?.name ?: e.type, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(efxSummary(e), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Box(Modifier.size(40.dp).clip(CircleShape).clickable { efxEdit(ed, id) { toggleEfx(it, e.id) } }, Alignment.Center) {
+                            Ic(if (e.on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, tint = cs.onSurfaceVariant, size = 20.dp)
+                        }
+                        Ic(Icons.Rounded.ChevronRight, Modifier.padding(end = 6.dp), tint = cs.onSurfaceVariant, size = 22.dp)
                     }
                 }
             }
-        }
+            if (c.efx.size > 1) Text(
+                "Applied top to bottom · hold and drag to reorder", Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
 }

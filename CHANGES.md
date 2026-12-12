@@ -692,3 +692,35 @@ Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: 
 ## Belum bisa dipastikan tanpa build/perangkat
 - Tidak ada kompiler di sesi ini: kode di-review manual. Jalankan build; kalau ada `e:` di log, kirim balik.
 - Cek di perangkat: waktu bangun SDF pen saat menyeret titik (target < 30 ms), kenyamanan hit-radius titik, kinerja mesh 5×5 pada 3+ layer, ikon yang dipakai (Gesture, Colorize, GridOn, BlurOn, Tonality, Brightness6, InvertColors, AutoFixHigh) ada di material-icons-extended versi proyek.
+
+
+---
+
+# Dock: "Edit" dipecah per urusan + Effects jadi daftar & sheet anak
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: `Inspector.kt`, `EffectsUI.kt`, `Editor.kt`, `ObjectsUI.kt`, `Rail.kt`, `CHANGES.md`, `FEATURES.md`.
+
+## 1. "Edit" tidak lagi satu rel raksasa
+- Dulu satu tombol Edit membuka SATU rel berisi transform + gaya + speed + audio + anchor + layer + lock (teks bisa 30+ ikon). Sekarang tiap urusan punya tombol dock sendiri, sheet-nya kecil dan fokus. Semua tetap memakai rel, header, strip keyframe, tombol kurva, dan morph dock -> sheet yang sama (animasi tidak berubah).
+- **Transform**: Left-right, Up-down, Width, Height, Ratio, Framing (media) | Rotate, Skew X/Y, Reset | Opacity, Tone (sample) | Anchor X/Y.
+- **Text** (teks): isi, ukuran, berat, font | rata, spasi, baris | kurva teks. **Style** (teks): fill / outline / shadow | pill. **Animate** (teks): gaya, unit, durasi, stagger, easing, arah, jarak, urutan, exit.
+- **Shape** (shape): bentuk, titik | ukuran, stretch. **Style** (shape): daftar fill + stroke.
+- **Audio** (video & klip suara): volume | pitch, kunci pitch | fade in/out | mute.
+- **Time**: speed + durasi. **Arrange**: urutan layer, visible/lock.
+- Group & multi-select: "Edit" -> **Transform** (posisi & ukuran | putar & miring | opacity | pivot) dan **Arrange** (layer, visible/lock | nama).
+- `openInspector(..., section = "")`: bagian bawaan = Audio (klip suara) / Transform (lainnya); `tab = 1` (teks baru) tetap membuka Text dengan keyboard.
+- Pilihan chip diingat per bagian (`"<id>#insp#<bagian>"`), jadi balik dari halaman Motion curve tetap di chip yang sama.
+- `PropRail` menerima `splits: List<Int>` (banyak titik pemisah grup). Parameter `split` lama tetap jalan.
+
+## 2. Effects: daftar + sheet anak (wizard)
+- Capsule efek (Blur / Light / Color ...) yang sempit dan menumpuk diganti **daftar kartu** (ikon, nama, ringkasan nilai, mata nyala/mati, chevron). Atas = diterapkan lebih dulu; tekan lama lalu geser vertikal = ubah urutan.
+- Ketuk kartu = **sheet anak** untuk efek itu (rel parameter / editor kurva / pemilih filter), memakai `openChild` seperti titik vektor. Tombol Kembali = balik ke daftar. Efek dihapus (Remove, pilih None di filter, undo) = otomatis kembali ke daftar.
+- **Add effect**: sheet anak pemilih jenis (kisi 2 kolom + keterangan) -> efek langsung ditambahkan dan editornya terbuka (langkah 2). Saat belum ada efek, pemilih tampil langsung sebagai isi sheet induk.
+- Rel efek dapat tombol **Active** (nyala/mati) di sebelah Remove.
+- Ketiga halaman setinggi sama (`SHEET_EFFECTS_DP`) supaya induk <-> anak tidak melompat.
+- Tombol **Batal** di sheet induk kini juga membatalkan perubahan yang dibuat di sheet anak (asal `orig` dibagi induk-anak; berlaku juga untuk titik vektor).
+
+## Cek di perangkat
+- Dock klip teks sekarang panjang (Transform, Text, Style, Animate, Time, Arrange, Split, ...): cek urutan dan fade tepi saat digulir.
+- Drag urut efek di dalam daftar yang bisa digulir (tidak ada auto-scroll saat drag; delapan efek perlu gulir manual).
+- Tinggi sheet induk-anak Effects sama; cek tidak ada kedip saat Add effect -> editor.

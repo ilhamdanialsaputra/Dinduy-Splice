@@ -90,6 +90,9 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -2542,7 +2545,21 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                 7 -> lastCurve[0]?.let { CurveDockBar(it) }
                                 2 -> ToolRow {
                                     val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
-                                    DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
+                                    // "Edit" dipecah per urusan: tiap tombol membuka satu sheet kecil yang fokus (urutan = alur kerja ngedit)
+                                    val isTxt = sc?.type == "text"; val isShp = sc?.type == "shape"
+                                    if (!isAud) DockTool(Icons.Rounded.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
+                                    if (isTxt) {
+                                        DockTool(Icons.Rounded.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
+                                        DockTool(Icons.Rounded.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
+                                        DockTool(Icons.Rounded.Animation, "Animate") { ed.selClip?.let { openInspector(ed, it.id, section = "anim") } }
+                                    }
+                                    if (isShp) {
+                                        DockTool(Icons.Rounded.Category, "Shape") { ed.selClip?.let { openInspector(ed, it.id, section = "shape") } }
+                                        DockTool(Icons.Rounded.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
+                                    }
+                                    if (isAud || isVid) DockTool(AIcons.VolUp, "Audio") { ed.selClip?.let { openInspector(ed, it.id, section = "audio") } }
+                                    DockTool(Icons.Rounded.Timer, "Time") { ed.selClip?.let { openInspector(ed, it.id, section = "time") } }
+                                    DockTool(Icons.Rounded.Layers, "Arrange") { ed.selClip?.let { openInspector(ed, it.id, section = "arrange") } }
                                     DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     if (isAud) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, if (sc?.au?.mute == true) "Unmute" else "Mute") { ed.toggleMute() }
                                     else DockTool(Icons.Rounded.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
@@ -2567,7 +2584,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                 6 -> RecBar(ed)
                                 4 -> ToolRow {
                                     DockTool(Icons.Rounded.Layers, "Open") { (ed.sel as? ClipSel)?.let { ed.enter(it.id) } }
-                                    DockTool(Icons.Rounded.Tune, "Edit") { openObjectPanel(ed) }
+                                    DockTool(Icons.Rounded.OpenInFull, "Transform") { openObjectPanel(ed, "xform") }
+                                    DockTool(Icons.Rounded.Layers, "Arrange") { openObjectPanel(ed, "arrange") }
                                     DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selIds.singleOrNull()?.let { openFilters(ed, it) } }
                                     DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selIds.singleOrNull()?.let { openAdjust(ed, it) } }
                                     DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selIds.singleOrNull()?.let { openEffects(ed, it) } }
@@ -2581,7 +2599,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                 5 -> ToolRow {
                                     DockTool(Icons.Rounded.Close, "Cancel") { ed.exitMulti() }
                                     DockTool(Icons.Rounded.Layers, "Group", enabled = nSel > 1) { ed.groupSel() }
-                                    DockTool(Icons.Rounded.Tune, "Edit", enabled = nSel > 0) { openObjectPanel(ed) }
+                                    DockTool(Icons.Rounded.OpenInFull, "Transform", enabled = nSel > 0) { openObjectPanel(ed, "xform") }
+                                    DockTool(Icons.Rounded.Layers, "Arrange", enabled = nSel > 0) { openObjectPanel(ed, "arrange") }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy", enabled = nSel > 0) { ed.duplicate() }
                                     DockTool(Icons.Rounded.Delete, "Delete", danger = true, enabled = nSel > 0) { ed.deleteSel() }
                                 }
@@ -2858,7 +2877,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
     val holder = remember { arrayOfNulls<SubSpec>(1) }
     val cur = ed.subs.lastOrNull(); if (cur != null) holder[0] = cur
     val subSpec = cur ?: holder[0]
-    val orig = remember(spec) { ed.project }   // untuk tombol Batal
+    val orig = remember(spec.parent ?: spec) { ed.project }   // untuk tombol Batal; sheet anak berbagi asal yang sama dengan induknya, jadi Batal di induk juga membatalkan isi sheet anak
     val showMain by remember { derivedStateOf { ed.subs.isEmpty() || sub.value < .999f } }
     val showSub by remember { derivedStateOf { ed.subs.isNotEmpty() || sub.value > .001f } }
     MorphFrame(sch, "tl", true, Modifier.fillMaxSize(), bg = { cs.surface }, radius = 32.dp, bleed = 40.dp) {

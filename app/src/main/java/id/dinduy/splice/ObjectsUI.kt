@@ -70,12 +70,12 @@ fun openEdit(ed: EditorState, id: String) {
 }
 
 /** Panel kontekstual untuk group terpilih atau beberapa objek terpilih (properti bersama, urutan layer, visibility, lock). */
-fun openObjectPanel(ed: EditorState) {
+fun openObjectPanel(ed: EditorState, section: String = "xform") {
     if (ed.selIds.isEmpty()) return
     if (ed.playing) ed.pause()
     val single = ed.selIds.singleOrNull()?.let { ed.clipOf(it)?.isGroup == true } == true
     // ringkas: tinggi mengikuti isi (multi: header + rel; group tunggal: + baris keyframe), sama gaya dengan inspektur klip
-    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { ObjectPanel(ed) })
+    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { ObjectPanel(ed, section) })
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {
@@ -87,19 +87,19 @@ private val OBJ_DEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" 
 private val OBJ_SHORT = mapOf("x" to "Left–right", "y" to "Up–down", "s" to "Size", "r" to "Rotate", "o" to "Opacity")
 
 @Composable
-fun ObjectPanel(ed: EditorState) {
+fun ObjectPanel(ed: EditorState, section: String = "xform") {
     val ids = ed.selIds
     if (ids.isEmpty()) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val single = ids.singleOrNull()?.takeIf { ed.clipOf(it)?.isGroup == true }
     Column(Modifier.fillMaxSize()) {
-        ObjHeader(ed, ids, single)
-        ObjBody(ed, ids, single)
+        ObjHeader(ed, ids, single, section)
+        ObjBody(ed, ids, single, section)
     }
 }
 
 @Composable
-private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?) {
-    val title = if (single != null) "Edit" else "${ids.size} objects"
+private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?, section: String) {
+    val title = if (section == "arrange") "Arrange" else "Transform"
     SheetHeader(ed, title) {
         val n = ids.sumOf { ed.clipOf(it)?.let { c -> if (c.isGroup) c.leafCount() else 1 } ?: 0 }
         StatusLine(if (ids.size > 1 && single == null) "$n clips · select Group to animate together" else if (n == 1) "1 clip" else "$n clips", true, false)
@@ -117,26 +117,32 @@ private fun project0(ed: EditorState, ids: List<String>, k: String): Double {
 }
 
 @Composable
-private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: String?) {
-    val cs = MaterialTheme.colorScheme
-    val arrange = transformItems(ed, ids, single)
-    val manage = mutableListOf<RailItem>()
-    manage += RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerControl(ed) }
-    manage += RailItem("vis", "Visible", Icons.Rounded.Visibility) { VisLockControl(ed, ids) }
-    if (single != null) {
-        manage += RailItem("pivx", "Pivot X", Icons.Rounded.Anchor, slider = RailSlider({ ed.clipOf(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
-            { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, v, it.ay, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ax ?: 0.0).roundToInt().toString() })) {}
-        manage += RailItem("pivy", "Pivot Y", Icons.Rounded.Anchor, slider = RailSlider({ ed.clipOf(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
-            { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, it.ax, v, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ay ?: 0.0).roundToInt().toString() })) {}
-        manage += RailItem("name", "Name", Icons.Rounded.Tune) { NameControl(ed, single) }
+private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: String?, section: String) {
+    // dipecah seperti inspektur klip: Transform (posisi & ukuran | putar & miring | opacity | pivot) dan Arrange (layer, visible & lock | nama)
+    val (all, cuts) = if (section == "arrange") {
+        grouped(
+            listOf(
+                RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerControl(ed) },
+                RailItem("vis", "Visible", Icons.Rounded.Visibility) { VisLockControl(ed, ids) },
+            ),
+            if (single != null) listOf(RailItem("name", "Name", Icons.Rounded.Tune) { NameControl(ed, single) }) else emptyList(),
+        )
+    } else {
+        val xf = transformItems(ed, ids, single)
+        val pivots = if (single != null) listOf(
+            RailItem("pivx", "Pivot X", Icons.Rounded.Anchor, slider = RailSlider({ ed.clipOf(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
+                { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, v, it.ay, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ax ?: 0.0).roundToInt().toString() })) {},
+            RailItem("pivy", "Pivot Y", Icons.Rounded.Anchor, slider = RailSlider({ ed.clipOf(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
+                { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, it.ax, v, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ay ?: 0.0).roundToInt().toString() })) {},
+        ) else emptyList()
+        grouped(xf.take(5), xf.drop(5).take(4), xf.drop(9), pivots)
     }
-    val all = arrange + manage
-    var selKey by remember { mutableStateOf(arrange.first().key) }
+    var selKey by remember(section) { mutableStateOf(all.first().key) }
     var open by remember { mutableStateOf(false) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol di dalam capsule rel (seragam dengan inspektur klip); tidak ada panel di bawahnya
     Box(Modifier.fillMaxWidth(), Alignment.Center) {
-        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { PropRail(all, idx, arrange.size, open, { open = it }) { selKey = all[it].key } }
+        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { PropRail(all, idx, 0, open, { open = it }, cuts) { selKey = all[it].key } }
     }
 }
 
