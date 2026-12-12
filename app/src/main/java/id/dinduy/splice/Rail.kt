@@ -1,6 +1,5 @@
 package id.dinduy.splice
 
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
@@ -332,7 +331,7 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
             else if (!dragged[0]) sc.animateScrollTo(t, if (m.reduced) spring(1f, 900f) else spring(1f, 320f))
         }
         val ringD = TOOL_D
-        // Cincin CAIR: dua ujung (kepala cepat, ekor kental) sama-sama menuju tombol terpilih, dalam satuan indeks tombol.
+        // Cincin CAIR berbentuk kapsul: dua ujung (kepala cepat, ekor kental) sama-sama menuju tombol terpilih, dalam satuan indeks tombol.
         // Geser / lompat jauh -> ujungnya terpisah sehingga cincin memanjang melewati beberapa tombol sekaligus, lalu mengumpul lagi.
         val head = remember { Animatable(si.toFloat()) }
         val tail = remember { Animatable(si.toFloat()) }
@@ -340,7 +339,6 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
             launch { head.animateTo(si.toFloat(), if (m.reduced) spring(1f, 900f) else spring(.82f, 420f)) }
             launch { tail.animateTo(si.toFloat(), if (m.reduced) spring(1f, 900f) else spring(.9f, 90f)) }
         }
-        val blob = remember { Path() }
         MorphPart(growCh, "ico", true, Modifier.align(Alignment.TopCenter).padding(top = 2.dp).size(ringD.dp)) {
             Canvas(Modifier.fillMaxSize()) {
                 val gm = growCh?.grow("rail") ?: 1f
@@ -356,22 +354,12 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
                 val h = head.value
                 val t = tail.value.coerceIn(h - 3.5f, h + 3.5f)
                 val xh = at(h); val xt = at(t)
-                val s = (abs(xh - xt) / (cellW * 2f)).coerceIn(0f, 1f)   // seberapa melar
-                val rh = r * (1f - .08f * s); val rt = r * (1f - .30f * s)
-                val xa = min(xh, xt); val xb = max(xh, xt)
-                val ra = if (xh <= xt) rh else rt; val rb = if (xh <= xt) rt else rh
-                val w = min(ra, rb) * (1f - .42f * s)   // pinggang menyempit di tengah seperti tetesan yang tertarik
-                val d = xb - xa; val mid = xa + d / 2f; val y = center.y
-                blob.reset()
-                blob.moveTo(xa, y - ra)
-                blob.cubicTo(xa + d * .3f, y - ra, mid - d * .2f, y - w, mid, y - w)
-                blob.cubicTo(mid + d * .2f, y - w, xb - d * .3f, y - rb, xb, y - rb)
-                blob.arcTo(Rect(xb - rb, y - rb, xb + rb, y + rb), -90f, 180f, false)
-                blob.cubicTo(xb - d * .3f, y + rb, mid + d * .2f, y + w, mid, y + w)
-                blob.cubicTo(mid - d * .2f, y + w, xa + d * .3f, y + ra, xa, y + ra)
-                blob.arcTo(Rect(xa - ra, y - ra, xa + ra, y + ra), 90f, 180f, false)
-                blob.close()
-                drawPath(blob, ring.copy(alpha = q), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                // satu kapsul utuh yang melar: tinggi tetap, lebarnya dari ekor sampai kepala
+                val left = min(xh, xt) - r; val right = max(xh, xt) + r
+                drawRoundRect(
+                    ring.copy(alpha = q), Offset(left, center.y - r), Size(right - left, 2f * r), CornerRadius(r),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
+                )
             }
         }
         Box(Modifier.fillMaxSize().horizontalScroll(sc)) {
