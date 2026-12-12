@@ -66,7 +66,7 @@ private fun sSlider(ed: EditorState, id: String, key: String, label: String, ico
     return RailItem("s:$key", label, icon, moving,
         RailSlider({ cur() }, min, max, step, def, { v -> ensure(ed, id); ed.setProp(id, key, v) }, { ed.commit() }, { fmt(cur()) }),
         curveSeg = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, key, ed.tc - cc.start) },
-        onCurve = { seg -> openCurve(ed, id, key, seg) }).kf(key)
+        onCurve = { seg -> openCurve(ed, id, key, seg) })
 }
 
 /** Slider nilai diskret / non-keyable (disimpan di data dasar). */

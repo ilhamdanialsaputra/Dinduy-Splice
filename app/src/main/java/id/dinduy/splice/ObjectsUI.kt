@@ -69,7 +69,7 @@ fun openEdit(ed: EditorState, id: String) {
 }
 
 /** Panel kontekstual untuk group terpilih atau beberapa objek terpilih (properti bersama, urutan layer, visibility, lock). */
-fun openObjectPanelLegacy(ed: EditorState) {
+fun openObjectPanel(ed: EditorState) {
     if (ed.selIds.isEmpty()) return
     if (ed.playing) ed.pause()
     val single = ed.selIds.singleOrNull()?.let { ed.clipOf(it)?.isGroup == true } == true
@@ -359,5 +359,3 @@ fun openRename(ed: EditorState, id: String) {
         }
     })
 }
-
-fun openObjectPanel(ed: EditorState) { val id = ed.selIds.firstOrNull() ?: return; openTool(ed, id, "position") }

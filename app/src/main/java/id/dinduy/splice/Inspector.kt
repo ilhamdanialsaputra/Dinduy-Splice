@@ -281,7 +281,7 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
  * Buka inspektur untuk satu klip. Selama inspektur terbuka, preview dikunci ke klip ini (`ed.lockId`):
  * objek lain tidak bisa disentuh/dipilih di stage maupun timeline, sampai sheet ditutup.
  */
-fun openInspectorLegacy(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false, fromDock: Boolean = true) {
+fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false, fromDock: Boolean = true) {
     if (ed.playing) ed.pause()
     ed.clipOf(id)?.let { c -> if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2)) }
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
@@ -508,7 +508,7 @@ internal fun propItem(ed: EditorState, id: String, d: PropDef, c: Clip?): RailIt
     // tombol kurva muncul di dalam capsule (kanan) bila posisi sekarang ada di antara dua keyframe
     return RailItem(d.k, SHORT[d.k] ?: d.l, d.icon, moving, sl,
         curveSeg = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, d.k, ed.tc - cc.start) },
-        onCurve = { seg -> openCurve(ed, id, d.k, seg) }).kf(d.k)
+        onCurve = { seg -> openCurve(ed, id, d.k, seg) })
 }
 
 /** Badan inspektur: SATU rel tombol (Arrange + gaya klip + kelola, dipisah titik). Isi kontrol selalu di dalam capsule tombolnya. */
@@ -1159,7 +1159,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
 
 /* ================= transition panel ================= */
 
-fun openTransitionLegacy(ed: EditorState, id: String) {
+fun openTransition(ed: EditorState, id: String) {
     val f = ed.project.find(id) ?: return; val prev = ed.project.rowsAt(f.path).getOrNull(f.ti)?.clips?.getOrNull(f.ci - 1) ?: return
     if (ed.playing) ed.pause(); val t0 = ed.t
     val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
@@ -1218,7 +1218,7 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
 
 /* ================= canvas panel ================= */
 
-fun openCanvasPanelLegacy(ed: EditorState) {
+fun openCanvasPanel(ed: EditorState) {
     val orig = ed.project.canvas
     ed.openPanel(PanelSpec(.54f, onClose = { ed.commit() }) { CanvasPanel(ed, orig) })
 }
@@ -1240,7 +1240,7 @@ fun CanvasPanel(ed: EditorState, orig: CanvasSpec) {
 
 /* ================= export panel ================= */
 
-fun openExportPanelLegacy(ed: EditorState) {
+fun openExportPanel(ed: EditorState) {
     if (ExportBus.state.value !is ExportState.Run) ExportBus.state.value = ExportState.Idle
     ed.openPanel(PanelSpec(.6f) { ExportPanel(ed) })
 }
@@ -1311,11 +1311,4 @@ fun ExportPanel(ed: EditorState) {
             }
         }
     }
-}
-
-/** Titik masuk lama: sekarang membuka mode layar bawaan untuk jenis klip itu. */
-fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = false, fromDock: Boolean = true) {
-    val c = ed.clipOf(id) ?: return
-    val tool = when { c.isGroup -> "position"; c.type == "text" -> "text"; c.type == "shape" -> "shape"; c.isAudioOnly -> "audio"; else -> "position" }
-    openTool(ed, id, tool, focus)
 }
