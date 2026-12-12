@@ -1,0 +1,926 @@
+package id.dinduy.splice
+
+import android.content.Context
+import android.graphics.Path
+import androidx.datastore.preferences.core.*
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.util.UUID
+import kotlin.math.*
+
+/* ================= model (immutable) ================= */
+
+val E_STD = listOf(.4, 0.0, .2, 1.0)
+
+@Serializable data class Ease(val t: String = "bezier", val p: List<Double> = E_STD, val z: Double = .45)
+@Serializable data class Kf(val t: Double, val v: Double, val ease: Ease = Ease())
+/** Transform dasar. `s` = skala X; skala Y = s · ar (ar = rasio, 1 = proporsional); skx/sky = skew (derajat). Field baru punya default, proyek lama tetap terbaca. */
+@Serializable data class Base(val x: Double = 0.0, val y: Double = 0.0, val s: Double = 1.0, val r: Double = 0.0, val o: Double = 1.0, val ar: Double = 1.0, val skx: Double = 0.0, val sky: Double = 0.0)
+@Serializable data class Trans(val type: String, val dur: Double)
+@Serializable data class MediaRef(
+    val kind: String, val path: String? = null, val thumb: String? = null, val hue: Int = 0, val label: String = "",
+    val srcDur: Double = 3600.0, val w: Int = 0, val h: Int = 0,
+    /** "native" = kotak media berasio ASLI (independen dari rasio kanvas). "cover"/"contain" = format lama (kotak = kanvas); dimigrasi saat proyek dibuka. */
+    val fit: String = "cover",
+    /** Crop bingkai: inset tiap sisi sbg pecahan kotak media (0..1) + kebulatan sudut (0..1). Semuanya keyable ("cl","ct","cr","cb","cq"). */
+    val cl: Double = 0.0, val ct: Double = 0.0, val cr: Double = 0.0, val cb: Double = 0.0, val cq: Double = 0.0,
+)
+@Serializable data class TextSpec(val text: String, val size: Double = 120.0, val weight: Double = 800.0, val color: Int = -1, val font: String = "sans", val bg: Boolean = false)
+@Serializable data class ShapeSpec(val shape: String, val fill: Int, val stroke: Int? = null, val sw: Double = 0.0, val size: Double = 300.0, val asp: Double = 1.0)
+/**
+ * Pengaturan suara satu klip (media video / audio). Semua default = perilaku lama, jadi proyek lama tetap terbaca.
+ * vol = volume dasar (keyable lewat properti "v"); fi/fo = fade in/out (detik); pit = geser nada (semiton);
+ * keep = nada dijaga saat speed berubah (true) atau nada ikut speed ala kaset (false); mute = bisu.
+ */
+@Serializable data class AudioSpec(
+    val vol: Double = 1.0, val fi: Double = 0.0, val fo: Double = 0.0,
+    val pit: Double = 0.0, val keep: Boolean = true, val mute: Boolean = false,
+)
+@Serializable data class Clip(
+    val id: String, val type: String, val name: String, val start: Double, val dur: Double,
+    val inn: Double = 0.0, val speed: Double = 1.0, val base: Base = Base(),
+    val kf: Map<String, List<Kf>> = emptyMap(), val trans: Trans? = null,
+    val m: MediaRef? = null, val tx: TextSpec? = null, val sh: ShapeSpec? = null,
+    /** LEGACY (format lama, hanya dibaca saat migrasi): id group induk. Selalu null di model hidup. */
+    val gid: String? = null,
+    val hidden: Boolean = false, val locked: Boolean = false,
+    /** anchor point (px, ruang lokal konten dari pusat): pusat rotasi & skala. Statis, tidak di-keyframe. Untuk group: pivot transform group. */
+    val ax: Double = 0.0, val ay: Double = 0.0,
+    /** type == "group": timeline dalam. Waktu anak RELATIF ke awal timeline dalam; jendela group = [inn, inn + dur). Kosong untuk klip biasa. */
+    val children: List<Track> = emptyList(),
+    /** suara klip (volume, fade, nada, mute). Hanya bermakna untuk media video / audio. */
+    val au: AudioSpec = AudioSpec(),
+    /** efek gambar non-destruktif (mask, key warna, mesh warp). null = tidak ada efek (lihat Fx.kt). Hanya bermakna untuk media gambar / video. */
+    val fx: FxSpec? = null,
+    /** tumpukan efek (lihat Effects.kt): klip media / teks / shape / group. Proyek lama: kosong. */
+    val efx: List<Effect> = emptyList(),
+    /** blend mode (id dari BLEND_MODES, lihat Blend.kt). Klip / group dirender dulu, baru di-blend dengan isi di bawahnya. Proyek lama: "normal". */
+    val bm: String = "normal",
+)
+/** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
+@Serializable data class Grp(
+    val id: String, val name: String, val parent: String? = null, val base: Base = Base(),
+    val kf: Map<String, List<Kf>> = emptyMap(), val ax: Double = 0.0, val ay: Double = 0.0,
+    val hidden: Boolean = false, val locked: Boolean = false,
+)
+@Serializable data class Track(val id: String, val clips: List<Clip>)
+@Serializable data class CanvasSpec(val w: Int, val h: Int, val rid: String, val rw: Int, val rh: Int, val bg: Int = 0xFF101010.toInt())
+@Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long, /** LEGACY: selalu kosong setelah migrasi */ val groups: List<Grp> = emptyList(),
+    /** penanda timeline (waktu GLOBAL, dtk, terurut; selalu jatuh di batas frame). Tidak memengaruhi render / export. */
+    val markers: List<Double> = emptyList())
+@Serializable data class Asset(val id: String, val name: String, val kind: String, val path: String? = null, val thumb: String? = null, val dur: Double = 3.0, val w: Int = 0, val h: Int = 0, val hue: Int = 0)
+
+data class Settings(
+    val theme: String = "system", val motion: String = "expressive", val snap: Boolean = true,
+    val guides: Boolean = true, val haptics: Boolean = true, val fps: Int = 30, val loop: Boolean = false,
+)
+
+fun uid(p: String) = p + UUID.randomUUID().toString().take(6)
+
+const val GROUP = "group"
+/** guard kedalaman group bersarang */
+const val MAX_DEPTH = 16
+val Clip.isGroup: Boolean get() = type == GROUP
+/** panjang timeline dalam sebuah group = ujung anak terjauh */
+fun Clip.innerDur(): Double = children.maxOfOrNull { t -> t.clips.maxOfOrNull { it.start + it.dur } ?: 0.0 } ?: 0.0
+
+/* ================= audio: klip hanya-suara, gain, nada ================= */
+
+/** Klip audio murni (file audio, rekaman suara, atau audio hasil ekstrak): tidak punya gambar, tidak dirender di stage. */
+val Clip.isAudioOnly: Boolean get() = type == "media" && m?.kind == "audio"
+/** Klip yang menghasilkan suara (video atau audio). */
+val Clip.hasSound: Boolean get() = type == "media" && (m?.kind == "video" || m?.kind == "audio")
+
+private fun fadeShape(u: Double): Double = sin(u.coerceIn(0.0, 1.0) * PI / 2)   // daya sama: tidak ada "lubang" volume di tengah fade
+
+/** Gain akhir (0..2) klip di waktu lokal tl: volume dasar / keyframe x fade in x fade out; mute = 0. Dipakai mixer, export, dan gambar gelombang. */
+fun clipGain(c: Clip, tl: Double): Double {
+    if (c.au.mute) return 0.0
+    var g = evalProp(c, "v", tl).coerceAtLeast(0.0)
+    val d = c.dur
+    val fi = c.au.fi.coerceIn(0.0, d); val fo = c.au.fo.coerceIn(0.0, d)
+    if (fi > 1e-3 && tl < fi) g *= fadeShape(tl / fi)
+    if (fo > 1e-3 && tl > d - fo) g *= fadeShape((d - tl) / fo)
+    return g
+}
+
+/** Rasio nada akhir terhadap sumber: semiton, dan (mode kaset, keep = false) ikut speed. */
+fun pitchRatio(c: Clip): Double {
+    val semi = 2.0.pow(c.au.pit.coerceIn(-12.0, 12.0) / 12.0)
+    return if (c.au.keep) semi else semi * c.speed
+}
+
+/* ================= colors (hanya untuk palet konten/sample, BUKAN tema) ================= */
+
+fun oklch(l: Double, c: Double, hDeg: Double): Int {
+    val hr = Math.toRadians(hDeg); val a = c * cos(hr); val b = c * sin(hr)
+    val l_ = l + .3963377774 * a + .2158037573 * b
+    val m_ = l - .1055613458 * a - .0638541728 * b
+    val s_ = l - .0894841775 * a - 1.2914855480 * b
+    val l3 = l_ * l_ * l_; val m3 = m_ * m_ * m_; val s3 = s_ * s_ * s_
+    val r = 4.0767416621 * l3 - 3.3077115913 * m3 + .2309699292 * s3
+    val g = -1.2684380046 * l3 + 2.6097574011 * m3 - .3413193965 * s3
+    val bl = -.0041960863 * l3 - .7034186147 * m3 + 1.7076147010 * s3
+    fun gm(x: Double): Int { val v = if (x <= .0031308) 12.92 * x else 1.055 * x.coerceAtLeast(0.0).pow(1 / 2.4) - .055; return (v.coerceIn(0.0, 1.0) * 255).roundToInt() }
+    return (0xFF shl 24) or (gm(r) shl 16) or (gm(g) shl 8) or gm(bl)
+}
+
+val PAL: List<Int> = listOf(
+    oklch(.72, .19, 25.0), oklch(.82, .16, 75.0), oklch(.88, .17, 110.0), oklch(.78, .17, 150.0), oklch(.78, .12, 200.0),
+    oklch(.68, .17, 255.0), oklch(.66, .2, 295.0), oklch(.76, .19, 345.0), 0xFFFFFFFF.toInt(), 0xFF141414.toInt(),
+)
+
+/* ================= shapes (rumus polar dari JS) ================= */
+
+class ShapeDef(val name: String, val build: (Path) -> Unit, val starStroke: Boolean = false)
+
+private fun polar(n: Int, fn: (Double) -> Double): (Path) -> Unit = { p ->
+    for (i in 0 until n) {
+        val a = i.toDouble() / n * PI * 2; val r = fn(a)
+        val x = (cos(a) * r).toFloat(); val y = (sin(a) * r).toFloat()
+        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    }
+    p.close()
+}
+private val heartFn: (Path) -> Unit = { p ->
+    for (i in 0 until 90) {
+        val t = i / 90.0 * PI * 2
+        val x = (16 * sin(t).pow(3) * 2.7).toFloat()
+        val y = (-(13 * cos(t) - 5 * cos(2 * t) - 2 * cos(3 * t) - cos(4 * t)) * 2.7 + 4).toFloat()
+        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    }
+    p.close()
+}
+private val starFn: (Path) -> Unit = { p ->
+    for (i in 0 until 10) {
+        val a = -PI / 2 + i * PI / 5; val r = if (i % 2 == 1) 19.0 else 44.0
+        val x = (cos(a) * r).toFloat(); val y = (sin(a) * r).toFloat()
+        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    }
+    p.close()
+}
+val SHAPES: Map<String, ShapeDef> = linkedMapOf(
+    "square" to ShapeDef("Square", { it.addRoundRect(-42f, -42f, 42f, 42f, 14f, 14f, Path.Direction.CW) }),
+    "circle" to ShapeDef("Circle", { it.addCircle(0f, 0f, 44f, Path.Direction.CW) }),
+    "cookie" to ShapeDef("Cookie", polar(110) { a -> 38 + 5 * cos(9 * a) }),
+    "sunny" to ShapeDef("Sunny", polar(110) { a -> 35 + 9 * abs(cos(4 * a)).pow(.55) }),
+    "flower" to ShapeDef("Flower", polar(110) { a -> 26 + 19 * abs(cos(2.5 * a)) }),
+    "heart" to ShapeDef("Heart", heartFn),
+    "star" to ShapeDef("Star", starFn, starStroke = true),
+    "pill" to ShapeDef("Pill", { it.addRoundRect(-46f, -24f, 46f, 24f, 24f, 24f, Path.Direction.CW) }),
+)
+val LOADER_FNS: List<(Double) -> Double> = listOf(
+    { a -> 38 + 5 * cos(9 * a) }, { a -> 26 + 19 * abs(cos(2.5 * a)) },
+    { a -> 35 + 9 * abs(cos(4 * a)).pow(.55) }, { a -> 37 + 7 * cos(6 * a) },
+)
+
+/* ================= ratios & canvas ================= */
+
+data class Ratio(val id: String, val w: Int, val h: Int, val n: String, val u: String)
+val RATIOS = listOf(
+    Ratio("9:16", 9, 16, "Vertical", "Reels"), Ratio("16:9", 16, 9, "Landscape", "YouTube"), Ratio("1:1", 1, 1, "Square", "Posts"),
+    Ratio("4:5", 4, 5, "Portrait", "Feed"), Ratio("3:4", 3, 4, "Classic", "Photos"), Ratio("4:3", 4, 3, "Standard", "Slides"),
+    Ratio("21:9", 21, 9, "Cinema", "Wide"), Ratio("2:3", 2, 3, "Tall", "Pins"),
+)
+fun canvasSize(rw: Int, rh: Int) = if (rw >= rh) 1000 to (1000.0 * rh / rw).roundToInt() else (1000.0 * rw / rh).roundToInt() to 1000
+fun pxDims(rw: Int, rh: Int, s: Int = 1080): Pair<Int, Int> {
+    fun ev(n: Double) = ((n / 2).roundToInt() * 2)
+    return if (rw >= rh) ev(s.toDouble() * rw / rh) to s else s to ev(s.toDouble() * rh / rw)
+}
+
+/* ================= easing / eval (port apa adanya) ================= */
+
+fun bez(x1: Double, y1: Double, x2: Double, y2: Double, x: Double): Double {
+    if (x <= 0) return 0.0; if (x >= 1) return 1.0
+    var lo = 0.0; var hi = 1.0; var t = x
+    for (i in 0 until 22) {
+        val cx = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t
+        if (abs(cx - x) < 1e-5) break
+        if (cx < x) lo = t else hi = t
+        t = (lo + hi) / 2
+    }
+    return 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t
+}
+
+fun evalEase(e: Ease?, u0: Double): Double {
+    val u = u0.coerceIn(0.0, 1.0)
+    if (e == null || e.t == "bezier") { val p = e?.p ?: E_STD; return bez(p[0], p[1], p[2], p[3], u) }
+    when (e.t) {
+        "hold" -> return if (u >= 1) 1.0 else 0.0
+        "bounce" -> {
+            val n = 7.5625; val d = 2.75; var x = u
+            if (x < 1 / d) return n * x * x
+            if (x < 2 / d) { x -= 1.5 / d; return n * x * x + .75 }
+            if (x < 2.5 / d) { x -= 2.25 / d; return n * x * x + .9375 }
+            x -= 2.625 / d; return n * x * x + .984375
+        }
+        "spring" -> {
+            val z = e.z.coerceIn(.12, .95); if (u >= 1) return 1.0
+            val w = ln(1 / .004) / z; val wd = w * sqrt(1 - z * z)
+            return 1 - exp(-z * w * u) * (cos(wd * u) + (z * w / wd) * sin(wd * u))
+        }
+    }
+    return u
+}
+
+fun baseOf(c: Clip, k: String): Double = when (k) {
+    "x" -> c.base.x; "y" -> c.base.y; "s" -> c.base.s; "r" -> c.base.r; "o" -> c.base.o
+    "ar" -> c.base.ar; "skx" -> c.base.skx; "sky" -> c.base.sky
+    "ts" -> c.tx?.size ?: 0.0; "tw" -> c.tx?.weight ?: 0.0; "ss" -> c.sh?.size ?: 0.0; "sw" -> c.sh?.sw ?: 0.0
+    "cl" -> c.m?.cl ?: 0.0; "ct" -> c.m?.ct ?: 0.0; "cr" -> c.m?.cr ?: 0.0; "cb" -> c.m?.cb ?: 0.0; "cq" -> c.m?.cq ?: 0.0
+    "v" -> c.au.vol
+    else -> if (isEfxKey(k)) efxBase(c, k) else fxBase(c, k)
+}
+
+fun evalProp(c: Clip, k: String, tl: Double): Double {
+    val a = c.kf[k]; if (a.isNullOrEmpty()) return baseOf(c, k)
+    if (tl <= a[0].t) return a[0].v
+    val last = a.last(); if (tl >= last.t) return last.v
+    var i = 0; while (i < a.size - 2 && tl >= a[i + 1].t) i++
+    val p = a[i]; val q = a[i + 1]; val u = (tl - p.t) / (q.t - p.t)
+    return p.v + (q.v - p.v) * evalEase(p.ease, u)
+}
+
+data class Props(val x: Double, val y: Double, val s: Double, val r: Double, val o: Double, val ar: Double = 1.0, val skx: Double = 0.0, val sky: Double = 0.0)
+fun propsAt(c: Clip, tl: Double) = Props(evalProp(c, "x", tl), evalProp(c, "y", tl), evalProp(c, "s", tl), evalProp(c, "r", tl), evalProp(c, "o", tl),
+    evalProp(c, "ar", tl), evalProp(c, "skx", tl), evalProp(c, "sky", tl))
+
+val KP = listOf("x", "y", "s", "r", "o")
+/** Regangan & skew: keyable seperti KP, tetapi default-nya netral sehingga klip lama tidak punya key baru sampai disentuh. */
+val KS = listOf("ar", "skx", "sky")
+/** Properti crop (kiri, atas, kanan, bawah, sudut): keyable, jadi crop bisa dianimasikan seperti x/y/s/r/o. */
+val CK = listOf("cl", "ct", "cr", "cb", "cq")
+fun xpFor(c: Clip) = when (c.type) {
+    "text" -> listOf("ts", "tw"); "shape" -> listOf("ss", "sw")
+    "media" -> when (c.m?.kind) { null -> emptyList(); "audio" -> listOf("v"); "video" -> CK + fxKeys(c) + "v"; else -> CK + fxKeys(c) }
+    else -> emptyList()
+}
+/** Klip audio murni hanya punya satu properti animasi: volume ("v"). Klip lain: transform + ekstra (+ volume untuk video). */
+fun keyedProps(c: Clip) = if (c.isAudioOnly) xpFor(c) else KP + KS + xpFor(c) + efxKeys(c)
+fun valOf(c: Clip, k: String, tl: Double) = evalProp(c, k, tl)
+
+fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
+    "x" -> c.copy(base = c.base.copy(x = v)); "y" -> c.copy(base = c.base.copy(y = v))
+    "s" -> c.copy(base = c.base.copy(s = v)); "r" -> c.copy(base = c.base.copy(r = v)); "o" -> c.copy(base = c.base.copy(o = v))
+    "ar" -> c.copy(base = c.base.copy(ar = v)); "skx" -> c.copy(base = c.base.copy(skx = v)); "sky" -> c.copy(base = c.base.copy(sky = v))
+    "ts" -> c.copy(tx = c.tx?.copy(size = v)); "tw" -> c.copy(tx = c.tx?.copy(weight = v))
+    "ss" -> c.copy(sh = c.sh?.copy(size = v)); "sw" -> c.copy(sh = c.sh?.copy(sw = v))
+    "cl" -> c.copy(m = c.m?.copy(cl = v)); "ct" -> c.copy(m = c.m?.copy(ct = v)); "cr" -> c.copy(m = c.m?.copy(cr = v))
+    "cb" -> c.copy(m = c.m?.copy(cb = v)); "cq" -> c.copy(m = c.m?.copy(cq = v))
+    "v" -> c.copy(au = c.au.copy(vol = v))
+    else -> if (isEfxKey(k)) efxSetBase(c, k, v) else fxSetBase(c, k, v)
+}
+
+fun r3(v: Double) = (v * 1000).roundToInt() / 1000.0
+
+fun upsertKf(c: Clip, k: String, t: Double, v: Double): Clip {
+    val a = (c.kf[k] ?: emptyList()).toMutableList()
+    val i = a.indexOfFirst { abs(it.t - t) < .04 }
+    if (i >= 0) a[i] = a[i].copy(v = v) else { a.add(Kf(r3(t), v)); a.sortBy { it.t } }
+    return c.copy(kf = c.kf + (k to a))
+}
+
+/** Tombol Keyframe (pemicu manual): pasang satu key di waktu ini untuk semua properti (tanpa key tersembunyi di detik 0). Setelah ada key, klip "armed" dan perubahan berikutnya auto-key (lihat setPropAt). */
+fun keyAll(c0: Clip, tl2: Double): Clip {
+    var c = c0; val t = r3(tl2.coerceIn(0.0, c.dur))
+    keyedProps(c).forEach { k -> c = upsertKf(c, k, t, valOf(c, k, t)) }
+    return c
+}
+
+/* ---------- auto-keyframe ---------- */
+
+/** "Armed" = klip punya >= 1 keyframe di properti keyable mana pun. Diturunkan dari data (tanpa state tersimpan): hapus key terakhir -> otomatis tidak armed. */
+fun isArmed(c: Clip): Boolean = keyedProps(c).any { !c.kf[it].isNullOrEmpty() }
+fun isKeyable(c: Clip, k: String): Boolean = k in keyedProps(c)
+
+/** true bila perubahan properti ini HARUS ditolak: klip armed, properti keyable, tetapi playhead di luar rentang klip. */
+fun autoKeyBlocked(c: Clip, k: String, tNow: Double): Boolean {
+    if (!isArmed(c) || !isKeyable(c, k)) return false
+    val tl = tNow - c.start
+    return tl < -.001 || tl > c.dur + .001
+}
+
+/** Pasang key "snapshot" di waktu lokal t untuk SEMUA properti yang belum punya key di t (nilai yang sedang berlaku). Key yang sudah ada tidak disentuh. */
+private fun snapshotKeys(c0: Clip, t: Double): Clip {
+    var c = c0
+    for (k in keyedProps(c0)) if (kfNear(c, k, t) < 0) c = upsertKf(c, k, t, valOf(c, k, t))
+    return c
+}
+
+/**
+ * SATU fungsi murni untuk semua jalur ubah-nilai (stage, inspektur, multi-select, group):
+ *  - properti non-keyable, atau klip belum armed (belum punya key sama sekali) -> ubah nilai dasar (base), tidak ada key;
+ *  - klip armed + properti keyable -> auto-keyframe di playhead:
+ *      sudah ada key di t (toleransi .04 dtk, sama dengan upsertKf) -> perbarui key itu;
+ *      belum ada -> buat snapshot di t untuk semua keyedProps (nilai yang berlaku), lalu terapkan perubahan.
+ *  - klip armed tapi playhead di luar rentang klip -> klip dikembalikan apa adanya (pemanggil memberi toast; lihat autoKeyBlocked).
+ * Satu gestur = satu key: update berikutnya di playhead yang sama menemukan key tadi dan hanya memperbaruinya.
+ */
+fun setPropAt(c: Clip, k: String, v: Double, tNow: Double): Clip {
+    if (!isKeyable(c, k) || !isArmed(c)) return setBase(c, k, v)
+    val tl = tNow - c.start
+    if (tl < -.001 || tl > c.dur + .001) return c
+    val t = r3(tl.coerceIn(0.0, c.dur))
+    val seeded = seedKeys(c, k)
+    val base = if (kfNear(seeded, k, t) >= 0) seeded else snapshotKeys(seeded, t)
+    return upsertKf(base, k, t, v)
+}
+
+/**
+ * Klip armed (mis. proyek lama, atau properti baru seperti crop) yang properti `k`-nya belum punya key sama sekali: pasang key bernilai base di
+ * SEMUA waktu key yang sudah ada, supaya perubahan pertama di playhead menjadi animasi yang benar (bukan nilai tetap sejak detik 0).
+ */
+private fun seedKeys(c0: Clip, k: String): Clip {
+    if (!c0.kf[k].isNullOrEmpty()) return c0
+    val b = baseOf(c0, k); var c = c0
+    for (t in kfTimes(c0)) c = upsertKf(c, k, t, b)
+    return c
+}
+
+fun kfNear(c: Clip, k: String, tl: Double) = (c.kf[k] ?: emptyList()).indexOfFirst { abs(it.t - tl) < .04 }
+
+fun toggleKeyProp(c: Clip, k: String, tl2: Double): Clip {
+    val a = (c.kf[k] ?: emptyList()).toMutableList(); val i = kfNear(c, k, tl2)
+    return if (i >= 0) { val v = a[i].v; a.removeAt(i); val cc = c.copy(kf = c.kf + (k to a)); if (a.isEmpty()) setBase(cc, k, v) else cc }
+    else upsertKf(c, k, tl2.coerceIn(0.0, c.dur), valOf(c, k, tl2))
+}
+
+fun keyHere(c0: Clip, tNow: Double): Clip {
+    val t = (tNow - c0.start).coerceIn(0.0, c0.dur)
+    val k0 = keyedProps(c0).first()
+    if (!c0.kf[k0].isNullOrEmpty() && c0.kf[k0]!!.any { abs(it.t - t) < .04 }) {
+        var c = c0
+        keyedProps(c0).forEach { k ->
+            val a = (c.kf[k] ?: emptyList()).toMutableList(); val i = a.indexOfFirst { abs(it.t - t) < .04 }
+            if (i >= 0) { val v = a[i].v; a.removeAt(i); c = c.copy(kf = c.kf + (k to a)); if (a.isEmpty()) c = setBase(c, k, v) }
+        }
+        return c
+    }
+    return keyAll(c0, t)
+}
+
+/** Semua waktu key (lokal klip), TERMASUK key yang jatuh di luar 0..dur (tersimpan setelah trim; muncul lagi bila klip dipanjangkan). */
+fun kfTimes(c: Clip): List<Double> = c.kf.values.flatten().map { r3(it.t) }.distinct().sorted()
+
+/** Hanya key yang terlihat (0..dur): untuk tampilan, hit-test, navigasi prev/next, dan drag. */
+fun kfTimesVisible(c: Clip): List<Double> = kfTimes(c).filter { it >= -.0015 && it <= c.dur + .0015 }
+
+/** Geser waktu lokal semua key sebesar d detik (urutan terjaga). Dipakai trim kiri: d = startLama - startBaru -> waktu ABSOLUT key tidak berubah. */
+fun shiftKf(kf: Map<String, List<Kf>>, d: Double): Map<String, List<Kf>> =
+    if (abs(d) < 1e-9) kf else kf.mapValues { (_, l) -> l.map { it.copy(t = r3(it.t + d)) } }
+
+/**
+ * Batas geser aman untuk sekelompok key (waktu `ts`): tetap di dalam klip dan TIDAK melewati / menimpa key lain
+ * (jarak minimal .05 dtk), jadi urutan key di semua properti selalu terjaga.
+ */
+fun clampKfDelta(c: Clip, ts: List<Double>, d: Double): Double {
+    if (ts.isEmpty()) return 0.0
+    val a = ts.min(); val z = ts.max()
+    val others = kfTimesVisible(c).filter { o -> ts.none { abs(it - o) < .0015 } }
+    val prev = others.lastOrNull { it < a - .0015 }; val next = others.firstOrNull { it > z + .0015 }
+    val lo = (prev?.let { it + .05 } ?: 0.0) - a; val hi = (next?.let { it - .05 } ?: c.dur) - z
+    return if (lo > hi) 0.0 else d.coerceIn(lo, hi)
+}
+
+/** Geser semua key yang waktunya ada di `ts` (di semua properti) sebesar `d` detik. Nilai & easing key ikut pindah apa adanya. */
+fun moveKfGroup(c: Clip, ts: List<Double>, d: Double): Clip {
+    if (abs(d) < 1e-6 || ts.isEmpty()) return c
+    return c.copy(kf = c.kf.mapValues { (_, list) ->
+        list.map { k -> if (ts.any { abs(it - k.t) < .0015 }) k.copy(t = r3(k.t + d)) else k }.sortedBy { it.t }
+    })
+}
+
+/* ================= transitions ================= */
+
+sealed interface TrClip
+data class Circ(val pct: Double) : TrClip
+data class Inset(val top: Double, val right: Double, val bottom: Double, val left: Double, val roundPct: Double) : TrClip
+class Fx(var dx: Double = 0.0, var dy: Double = 0.0, var dr: Double = 0.0, var sm: Double = 1.0, var clip: TrClip? = null)
+
+val TRANS = listOf("slide" to "Slide", "push" to "Push", "expand" to "Expand", "iris" to "Iris", "wipe" to "Wipe", "spin" to "Spin", "zoom" to "Zoom")
+private fun lerpD(a: Double, b: Double, t: Double) = a + (b - a) * t
+
+fun trFx(type: String, p: Double, role: String, cw: Double): Fx {
+    val q = p.coerceIn(0.0, 1.0); val e = bez(.2, 0.0, 0.0, 1.0, q); val o = Fx()
+    if (role == "in") when (type) {
+        "slide", "push" -> o.dx = (1 - e) * cw
+        "iris" -> o.clip = Circ(e * 75)
+        "wipe" -> o.clip = Inset(0.0, (1 - e) * 100, 0.0, 0.0, 0.0)
+        "expand" -> { val ee = bez(.34, 1.35, .64, 1.0, q); val i = max(0.0, (1 - ee) * 42); o.clip = Inset(i, i, i, i, max(0.0, (1 - ee) * 50)) }
+        "spin" -> { o.dr = (1 - e) * -100; o.sm = max(.001, e); o.clip = Circ(e * 75) }
+        "zoom" -> { o.sm = lerpD(.3, 1.0, e); o.clip = Circ(e * 75) }
+    } else when (type) {
+        "slide" -> o.dx = -e * cw * .3
+        "push" -> o.dx = -e * cw
+        "spin" -> { o.dr = e * 100; o.sm = max(.001, 1 - e * .7) }
+        "zoom" -> o.sm = 1 + e * .2
+    }
+    return o
+}
+
+/* ================= project ops (pure) ================= */
+
+fun Project.dur(): Double = tracks.maxOfOrNull { t -> t.clips.maxOfOrNull { it.start + it.dur } ?: 0.0 } ?: 0.0
+/** `ti`/`ci` = indeks di baris container; `path` = id group dari akar ke container klip ini (kosong = akar). */
+data class Found(val ti: Int, val ci: Int, val c: Clip, val path: List<String> = emptyList())
+
+private fun findIn(rows: List<Track>, id: String, path: List<String>): Found? {
+    for (ti in rows.indices) { val cl = rows[ti].clips; for (ci in cl.indices) if (cl[ci].id == id) return Found(ti, ci, cl[ci], path) }
+    if (path.size >= MAX_DEPTH) return null
+    for (t in rows) for (c in t.clips) if (c.type == GROUP) { val r = findIn(c.children, id, path + c.id); if (r != null) return r }
+    return null
+}
+/** Cari klip (atau group) di level mana pun. */
+fun Project.find(id: String): Found? = findIn(tracks, id, emptyList())
+
+/** Baris container untuk scope (daftar id group dari akar). null bila ada group di scope yang sudah tidak ada. */
+fun Project.rowsAtOrNull(scope: List<String>): List<Track>? {
+    var rows = tracks
+    for (id in scope) { rows = rows.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id && it.type == GROUP } }?.children ?: return null }
+    return rows
+}
+fun Project.rowsAt(scope: List<String>): List<Track> = rowsAtOrNull(scope) ?: emptyList()
+/** Ganti baris container scope. Scope tak valid -> project apa adanya. */
+fun Project.withRowsAt(scope: List<String>, rows: List<Track>): Project {
+    if (scope.isEmpty()) return copy(tracks = rows)
+    fun go(cur: List<Track>, i: Int): List<Track> = cur.map { t -> t.copy(clips = t.clips.map { c ->
+        if (c.id == scope[i] && c.type == GROUP) (if (i == scope.size - 1) c.copy(children = rows) else c.copy(children = go(c.children, i + 1))) else c }) }
+    return copy(tracks = go(tracks, 0))
+}
+/** Group di scope (yang terdalam), atau null untuk akar. */
+fun Project.groupAt(scope: List<String>): Clip? = scope.lastOrNull()?.let { find(it)?.c }
+
+private fun mapRows(rows: List<Track>, id: String, f: (Clip) -> Clip): List<Track> = rows.map { t -> t.copy(clips = t.clips.map { c0 ->
+    val c = if (c0.id == id) f(c0) else c0
+    if (c.type == GROUP && c.children.isNotEmpty()) c.copy(children = mapRows(c.children, id, f)) else c
+}) }
+/** Ubah satu klip / group di level mana pun. */
+fun Project.mapClip(id: String, f: (Clip) -> Clip) = copy(tracks = mapRows(tracks, id, f))
+fun adj(a: Clip, b: Clip) = abs(a.start + a.dur - b.start) < .02
+
+/**
+ * Posisi baru klip-klip sesudah klip yang ujungnya pindah dari [oldEnd] ke [newEnd] (satu baris, urut start).
+ * Rantai yang MENEMPEL ikut maju / mundur; klip yang sudah berjarak tetap di tempat, kecuali tertabrak.
+ */
+fun rippleStarts(follow: List<Clip>, oldEnd: Double, newEnd: Double): List<Double> {
+    var was = oldEnd; var end = newEnd; var attached = true
+    return follow.map { o ->
+        attached = attached && abs(o.start - was) < .02
+        val s = r3(if (attached) end else max(o.start, end))
+        was = o.start + o.dur; end = s + o.dur
+        s
+    }
+}
+
+/** Normalisasi satu level (rekursif ke dalam group): urut start, transisi hanya pada sambungan, buang baris kosong & group tanpa anak. */
+fun normRows(rows: List<Track>, depth: Int = 0): List<Track> = rows.map { t ->
+    val cl0 = t.clips.map { c -> if (c.type == GROUP && depth < MAX_DEPTH) c.copy(children = normRows(c.children, depth + 1)) else c }
+        .filter { !(it.type == GROUP && it.children.isEmpty()) }.sortedBy { it.start }
+    t.copy(clips = cl0.mapIndexed { i, c ->
+        val tr = c.trans
+        if (tr == null) c else if (!(i > 0 && adj(cl0[i - 1], c))) c.copy(trans = null)
+        else { val mx = min(cl0[i - 1].dur, c.dur); if (tr.dur > mx) c.copy(trans = tr.copy(dur = r3(mx))) else c }
+    })
+}.filter { it.clips.isNotEmpty() }
+
+fun sortNorm(p: Project): Project = p.copy(tracks = normRows(p.tracks))
+
+/* ================= media: kotak berasio asli + crop ================= */
+
+/** Media berasio ASLI: kotak lokal = rasio file (bukan rasio kanvas). */
+fun isNative(m: MediaRef) = m.fit == "native" && m.w > 0 && m.h > 0
+
+/** Kotak lokal media (sebelum skala klip). Native: rasio asli, muat (contain) di kanvas pada skala 100%. Lainnya (sample / format lama): seukuran kanvas. */
+fun mediaBox(m: MediaRef, W: Float, H: Float): Pair<Float, Float> {
+    if (!isNative(m)) return W to H
+    val k = min(W / m.w, H / m.h); return (m.w * k) to (m.h * k)
+}
+
+/** Lebar / tinggi minimum bingkai crop (pecahan kotak media). */
+const val CROP_MIN = .04
+
+/** Jepit crop supaya bingkai selalu punya luas (kiri+kanan, atas+bawah <= 1 - CROP_MIN). Hasil: [l, t, r, b, q]. */
+fun normCrop(l: Double, t: Double, r: Double, b: Double, q: Double): DoubleArray {
+    var a = l.coerceIn(0.0, 1 - CROP_MIN); var c = r.coerceIn(0.0, 1 - CROP_MIN)
+    if (a + c > 1 - CROP_MIN) { val f = (1 - CROP_MIN) / (a + c); a *= f; c *= f }
+    var d = t.coerceIn(0.0, 1 - CROP_MIN); var e = b.coerceIn(0.0, 1 - CROP_MIN)
+    if (d + e > 1 - CROP_MIN) { val f = (1 - CROP_MIN) / (d + e); d *= f; e *= f }
+    return doubleArrayOf(a, d, c, e, q.coerceIn(0.0, 1.0))
+}
+
+/** Crop klip media di waktu lokal tl: [l, t, r, b, q], atau null bila tidak ada crop sama sekali (jalur cepat). */
+fun cropAt(c: Clip, tl: Double): DoubleArray? {
+    val m = c.m ?: return null; if (m.kind == "audio") return null
+    val l = evalProp(c, "cl", tl); val t = evalProp(c, "ct", tl); val r = evalProp(c, "cr", tl); val b = evalProp(c, "cb", tl); val q = evalProp(c, "cq", tl)
+    if (l < 1e-4 && t < 1e-4 && r < 1e-4 && b < 1e-4 && q < 1e-4) return null
+    return normCrop(l, t, r, b, q)
+}
+
+/** Bingkai crop di ruang lokal layer (pusat kotak = 0,0): out = [kiri, atas, kanan, bawah, radius sudut]. cp null = kotak penuh. */
+fun cropLocalInto(cp: DoubleArray?, bw: Float, bh: Float, out: FloatArray) {
+    if (cp == null) { out[0] = -bw / 2; out[1] = -bh / 2; out[2] = bw / 2; out[3] = bh / 2; out[4] = 0f; return }
+    out[0] = -bw / 2 + (cp[0] * bw).toFloat(); out[1] = -bh / 2 + (cp[1] * bh).toFloat()
+    out[2] = bw / 2 - (cp[2] * bw).toFloat(); out[3] = bh / 2 - (cp[3] * bh).toFloat()
+    out[4] = (cp[4] * min(out[2] - out[0], out[3] - out[1]) / 2).toFloat().coerceAtLeast(0f)
+}
+
+private fun anyClip(rows: List<Track>, f: (Clip) -> Boolean): Boolean = rows.any { t -> t.clips.any { c -> f(c) || (c.type == GROUP && anyClip(c.children, f)) } }
+private fun legacyMedia(c: Clip): Boolean { val m = c.m; return c.type == "media" && m != null && (m.fit == "cover" || m.fit == "contain") && m.w > 0 && m.h > 0 && m.kind != "sample" }
+fun needsMediaMigration(p: Project): Boolean = anyClip(p.tracks, ::legacyMedia)
+
+/**
+ * Migrasi sekali: media format lama (kotak = kanvas, fit cover / contain) jadi media berasio asli. Tampilan IDENTIK pada kanvas saat migrasi:
+ *  - contain: kotak native = isi, tanpa perubahan lain;
+ *  - cover: skala dikali f = kmax/kmin (base + semua key), bagian yang tadinya terpotong kanvas jadi crop simetris, anchor dibagi f.
+ */
+fun migrateMediaNative(p: Project): Project {
+    if (!needsMediaMigration(p)) return p
+    val W = p.canvas.w.toDouble(); val H = p.canvas.h.toDouble()
+    fun mig(c: Clip): Clip {
+        if (c.type == GROUP) return c.copy(children = c.children.map { t -> t.copy(clips = t.clips.map { mig(it) }) })
+        if (!legacyMedia(c)) return c
+        val m = c.m!!; val kx = W / m.w; val ky = H / m.h; val kmin = min(kx, ky); val kmax = max(kx, ky)
+        var out = c.copy(m = m.copy(fit = "native"))
+        if (m.fit == "cover" && kmax > kmin * 1.0005) {
+            val f = kmax / kmin
+            val cw = (1 - W / (m.w * kmax)).coerceAtLeast(0.0) / 2; val ch = (1 - H / (m.h * kmax)).coerceAtLeast(0.0) / 2
+            out = out.copy(
+                base = out.base.copy(s = out.base.s * f), ax = out.ax / f, ay = out.ay / f,
+                kf = if (out.kf.containsKey("s")) out.kf + ("s" to out.kf["s"]!!.map { it.copy(v = it.v * f) }) else out.kf,
+                m = out.m!!.copy(cl = cw, cr = cw, ct = ch, cb = ch),
+            )
+        }
+        return out
+    }
+    return p.copy(tracks = p.tracks.map { t -> t.copy(clips = t.clips.map { mig(it) }) })
+}
+
+fun fitsIn(t: Track, c: Clip, s: Double) = t.clips.all { it.id == c.id || s + c.dur <= it.start + .001 || s >= it.start + it.dur - .001 }
+
+fun placeNew(p: Project, c: Clip, mode: String, scope: List<String> = emptyList()): Project {
+    val rows = p.rowsAt(scope)
+    val idx = rows.indices.toList(); val order = if (mode == "overlay") idx else idx.reversed()
+    for (i in order) if (fitsIn(rows[i], c, c.start)) {
+        return p.withRowsAt(scope, rows.mapIndexed { j, t -> if (j == i) t.copy(clips = t.clips + c) else t })
+    }
+    return p.withRowsAt(scope, listOf(Track(uid("t"), listOf(c))) + rows)
+}
+
+/* ================= drop klip antar-baris (murni, bekerja pada daftar baris generik) ================= */
+
+/** Zona vertikal jari: tengah sebuah baris (`below` = jari di separuh bawah, menentukan sisi baris baru bila tidak muat) atau batas antar baris (sisipkan di indeks `at`, 0..n). */
+sealed interface DZone
+data class DRow(val ti: Int, val below: Boolean = false) : DZone
+data class DGap(val at: Int) : DZone
+
+/** Keputusan drop. Pratinjau (DropSlot, Lane) dan [dropClip] memakai keputusan yang SAMA. */
+sealed interface Drop { val start: Double }
+/** mendarat di baris `ti` pada `start` (rentang kosong) */
+data class Free(val ti: Int, override val start: Double) : Drop
+/** tukar: klip yang tertimpa di baris `ti` pindah ke baris asal pada waktunya sendiri */
+data class Swap(val ti: Int, override val start: Double) : Drop
+/** baris baru, disisipkan di indeks `at` (sebelum baris yang sekarang berindeks `at`), berisi klip ini saja */
+data class NewRow(val at: Int, override val start: Double) : Drop
+
+/** kunci target (jenis + baris) untuk haptik tick saat target pindah; waktu `start` sengaja tidak ikut */
+fun Drop.slotKey(): Int = when (this) { is Free -> ti * 4; is Swap -> ti * 4 + 1; is NewRow -> at * 4 + 2 }
+
+/**
+ * Jari (`ry` dp, 0 = tepi atas baris pertama; baris i menempati ry in [i*pitch, i*pitch+52]) -> zona.
+ * Zona batas antar-baris sempit di antara baris; di atas baris pertama dan di bawah baris terakhir lebih lapang.
+ * Histeresis: zona yang sedang aktif sedikit melebar, jadi tidak berkedip di perbatasan.
+ */
+fun dropZone(ry: Float, n: Int, pitch: Float, prev: DZone?): DZone {
+    if (n <= 0) return DGap(0)
+    val hys = 5f
+    fun half(k: Int): Float {
+        val base = if (k == 0 || k == n) 14f else 10f
+        return when {
+            prev is DGap && prev.at == k -> base + hys
+            prev is DRow && (prev.ti == k || prev.ti == k - 1) -> base - hys
+            else -> base
+        }
+    }
+    for (k in 0..n) {
+        val b = k * pitch - 4f; val h = half(k)
+        val inside = if (k == 0) ry < b + h else if (k == n) ry > b - h else abs(ry - b) < h
+        if (inside) return DGap(k)
+    }
+    val i = floor(ry / pitch).toInt().coerceIn(0, n - 1)
+    val c = i * pitch + 26f
+    val below = if (prev is DRow && prev.ti == i) (if (prev.below) ry > c - 6f else ry > c + 6f) else ry > c
+    return DRow(i, below)
+}
+
+private fun overlapsSpan(o: Clip, s: Double, e: Double) = !(e <= o.start + .001 || s >= o.start + o.dur - .001)
+
+/** klip di baris `ti` yang akan tertimpa `clip` bila diletakkan di `start` (tanpa klip itu sendiri) */
+fun dropHits(rows: List<Track>, clip: Clip, ti: Int, start: Double): List<Clip> =
+    rows.getOrNull(ti)?.clips?.filter { it.id != clip.id && overlapsSpan(it, start, start + clip.dur) } ?: emptyList()
+
+private fun resolveRowDrop(rows: List<Track>, clip: Clip, src: Int, zone: DRow, start: Double): Drop {
+    val ti = zone.ti.coerceIn(0, max(0, rows.size - 1))
+    val tr = rows.getOrNull(ti) ?: return NewRow(0, start)
+    if (fitsIn(tr, clip, start)) return Free(ti, start)
+    val beside = NewRow(if (zone.below) ti + 1 else ti, start)
+    if (src !in rows.indices || src == ti) return beside
+    val hit = dropHits(rows, clip, ti, start)
+    val rest = rows[src].clips.filter { it.id != clip.id }
+    val fits = hit.all { o -> rest.all { x -> o.start + o.dur <= x.start + .001 || o.start >= x.start + x.dur - .001 } }
+    return if (hit.isNotEmpty() && fits) Swap(ti, start) else beside
+}
+
+/**
+ * SATU-satunya pengambil keputusan drop. `src` = indeks baris asal klip di `rows` (-1 bila klip datang dari luar daftar ini).
+ *  - zona batas        -> NewRow (kecuali klip sendirian di baris asal dan batasnya menempel baris itu: tetap Free di sana);
+ *  - tengah, kosong    -> Free;
+ *  - tengah, terisi    -> Swap bila yang tertimpa muat di baris asal, kalau tidak NewRow di sebelah baris tujuan (tidak pernah menukar seluruh baris).
+ */
+fun resolveDrop(rows: List<Track>, clip: Clip, src: Int, zone: DZone, start0: Double): Drop {
+    val start = r3(max(0.0, start0))
+    return when (zone) {
+        is DGap -> {
+            val alone = src in rows.indices && rows[src].clips.all { it.id == clip.id }
+            if (alone && (zone.at == src || zone.at == src + 1)) Free(src, start) else NewRow(zone.at.coerceIn(0, rows.size), start)
+        }
+        is DRow -> resolveRowDrop(rows, clip, src, zone, start)
+    }
+}
+
+/** Terapkan keputusan ke daftar baris. Baris asal yang kosong dibiarkan (dibuang sortNorm saat commit); indeks NewRow = indeks SEBELUM klip dicabut. */
+fun applyDrop(rows: List<Track>, id: String, d: Drop): List<Track> {
+    val src = rows.indexOfFirst { r -> r.clips.any { it.id == id } }
+    val c0 = rows.getOrNull(src)?.clips?.firstOrNull { it.id == id } ?: return rows
+    val c = c0.copy(start = r3(d.start))
+    return when (d) {
+        is Free -> rows.mapIndexed { i, t ->
+            if (i == d.ti) t.copy(clips = t.clips.filter { it.id != id } + c)
+            else if (i == src) t.copy(clips = t.clips.filter { it.id != id }) else t
+        }
+        is Swap -> {
+            val hit = dropHits(rows, c0, d.ti, c.start)
+            rows.mapIndexed { i, t ->
+                if (i == d.ti) t.copy(clips = t.clips.filter { o -> hit.none { it.id == o.id } } + c)
+                else if (i == src) t.copy(clips = t.clips.filter { it.id != id } + hit) else t
+            }
+        }
+        is NewRow -> {
+            val nt = Track(uid("t"), listOf(c)); val at = d.at.coerceIn(0, rows.size)
+            val ins = rows.toMutableList(); ins.add(at, nt)
+            ins.map { t -> if (t.id == nt.id) t else t.copy(clips = t.clips.filter { it.id != id }) }
+        }
+    }
+}
+
+fun dropClip(p: Project, id: String, d: Drop, scope: List<String> = emptyList()): Project {
+    // transisi milik SAMBUNGAN, bukan klip: bila klip di depannya berganti, transisinya tidak ikut terbawa ke pasangan baru
+    fun partners(rows: List<Track>): Map<String, String> = buildMap {
+        for (r in rows) { val cl = r.clips.sortedBy { it.start }; for (i in 1 until cl.size) if (adj(cl[i - 1], cl[i])) put(cl[i].id, cl[i - 1].id) }
+    }
+    val rows = p.rowsAt(scope); val next = applyDrop(rows, id, d); val a = partners(rows); val b = partners(next)
+    return p.withRowsAt(scope, next.map { t -> t.copy(clips = t.clips.map { if (it.trans != null && a[it.id] != b[it.id]) it.copy(trans = null) else it }) })
+}
+
+/** Salinan dalam: id baru untuk klip dan semua anak di semua level (baris dalam juga dapat id baru). */
+fun deepCopy(c: Clip): Clip = c.copy(id = uid("c"), children = c.children.map { t -> Track(uid("t"), t.clips.map { deepCopy(it) }) })
+
+/** `t` = waktu container (scope), bukan waktu global. */
+fun splitClip(p: Project, t: Double, selId: String?, scope: List<String> = emptyList()): Pair<Project, String>? {
+    val rows = p.rowsAtOrNull(scope) ?: return null
+    fun ok(c: Clip) = t > c.start + .1 && t < c.start + c.dur - .1
+    var fti = -1; var fci = -1
+    if (selId != null) for (ti in rows.indices) { val ci = rows[ti].clips.indexOfFirst { it.id == selId }; if (ci >= 0 && ok(rows[ti].clips[ci])) { fti = ti; fci = ci } }
+    if (fti < 0) for (ti in rows.indices) { val ci = rows[ti].clips.indexOfFirst { ok(it) }; if (ci >= 0) { fti = ti; fci = ci; break } }
+    if (fti < 0) return null
+    val c = rows[fti].clips[fci]; val cut = t - c.start
+    val lk = mutableMapOf<String, List<Kf>>(); val rk = mutableMapOf<String, List<Kf>>()
+    for ((k, arr) in c.kf) {
+        if (arr.isEmpty()) { lk[k] = arr; rk[k] = arr; continue }
+        val v = evalProp(c, k, cut); val seg = arr.filter { it.t <= cut + .001 }; val eC = seg.lastOrNull()?.ease ?: Ease()
+        lk[k] = arr.filter { it.t < cut - .001 } + Kf(r3(cut), v)
+        rk[k] = listOf(Kf(0.0, v, eC)) + arr.filter { it.t > cut + .001 }.map { it.copy(t = r3(it.t - cut)) }
+    }
+    val left = c.copy(dur = r3(cut), kf = lk, au = c.au.copy(fo = 0.0))
+    val base = if (c.type == GROUP) deepCopy(c) else c.copy(id = uid("c"))
+    val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = if (c.type == "media" || c.type == GROUP) c.inn + cut * c.speed else c.inn, kf = rk, au = c.au.copy(fi = 0.0))
+    val nr = rows.mapIndexed { i, tk -> if (i != fti) tk else tk.copy(clips = tk.clips.flatMap { if (it.id == c.id) listOf(left, right) else listOf(it) }) }
+    return p.withRowsAt(scope, nr) to right.id
+}
+
+/**
+ * Tambah media di playhead (waktu container `t0`).
+ *  - `targetId` null (tidak ada klip yang sengaja dipilih): media masuk ke BARIS BARU PALING ATAS, klip lain tidak disentuh.
+ *  - `targetId` = klip media yang dipilih user: media DISISIPKAN di baris klip itu. Playhead di dalam klip -> klip dibelah dua, media masuk di tengah;
+ *    playhead di tepi klip -> media masuk tepat di tepi itu. Klip sesudahnya bergeser (ripple) bila bertabrakan.
+ */
+fun insertAtPlayhead(p: Project, list: List<Asset>, t0: Double, scope: List<String> = emptyList(), targetId: String? = null): Pair<Project, String?> {
+    if (list.isEmpty()) return p to null
+    var t = r3(max(0.0, t0)); val clips = list.map { cMedia(it, 0.0) }; val total = clips.sumOf { it.dur }
+    val rows0 = p.rowsAt(scope)
+    val ti0 = if (targetId == null) -1 else rows0.indexOfFirst { r -> r.clips.any { it.id == targetId } }
+    val target = if (ti0 >= 0) rows0[ti0].clips.first { it.id == targetId } else null
+    if (target == null) {
+        var cursor = t
+        val placed = clips.map { c -> c.copy(start = r3(cursor)).also { cursor += c.dur } }
+        return p.withRowsAt(scope, listOf(Track(uid("t"), placed)) + rows0) to placed.last().id
+    }
+    var pr = p
+    val end = target.start + target.dur
+    if (t > target.start + .1 && t < end - .1) { val r = splitClip(pr, t, target.id, scope); if (r != null) pr = r.first }
+    else t = r3(if (abs(t - target.start) <= abs(t - end)) target.start else end)
+    val rows = pr.rowsAt(scope); val ti = rows.indexOfFirst { r -> r.clips.any { it.id == target.id } }.takeIf { it >= 0 } ?: ti0
+    val tr = rows[ti]
+    val shift = tr.clips.any { it.start + it.dur > t + .001 && it.start < t + total - .001 }
+    val moved = tr.clips.map { if (shift && it.start >= t - .001) it.copy(start = r3(it.start + total)) else it }
+    var cursor = t; val placed = clips.map { c -> c.copy(start = r3(cursor)).also { cursor += c.dur } }
+    return sortNorm(pr.withRowsAt(scope, rows.mapIndexed { i, k -> if (i == ti) k.copy(clips = moved + placed) else k })) to placed.last().id
+}
+
+fun fmtTc(t0: Double, fps: Int): String {
+    val f = fps.coerceAtLeast(1); val n = Math.round(max(0.0, t0) * f).toInt(); val s = n / f
+    return pad2(s / 60) + ":" + pad2(s % 60) + ":" + pad2(n % f)
+}
+
+fun dupClip(p: Project, id: String, scope: List<String> = emptyList()): Pair<Project, String>? {
+    val rows = p.rowsAtOrNull(scope) ?: return null
+    val ti = rows.indexOfFirst { r -> r.clips.any { it.id == id } }; if (ti < 0) return null
+    val src = rows[ti].clips.first { it.id == id }; val end = src.start + src.dur
+    val c = deepCopy(src).copy(trans = null, start = end)
+    val nr = if (!fitsIn(rows[ti], c, end)) listOf(Track(uid("t"), listOf(c.copy(start = src.start)))) + rows
+    else rows.mapIndexed { i, t -> if (i == ti) t.copy(clips = t.clips + c) else t }
+    return sortNorm(p.withRowsAt(scope, nr)) to c.id
+}
+
+/* ================= audio: tempat, ekstrak, rekam ================= */
+
+/** Klip audio: baris yang seluruhnya audio dan muat; bila tidak ada, baris baru PALING BAWAH (urutan layer visual tidak berubah). */
+fun placeAudio(p: Project, c: Clip, scope: List<String> = emptyList()): Project {
+    val rows = p.rowsAt(scope)
+    val i = rows.indexOfLast { r -> r.clips.isNotEmpty() && r.clips.all { it.isAudioOnly } && fitsIn(r, c, c.start) }
+    val nr = if (i >= 0) rows.mapIndexed { j, t -> if (j == i) t.copy(clips = t.clips + c) else t } else rows + Track(uid("t"), listOf(c))
+    return sortNorm(p.withRowsAt(scope, nr))
+}
+
+/** Aset audio baru di waktu container `start`. */
+fun cAudio(a: Asset, start: Double): Clip = cMedia(a, start)
+
+/**
+ * Ekstrak suara dari klip video: klip audio baru (sumber, waktu, speed, volume, fade, nada sama) di baris audio, klip video dibisukan
+ * supaya suara tidak ganda. null bila klip bukan video / sumbernya hilang.
+ */
+fun extractAudio(p: Project, id: String): Pair<Project, String>? {
+    val f = p.find(id) ?: return null; val src = f.c; val m = src.m ?: return null
+    if (src.type != "media" || m.kind != "video" || m.path == null) return null
+    val a = src.copy(
+        id = uid("c"), name = src.name.ifBlank { "Clip" } + " · Audio", trans = null, base = Base(), ax = 0.0, ay = 0.0, hidden = false, locked = false,
+        kf = src.kf.filterKeys { it == "v" }, au = src.au.copy(mute = false), fx = null, efx = emptyList(), bm = "normal",
+        m = m.copy(kind = "audio", thumb = null, w = 0, h = 0, fit = "cover", cl = 0.0, ct = 0.0, cr = 0.0, cb = 0.0, cq = 0.0),
+    )
+    val q = p.mapClip(id) { it.copy(au = it.au.copy(mute = true)) }
+    return placeAudio(q, a, f.path) to a.id
+}
+
+/* ================= factories & seeds ================= */
+
+fun baseClip(type: String, name: String, start: Double, dur: Double) = Clip(uid("c"), type, name, start, dur)
+fun mediaOf(a: Asset) = MediaRef(a.kind, a.path, a.thumb, a.hue, a.name, if (a.kind == "image") 3600.0 else a.dur, a.w, a.h,
+    fit = if (a.w > 0 && a.h > 0 && a.kind != "sample") "native" else "cover")
+fun cMedia(a: Asset, start: Double, dur: Double? = null) = baseClip("media", a.name, start, dur ?: a.dur).copy(m = mediaOf(a))
+fun cText(text: String, start: Double, dur: Double) = baseClip("text", "Text", start, dur).copy(tx = TextSpec(text))
+fun cShape(shape: String, start: Double, dur: Double) = baseClip("shape", SHAPES[shape]!!.name, start, dur).copy(sh = ShapeSpec(shape, PAL[5]))
+fun withKf(c: Clip, k: String, pts: List<Pair<Double, Double>>, ease: Ease = Ease()) = c.copy(kf = c.kf + (k to pts.map { Kf(it.first, it.second, ease) }))
+
+val SAMPLES: List<Asset> = listOf(
+    Triple("Sunrise", 55, 6), Triple("Lagoon", 205, 6), Triple("Orchard", 140, 5), Triple("Neon", 335, 5),
+    Triple("Dusk", 285, 7), Triple("Ember", 28, 4), Triple("Citrus", 100, 6), Triple("Glacier", 235, 5),
+).mapIndexed { i, (n, h, d) -> Asset("sm${i + 1}", n, "sample", hue = h, dur = d.toDouble()) }
+
+fun mkProj(name: String, rid: String, rw: Int, rh: Int, ago: Long, fps: Int = 30): Project {
+    val (w, h) = canvasSize(rw, rh)
+    return Project(uid("p"), name, CanvasSpec(w, h, rid, rw, rh), fps, emptyList(), System.currentTimeMillis() - ago)
+}
+fun mkTrack(vararg c: Clip) = Track(uid("t"), c.toList())
+
+fun seedProjects(): List<Project> {
+    val A = SAMPLES
+    val overshoot = Ease("bezier", listOf(.34, 1.56, .64, 1.0))
+    val p1 = run {
+        val m1 = cMedia(A[0], 0.0, 5.0); val m2 = cMedia(A[1], 5.0, 5.0).copy(trans = Trans("slide", .8))
+        var tx = cText("Hello,\nsummer", .6, 4.0); tx = tx.copy(tx = tx.tx!!.copy(size = 130.0))
+        tx = withKf(tx, "s", listOf(0.0 to .4, .8 to 1.0), overshoot); tx = withKf(tx, "y", listOf(0.0 to 140.0, .8 to -210.0))
+        var sh = cShape("cookie", 1.2, 3.6); sh = sh.copy(sh = sh.sh!!.copy(fill = PAL[1], size = 340.0), base = sh.base.copy(y = 300.0))
+        sh = withKf(sh, "r", listOf(0.0 to 0.0, 3.6 to 200.0)); sh = withKf(sh, "s", listOf(0.0 to .2, .9 to 1.0), Ease("spring", z = .45))
+        mkProj("Summer trip", "9:16", 9, 16, 300000).copy(tracks = listOf(mkTrack(tx), mkTrack(sh), mkTrack(m1, m2)))
+    }
+    val p2 = run {
+        val m1 = cMedia(A[6], 0.0, 6.0); val m2 = cMedia(A[7], 6.0, 5.0).copy(trans = Trans("iris", 1.0))
+        var tx = cText("New\nSeason", .8, 5.0); tx = tx.copy(tx = tx.tx!!.copy(size = 150.0), base = tx.base.copy(x = -250.0))
+        tx = withKf(tx, "x", listOf(0.0 to -700.0, .9 to -250.0), Ease("spring", z = .5))
+        var sh = cShape("circle", 2.0, 4.0); sh = sh.copy(sh = sh.sh!!.copy(fill = PAL[8], size = 260.0), base = sh.base.copy(x = 300.0))
+        sh = withKf(sh, "s", listOf(0.0 to 0.0, .6 to 1.0, 3.4 to 1.0, 4.0 to 0.0), Ease("bounce"))
+        mkProj("Product teaser", "16:9", 16, 9, 2600000).copy(tracks = listOf(mkTrack(tx), mkTrack(sh), mkTrack(m1, m2)))
+    }
+    val p3 = run {
+        val m1 = cMedia(A[3], 0.0, 5.0)
+        var s1 = cShape("sunny", .5, 4.0); s1 = s1.copy(sh = s1.sh!!.copy(fill = PAL[7], size = 420.0)); s1 = withKf(s1, "r", listOf(0.0 to 0.0, 4.0 to 360.0), Ease("bezier", listOf(.3, 0.0, .7, 1.0)))
+        var s2 = cShape("heart", 1.5, 3.0); s2 = s2.copy(sh = s2.sh!!.copy(fill = PAL[8], size = 200.0)); s2 = withKf(s2, "y", listOf(0.0 to 300.0, 1.2 to -40.0), overshoot)
+        mkProj("Loop test", "1:1", 1, 1, 9000000).copy(tracks = listOf(mkTrack(s2), mkTrack(s1), mkTrack(m1)))
+    }
+    return listOf(p1, p2, p3)
+}
+
+/* ================= undo / redo (snapshot stack) ================= */
+
+class History(first: Project) {
+    private val undo = ArrayDeque<Project>(); private val redo = ArrayDeque<Project>()
+    var last: Project = first; private set
+    val canUndo get() = undo.isNotEmpty(); val canRedo get() = redo.isNotEmpty()
+    fun push(p: Project) { undo.addLast(last); if (undo.size > 80) undo.removeFirst(); last = p; redo.clear() }
+    fun undo(): Project? { val p = undo.removeLastOrNull() ?: return null; redo.addLast(last); last = p; return p }
+    fun redo(): Project? { val p = redo.removeLastOrNull() ?: return null; undo.addLast(last); last = p; return p }
+}
+
+/* ================= Room + DataStore ================= */
+
+@Entity(tableName = "projects") data class ProjectEntity(@PrimaryKey val id: String, val json: String, val ts: Long)
+@Entity(tableName = "assets") data class AssetEntity(@PrimaryKey val id: String, val json: String, val ts: Long)
+
+@androidx.room.Dao interface AppDao {
+    @Query("SELECT * FROM projects ORDER BY ts DESC") fun projects(): Flow<List<ProjectEntity>>
+    @Query("SELECT * FROM projects WHERE id = :id") suspend fun project(id: String): ProjectEntity?
+    @Upsert suspend fun upsert(e: ProjectEntity)
+    @Query("DELETE FROM projects WHERE id IN (:ids)") suspend fun deleteProjects(ids: List<String>)
+    @Query("DELETE FROM projects") suspend fun clearProjects()
+    @Query("SELECT * FROM assets ORDER BY ts DESC") fun assets(): Flow<List<AssetEntity>>
+    @Upsert suspend fun upsertAsset(e: AssetEntity)
+    @Query("DELETE FROM assets WHERE id IN (:ids)") suspend fun deleteAssets(ids: List<String>)
+}
+
+@Database(entities = [ProjectEntity::class, AssetEntity::class], version = 1, exportSchema = false)
+abstract class Db : RoomDatabase() { abstract fun dao(): AppDao }
+
+val Context.dataStore by preferencesDataStore("settings")
+
+class Repo(val ctx: Context) {
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val db = Room.databaseBuilder(ctx, Db::class.java, "ds.db").build()
+    private val dao = db.dao()
+
+    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { migrateMediaNative(migrateLegacyGroups(json.decodeFromString<Project>(it.json))) }.getOrNull() } }.flowOn(Dispatchers.Default)
+    val assets: Flow<List<Asset>> = dao.assets().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Asset>(it.json) }.getOrNull() } }.flowOn(Dispatchers.Default)
+
+    /** Muat proyek. Proyek format lama (Grp + gid) dimigrasi SEKALI ke klip group, diverifikasi lewat renderFrame, lalu disimpan dalam format baru. */
+    suspend fun load(id: String): Project? {
+        val p = dao.project(id)?.let { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() } ?: return null
+        if (!needsMigration(p) && !needsMediaMigration(p)) return p
+        val g = withContext(Dispatchers.Default) { migrateLegacyGroups(p) }
+        if (needsMigration(p)) {
+            val drift = runCatching { migrationDrift(p, g) }.getOrDefault(0)
+            if (drift > 0) android.util.Log.w("Splice", "migrasi group: $drift sampel menyimpang dari tampilan lama")
+        }
+        val m = withContext(Dispatchers.Default) { migrateMediaNative(g) }
+        runCatching { save(m) }
+        return m
+    }
+    suspend fun save(p: Project) { val j = withContext(Dispatchers.Default) { json.encodeToString(Project.serializer(), p) }; dao.upsert(ProjectEntity(p.id, j, p.ts)) }
+    suspend fun delete(ids: List<String>) = dao.deleteProjects(ids)
+    suspend fun deleteAssets(ids: List<String>) = dao.deleteAssets(ids)
+    suspend fun saveAsset(a: Asset) = dao.upsertAsset(AssetEntity(a.id, json.encodeToString(Asset.serializer(), a), System.currentTimeMillis()))
+    suspend fun resetDemo() { dao.clearProjects(); seedProjects().forEach { save(it) } }
+
+    private val SEEDED = booleanPreferencesKey("seeded")
+    suspend fun seedOnce() {
+        val seeded = ctx.dataStore.data.first()[SEEDED] ?: false
+        if (!seeded) { seedProjects().forEach { save(it) }; ctx.dataStore.edit { it[SEEDED] = true } }
+    }
+
+    val settings: Flow<Settings> = ctx.dataStore.data.map { p ->
+        Settings(p[stringPreferencesKey("theme")] ?: "system", p[stringPreferencesKey("motion")] ?: "expressive",
+            p[booleanPreferencesKey("snap")] ?: true, p[booleanPreferencesKey("guides")] ?: true,
+            p[booleanPreferencesKey("haptics")] ?: true, p[intPreferencesKey("fps")] ?: 30, p[booleanPreferencesKey("loop")] ?: false)
+    }
+    suspend fun setSettings(s: Settings) = ctx.dataStore.edit {
+        it[stringPreferencesKey("theme")] = s.theme; it[stringPreferencesKey("motion")] = s.motion
+        it[booleanPreferencesKey("snap")] = s.snap; it[booleanPreferencesKey("guides")] = s.guides
+        it[booleanPreferencesKey("haptics")] = s.haptics; it[intPreferencesKey("fps")] = s.fps; it[booleanPreferencesKey("loop")] = s.loop
+    }
+}
+
+/* ================= format helpers ================= */
+
+fun pad2(n: Int) = n.toString().padStart(2, '0')
+fun fmt(t0: Double): String { val t = max(0.0, t0); return pad2((t / 60).toInt()) + ":" + pad2((t % 60).toInt()) + "." + ((t * 10) % 10).toInt() }
+fun fmtS(t0: Double): String { val t = t0.roundToInt(); return "${t / 60}:${pad2(t % 60)}" }
+fun rel(ts: Long): String {
+    val s = (System.currentTimeMillis() - ts) / 1000
+    return when { s < 60 -> "Just now"; s < 3600 -> "${s / 60} min ago"; s < 86400 -> "${s / 3600} h ago"; else -> "${s / 86400} d ago" }
+}
+
