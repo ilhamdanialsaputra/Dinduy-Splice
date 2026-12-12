@@ -453,7 +453,7 @@ internal fun CurveMenu(ed: EditorState, id: String, menu: MutableState<Boolean>,
                     .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val fg = if (all) cs.onPrimaryContainer else cs.onSurface
                     Ic(if (all) Icons.Rounded.AllInclusive else def?.icon ?: Icons.Rounded.Tune, tint = fg, size = 22.dp)
-                    Text(if (all) "All curves" else def?.label ?: k, Modifier.weight(1f), color = fg, fontSize = 15.sp, fontWeight = FontWeight(800), maxLines = 1)
+                    Text(if (all) "All curves" else def?.l ?: k, Modifier.weight(1f), color = fg, fontSize = 15.sp, fontWeight = FontWeight(800), maxLines = 1)
                     Canvas(Modifier.size(46.dp, 28.dp)) { drawMiniEase(ease, if (all) fg else cs.primary, 3.dp.toPx()) }
                 }
             }
