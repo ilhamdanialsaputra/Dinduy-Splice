@@ -118,7 +118,7 @@ private fun ColumnScope.VecBody(ed: EditorState, id: String, text: Boolean) {
 @Composable
 private fun RowScope.VNote(t: String) = Text(t, Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
 
-private fun vecItems(ed: EditorState, id: String, c: Clip, text: Boolean): List<RailItem> {
+internal fun vecItems(ed: EditorState, id: String, c: Clip, text: Boolean): List<RailItem> {
     val items = mutableListOf<RailItem>()
     val host = vecHost(ed, id, text)
     val nodes = host.nodes()

@@ -81,7 +81,7 @@ internal fun efxEdit(ed: EditorState, id: String, f: (Clip) -> Clip) {
 }
 
 /** Buka sheet efek untuk klip media / teks / shape / group. */
-fun openEffects(ed: EditorState, id: String) {
+fun openEffectsLegacy(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     if (c.isAudioOnly) return
     if (ed.playing) ed.pause()
@@ -146,7 +146,7 @@ private fun Modifier.efxGrow(ch: MorphChannel?, i: Int): Modifier = graphicsLaye
 }
 
 @Composable
-private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
+internal fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
     val items = ArrayList<RailItem>()
     efxDef(e.type)?.params?.forEach { p ->
         val k = efxKey(e.id, p.k)
@@ -165,7 +165,7 @@ private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
 
 /** Baris efek: kiri diterapkan lebih dulu. Tekan lama lalu geser untuk mengurutkan. Mode tambah mengganti isi dengan pilihan jenis. */
 @Composable
-private fun EffectRow(
+internal fun EffectRow(
     ed: EditorState, id: String, c: Clip, selected: String?, adding: Boolean,
     onSelect: (String) -> Unit, onToggleAdd: () -> Unit, onAdd: (String) -> Unit,
 ) {
@@ -228,7 +228,7 @@ private fun EffectRow(
 
 /** Impor file .cube (disalin ke penyimpanan aplikasi) dan pilih dari yang sudah diimpor. */
 @Composable
-private fun LutRow(ed: EditorState, id: String, e: Effect, modifier: Modifier = Modifier) {
+internal fun LutRow(ed: EditorState, id: String, e: Effect, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var luts by remember { mutableStateOf(LutStore.list()) }
@@ -264,7 +264,7 @@ private const val LUT_MAX_BYTES = 12 * 1024 * 1024
 
 /** Grafik kurva: pilih kanal, lalu geser salah satu dari lima titik ke arah mana pun. Titik bisa di-keyframe. */
 @Composable
-private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
+internal fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
     val cs = MaterialTheme.colorScheme
     var ch by remember { mutableStateOf(ed.inspSel["$id#crv#${e.id}"] ?: "m") }
     val tl = (ed.tc - c.start).coerceIn(0.0, c.dur)
@@ -333,6 +333,39 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
             }, tonal = true, size = 40.dp * LocalSheetScale.current)
             if (seg != null) IBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, seg.first, seg.second) }, sel = true, size = 40.dp * LocalSheetScale.current)
             IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, tonal = true, size = 40.dp * LocalSheetScale.current)
+        }
+    }
+}
+
+fun openEffects(ed: EditorState, id: String) = openTool(ed, id, "effects")
+
+/** Halaman "Effect stack" (sub-halaman dari mode Effects): daftar efek (urut, mata, tambah) + kontrol efek terpilih. */
+@Composable
+fun EffectStackPage(ed: EditorState, id: String) {
+    val c = ed.clipOf(id)
+    if (c == null) { LaunchedEffect(Unit) { ed.panelBack() }; return }
+    var selId by remember(id) { mutableStateOf(ed.inspSel["$id#efx"]) }
+    var adding by remember(id) { mutableStateOf(false) }
+    val cur = c.efx.firstOrNull { it.id == selId } ?: c.efx.firstOrNull()
+    fun select(e: String) { selId = e; ed.inspSel["$id#efx"] = e }
+    Column(Modifier.fillMaxSize().padding(bottom = 12.dp + navBottom())) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Effect stack", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight(850))
+            Btn("Done", { ed.panelBack() })
+        }
+        EffectRow(ed, id, c, cur?.id, adding || c.efx.isEmpty(), { select(it); adding = false }, { adding = !adding }) { type ->
+            if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects")
+            else { val nid = uid("e"); efxEdit(ed, id) { addEfx(it, type, nid) }; select(nid); adding = false }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
+            if (cur == null) Text("Pick an effect to start", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight(650))
+            else key(cur.id) {
+                when (cur.type) {
+                    EFX_CURVE -> CurveEditor(ed, id, c, cur)
+                    EFX_FILTER -> FilterPicker(ed, id, cur, removeOnNone = true)
+                    else -> EffectRail(ed, id, c, cur)
+                }
+            }
         }
     }
 }

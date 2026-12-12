@@ -316,7 +316,7 @@ internal suspend fun AwaitPointerEventScope.cropGesture(ed: EditorState, down: P
 /* ---------------- panel ---------------- */
 
 /** Masuk mode crop: playhead masuk ke klip, stage dikunci ke klip ini, sheet SAMA dengan inspektur (morph dari dock, header, strip keyframe, rel kapsul). */
-fun openCrop(ed: EditorState, id: String) {
+fun openCropLegacy(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return; val m = c.m ?: return
     if (c.type != "media" || m.kind == "audio") return
     if (ed.playing) ed.pause()
@@ -340,14 +340,12 @@ fun CropPanel(ed: EditorState, id: String) {
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, "media", "Crop", Icons.Rounded.Crop)
         KeyStrip(ed, id)
-        CropBody(ed, id)
     }
 }
 
-/** Rel kapsul yang sama dengan inspektur: Ratio (chip di dalam kapsul), lalu tepi + sudut (slider + tombol kurva di dalam kapsul), lalu Reset. */
 @Composable
-private fun ColumnScope.CropBody(ed: EditorState, id: String) {
-    val c = ed.clipOf(id) ?: return; val m = c.m ?: return
+internal fun cropItems(ed: EditorState, id: String): List<RailItem> {
+    val c = ed.clipOf(id) ?: return emptyList(); val m = c.m ?: return emptyList()
     val cv = ed.project.canvas
     val presets = remember(cv.w, cv.h, m.w, m.h) {
         buildList {
@@ -366,18 +364,12 @@ private fun ColumnScope.CropBody(ed: EditorState, id: String) {
             }
         }
     }
-    for (k in listOf("cl", "cr", "ct", "cb", "cq")) items += propItem(ed, id, XPD[k]!!, c)
+    for (k in listOf("cl", "ct", "cr", "cb", "cq")) items += propItem(ed, id, XPD[k]!!, c)
     items += RailItem("reset", "Reset", Icons.Rounded.Refresh, cropped) {
         Text(if (cropped) "Back to full frame" else "Already full frame", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
         IBtn(Icons.Rounded.Refresh, { ed.resetCrop(id) }, sel = true, enabled = cropped, size = 40.dp)
     }
-    val ik = id + "#crop"
-    var selKey by remember(id) { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
-    val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
-    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
-        val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
-        MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-            PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
-        } }
-    }
+    return items
 }
+
+fun openCrop(ed: EditorState, id: String) = openTool(ed, id, "crop")

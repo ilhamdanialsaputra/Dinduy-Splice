@@ -92,7 +92,7 @@ internal object FilterThumbs {
     }
 }
 
-private fun presetIdOf(e: Effect?): String = if (e == null || e.ref.isEmpty()) "none" else e.ref.removePrefix(presetRef(""))
+internal fun presetIdOf(e: Effect?): String = if (e == null || e.ref.isEmpty()) "none" else e.ref.removePrefix(presetRef(""))
 
 /** Satu ubin filter: foto contoh + nama. Terpilih = sudut membulat (morph) + lencana centang yang meletup. */
 @Composable
@@ -125,7 +125,7 @@ private fun FilterTile(id: String, label: String, selected: Boolean, onClick: ()
 
 /** Deretan ubin: Original + semua preset. Ubin terpilih selalu digeser ke tengah. */
 @Composable
-private fun FilterStrip(selected: String, onPick: (String) -> Unit) {
+internal fun FilterStrip(selected: String, onPick: (String) -> Unit) {
     val sc = rememberScrollState()
     val ids = remember { listOf("none" to "Original") + COLOR_PRESETS.map { it.id to it.name } }
     val first = remember { BooleanArray(1) { true } }
@@ -176,7 +176,7 @@ internal fun FilterPicker(ed: EditorState, id: String, e: Effect?, removeOnNone:
     }
 }
 
-private fun addFilter(ed: EditorState, id: String, pid: String) {
+internal fun addFilter(ed: EditorState, id: String, pid: String) {
     val c = ed.clipOf(id) ?: return
     if (c.efx.size >= EFX_MAX) { Toasts.show("Maximum $EFX_MAX effects"); return }
     val nid = uid("e")
@@ -196,7 +196,7 @@ private fun prepTool(ed: EditorState, id: String): Clip? {
 
 /* ---------------- sheet Filters ---------------- */
 
-fun openFilters(ed: EditorState, id: String) {
+fun openFiltersLegacy(ed: EditorState, id: String) {
     val c = prepTool(ed, id) ?: return
     // tinggi: atas 8 + header 52 + thumbnail 92 + kekuatan 54 + bawah 18
     ed.openPanel(PanelSpec(.34f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = 252f, flat = true, morph = true) { FiltersPanel(ed, id) })
@@ -222,7 +222,7 @@ fun FiltersPanel(ed: EditorState, id: String) {
 /* ---------------- sheet Adjust ---------------- */
 
 /** Efek pertama bertipe [type]; dibuat (dan dinyalakan) bila belum ada. null = klip terkunci / tumpukan penuh. */
-private fun ensureEfx(ed: EditorState, id: String, type: String): String? {
+internal fun ensureEfx(ed: EditorState, id: String, type: String): String? {
     if (ed.project.isLockedId(id)) { ed.lockedToast(); return null }
     val c = ed.clipOf(id) ?: return null
     val e = c.efx.firstOrNull { it.type == type }
@@ -232,10 +232,10 @@ private fun ensureEfx(ed: EditorState, id: String, type: String): String? {
     return nid
 }
 
-private fun adjustItems(ed: EditorState, id: String): Pair<List<RailItem>, Int> {
+internal fun adjustItems(ed: EditorState, id: String, types: List<String> = listOf(EFX_BC, EFX_COLOR)): Pair<List<RailItem>, Int> {
     val out = ArrayList<RailItem>()
     var split = 0
-    for (type in listOf(EFX_BC, EFX_COLOR)) {
+    for (type in types) {
         if (type == EFX_COLOR) split = out.size
         val def = efxDef(type) ?: continue
         for (p in def.params) {
@@ -252,13 +252,13 @@ private fun adjustItems(ed: EditorState, id: String): Pair<List<RailItem>, Int> 
                 "$type:${p.k}", p.label, efxParamIcon(p.k), false, sl,
                 curveSeg = { val c = ed.clipOf(id); val e = eff(); if (c == null || e == null) -1 else segAt(c, efxKey(e.id, p.k), ed.tc - c.start) },
                 onCurve = { seg -> eff()?.let { openCurve(ed, id, efxKey(it.id, p.k), seg) } },
-            )
+            ).also { ri -> ri.kfKey = { eff()?.let { efxKey(it.id, p.k) } } }
         }
     }
     return out to split
 }
 
-fun openAdjust(ed: EditorState, id: String) {
+fun openAdjustLegacy(ed: EditorState, id: String) {
     val c = prepTool(ed, id) ?: return
     ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null; ed.commit() }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { AdjustPanel(ed, id) })
     if (!c.isGroup) ed.lockId = id
@@ -284,3 +284,6 @@ fun AdjustPanel(ed: EditorState, id: String) {
         }
     }
 }
+
+fun openFilters(ed: EditorState, id: String) = openTool(ed, id, "color")
+fun openAdjust(ed: EditorState, id: String) = openTool(ed, id, "color")

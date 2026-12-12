@@ -1,3 +1,18 @@
+# Rombak sheet: dock -> mode layar -> satu kontrol (gaya YouTube Create)
+
+Belum dikompilasi (tidak ada toolchain): kirim log `e:` bila build gagal.
+
+- Semua sheet kini satu kerangka `Mode.kt`: baris waktu tipis (Play, scrubber, prev/next key, waktu) -> judul -> baris ikon properti -> SATU slot kontrol (tinggi tetap) -> footer Cancel / Done.
+- Scrubber menggantikan KeyStrip: titik keyframe hanya milik properti terpilih; tahan lalu geser = pindahkan key; klip video frame demi frame; tombol Keyframe + Motion feel ada di bawah slider.
+- Cancel mengembalikan semua perubahan sejak mode dibuka (`History.rollbackTo`); Done = simpan.
+- `ModeTools.kt`: `openTool(ed, id, tool)` + peta dock per jenis: Teks (Text, Style, Animate), Shape (Shape, Fill, Stroke), Position, Crop, Color (filter + penyesuaian + Curves + LUT), Effects (Blur, Blend mode, Effect stack), Mask, Key, Warp, Audio, Arrange. Transition / Canvas / Export memakai kerangka yang sama.
+- Pintu masuk lama (`openInspector`, `openCrop`, `openFx`, `openFilters`, `openAdjust`, `openEffects`, `openBlend`, `openObjectPanel`) kini mengarah ke `openTool`; versi lama diberi akhiran `Legacy`.
+- Tinggi sheet bisa berubah (`PanelSpec.dpFn`): eyedropper Key menyusutkan sheet jadi bilah kecil.
+- Istilah ramah: Anchor -> Pivot, Skew -> Slant, Easing -> Motion feel, Unit -> Split by, Stagger -> Delay, Feather -> Soft edge, Spill -> Color spill.
+- Batas: edit titik (Vec) dan sub-halaman Effect stack masih memakai rel lama; Canvas punya chip rasio + halaman Custom.
+
+---
+
 # Teks kaya, animasi teks, fill / stroke shape, titik vektor
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. Semua fitur **opsional dan non-destruktif**: data baru ada di `TextSpec.ext` / `ShapeSpec.ext` (null = proyek lama, digambar lewat jalur lama persis, tampilan identik). Data kaya dibuat malas saat user pertama kali menyentuh kontrolnya.

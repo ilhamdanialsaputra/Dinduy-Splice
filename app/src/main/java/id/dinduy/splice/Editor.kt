@@ -55,6 +55,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.BorderColor
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -176,7 +180,7 @@ class KdUi(val id: String, val ts: List<Double>, val delta: Double)
 class SplitFx(val a: String, val b: String)
 /** [flat]: latar sama dengan latar editor (bukan kartu bottom sheet) dan tanpa pegangan sheet. [dp] != null: tinggi sheet normal PERSIS sebesar itu (tanpa nav bar; ditambahkan otomatis), bukan pecahan layar. */
 /** [morph] true = inspektur / panel objek: tidak ada "bingkai sheet"; tiap komponen idle bermorph ke komponen sheet (lihat SheetMorph.kt). false = bottom sheet biasa yang naik dari bawah. */
-class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val dp: Float? = null, val flat: Boolean = false, val morph: Boolean = false, val content: @Composable () -> Unit)
+class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val dp: Float? = null, val flat: Boolean = false, val morph: Boolean = false, val dpFn: (() -> Float)? = null, val content: @Composable () -> Unit)
 /** `frac` != null: halaman sub memakai tinggi sheet sendiri (pecahan tinggi layar, bukan layar penuh) dan transisinya morph vertikal */
 class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val frac: Float?, val content: @Composable () -> Unit)
 
@@ -414,6 +418,11 @@ class EditorState(val app: AppState, first: Project) {
         if (fixScope()) Toasts.show("That group is gone — moved up")
         fixSel()
         t = t.coerceIn(0.0, dur()); persist()
+    }
+    /** Batalkan semua perubahan sejak [base] (hist.last saat mode layar dibuka), termasuk perubahan sementara yang belum di-commit. false bila riwayat sudah terpotong. */
+    fun rollbackTo(base: Project): Boolean {
+        if (!hist.rollbackTo(base)) return false
+        restored(hist.last); hap.confirm(); return true
     }
     fun undo() { hist.undo()?.let { restored(it); hap.tick() } }
     fun redo() { hist.redo()?.let { restored(it); hap.tick() } }
@@ -2496,23 +2505,25 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                             when (k) {
                                 2 -> ToolRow {
                                     val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
-                                    DockTool(Icons.Rounded.Tune, "Edit") { ed.selClip?.let { openInspector(ed, it.id) } }
-                                    if (isAud) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, if (sc?.au?.mute == true) "Unmute" else "Mute") { ed.toggleMute() }
-                                    else DockTool(Icons.Rounded.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
-                                    if (!isAud) {
-                                        // dipecah seperti YouTube Create: Filters & Adjust satu ketuk, Effects = tumpukan lengkap
-                                        DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selClip?.let { openFilters(ed, it.id) } }
-                                        DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selClip?.let { openAdjust(ed, it.id) } }
-                                        DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selClip?.let { openEffects(ed, it.id) } }
-                                        DockTool(Icons.Rounded.Tonality, "Blend") { ed.selClip?.let { openBlend(ed, it.id) } }
+                                    val isMedia = sc?.type == "media" && !isAud
+                                    fun go(tool: String): () -> Unit = { ed.selClip?.let { openTool(ed, it.id, tool) } }
+                                    when (sc?.type) {
+                                        "text" -> { DockTool(Icons.Rounded.Title, "Text", onClick = go("text")); DockTool(Icons.Rounded.Palette, "Style", onClick = go("style")); DockTool(Icons.Rounded.Animation, "Animate", onClick = go("animate")) }
+                                        "shape" -> { DockTool(Icons.Rounded.Category, "Shape", onClick = go("shape")); DockTool(Icons.Rounded.Gradient, "Fill", onClick = go("fill")); DockTool(Icons.Rounded.BorderColor, "Stroke", onClick = go("stroke")) }
                                     }
+                                    if (!isAud) DockTool(Icons.Rounded.OpenWith, "Position", onClick = go("position"))
+                                    if (isMedia) DockTool(Icons.Rounded.Crop, "Crop", onClick = go("crop"))
                                     if (!isAud) {
-                                        val fxOk = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true
-                                        DockTool(Icons.Rounded.Gesture, "Mask", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "mask") } }
-                                        DockTool(Icons.Rounded.Colorize, "Key", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "key") } }
-                                        DockTool(Icons.Rounded.GridOn, "Warp", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "warp") } }
+                                        DockTool(Icons.Rounded.Exposure, "Color", onClick = go("color"))
+                                        DockTool(Icons.Rounded.AutoAwesome, "Effects", onClick = go("effects"))
                                     }
-                                    if (isVid) DockTool(AIcons.Wave, "Extract") { ed.extractSelAudio() }
+                                    if (isMedia) {
+                                        DockTool(Icons.Rounded.Gesture, "Mask", onClick = go("mask"))
+                                        DockTool(Icons.Rounded.Colorize, "Key", onClick = go("key"))
+                                        DockTool(Icons.Rounded.GridOn, "Warp", onClick = go("warp"))
+                                    }
+                                    if (isAud || isVid) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, "Audio", onClick = go("audio"))
+                                    DockTool(Icons.Rounded.Layers, "Arrange", onClick = go("arrange"))
                                     DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
                                     DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
@@ -2520,21 +2531,21 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                 }
                                 6 -> RecBar(ed)
                                 4 -> ToolRow {
+                                    fun goG(tool: String): () -> Unit = { ed.selIds.singleOrNull()?.let { openTool(ed, it, tool) } }
                                     DockTool(Icons.Rounded.Layers, "Open") { (ed.sel as? ClipSel)?.let { ed.enter(it.id) } }
-                                    DockTool(Icons.Rounded.Tune, "Edit") { openObjectPanel(ed) }
-                                    DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selIds.singleOrNull()?.let { openFilters(ed, it) } }
-                                    DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selIds.singleOrNull()?.let { openAdjust(ed, it) } }
-                                    DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selIds.singleOrNull()?.let { openEffects(ed, it) } }
-                                    DockTool(Icons.Rounded.Tonality, "Blend") { ed.selIds.singleOrNull()?.let { openBlend(ed, it) } }
+                                    DockTool(Icons.Rounded.OpenWith, "Position", onClick = goG("position"))
+                                    DockTool(Icons.Rounded.Exposure, "Color", onClick = goG("color"))
+                                    DockTool(Icons.Rounded.AutoAwesome, "Effects", onClick = goG("effects"))
+                                    DockTool(Icons.Rounded.FlipToFront, "Arrange", onClick = goG("arrange"))
                                     DockTool(Icons.Rounded.LayersClear, "Ungroup") { ed.ungroupSel() }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
-                                    DockTool(Icons.Rounded.FlipToFront, "Layer") { ed.layer("forward") }
                                     DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
                                     DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
                                 }
                                 5 -> ToolRow {
                                     DockTool(Icons.Rounded.Layers, "Group", enabled = nSel > 1) { ed.groupSel() }
-                                    DockTool(Icons.Rounded.Tune, "Edit", enabled = nSel > 0) { openObjectPanel(ed) }
+                                    DockTool(Icons.Rounded.OpenWith, "Position", enabled = nSel > 0) { openObjectPanel(ed) }
+                                    DockTool(Icons.Rounded.FlipToFront, "Arrange", enabled = nSel > 0) { ed.selIds.firstOrNull()?.let { openTool(ed, it, "arrange") } }
                                     DockTool(Icons.Rounded.ContentCopy, "Copy", enabled = nSel > 0) { ed.duplicate() }
                                     DockTool(Icons.Rounded.Delete, "Delete", danger = true, enabled = nSel > 0) { ed.deleteSel() }
                                 }
@@ -2665,13 +2676,23 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             val subOn = ed.subs.isNotEmpty()
             LaunchedEffect(subOn) { sub.animateTo(if (subOn) 1f else 0f, spring<Float>(.84f, 230f, .0005f)) }
             val spec = ed.panel ?: mounted
+            // tinggi sheet boleh berubah saat panel terbuka (mode stage menyusut jadi bilah kecil): dpFn dibaca di sini, lalu dipegas
+            val specDpNow = spec?.let { it.dpFn?.invoke() ?: it.dp }
+            val dpAnim = remember { Animatable(0f) }; val dpSeen = remember { BooleanArray(1) }
+            // pertama kali terbuka: langsung di tinggi tujuan (tanpa memuai); sesudahnya (mis. mode stage menyusut) dipegas
+            LaunchedEffect(specDpNow) {
+                if (specDpNow == null) dpSeen[0] = false
+                else if (!dpSeen[0]) { dpAnim.snapTo(specDpNow); dpSeen[0] = true }
+                else dpAnim.animateTo(specDpNow, spring(.9f, 380f, .05f))
+            }
+            val specDp: Float? = if (specDpNow != null) (if (dpSeen[0]) dpAnim.value else specDpNow) else null
             val subFrac = ed.subs.lastOrNull()?.frac
             val navDp = navBottom().value
             val limDp = H.value - topH.value - 130f
             val isMorph = spec?.morph == true
             // ---- tinggi untuk bottom sheet biasa ----
             val normal = if (spec != null) {
-                val want = if (subFrac != null) H.value * subFrac else if (spec.dp != null) spec.dp + navDp else H.value * spec.frac
+                val want = if (subFrac != null) H.value * subFrac else if (specDp != null) specDp + navDp else H.value * spec.frac
                 min(want, limDp)
             } else 0f
             val full = H.value - topH.value - 88f
@@ -2688,7 +2709,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             }
             val sheetH: () -> Float = { ed.panelDragDp ?: if (ready[0]) hA.value else tgt }
             // ---- tinggi untuk sheet morph: halaman utama & sub-halaman (curva) punya tinggi tetap sendiri ----
-            val mainDp = if (spec != null) min(spec.dp?.let { it + navDp } ?: (H.value * spec.frac), limDp) else 0f
+            val mainDp = if (spec != null) min(specDp?.let { it + navDp } ?: (H.value * spec.frac), limDp) else 0f
             val subHold = remember { FloatArray(1) { .62f } }
             if (subFrac != null) subHold[0] = subFrac
             val subDp = min(H.value * subHold[0], limDp)

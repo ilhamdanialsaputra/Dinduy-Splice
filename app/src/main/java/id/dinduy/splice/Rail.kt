@@ -87,7 +87,17 @@ internal class RailItem(
     val slider: RailSlider? = null,
     val curveSeg: (() -> Int)? = null, val onCurve: ((Int) -> Unit)? = null,
     val control: (@Composable RowScope.() -> Unit)? = null,
-)
+) {
+    /** Kunci properti keyable milik item ini (null = tidak bisa di-keyframe). Dipakai scrubber mode layar dan tombol Keyframe. */
+    var kfKey: (() -> String?)? = null
+}
+
+/** Salinan item dengan label / kunci lain; kfKey ikut. */
+internal fun RailItem.copyWith(label: String = this.label, key: String = this.key): RailItem =
+    RailItem(key, label, icon, mark, slider, curveSeg, onCurve, control).also { it.kfKey = kfKey }
+
+/** Tandai item sebagai keyable lewat properti [k]. */
+internal fun RailItem.kf(k: String): RailItem { kfKey = { k }; return this }
 
 /** Tinggi isi sheet (dp, belum termasuk bilah navigasi): header 56 + kartu KeyStrip lama + rel + napas. Dipakai openInspector / Crop / Mask / Key / Warp / Adjust. */
 internal const val SHEET_TOOL_DP = 416f
@@ -114,7 +124,7 @@ internal fun railTrack(k: String): List<Color>? = when (k) {
 }
 
 /** Progres tumbuh (0..1) tile ke-[i] saat sheet naik: bergiliran, rumus yang sama untuk tombol, latar, dan blob seleksi. */
-private fun growQ(gm: Float, i: Int): Float {
+internal fun growQ(gm: Float, i: Int): Float {
     if (gm >= 1f) return 1f
     val dly = minOf(i, 7) * .05f
     return sstep(0f, 1f, ((gm - dly) / (1f - dly)).coerceIn(0f, 1f))

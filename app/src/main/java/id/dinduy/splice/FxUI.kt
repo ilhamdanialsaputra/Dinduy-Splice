@@ -175,7 +175,7 @@ private fun warpApply(ed: EditorState, id: String, kind: String) {
 /* ---------------- masuk mode ---------------- */
 
 /** Masuk mode efek: playhead masuk ke klip, stage dikunci ke klip ini, sheet SAMA dengan inspektur (morph dari dock). */
-fun openFx(ed: EditorState, id: String, mode: String) {
+fun openFxLegacy(ed: EditorState, id: String, mode: String) {
     val c = ed.clipOf(id) ?: return; val m = c.m ?: return
     if (c.type != "media" || m.kind == "audio") return
     if (ed.playing) ed.pause()
@@ -254,13 +254,13 @@ private fun ShapeGlyph(kind: String, on: Boolean, onClick: () -> Unit) {
 
 private fun slider(ed: EditorState, id: String, c: Clip, k: String, label: String? = null): RailItem {
     val it0 = propItem(ed, id, XPD[k]!!, c)
-    return if (label == null) it0 else RailItem(it0.key, label, it0.icon, it0.mark, it0.slider, it0.curveSeg, it0.onCurve, it0.control)
+    return if (label == null) it0 else it0.copyWith(label = label)
 }
 
 @Composable
 private fun RowScope.RailNote(text: String) = Text(text, Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
 
-private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
+internal fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     val mk = c.fx?.mk ?: MaskSpec(); val on = mk.kind != "none" && (mk.kind != "pen" || mk.pen.size >= 3)
     val items = mutableListOf<RailItem>()
     items += RailItem("shape", "Shape", Icons.Rounded.Category, mk.kind != "none") {
@@ -311,7 +311,7 @@ private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     return items
 }
 
-private fun keyItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
+internal fun keyItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     val ky = c.fx?.ky ?: KeySpec()
     val items = mutableListOf<RailItem>()
     items += RailItem("method", "Method", Icons.Rounded.Colorize, ky.mode != "off") {
@@ -349,7 +349,7 @@ private fun keyItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     return items
 }
 
-private fun warpItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
+internal fun warpItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     val wp = c.fx?.wp ?: WarpSpec()
     val moved = wp.p.any { abs(it) > 1e-6 } || c.kf.keys.any { isWarpKey(it) }
     val items = mutableListOf<RailItem>()
@@ -677,3 +677,5 @@ private suspend fun AwaitPointerEventScope.warpGesture(
         }
     }
 }
+
+fun openFx(ed: EditorState, id: String, mode: String) = openTool(ed, id, mode)

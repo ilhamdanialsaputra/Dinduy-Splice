@@ -853,6 +853,13 @@ class History(first: Project) {
     fun push(p: Project) { undo.addLast(last); if (undo.size > 80) undo.removeFirst(); last = p; redo.clear() }
     fun undo(): Project? { val p = undo.removeLastOrNull() ?: return null; redo.addLast(last); last = p; return p }
     fun redo(): Project? { val p = redo.removeLastOrNull() ?: return null; undo.addLast(last); last = p; return p }
+    /** Mundur sampai [p] (instans yang sama) menjadi yang terakhir. false bila [p] sudah tidak ada di riwayat (tidak ada yang diubah). */
+    fun rollbackTo(p: Project): Boolean {
+        if (last === p) return true
+        if (undo.none { it === p }) return false
+        while (last !== p) { val x = undo.removeLastOrNull() ?: return false; redo.addLast(last); last = x }
+        return true
+    }
 }
 
 /* ================= Room + DataStore ================= */

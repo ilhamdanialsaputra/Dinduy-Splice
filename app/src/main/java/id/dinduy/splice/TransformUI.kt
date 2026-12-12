@@ -69,7 +69,7 @@ internal fun transformItems(ed: EditorState, ids: List<String>, single: String?,
         return RailItem(k, label, icon, sc.moving(k),
             RailSlider({ cur() }, min, max, step, def,
                 { if (single != null) ed.setProp(single, k, it) else ed.setMulti(ids, k, it) }, { ed.commit() }, { fmt(cur()) }),
-            curveSeg = cv?.first, onCurve = cv?.second)
+            curveSeg = cv?.first, onCurve = cv?.second).kf(k)
     }
     val x = lin("x", "Left–right", Icons.Rounded.SwapHoriz, -700.0, 700.0, 1.0, 0.0) { it.roundToInt().toString() }
     val y = lin("y", "Up–down", Icons.Rounded.SwapVert, -1000.0, 1000.0, 1.0, 0.0) { it.roundToInt().toString() }
@@ -81,10 +81,10 @@ internal fun transformItems(ed: EditorState, ids: List<String>, single: String?,
     val cw = curve?.invoke("s"); val ch = curve?.invoke("ar")
     val w = RailItem("s", "Width", Icons.Rounded.SwapHoriz, sc.moving("s"),
         RailSlider({ sc.width() }, SZ_MIN, SZ_MAX, .01, 1.0, { sc.setWidth(it) }, { ed.commit() }, { pct(sc.width()) }),
-        curveSeg = cw?.first, onCurve = cw?.second)
+        curveSeg = cw?.first, onCurve = cw?.second).kf("s")
     val h = RailItem("sh", "Height", Icons.Rounded.Height, sc.moving("s", "ar"),
         RailSlider({ sc.height() }, SZ_MIN, SZ_MAX, .01, 1.0, { sc.setHeight(it) }, { ed.commit() }, { pct(sc.height()) }),
-        curveSeg = ch?.first, onCurve = ch?.second)
+        curveSeg = ch?.first, onCurve = ch?.second).also { it.kfKey = { if (ed.sizeLock) "s" else "ar" } }
     val lock = RailItem("lock", "Ratio", if (ed.sizeLock) Icons.Rounded.Lock else Icons.Rounded.LockOpen, !ed.sizeLock) {
         SizeNote(if (ed.sizeLock) "Width and height move together" else "Width and height are separate")
         RailToggle(ed.sizeLock) { ed.sizeLock = it }

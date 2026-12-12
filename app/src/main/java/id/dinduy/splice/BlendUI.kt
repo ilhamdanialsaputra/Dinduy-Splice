@@ -103,7 +103,7 @@ private fun BlendTile(def: BlendDef, selected: Boolean, onClick: () -> Unit) {
 
 /** Deretan semua mode. Ubin terpilih selalu digeser ke tengah. */
 @Composable
-private fun BlendStrip(selected: String, onPick: (String) -> Unit) {
+internal fun BlendStrip(selected: String, onPick: (String) -> Unit) {
     val sc = rememberScrollState()
     val first = remember { BooleanArray(1) { true } }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -122,7 +122,7 @@ private fun BlendStrip(selected: String, onPick: (String) -> Unit) {
 }
 
 /** Buka sheet Blend untuk klip media / teks / shape / group. */
-fun openBlend(ed: EditorState, id: String) {
+fun openBlendLegacy(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     if (c.isAudioOnly) return
     if (ed.playing) ed.pause()
@@ -157,3 +157,5 @@ fun BlendPanel(ed: EditorState, id: String) {
         }
     }
 }
+
+fun openBlend(ed: EditorState, id: String) = openTool(ed, id, "effects")
