@@ -185,11 +185,13 @@ fun setAnchor(c: Clip, ax: Double, ay: Double, tl: Double): Clip {
 /** Durasi klip (batas aman): minimal .2 dtk, maksimal sisa sumber media & tidak menabrak klip berikutnya di baris container yang sama. */
 fun setClipDuration(p: Project, id: String, d: Double): Project {
     val f = p.find(id) ?: return p; val c = f.c
-    val rows = p.rowsAt(f.path); val next = rows.getOrNull(f.ti)?.clips?.getOrNull(f.ci + 1)
+    val follow = p.rowsAt(f.path).getOrNull(f.ti)?.clips?.drop(f.ci + 1) ?: emptyList()
     val mx = if (c.type == "media") (c.m!!.srcDur - c.inn) / c.speed else 3600.0
-    val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
-    val nd = r3(d.coerceAtLeast(.2).coerceAtMost(max(.2, min(mx, lim))))
-    return p.mapClip(id) { it.copy(dur = nd) }
+    val nd = r3(d.coerceAtLeast(.2).coerceAtMost(max(.2, mx)))
+    val starts = rippleStarts(follow, c.start + c.dur, c.start + nd)
+    var out = p.mapClip(id) { it.copy(dur = nd) }
+    follow.forEachIndexed { i, o -> out = out.mapClip(o.id) { it.copy(start = starts[i]) } }
+    return out
 }
 
 /* ================= group / ungroup ================= */

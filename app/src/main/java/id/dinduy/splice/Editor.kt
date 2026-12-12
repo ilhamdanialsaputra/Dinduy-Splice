@@ -931,10 +931,11 @@ class EditorState(val app: AppState, first: Project) {
         }
         return best ?: (ts to null)
     }
-    private fun snapEdge(tt: Double, c: Clip): Pair<Double, Double?> {
+    private fun snapEdge(tt: Double, c: Clip, moving: List<Clip> = emptyList()): Pair<Double, Double?> {
         if (!st.snap) return tt to null
         val th = 10.0 / pps; var best: Pair<Double, Double?>? = null; var bd = th
-        for (p in snapPts(c.id)) { val d = abs(tt - p); if (d < bd) { bd = d; best = p to p } }
+        val skip = moving.flatMap { m -> clipOf(m.id)?.let { listOf(it.start, it.start + it.dur) } ?: emptyList() }
+        for (p in snapPts(c.id).filter { p -> skip.none { abs(it - p) < .002 } }) { val d = abs(tt - p); if (d < bd) { bd = d; best = p to p } }
         return best ?: (tt to null)
     }
     private fun showSnap(line: Double?) { if (line != null && line != snapLine) hap.tick(); snapLine = line }
@@ -1118,8 +1119,8 @@ class EditorState(val app: AppState, first: Project) {
     /* ---------- trim ---------- */
     var trimSide = 'r'; private set
     private var tId = ""; private var tSide = 'r'; private var tStart = 0.0; private var tDur = 0.0; private var tIn = 0.0
-    private var tPrev: Clip? = null; private var tNext: Clip? = null
-    /** klip-klip sesudahnya di baris yang sama (posisi awal): didorong ke kanan bila trim kiri memanjangkan klip melewati tepi kirinya */
+    private var tPrev: Clip? = null
+    /** klip-klip sesudahnya di baris yang sama (posisi awal): yang menempel ikut maju / mundur saat klip ini di-trim */
     private var tFollow: List<Clip> = emptyList()
     /** key klip saat trim dimulai: trim kiri selalu menghitung ulang dari sini (tanpa akumulasi pembulatan) */
     private var tKf0: Map<String, List<Kf>> = emptyMap()
@@ -1130,7 +1131,7 @@ class EditorState(val app: AppState, first: Project) {
         if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
         val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; trimSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf
         tTc0 = tc; trDx = 0f; trPx = 0f; trW = 0f; trArmed = false; trOver = 0
-        val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tNext = tr.clips.getOrNull(f.ci + 1); tFollow = tr.clips.drop(f.ci + 1); hap.tick()
+        val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tFollow = tr.clips.drop(f.ci + 1); hap.tick()
     }
     fun trimMove(dxPx: Float, d: Float, px: Float = trPx, w: Float = trW) {
         val c = clipOf(tId) ?: return
@@ -1141,7 +1142,7 @@ class EditorState(val app: AppState, first: Project) {
         // jari diam di layar sementara timeline bergeser (auto-scroll): waktu di bawah jari = geseran jari + pergeseran playhead
         val dt = dxPx / (pps * d) + (tc - tTc0)
         if (tSide == 'r') {
-            val sn = snapEdge(tStart + tDur + dt, c); showSnap(sn.second); val nd = sn.first - tStart
+            val sn = snapEdge(tStart + tDur + dt, c, tFollow); showSnap(sn.second); val nd = sn.first - tStart
             val mx = if (c.type == "media") (c.m!!.srcDur - c.inn) / c.speed else 3600.0
             // memanjang ke kanan TIDAK lagi berhenti di klip sebelah (mis. yang tersambung transisi): klip sesudahnya ikut terdorong.
             // Batas hanya sisa media (klip media); teks / shape bebas.
@@ -1150,8 +1151,11 @@ class EditorState(val app: AppState, first: Project) {
             modify(tId) { it.copy(dur = nd2) }
             pushFollow(tStart + nd2)
         } else {
-            val sn = snapEdge(tStart + dt, c); showSnap(sn.second)
             val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0
+            // Menempel ke klip depan: awal klip TETAP di sambungan, yang berubah panjangnya (klip belakang ikut). Magnet bekerja di ujung kanan.
+            val joined = tPrev?.let { abs(it.start + it.dur - tStart) < .02 } == true
+            val sn = if (joined) snapEdge(endF - dt, c, tFollow).let { (tStart + endF - it.first) to it.second } else snapEdge(tStart + dt, c, tFollow)
+            showSnap(sn.second)
             val media = c.type == "media" || c.type == GROUP
             // batas kiri yang sebenarnya = sisa media di depan in-point (bukan tepi klip sebelumnya / 00:00)
             val lo = if (media) min(tStart - tIn / c.speed, endF - .2) else Double.NEGATIVE_INFINITY; val hi = endF - .2
@@ -1160,19 +1164,18 @@ class EditorState(val app: AppState, first: Project) {
             // Seperti CapCut: bila tepi kiri sudah mentok (00:00 atau klip sebelumnya) tapi media masih ada di depan (teks / shape: tanpa batas),
             // klip TETAP memanjang: awalnya diam di tepi itu dan sisa panjangnya mendorong klip ke belakang (ke kanan).
             // Key tersimpan dalam waktu LOKAL: digeser (startLama - want) supaya tetap menempel pada isi media yang sama.
-            val ns2 = r3(max(want, minS)); val nd2 = r3(endF - want)
+            val ns2 = r3(if (joined) tStart else max(want, minS)); val nd2 = r3(endF - want)
             modify(tId) { it.copy(start = ns2, dur = nd2, inn = if (media) max(0.0, tIn + (want - tStart) * it.speed) else it.inn, kf = shiftKf(tKf0, tStart - want)) }
             pushFollow(ns2 + nd2)
         }
         if (trOver != 0 && trOver != wasOver) hap.tick()
     }
-    /** dorong klip sesudahnya bila bertabrakan (berantai); bila klip menyusut lagi, mereka kembali ke posisi awalnya */
+    /** klip menempel ikut maju / mundur; dihitung dari posisi awal supaya bisa bolak-balik dalam satu gestur */
     private fun pushFollow(end0: Double) {
-        var e = end0
-        for (o in tFollow) {
-            val s0 = r3(max(o.start, e)); val cur = clipOf(o.id) ?: continue
-            if (abs(cur.start - s0) > 1e-9) modify(o.id) { it.copy(start = s0) }
-            e = s0 + o.dur
+        val starts = rippleStarts(tFollow, tStart + tDur, end0)
+        tFollow.forEachIndexed { i, o ->
+            val cur = clipOf(o.id) ?: return@forEachIndexed
+            if (abs(cur.start - starts[i]) > 1e-9) modify(o.id) { it.copy(start = starts[i]) }
         }
     }
     /** dipanggil tiap frame selama trim: jari di dekat tepi kiri/kanan = timeline ikut bergulir (kecepatan proporsional), berhenti bila tepi klip sudah mentok */

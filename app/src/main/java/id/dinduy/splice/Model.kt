@@ -466,11 +466,29 @@ private fun mapRows(rows: List<Track>, id: String, f: (Clip) -> Clip): List<Trac
 fun Project.mapClip(id: String, f: (Clip) -> Clip) = copy(tracks = mapRows(tracks, id, f))
 fun adj(a: Clip, b: Clip) = abs(a.start + a.dur - b.start) < .02
 
+/**
+ * Posisi baru klip-klip sesudah klip yang ujungnya pindah dari [oldEnd] ke [newEnd] (satu baris, urut start).
+ * Rantai yang MENEMPEL ikut maju / mundur; klip yang sudah berjarak tetap di tempat, kecuali tertabrak.
+ */
+fun rippleStarts(follow: List<Clip>, oldEnd: Double, newEnd: Double): List<Double> {
+    var was = oldEnd; var end = newEnd; var attached = true
+    return follow.map { o ->
+        attached = attached && abs(o.start - was) < .02
+        val s = r3(if (attached) end else max(o.start, end))
+        was = o.start + o.dur; end = s + o.dur
+        s
+    }
+}
+
 /** Normalisasi satu level (rekursif ke dalam group): urut start, transisi hanya pada sambungan, buang baris kosong & group tanpa anak. */
 fun normRows(rows: List<Track>, depth: Int = 0): List<Track> = rows.map { t ->
     val cl0 = t.clips.map { c -> if (c.type == GROUP && depth < MAX_DEPTH) c.copy(children = normRows(c.children, depth + 1)) else c }
         .filter { !(it.type == GROUP && it.children.isEmpty()) }.sortedBy { it.start }
-    t.copy(clips = cl0.mapIndexed { i, c -> if (c.trans != null && !(i > 0 && adj(cl0[i - 1], c))) c.copy(trans = null) else c })
+    t.copy(clips = cl0.mapIndexed { i, c ->
+        val tr = c.trans
+        if (tr == null) c else if (!(i > 0 && adj(cl0[i - 1], c))) c.copy(trans = null)
+        else { val mx = min(cl0[i - 1].dur, c.dur); if (tr.dur > mx) c.copy(trans = tr.copy(dur = r3(mx))) else c }
+    })
 }.filter { it.clips.isNotEmpty() }
 
 fun sortNorm(p: Project): Project = p.copy(tracks = normRows(p.tracks))
@@ -662,7 +680,14 @@ fun applyDrop(rows: List<Track>, id: String, d: Drop): List<Track> {
     }
 }
 
-fun dropClip(p: Project, id: String, d: Drop, scope: List<String> = emptyList()): Project = p.withRowsAt(scope, applyDrop(p.rowsAt(scope), id, d))
+fun dropClip(p: Project, id: String, d: Drop, scope: List<String> = emptyList()): Project {
+    // transisi milik SAMBUNGAN, bukan klip: bila klip di depannya berganti, transisinya tidak ikut terbawa ke pasangan baru
+    fun partners(rows: List<Track>): Map<String, String> = buildMap {
+        for (r in rows) { val cl = r.clips.sortedBy { it.start }; for (i in 1 until cl.size) if (adj(cl[i - 1], cl[i])) put(cl[i].id, cl[i - 1].id) }
+    }
+    val rows = p.rowsAt(scope); val next = applyDrop(rows, id, d); val a = partners(rows); val b = partners(next)
+    return p.withRowsAt(scope, next.map { t -> t.copy(clips = t.clips.map { if (it.trans != null && a[it.id] != b[it.id]) it.copy(trans = null) else it }) })
+}
 
 /** Salinan dalam: id baru untuk klip dan semua anak di semua level (baris dalam juga dapat id baru). */
 fun deepCopy(c: Clip): Clip = c.copy(id = uid("c"), children = c.children.map { t -> Track(uid("t"), t.clips.map { deepCopy(it) }) })
