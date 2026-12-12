@@ -1,3 +1,16 @@
+# Gestur timeline, drag klip panjang, notifikasi, kontras
+
+Belum dikompilasi (tidak ada toolchain): kirim log `e:` bila build gagal. File: `Editor.kt`, `Theme.kt`, `Screens.kt`.
+
+- Drag klip panjang: pembesaran maks 8dp melebar, miring mengecil sesuai lebar, pegas pendaratan lebih tenang, auto-scroll aktif setelah jari bergerak 12dp.
+- Trim: area sentuh 20dp di luar tepi, maks 1/3 lebar di dalam; menang atas chip sambungan; baru mulai setelah geser datar (tanpa loncat); tahan di gagang = pindah klip; getar saat mentok.
+- Gelembung waktu saat trim (durasi) dan pindah klip (waktu mulai).
+- Ketukan saat timeline meluncur hanya menghentikannya.
+- Toast: kecil, di atas, tidak muncul untuk aksi yang hasilnya sudah terlihat.
+- Timeline: panel `surfaceContainerHigh` + garis tepi, jalur `surface`.
+
+---
+
 # Balik: kotak transport desain lama (KeyStrip), rel v3 tetap
 
 Belum dikompilasi: kirim log `e:` bila build gagal. Baris `[play] [lane] [pill]` (`Transport.kt`) dibuang. Kembali ke kartu lama: kartu scrub + kartu prev / play / next / Keyframe (`KeyStrip`, `KeyScrub`, `KeyBar`, `BarBtn`, `KeyButton` di `Inspector.kt`, juga strip group di `ObjectsUI.kt`).

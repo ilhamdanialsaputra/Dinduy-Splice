@@ -9,10 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -108,7 +105,7 @@ fun DinduyTheme(s: Settings, content: @Composable () -> Unit) {
     }
 }
 
-/* Toast (posisi/animasi dari CSS .toast) */
+/* Toast: pil kecil di bawah bar atas, jauh dari timeline & dock. Hanya untuk hal yang tidak terlihat sendiri di layar. */
 object Toasts {
     var msg by mutableStateOf<String?>(null); var seq by mutableIntStateOf(0)
     fun show(s: String) { msg = s; seq++ }
@@ -117,13 +114,13 @@ object Toasts {
 @Composable
 fun ToastOverlay(modifier: Modifier = Modifier) {
     var on by remember { mutableStateOf(false) }
-    val m = LocalMotion.current
-    LaunchedEffect(Toasts.seq) { if (Toasts.seq > 0) { on = true; delay(1900); on = false } }
-    Box(modifier.fillMaxSize().padding(bottom = 112.dp), Alignment.BottomCenter) {
-        AnimatedVisibility(on, enter = slideInVertically(m.bounce()) { it * 3 } + scaleIn(m.bounce(), .8f) + fadeIn(tween(80)),
-            exit = slideOutVertically(m.bounce()) { it * 3 } + scaleOut(m.bounce(), .8f) + fadeOut(tween(120))) {
-            Text(Toasts.msg ?: "", Modifier.background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(20.dp)).padding(horizontal = 22.dp, vertical = 13.dp),
-                color = MaterialTheme.colorScheme.inverseOnSurface, fontSize = 14.sp, fontWeight = FontWeight(650))
+    val cs = MaterialTheme.colorScheme
+    // lama tampil mengikuti panjang pesan supaya pesan error sempat terbaca
+    LaunchedEffect(Toasts.seq) { if (Toasts.seq > 0) { on = true; delay((900L + (Toasts.msg?.length ?: 0) * 40L).coerceIn(1400L, 3600L)); on = false } }
+    Box(modifier.fillMaxSize().padding(top = statusTop() + 58.dp, start = 32.dp, end = 32.dp), Alignment.TopCenter) {
+        AnimatedVisibility(on, enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 }, exit = fadeOut(tween(260))) {
+            Text(Toasts.msg ?: "", Modifier.background(cs.surfaceContainerHighest.copy(alpha = .94f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 7.dp),
+                color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

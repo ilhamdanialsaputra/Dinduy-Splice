@@ -755,7 +755,7 @@ private fun HomeHeader(app: AppState, onMenu: () -> Unit) {
             else Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IBtn(Icons.Rounded.Close, { sel.clear() })
                 Text("${sel.size} selected", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
-                IBtn(Icons.Rounded.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); Toasts.show("Duplicated") })
+                IBtn(Icons.Rounded.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); })
                 IBtn(Icons.Rounded.Delete, { val n = sel.size; app.delete(sel.toList()); sel.clear(); Toasts.show("$n deleted") })
             }
         }
