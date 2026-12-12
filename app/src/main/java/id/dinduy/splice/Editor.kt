@@ -2078,7 +2078,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     LaunchedEffect(sa) { if (sa != null) { prog.animateTo(1f, spring<Float>(.78f, 175f, .0005f)); if (ed.scopeAnim === sa) ed.scopeAnim = null } }
     val tlBg by animateColorAsState(cs.timelinePanel(ed.scope.isNotEmpty()), tween(380), label = "tlbg")
     val sheetMorph = LocalSheetMorph.current
-    Box(modifier.clip(RoundedCornerShape(28.dp)).morphBg({ tlBg }, 28.dp, MorphRole(sheetMorph, "strip", false)).border(1.dp, cs.outlineVariant, RoundedCornerShape(28.dp)).onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
+    Box(modifier.clip(RoundedCornerShape(28.dp)).morphBg({ tlBg }, 28.dp, MorphRole(sheetMorph, "strip", false)).onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
         // masuk group: level induk tetap tampak di luar jendela, lalu menyingkir (didorong menjauh) memberi ruang group yang tumbuh
         if (sa != null && sa.enter) ScopeGhost(ed, sa, prog, above = false)
         // SEMUA isi level ini (jalur, klip, hatch) satu wadah. Masuk group: isi TIDAK diskalakan (tidak ada peregangan); ia hanya dibuka oleh
