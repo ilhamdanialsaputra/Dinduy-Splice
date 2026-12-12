@@ -90,9 +90,9 @@ internal class RailItem(
 )
 
 /** Tinggi isi sheet (dp, belum termasuk bilah navigasi): header 56 + kartu KeyStrip lama + rel + napas. Dipakai openInspector / Crop / Mask / Key / Warp / Adjust. */
-internal const val SHEET_TOOL_DP = 460f
+internal const val SHEET_TOOL_DP = 430f
 /** Sheet Effects = di atas + baris efek 60 + panggung yang lebih tinggi. */
-internal const val SHEET_EFFECTS_DP = 520f
+internal const val SHEET_EFFECTS_DP = 490f
 /** Jarak bawah rel ke dasar sheet (belum termasuk bilah navigasi). */
 internal const val SHEET_BOTTOM_DP = 22f
 

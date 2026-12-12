@@ -92,7 +92,7 @@ fun ObjectPanel(ed: EditorState) {
     val single = ids.singleOrNull()?.takeIf { ed.clipOf(it)?.isGroup == true }
     Column(Modifier.fillMaxSize()) {
         ObjHeader(ed, ids, single)
-        if (single != null) GroupKeyStrip(ed, single)
+        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
         ObjBody(ed, ids, single)
     }
 }

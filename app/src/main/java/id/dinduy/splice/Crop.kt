@@ -339,7 +339,7 @@ fun CropPanel(ed: EditorState, id: String) {
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, "media", "Crop", Icons.Rounded.Crop)
-        KeyStrip(ed, id)
+        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
         CropBody(ed, id)
     }
 }

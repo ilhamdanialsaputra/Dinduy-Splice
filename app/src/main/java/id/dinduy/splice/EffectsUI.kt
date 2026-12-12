@@ -104,7 +104,7 @@ fun EffectsPanel(ed: EditorState, id: String) {
 
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, "Effects", Icons.Rounded.AutoAwesome)
-        KeyStrip(ed, id)
+        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
             // baris efek + rel = SATU bagian morph "rail": tumbuh dari capsule dock dan ikut ke halaman kurva bersama-sama
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current

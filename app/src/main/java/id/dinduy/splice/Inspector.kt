@@ -309,7 +309,7 @@ fun InspectorPanel(ed: EditorState, id: String, startTab: Int, focus: Boolean) {
     if (type == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, type, cname, if (caud) AIcons.Wave else null)
-        KeyStrip(ed, id)
+        androidx.compose.foundation.layout.Box(Modifier.padding(top = 28.dp))
         InspBody(ed, id, type, startTab, focus)
     }
 }
@@ -332,7 +332,7 @@ internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () 
                 status()
             }
         } }
-        Box(Modifier.align(Alignment.CenterEnd)) { MorphPart(sch, "done", true) { MorphPart(bch, "done", false) { DoneBtn(ed) } } }
+        if (ed.subs.isNotEmpty() || ed.panel?.morph != true) Box(Modifier.align(Alignment.CenterEnd)) { MorphPart(sch, "done", true) { MorphPart(bch, "done", false) { DoneBtn(ed) } } }
     }
 }
 
@@ -353,28 +353,6 @@ internal fun GhostBtn(icon: ImageVector, enabled: Boolean, onClick: () -> Unit) 
 @Composable
 internal fun InspHeader(ed: EditorState, id: String, type: String, name: String, iconOverride: ImageVector? = null) {
     SheetHeader(ed, name) { KfStatus(ed, id) }
-}
-
-/** Timeline utama di dalam sheet: tombol keyframe + kurva, play, lalu timeline asli (strip mini lama sudah dihapus). */
-@Composable
-internal fun KeyStrip(ed: EditorState, id: String) {
-    val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current; val hap = LocalHaptics.current
-    val menu = remember(id) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth()) {
-        Column {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                MorphPart(sch, "kfbtn", true, Modifier.align(Alignment.CenterStart)) { KfControls(ed, id, menu) }
-                Box(Modifier.align(Alignment.Center)) { MorphPart(sch, "tile", true) { PlayButton(ed.playing) { hap.click(); ed.toggle() } } }
-            }
-            val bgc = { cs.surfaceContainerHigh }
-            MorphPart(sch, "strip", true, Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().height(sdp(140f)), bg = bgc, hasBg = true, radius = 28.dp) {
-                MorphPart(bch, "strip", false, bg = bgc, radius = 28.dp) {
-                    Box(Modifier.clip(RoundedCornerShape(28.dp)).morphBg(bgc, 28.dp, MorphRole(sch, "strip", true), MorphRole(bch, "strip", false))) { Timeline(ed, Modifier.fillMaxSize()) }
-                }
-            }
-        }
-        CurveMenu(ed, id, menu, Modifier.matchParentSize())
-    }
 }
 
 /** Kurva yang benar-benar berubah di segmen playhead: (kunci properti, indeks segmen). */
@@ -449,7 +427,7 @@ internal fun CurveMenu(ed: EditorState, id: String, menu: MutableState<Boolean>,
                 Row(Modifier.fillMaxWidth().height(46.dp).graphicsLayer {
                     val a = sstep(.25f + n.coerceAtMost(5) * .08f, .65f + n.coerceAtMost(5) * .08f, q); alpha = a; translationY = (1f - a) * 24.dp.toPx()
                 }.clip(RoundedCornerShape(top, top, bot, bot)).background(if (all) cs.primaryContainer else cs.surface)
-                    .clickable { hap.click(); menu.value = false; if (ed.panel == null) openInspector(ed, id); openCurve(ed, id, k, i, all) }
+                    .clickable { hap.click(); menu.value = false; val fromTl = ed.panel == null; if (fromTl) openInspector(ed, id); openCurve(ed, id, k, i, all, fromTl) }
                     .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val fg = if (all) cs.onPrimaryContainer else cs.onSurface
                     Ic(if (all) Icons.Rounded.AllInclusive else def?.icon ?: Icons.Rounded.Tune, tint = fg, size = 22.dp)
@@ -842,9 +820,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMiniEase(e: Eas
     drawPath(path, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
-fun openCurve(ed: EditorState, id: String, k: String, i: Int, all: Boolean = false) {
+fun openCurve(ed: EditorState, id: String, k: String, i: Int, all: Boolean = false, toTimeline: Boolean = false) {
     if (ed.playing) ed.pause(); val t0 = ed.t
-    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }, frac = .62f) { CurvePage(ed, id, k, i, all) }
+    ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0); if (toTimeline) ed.closePanel() }, frac = .62f) { CurvePage(ed, id, k, i, all) }
 }
 
 @Composable

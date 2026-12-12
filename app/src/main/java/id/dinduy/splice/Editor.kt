@@ -2789,12 +2789,32 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
     val holder = remember { arrayOfNulls<SubSpec>(1) }
     val cur = ed.subs.lastOrNull(); if (cur != null) holder[0] = cur
     val subSpec = cur ?: holder[0]
+    val orig = remember(spec) { ed.project }   // untuk tombol Batal
     val showMain by remember { derivedStateOf { ed.subs.isEmpty() || sub.value < .999f } }
     val showSub by remember { derivedStateOf { ed.subs.isNotEmpty() || sub.value > .001f } }
     Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
         CompositionLocalProvider(LocalSubMorph provides subCh) {
-            if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { spec.content() }
+            if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) { spec.content() }
+                    SheetBar({ ed.live(orig); ed.commit(); ed.closePanel() }, { ed.closePanel() })
+                }
+            }
             if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { subSpec.content() }
+        }
+    }
+}
+
+/** Bilah bawah sheet: Batal (kembalikan seperti saat dibuka) dan Selesai. */
+@Composable
+private fun SheetBar(onCancel: () -> Unit, onDone: () -> Unit) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navBottom() + 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        listOf(false, true).forEach { done ->
+            Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(if (done) cs.primary else cs.surfaceContainerHigh)
+                .clickable { hap.click(); if (done) onDone() else onCancel() }.padding(horizontal = 28.dp), Alignment.Center) {
+                Text(if (done) "Done" else "Cancel", color = if (done) cs.onPrimary else cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(800))
+            }
         }
     }
 }
