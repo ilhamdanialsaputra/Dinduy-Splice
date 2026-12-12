@@ -39,7 +39,7 @@ internal class PvRaster {
     var l = 0f; var t = 0f; var r = 0f; var b = 0f
     var bw = 0f; var bh = 0f
     var bmp: Bitmap? = null
-    val sig = DoubleArray(8); var sigA: String? = null; var sigB: String? = null
+    val sig = DoubleArray(10); var sigA: String? = null; var sigB: String? = null
     var used = 0L; var valid = false
 }
 
@@ -66,7 +66,7 @@ internal class GlCompositor(private val env: CompEnv) {
     private val rasters = HashMap<String, PvRaster>()
     private val imgs = HashMap<String, PvImg>()
     private val mvp = FloatArray(16)
-    private val sigTmp = DoubleArray(8)
+    private val sigTmp = DoubleArray(10)
     private val cropTmp = FloatArray(5)
     private val zCmp = Comparator<Layer> { a, b -> a.z.compareTo(b.z) }
     private var frameNo = 0L
@@ -526,9 +526,10 @@ internal class GlCompositor(private val env: CompEnv) {
             }
         }
         sg[7] = idx.toDouble()
+        sg[8] = (l.sty?.sig ?: 0L).toDouble()   // gaya kaya (fill / stroke / shadow / animasi / titik): berubah -> raster ulang
         if (!ent.valid || !java.util.Arrays.equals(sg, ent.sig) || ent.sigA != a || ent.sigB != b) {
             buildRaster(ent, l, W, H, idx)
-            System.arraycopy(sg, 0, ent.sig, 0, 8); ent.sigA = a; ent.sigB = b
+            System.arraycopy(sg, 0, ent.sig, 0, 10); ent.sigA = a; ent.sigB = b
         }
         return if (ent.valid) ent else null
     }
@@ -538,19 +539,11 @@ internal class GlCompositor(private val env: CompEnv) {
         var rs = 2.0.pow(idx / 4.0)
         var left = 0f; var top = 0f; var right = 0f; var bottom = 0f
         when (c.type) {
-            "text" -> {
+            "text", "shape" -> {
+                // batas gambar (outline, shadow, ruang animasi, titik vektor) dihitung Painter: satu tempat untuk jalur lama dan kaya
                 val bx = painter.boxOf(l, W, H); e.bw = bx.first; e.bh = bx.second
-                val pad = max(l.ts.toFloat() * .25f, (2.0 / rs).toFloat())
-                left = -e.bw / 2 - pad; right = e.bw / 2 + pad; top = -e.bh / 2 - pad; bottom = e.bh / 2 + pad
-            }
-            "shape" -> {
-                val sh = c.sh!!
-                e.bw = l.ss.toFloat(); e.bh = (l.ss * sh.asp).toFloat()
-                painter.shapeBounds(sh.shape, tmpR)
-                val sw = painter.strokeW(l); val hw = if (sh.stroke != null && sw > 0f) sw / 2 else 0f
-                val sx = (l.ss / 100).toFloat(); val sy = (l.ss * sh.asp / 100).toFloat(); val px = (2.0 / rs).toFloat()
-                val x0 = (tmpR.left - hw) * sx; val x1 = (tmpR.right + hw) * sx; val y0 = (tmpR.top - hw) * sy; val y1 = (tmpR.bottom + hw) * sy
-                left = min(x0, x1) - px; right = max(x0, x1) + px; top = min(y0, y1) - px; bottom = max(y0, y1) + px
+                painter.contentBounds(l, W, H, rs, tmpR)
+                left = tmpR.left; right = tmpR.right; top = tmpR.top; bottom = tmpR.bottom
             }
             else -> {
                 val mm = c.m; val (mw, mh) = if (mm != null) mediaBox(mm, W, H) else (W to H)

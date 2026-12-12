@@ -539,9 +539,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
                 RailItem("font", "Font", Icons.Rounded.Title) {
                     RailSeg(listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono"), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, Modifier.weight(1f))
                 },
-                RailItem("color", "Color", Icons.Rounded.Palette) {
-                    RailSwatches(t.color, { col -> if (col != null) { ed.modify(id) { it.copy(tx = it.tx!!.copy(color = col)) }; ed.commit() } }, Modifier.weight(1f))
-                },
+            ) + textStyleItems(ed, id, c) + listOf(
                 RailItem("bg", "Pill", Icons.Rounded.Category) {
                     Text("Pill background", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
                     RailToggle(t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
@@ -552,15 +550,14 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, star
             val sh = c.sh!!
             listOf(
                 RailItem("shape", "Shape", Icons.Rounded.Category) {
-                    RailShapes(SHAPES.keys.toList(), sh.shape, { k -> ed.modify(id) { it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k)) }; ed.commit() }, Modifier.weight(1f))
+                    RailShapes(PRESET_SHAPES, sh.shape, { k -> ed.modify(id) { pruneStyle(it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k))) }; ed.commit() }, Modifier.weight(1f))
                 },
-                RailItem("fill", "Fill", Icons.Rounded.Palette) {
-                    RailSwatches(sh.fill, { col -> if (col != null) { ed.modify(id) { it.copy(sh = it.sh!!.copy(fill = col)) }; ed.commit() } }, Modifier.weight(1f))
+                RailItem("points", "Points", Icons.Rounded.Gesture, sh.shape == "path") {
+                    Text(if (sh.shape == "path") "Custom path" else "Edit the outline", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+                    Chip("Edit points", { openVec(ed, id, false) }, icon = Icons.Rounded.Gesture, height = 36.dp)
                 },
-                RailItem("stroke", "Outline", Icons.Rounded.Tune) {
-                    RailSwatches(sh.stroke, { col -> ed.modify(id) { it.copy(sh = it.sh!!.copy(stroke = col, sw = if (col != null && it.sh.sw == 0.0) 4.0 else it.sh.sw)) }; ed.commit() }, Modifier.weight(1f), none = true)
-                },
-                propItem(ed, id, XPD["sw"]!!, c), propItem(ed, id, XPD["ss"]!!, c),
+            ) + shapeStyleItems(ed, id, c) + listOf(
+                propItem(ed, id, XPD["ss"]!!, c),
                 RailItem("asp", "Stretch", Icons.Rounded.OpenInFull, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
             )
         }
@@ -951,7 +948,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val c0 = ed.clipOf(id)
     val arr0 = c0?.kf?.get(k)
     if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.panelBack() }; return }
-    val a = arr0[i]; val b = arr0[i + 1]; val pm = propDef(k) ?: efxPropDef(c0, k)
+    val a = arr0[i]; val b = arr0[i + 1]; val pm = propDef(k) ?: efxPropDef(c0, k) ?: stylePropDef(k)
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val scope = rememberCoroutineScope(); val hap = LocalHaptics.current
     val bch = LocalSubMorph.current
     var ease by remember { mutableStateOf(a.ease) }
@@ -968,7 +965,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int) {
     val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
     // kurva crop dipakai bersama: semua properti crop yang punya key di waktu yang sama ikut berubah
     fun write(e: Ease) {
-        val linked = if (k in CK) CK else if (isWarpKey(k)) WKEYS.toList() else curveSiblings(c0, k) ?: listOf(k)
+        val linked = if (k in CK) CK else if (isWarpKey(k)) WKEYS.toList() else curveSiblings(c0, k) ?: styleSiblings(c0, k) ?: listOf(k)
         ed.modify(id) { cl -> cl.copy(kf = cl.kf.mapValues { (kk, list) ->
             if (kk == k) list.mapIndexed { j, q -> if (j == i) q.copy(ease = e) else q }
             else if (kk in linked) list.map { q -> if (abs(q.t - a.t) < .0015) q.copy(ease = e) else q }

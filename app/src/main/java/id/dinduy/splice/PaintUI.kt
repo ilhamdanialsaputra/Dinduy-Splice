@@ -1,0 +1,440 @@
+package id.dinduy.splice
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/* =====================================================================================
+ * PaintUI.kt — kontrol inspektur untuk teks kaya dan shape berlapis, SATU bahasa dengan rel properti lain (Rail.kt):
+ *   Teks  : Align, Spacing, Lines, Style (Fill / Outline / Shadow), Animate, Curve.
+ *   Shape : Paint (daftar Fill + Stroke, tambah / hapus / urutan), jenis fill, gradient bar dengan titik warna, sudut / pusat, opacity,
+ *           lebar / cap / join / dash stroke. Titik vektor: lihat VecUI.kt.
+ * Semua nilai keyable ditulis lewat ed.setProp (auto-keyframe, kurva Motion curve, undo) — sama dengan x / y / s / r / o.
+ * Data kaya dibuat malas ([viewOf] untuk tampilan, [ensure] saat menulis): klip yang tidak disentuh tetap persis seperti proyek lama.
+ * ===================================================================================== */
+
+/** Pilihan paint yang sedang diedit per klip: "<id>#s" -> id fill / stroke (shape); "<id>#t" -> fill | stroke | shadow (teks); "<id>#g" -> id titik gradient. */
+internal val paintSel = mutableStateMapOf<String, String>()
+
+/** Salinan klip dengan data kaya sudah ada (virtual -> nyata). Murni; id tetap ("f0", "k0") jadi stabil antar pemanggilan. */
+internal fun viewOf(c: Clip): Clip = when (c.type) {
+    "shape" -> richShape(c)
+    "text" -> { val r = richText(c); if (r.tx?.ext?.fill == null) setTextFill(r, solidFill(r.tx!!.color, "f0")) else r }
+    else -> c
+}
+
+private fun ensure(ed: EditorState, id: String) {
+    val c = ed.clipOf(id) ?: return
+    if (viewOf(c) != c) ed.modify(id) { viewOf(it) }
+}
+
+private fun pct(v: Double) = (v * 100).roundToInt().toString() + "%"
+private fun px1(v: Double) = String.format(java.util.Locale.US, "%.1f", v)
+
+/** Slider properti keyable gaya (auto-keyframe + tombol kurva). */
+private fun sSlider(ed: EditorState, id: String, key: String, label: String, icon: ImageVector, min: Double, max: Double, step: Double, def: Double?, fmt: (Double) -> String): RailItem {
+    fun cur(): Double { val cc = ed.clipOf(id) ?: return min; val v = viewOf(cc); return valOf(v, key, (ed.tc - v.start).coerceIn(0.0, v.dur)) }
+    val a = ed.clipOf(id)?.kf?.get(key)
+    val moving = a != null && a.any { abs(it.v - a[0].v) > 1e-6 }
+    return RailItem("s:$key", label, icon, moving,
+        RailSlider({ cur() }, min, max, step, def, { v -> ensure(ed, id); ed.setProp(id, key, v) }, { ed.commit() }, { fmt(cur()) }),
+        curveSeg = { val cc = ed.clipOf(id); if (cc == null) -1 else segAt(cc, key, ed.tc - cc.start) },
+        onCurve = { seg -> openCurve(ed, id, key, seg) })
+}
+
+/** Slider nilai diskret / non-keyable (disimpan di data dasar). */
+private fun nSlider(ed: EditorState, id: String, key: String, label: String, icon: ImageVector, min: Double, max: Double, step: Double, def: Double,
+                    get: (Clip) -> Double, set: (Clip, Double) -> Clip, fmt: (Double) -> String): RailItem {
+    fun cur(): Double = ed.clipOf(id)?.let { get(viewOf(it)) } ?: def
+    return RailItem("n:$key", label, icon, false,
+        RailSlider({ cur() }, min, max, step, def, { v -> ensure(ed, id); ed.modify(id) { set(viewOf(it), v) } }, { ed.commit() }, { fmt(cur()) }))
+}
+
+@Composable
+private fun RowScope.Note(t: String) = Text(t, Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+
+/* ================= fill (dipakai teks, outline, shape fill, shape stroke) ================= */
+
+private fun writeColor(ed: EditorState, id: String, fid: String, col: Int, stop: String?) {
+    ensure(ed, id)
+    val p = if (stop == null) "f:$fid" else "f:$fid:$stop"
+    val kv = arrayListOf("$p:r" to ((col shr 16) and 255) / 255.0, "$p:g" to ((col shr 8) and 255) / 255.0, "$p:b" to (col and 255) / 255.0)
+    if (stop != null) kv += "$p:a" to ((col ushr 24) and 255) / 255.0
+    ed.setProps(id, kv)
+}
+
+private fun fillColorNow(ed: EditorState, v: Clip, f: Fill): Int {
+    val tl = (ed.tc - v.start).coerceIn(0.0, v.dur)
+    return fillNow(v, f, tl)?.colors?.firstOrNull() ?: f.color
+}
+
+/** Item rel untuk satu fill: jenis, warna / gradient, sudut / pusat, opacity. selKey = kunci paintSel untuk titik gradient terpilih. */
+private fun fillItems(ed: EditorState, id: String, v: Clip, fid: String, tag: String): List<RailItem> {
+    val f = findFill(v, fid) ?: return emptyList()
+    val out = ArrayList<RailItem>()
+    out += RailItem("ftype$tag", "Type", Icons.Rounded.Gradient, f.kind != "solid") {
+        RailSeg(listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial"), f.kind, { k ->
+            ensure(ed, id); ed.modify(id) { setFillKind(it, fid, k) }; ed.commit()
+        }, Modifier.weight(1f))
+    }
+    if (f.kind == "solid") {
+        out += RailItem("fcol$tag", "Color", Icons.Rounded.Palette) {
+            RailSwatches(fillColorNow(ed, v, f), { col -> if (col != null) { writeColor(ed, id, fid, col, null); ed.commit() } }, Modifier.weight(1f))
+        }
+    } else {
+        val gk = "$id#g$fid"
+        val stop = f.stops.firstOrNull { it.id == paintSel[gk] } ?: f.stops.first()
+        out += RailItem("fgrad$tag", "Colors", Icons.Rounded.Gradient, true) { GradientBar(ed, id, fid, gk) }
+        out += RailItem("fstop$tag", "Stop", Icons.Rounded.Palette) {
+            val tl = (ed.tc - v.start).coerceIn(0.0, v.dur)
+            val col = fillNow(v, f, tl)?.let { stop.color } ?: stop.color
+            RailSwatches(col, { c2 -> if (c2 != null) { writeColor(ed, id, fid, c2, stop.id); ed.commit() } }, Modifier.weight(1f))
+            IBtn(Icons.Rounded.Delete, {
+                if (f.stops.size > 2) { ensure(ed, id); ed.modify(id) { removeStop(it, fid, stop.id) }; paintSel.remove(gk); ed.commit(); ed.hap.click() }
+            }, tonal = true, enabled = f.stops.size > 2, size = 40.dp)
+        }
+        if (f.kind == "linear") out += sSlider(ed, id, "f:$fid:a", "Angle", Icons.Rounded.RotateRight, -360.0, 360.0, 1.0, 90.0) { it.roundToInt().toString() + "°" }
+        else {
+            out += sSlider(ed, id, "f:$fid:cx", "Center X", Icons.Rounded.SwapHoriz, 0.0, 1.0, .01, .5, ::pct)
+            out += sSlider(ed, id, "f:$fid:cy", "Center Y", Icons.Rounded.SwapVert, 0.0, 1.0, .01, .5, ::pct)
+            out += sSlider(ed, id, "f:$fid:rad", "Radius", Icons.Rounded.OpenInFull, .05, 1.5, .01, .7, ::pct)
+        }
+    }
+    out += sSlider(ed, id, "f:$fid:o", "Opacity", Icons.Rounded.Opacity, 0.0, 1.0, .01, 1.0, ::pct)
+    return out
+}
+
+/** Bar gradient: ketuk area kosong = tambah titik, ketuk titik = pilih, seret = geser (posisi di-keyframe lewat auto-keyframe). */
+@Composable
+private fun RowScope.GradientBar(ed: EditorState, id: String, fid: String, gk: String) {
+    val c0 = ed.clipOf(id) ?: return
+    val v = viewOf(c0); val f = findFill(v, fid) ?: return
+    val tl = (ed.tc - v.start).coerceIn(0.0, v.dur)
+    val now = fillNow(v, f, tl)
+    val sel = f.stops.firstOrNull { it.id == paintSel[gk] }?.id ?: f.stops.first().id
+    val cs = MaterialTheme.colorScheme
+    val stops: Array<Pair<Float, Color>> = if (now != null && now.colors.size >= 2) Array(now.colors.size) { now.pos[it] to Color(now.colors[it]) }
+        else arrayOf(0f to Color(f.stops.first().color), 1f to Color(f.stops.last().color))
+    Box(Modifier.weight(1f).height(52.dp).pointerInput(id, fid) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val pad = 16.dp.toPx(); val track = (size.width - 2 * pad).coerceAtLeast(1f)
+            val cc = ed.clipOf(id)?.let { viewOf(it) } ?: return@awaitEachGesture
+            val ff = findFill(cc, fid) ?: return@awaitEachGesture
+            val t0 = (ed.tc - cc.start).coerceIn(0.0, cc.dur)
+            var best: GStop? = null; var bd = 30.dp.toPx()
+            for (s in ff.stops) { val d = abs(pad + valOf(cc, "f:$fid:${s.id}:p", t0).toFloat() * track - down.position.x); if (d < bd) { bd = d; best = s } }
+            val hit = best
+            if (hit != null) {
+                paintSel[gk] = hit.id; ed.hap.tick()
+                var moved = false
+                while (true) {
+                    val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) break
+                    if (!moved && abs(ch.position.x - down.position.x) < 4.dp.toPx()) continue
+                    moved = true
+                    ensure(ed, id); ed.setProp(id, "f:$fid:${hit.id}:p", ((ch.position.x - pad) / track).coerceIn(0f, 1f).toDouble()); ch.consume()
+                }
+                if (moved) ed.commit()
+            } else {
+                var moved = false
+                while (true) {
+                    val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) break
+                    if (abs(ch.position.x - down.position.x) > 6.dp.toPx()) moved = true
+                }
+                if (!moved) {
+                    ensure(ed, id)
+                    var nid: String? = null
+                    ed.modify(id) { cl -> val (nc, n) = addStop(cl, fid, ((down.position.x - pad) / track).coerceIn(0f, 1f).toDouble()); nid = n; nc }
+                    nid?.let { paintSel[gk] = it }
+                    ed.commit(); ed.hap.click()
+                }
+            }
+        }
+    }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val pad = 16.dp.toPx(); val h = 26.dp.toPx(); val top = (size.height - h) / 2f
+            drawRoundRect(Brush.horizontalGradient(*stops, startX = pad, endX = size.width - pad), Offset(pad, top), Size(size.width - 2 * pad, h), CornerRadius(h / 2f))
+            val track = size.width - 2 * pad
+            for (s in f.stops) {
+                val p = valOf(v, "f:$fid:${s.id}:p", tl).toFloat().coerceIn(0f, 1f)
+                val x = pad + p * track; val on = s.id == sel
+                val col = stops.minByOrNull { abs(it.first - p) }?.second ?: Color.Gray
+                drawCircle(Color.White, (if (on) 13.dp else 10.dp).toPx(), Offset(x, size.height / 2f))
+                drawCircle(col, (if (on) 9.dp else 6.5.dp).toPx(), Offset(x, size.height / 2f))
+                if (on) drawCircle(cs.primary, (13.dp).toPx(), Offset(x, size.height / 2f), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+            }
+        }
+    }
+}
+
+/* ================= stroke ================= */
+
+private fun strokeItems(ed: EditorState, id: String, v: Clip, kid: String, text: Boolean): List<RailItem> {
+    val s = findStroke(v, kid) ?: return emptyList()
+    val out = ArrayList<RailItem>()
+    out += sSlider(ed, id, "k:$kid:w", "Width", Icons.Rounded.LineWeight, 0.0, 40.0, .5, 4.0, ::px1)
+    out += sSlider(ed, id, "k:$kid:o", "Line opacity", Icons.Rounded.Opacity, 0.0, 1.0, .01, 1.0, ::pct)
+    out += RailItem("kjoin", "Join", Icons.Rounded.Category, s.join != "round") {
+        RailSeg(listOf("miter" to "Miter", "round" to "Round", "bevel" to "Bevel"), s.join, { k ->
+            ensure(ed, id); ed.modify(id) { mapStroke(it, kid) { st -> st.copy(join = k) } }; ed.commit()
+        }, Modifier.weight(1f))
+    }
+    if (!text) out += RailItem("kcap", "Cap", Icons.Rounded.Category, s.cap != "round") {
+        RailSeg(listOf("butt" to "Butt", "round" to "Round", "square" to "Square"), s.cap, { k ->
+            ensure(ed, id); ed.modify(id) { mapStroke(it, kid) { st -> st.copy(cap = k) } }; ed.commit()
+        }, Modifier.weight(1f))
+    }
+    out += RailItem("kdash", "Dash", Icons.Rounded.LinearScale, s.dash > 0.0) {
+        Note(if (s.dash > 0.0) "Dashed line" else "Solid line")
+        RailToggle(s.dash > 0.0) { on ->
+            ensure(ed, id)
+            ed.modify(id) { mapStroke(it, kid) { st -> if (on) st.copy(dash = 8.0, gap = 6.0, doff = 0.0) else st.copy(dash = 0.0, gap = 0.0, doff = 0.0) } }
+            ed.modify(id) { pruneStyle(it) }; ed.commit()
+        }
+    }
+    if (s.dash > 0.0) {
+        out += sSlider(ed, id, "k:$kid:dl", "Dash", Icons.Rounded.LinearScale, .5, 80.0, .5, 8.0, ::px1)
+        out += sSlider(ed, id, "k:$kid:dg", "Gap", Icons.Rounded.LinearScale, 0.0, 80.0, .5, 6.0, ::px1)
+        out += sSlider(ed, id, "k:$kid:do", "Offset", Icons.Rounded.SwapHoriz, -100.0, 100.0, .5, 0.0, ::px1)
+    }
+    return out
+}
+
+/* ================= shape: daftar fill + stroke ================= */
+
+internal fun shapeStyleItems(ed: EditorState, id: String, c0: Clip): List<RailItem> {
+    val c = viewOf(c0); val x = c.sh?.ext ?: return emptyList()
+    val key = "$id#s"
+    val cur = paintSel[key]
+    val kSel = x.strokes.firstOrNull { it.id == cur }
+    val fSel = x.fills.firstOrNull { it.id == cur } ?: if (kSel == null) x.fills.firstOrNull() else null
+    val sSel = kSel ?: if (fSel == null) x.strokes.firstOrNull() else null
+    val out = ArrayList<RailItem>()
+    out += RailItem("paints", "Paint", Icons.Rounded.Layers, x.fills.size + x.strokes.size > 1) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            x.fills.forEachIndexed { i, f -> Chip("Fill ${i + 1}", { paintSel[key] = f.id }, on = f.id == fSel?.id) }
+            x.strokes.forEachIndexed { i, s -> Chip("Stroke ${i + 1}", { paintSel[key] = s.id }, on = s.id == sSel?.id) }
+            Chip("Fill", {
+                var nid = ""; ensure(ed, id)
+                ed.modify(id) { cl -> val (nc, n) = addShapeFill(cl, PAL[(x.fills.size * 3 + 1) % 8]); nid = n; nc }
+                paintSel[key] = nid; ed.commit(); ed.hap.click()
+            }, icon = Icons.Rounded.Add, height = 36.dp)
+            Chip("Stroke", {
+                var nid = ""; ensure(ed, id)
+                ed.modify(id) { cl -> val (nc, n) = addShapeStroke(cl, PAL[(x.strokes.size * 3 + 8) % 8]); nid = n; nc }
+                paintSel[key] = nid; ed.commit(); ed.hap.click()
+            }, icon = Icons.Rounded.Add, height = 36.dp)
+        }
+    }
+    val sid = fSel?.id ?: sSel?.id
+    if (sid != null) {
+        out += fillItems(ed, id, c, if (fSel != null) fSel.id else sSel!!.fill.id, "")
+        if (sSel != null) out += strokeItems(ed, id, c, sSel.id, false)
+        out += RailItem("pops", "Layer", Icons.Rounded.Layers) {
+            Chip("Up", { ensure(ed, id); ed.modify(id) { moveShapePaint(it, sid, 1) }; ed.commit() }, Modifier.weight(1f))
+            Chip("Down", { ensure(ed, id); ed.modify(id) { moveShapePaint(it, sid, -1) }; ed.commit() }, Modifier.weight(1f))
+            Chip("Remove", {
+                ensure(ed, id); ed.modify(id) { if (fSel != null) removeShapeFill(it, sid) else removeShapeStroke(it, sid) }; paintSel.remove(key); ed.commit(); ed.hap.click()
+            }, Modifier.weight(1f), icon = Icons.Rounded.Delete)
+        }
+    }
+    return out
+}
+
+/* ================= teks ================= */
+
+private val EASES: List<Pair<String, Ease>> = listOf(
+    "Smooth" to Ease("bezier", listOf(.2, 0.0, 0.0, 1.0)), "Linear" to Ease("bezier", listOf(0.0, 0.0, 1.0, 1.0)),
+    "Ease in" to Ease("bezier", listOf(.42, 0.0, 1.0, 1.0)), "Ease out" to Ease("bezier", listOf(0.0, 0.0, .58, 1.0)),
+    "Overshoot" to Ease("bezier", listOf(.34, 1.5, .64, 1.0)), "Spring" to Ease("spring", E_STD, .45), "Bounce" to Ease("bounce"),
+)
+
+private fun setAnim(ed: EditorState, id: String, f: (TextAnim?) -> TextAnim?) {
+    ensure(ed, id); ed.modify(id) { setTextExt(it) { e -> e.copy(anim = f(e.anim)) } }; ed.commit()
+}
+
+/** Item rel teks kaya (setelah Font): Align, Spacing, Lines, Style, Animate, Curve. */
+internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailItem> {
+    val c = viewOf(c0); val e = c.tx?.ext ?: return emptyList()
+    val out = ArrayList<RailItem>()
+    out += RailItem("align", "Align", Icons.Rounded.FormatAlignCenter, e.align != "center") {
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            for ((k, ic) in listOf("left" to Icons.Rounded.FormatAlignLeft, "center" to Icons.Rounded.FormatAlignCenter, "right" to Icons.Rounded.FormatAlignRight, "justify" to Icons.Rounded.FormatAlignJustify))
+                IBtn(ic, { ensure(ed, id); ed.modify(id) { setTextExt(it) { x -> x.copy(align = k) } }; ed.commit() }, sel = e.align == k, tonal = e.align != k, size = 44.dp)
+        }
+    }
+    out += sSlider(ed, id, "t:ls", "Spacing", Icons.Rounded.SpaceBar, -.1, 1.0, .01, 0.0) { String.format(java.util.Locale.US, "%.2f", it) }
+    out += sSlider(ed, id, "t:lh", "Lines", Icons.Rounded.FormatLineSpacing, .6, 2.5, .05, 1.1) { String.format(java.util.Locale.US, "%.2f", it) }
+
+    // ---- Style: Fill / Outline / Shadow ----
+    val tk = "$id#t"; val which = paintSel[tk] ?: "fill"
+    out += RailItem("tpaint", "Style", Icons.Rounded.Palette, e.stroke != null || e.shadow != null || e.fill?.kind != "solid") {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Chip("Fill", { paintSel[tk] = "fill" }, on = which == "fill")
+            Chip("Outline", { paintSel[tk] = "stroke" }, on = which == "stroke")
+            Chip("Shadow", { paintSel[tk] = "shadow" }, on = which == "shadow")
+        }
+    }
+    when (which) {
+        "stroke" -> {
+            val s = e.stroke
+            if (s == null) out += RailItem("oc", "Outline", Icons.Rounded.BorderColor) {
+                RailSwatches(null, { col ->
+                    if (col != null) { ensure(ed, id); ed.modify(id) { setTextStroke(it, StrokeSpec(uid("k"), solidFill(col, uid("f")), w = 4.0)) }; ed.commit(); ed.hap.click() }
+                }, Modifier.weight(1f), none = true)
+            } else {
+                out += RailItem("oc", "Outline", Icons.Rounded.BorderColor, true) {
+                    Note("Outline on")
+                    IBtn(Icons.Rounded.Delete, { ensure(ed, id); ed.modify(id) { setTextStroke(it, null) }; ed.commit(); ed.hap.click() }, tonal = true, size = 40.dp)
+                }
+                out += fillItems(ed, id, c, s.fill.id, "o")
+                out += strokeItems(ed, id, c, s.id, true)
+            }
+        }
+        "shadow" -> {
+            val d = e.shadow
+            if (d == null) out += RailItem("sc", "Shadow", Icons.Rounded.BlurOn) {
+                RailSwatches(null, { col ->
+                    if (col != null) { ensure(ed, id); ed.modify(id) { setTextShadow(it, ShadowSpec(uid("d"), color = col)) }; ed.commit(); ed.hap.click() }
+                }, Modifier.weight(1f), none = true, list = listOf(0xFF000000.toInt()) + PAL)
+            } else {
+                out += RailItem("sc", "Shadow", Icons.Rounded.BlurOn, true) {
+                    RailSwatches(d.color, { col ->
+                        ensure(ed, id)
+                        ed.modify(id) { if (col == null) setTextShadow(it, null) else mapShadow(it, d.id) { s2 -> s2.copy(color = col) } }; ed.commit()
+                    }, Modifier.weight(1f), none = true, list = listOf(0xFF000000.toInt()) + PAL)
+                }
+                out += sSlider(ed, id, "d:${d.id}:b", "Blur", Icons.Rounded.BlurOn, 0.0, 60.0, .5, 8.0, ::px1)
+                out += sSlider(ed, id, "d:${d.id}:x", "Shadow X", Icons.Rounded.SwapHoriz, -60.0, 60.0, .5, 6.0, ::px1)
+                out += sSlider(ed, id, "d:${d.id}:y", "Shadow Y", Icons.Rounded.SwapVert, -60.0, 60.0, .5, 6.0, ::px1)
+                out += sSlider(ed, id, "d:${d.id}:o", "Shadow opacity", Icons.Rounded.Opacity, 0.0, 1.0, .01, .6, ::pct)
+            }
+        }
+        else -> out += fillItems(ed, id, c, e.fill?.id ?: "f0", "")
+    }
+
+    // ---- Animate ----
+    val an = e.anim
+    out += RailItem("anim", "Animate", Icons.Rounded.Animation, an != null) {
+        RailSeg(listOf("none" to "None", "fade" to "Fade", "slide" to "Slide", "pop" to "Pop", "type" to "Type"), an?.style ?: "none", { k ->
+            if (k == "none") setAnim(ed, id) { null }
+            else setAnim(ed, id) { old -> (old ?: TextAnim()).copy(style = k, dur = if (k == "type") .02 else (old?.dur?.takeIf { d -> d > .05 } ?: .6), stagger = if (k == "type") .06 else (old?.stagger ?: .05)) }
+        }, Modifier.weight(1f))
+    }
+    if (an != null) {
+        out += RailItem("aunit", "Unit", Icons.Rounded.TextFields, an.unit != "char") {
+            RailSeg(listOf("char" to "Letters", "word" to "Words", "line" to "Lines"), an.unit, { k -> setAnim(ed, id) { it?.copy(unit = k) } }, Modifier.weight(1f))
+        }
+        if (an.style != "type") out += nSlider(ed, id, "adur", "Duration", Icons.Rounded.Speed, .05, 3.0, .05, .6, { it.tx?.ext?.anim?.dur ?: .6 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(dur = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
+        out += nSlider(ed, id, "astag", "Stagger", Icons.Rounded.Timeline, 0.0, .6, .01, .05, { it.tx?.ext?.anim?.stagger ?: .05 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(stagger = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
+        if (an.style != "type") out += RailItem("aease", "Easing", Icons.Rounded.ShowChart) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                for ((name, ez) in EASES) Chip(name, { setAnim(ed, id) { it?.copy(ease = ez) } }, on = an.ease == ez, height = 36.dp)
+            }
+        }
+        if (an.style == "slide") {
+            out += RailItem("adir", "Direction", Icons.Rounded.SwapVert) {
+                RailSeg(listOf("up" to "Up", "down" to "Down", "left" to "Left", "right" to "Right"), an.dir, { k -> setAnim(ed, id) { it?.copy(dir = k) } }, Modifier.weight(1f))
+            }
+            out += nSlider(ed, id, "adist", "Distance", Icons.Rounded.OpenInFull, .1, 3.0, .05, .8, { it.tx?.ext?.anim?.dist ?: .8 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(dist = v)) } }) { String.format(java.util.Locale.US, "%.2f×", it) }
+        }
+        out += RailItem("aorder", "Order", Icons.Rounded.Category, an.order != "fwd") {
+            RailSeg(listOf("fwd" to "Forward", "rev" to "Reverse", "mid" to "Middle", "rand" to "Random"), an.order, { k -> setAnim(ed, id) { it?.copy(order = k) } }, Modifier.weight(1f))
+        }
+        out += RailItem("aout", "Exit", Icons.Rounded.Animation, an.out) {
+            Note(if (an.out) "Animates out at the end" else "Stays on screen")
+            RailToggle(an.out) { v -> setAnim(ed, id) { it?.copy(out = v) } }
+        }
+    }
+
+    // ---- Curve (teks mengikuti jalur lengkung) ----
+    out += RailItem("curve", "Curve", Icons.Rounded.Timeline, e.onPath) {
+        Note(if (e.onPath) "Following a curve" else "Straight text")
+        if (e.onPath) Chip("Edit", { openVec(ed, id, true) }, height = 36.dp)
+        Spacer(Modifier.width(6.dp))
+        RailToggle(e.onPath) { on ->
+            if (on) openVec(ed, id, true)
+            else { ensure(ed, id); ed.modify(id) { setTextExt(it) { x -> x.copy(onPath = false) } }; ed.commit() }
+        }
+    }
+    return out
+}
+
+/* ================= halaman Motion curve untuk key gaya ================= */
+
+/** PropDef (label / rentang / format) untuk key gaya, agar halaman Motion curve bisa menampilkannya. */
+internal fun stylePropDef(k: String): PropDef? {
+    if (!isStyleKey(k)) return null
+    val p = k.split(':')
+    val last = p.last()
+    fun pc(l: String, ic: ImageVector) = PropDef(k, l, 0.0, 1.0, .01, ic) { pct(it) }
+    return when (p[0]) {
+        "f" -> when {
+            p.size == 4 && last == "p" -> pc("Stop position", Icons.Rounded.Gradient)
+            p.size == 4 -> pc("Stop color", Icons.Rounded.Palette)
+            last == "a" -> PropDef(k, "Gradient angle", -360.0, 360.0, 1.0, Icons.Rounded.RotateRight) { it.roundToInt().toString() + "°" }
+            last == "rad" -> PropDef(k, "Gradient radius", .05, 1.5, .01, Icons.Rounded.OpenInFull) { pct(it) }
+            last == "cx" || last == "cy" -> pc("Gradient center", Icons.Rounded.SwapHoriz)
+            last == "o" -> pc("Fill opacity", Icons.Rounded.Opacity)
+            else -> pc("Color", Icons.Rounded.Palette)
+        }
+        "k" -> when (last) {
+            "w" -> PropDef(k, "Line width", 0.0, 40.0, .5, Icons.Rounded.LineWeight) { px1(it) }
+            "o" -> pc("Line opacity", Icons.Rounded.Opacity)
+            else -> PropDef(k, "Dash", -100.0, 100.0, .5, Icons.Rounded.LinearScale) { px1(it) }
+        }
+        "d" -> when (last) {
+            "o" -> pc("Shadow opacity", Icons.Rounded.Opacity)
+            "b" -> PropDef(k, "Shadow blur", 0.0, 60.0, .5, Icons.Rounded.BlurOn) { px1(it) }
+            else -> PropDef(k, "Shadow offset", -60.0, 60.0, .5, Icons.Rounded.SwapHoriz) { px1(it) }
+        }
+        "n" -> PropDef(k, "Point", -.75, .75, .01, Icons.Rounded.Gesture) { String.format(java.util.Locale.US, "%.2f", it) }
+        "t" -> if (last == "ls") PropDef(k, "Spacing", -.1, 1.0, .01, Icons.Rounded.SpaceBar) { String.format(java.util.Locale.US, "%.2f", it) }
+               else PropDef(k, "Line spacing", .6, 2.5, .05, Icons.Rounded.FormatLineSpacing) { String.format(java.util.Locale.US, "%.2f", it) }
+        else -> null
+    }
+}
+
+/**
+ * Key yang berbagi easing di halaman Motion curve: kanal warna satu titik / satu fill bergerak serempak, dan SEMUA titik vektor satu shape
+ * (morph) memakai kurva yang sama pada segmen yang sama.
+ */
+internal fun styleSiblings(c: Clip, k: String): List<String>? {
+    if (!isStyleKey(k)) return null
+    val p = k.split(':')
+    if (p[0] == "n") return c.kf.keys.filter { it.startsWith("n:") }
+    if (p[0] == "f" && (p.size == 3 || p.size == 4) && (p.last() in listOf("r", "g", "b") || (p.size == 4 && p.last() == "a"))) {
+        val base = p.dropLast(1).joinToString(":")   // f:<fill> (solid, tanpa alpha) atau f:<fill>:<stop> (dengan alpha)
+        return (if (p.size == 4) listOf("r", "g", "b", "a") else listOf("r", "g", "b")).map { "$base:$it" }.filter { c.kf.containsKey(it) }
+    }
+    return null
+}

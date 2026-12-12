@@ -90,6 +90,8 @@ class Layer(
     var efx: List<FxPass>? = null,
     /** blend mode layer (kode BM_*), BM_NORMAL = source-over biasa. `var`: eyedropper mematikannya sebentar. */
     var bm: Int = BM_NORMAL,
+    /** gaya teks / shape kaya yang sudah dievaluasi (lihat Paints.kt), atau null = klip lama: jalur gambar lama persis */
+    val sty: StyleFrame? = null,
 ) {
     /** Matriks linear layer (tanpa efek transisi): R · K(skx, sky) · S(s, s·ar). */
     fun lin(): DoubleArray = linOf(s, s * ar, skx, sky, r)
@@ -173,7 +175,8 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
                 cp = if (c.type == "media") cropAt(c, tl) else null, fx = if (c.type == "media") fxAt(c, tl) else null,
-                ar = q.ar, skx = q.skx, sky = q.sky, efx = effectsAt(c, tl), bm = c.bmCode))
+                ar = q.ar, skx = q.skx, sky = q.sky, efx = effectsAt(c, tl), bm = c.bmCode,
+                sty = if (c.type == "text" || c.type == "shape") styleAt(c, tl) else null))
             ctx.keys.add(key)
         }
     }
@@ -493,6 +496,7 @@ class Painter {
     private val bmpP = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val tmp = Path(); private val rect = RectF(); private val dst = RectF(); private val mtx = android.graphics.Matrix()
+    private val rich = RichPaint()
     private fun pathOf(k: String) = paths.getOrPut(k) { Path().also { SHAPES[k]!!.build(it) } }
 
     private val faces = HashMap<String, Typeface>()
@@ -505,7 +509,9 @@ class Painter {
     }
 
     fun boxOf(l: Layer, W: Float, H: Float): Pair<Float, Float> = when (l.c.type) {
-        "text" -> { val t = l.c.tx!!; setupText(l); val lines = t.text.split('\n'); val ls = l.ts.toFloat()
+        "text" -> { val t = l.c.tx!!; val ts = l.sty?.text
+            if (ts != null) return rich.textBox(t, ts, l.ts.toFloat().coerceAtLeast(1f), typeface(t.font, l.tw))
+            setupText(l); val lines = t.text.split('\n'); val ls = l.ts.toFloat()
             val w = lines.maxOf { txt.measureText(it) } + if (t.bg) ls * .9f else 0f
             val h = lines.size * ls * 1.1f + if (t.bg) ls * .3f else 0f; w to h }
         "shape" -> l.ss.toFloat() to (l.ss * l.c.sh!!.asp).toFloat()
@@ -513,6 +519,25 @@ class Painter {
     }
     private val cr5 = FloatArray(5)
     /** Bingkai terlihat layer di ruang lokal [kiri, atas, kanan, bawah, radius]: crop untuk media, kotak penuh untuk lainnya. Dipakai hit-test & kotak seleksi. */
+    /** Batas gambar teks / shape (termasuk outline, shadow, ruang animasi) di ruang lokal layer: ukuran raster GL. rs = skala raster. */
+    fun contentBounds(l: Layer, W: Float, H: Float, rs: Double, out: RectF) {
+        val st = l.sty
+        if (l.c.type == "text") {
+            val t = l.c.tx!!
+            val ts = st?.text
+            if (ts != null) { rich.textBounds(t, ts, l.ts.toFloat().coerceAtLeast(1f), typeface(t.font, l.tw), rs, out); return }
+            val (bw, bh) = boxOf(l, W, H); val pad = max(l.ts.toFloat() * .25f, (2.0 / rs).toFloat())
+            out.set(-bw / 2 - pad, -bh / 2 - pad, bw / 2 + pad, bh / 2 + pad); return
+        }
+        val sh = l.c.sh ?: return
+        val ss = st?.shape
+        if (ss != null) { rich.shapeBounds(l, ss, if (ss.nodes == null) pathOf(sh.shape) else null, rs, out); return }
+        shapeBounds(sh.shape, rect)
+        val sw = strokeW(l); val hw = if (sh.stroke != null && sw > 0f) sw / 2 else 0f
+        val sx = (l.ss / 100).toFloat(); val sy = (l.ss * sh.asp / 100).toFloat(); val px = (2.0 / rs).toFloat()
+        val x0 = (rect.left - hw) * sx; val x1 = (rect.right + hw) * sx; val y0 = (rect.top - hw) * sy; val y1 = (rect.bottom + hw) * sy
+        out.set(min(x0, x1) - px, min(y0, y1) - px, max(x0, x1) + px, max(y0, y1) + px)
+    }
     fun frameOf(l: Layer, W: Float, H: Float, out: FloatArray) { val (bw, bh) = boxOf(l, W, H); cropLocalInto(l.cp, bw, bh, out) }
     private fun setupText(l: Layer) { val t = l.c.tx!!; txt.textSize = l.ts.toFloat().coerceAtLeast(1f); txt.typeface = typeface(t.font, l.tw); txt.color = t.color }
 
@@ -698,14 +723,20 @@ class Painter {
     }
 
     private fun drawText(cv: android.graphics.Canvas, l: Layer, bw: Float, bh: Float) {
-        val t = l.c.tx!!; setupText(l); val ls = l.ts.toFloat(); val lines = t.text.split('\n'); val lh = ls * 1.1f
+        val t = l.c.tx!!
+        val ts = l.sty?.text
+        if (ts != null) { rich.drawText(cv, t, ts, l.ts.toFloat().coerceAtLeast(1f), typeface(t.font, l.tw), bw, bh); return }
+        setupText(l); val ls = l.ts.toFloat(); val lines = t.text.split('\n'); val lh = ls * 1.1f
         if (t.bg) { fill.color = 0xFF111111.toInt(); rect.set(-bw / 2, -bh / 2, bw / 2, bh / 2); cv.drawRoundRect(rect, ls * .4f, ls * .4f, fill) }
         val fm = txt.fontMetrics; val top = -lines.size * lh / 2
         lines.forEachIndexed { i, s -> cv.drawText(s, 0f, top + i * lh + lh / 2 - (fm.ascent + fm.descent) / 2, txt) }
     }
 
     private fun drawShape(cv: android.graphics.Canvas, l: Layer) {
-        val sh = l.c.sh!!; val def = SHAPES[sh.shape]!!
+        val sh = l.c.sh!!
+        val ss = l.sty?.shape
+        if (ss != null) { rich.drawShape(cv, l, ss, if (ss.nodes == null) pathOf(sh.shape) else null); return }
+        val def = SHAPES[sh.shape]!!
         cv.save(); cv.scale((l.ss / 100).toFloat(), (l.ss * sh.asp / 100).toFloat())
         fill.color = sh.fill; cv.drawPath(pathOf(sh.shape), fill)
         val sc = sh.stroke

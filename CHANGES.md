@@ -1,3 +1,37 @@
+# Teks kaya, animasi teks, fill / stroke shape, titik vektor
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal. Semua fitur **opsional dan non-destruktif**: data baru ada di `TextSpec.ext` / `ShapeSpec.ext` (null = proyek lama, digambar lewat jalur lama persis, tampilan identik). Data kaya dibuat malas saat user pertama kali menyentuh kontrolnya.
+
+## File baru
+- `Paints.kt` (murni): spec `Fill` (solid / linear / radial + titik warna), `StrokeSpec` (cap, join, dash), `ShadowSpec`, `TextAnim`, `TextExt`, `ShapeExt`; evaluasi per frame (`styleAt` -> `StyleFrame` + `sig` untuk cache raster); key properti bergaya id (`f:`, `k:`, `d:`, `t:`, `n:`); operasi (ganti jenis fill, tambah / hapus titik warna, tambah / hapus / urut fill + stroke).
+- `TextAnim.kt` (murni): matematika animasi per unit (`orderRanks`, `unitAnim`).
+- `VecPath.kt` (murni): `VNode` (PenNode + id), key titik, `vecRewrite` (tambah / hapus titik menulis ulang SEMUA key supaya jumlah titik sama di seluruh animasi), preset -> titik, `convertToPath`.
+- `RichText.kt`: gambar teks kaya + shape berlapis di Canvas (dipakai Painter -> preview GL, export, thumbnail).
+- `PenEdit.kt`: editor pen dipakai bersama (`PenHost`, `penGestureCore`, `drawPenOverlay`); mask pen di `FxUI.kt` kini memakainya.
+- `VecUI.kt`: mode edit titik ("vec" untuk shape, "tpath" untuk jalur teks) di slot `ed.fxId / fxMode`.
+- `PaintUI.kt`: item rel inspektur baru + halaman Motion curve untuk key baru.
+- Tes: `PaintsTest.kt`, `VecPathTest.kt`, `TextAnimTest.kt`.
+
+## Teks
+- Align kiri / tengah / kanan / justify, Spacing (letter, em), Lines (line spacing), keduanya keyable.
+- Style: Fill (solid / gradient linear / radial; titik warna + posisi keyable), Outline (warna / gradient, lebar, join, dash; digambar di bawah fill), Shadow (warna, blur, X, Y, opacity; keyable).
+- Animate: per huruf / kata / baris; Fade, Slide (4 arah + jarak), Pop, Type; stagger, durasi, kurva easing (preset termasuk Overshoot / Spring / Bounce), urutan (maju / mundur / tengah / acak), Exit di akhir klip.
+- Curve: teks mengikuti jalur lengkung (edit dengan editor pen yang sama).
+
+## Shape
+- Paint: daftar Fill + Stroke berlapis (tambah, hapus, naik / turun). Fill solid / linear / radial dengan gradient bar (ketuk = tambah titik, seret = geser). Stroke: lebar, opacity, cap, join, dash (panjang / celah / geser). Semua keyable.
+- Points: shape preset -> "Path" dengan titik yang bisa ditambah / dihapus / digeser / dikurvakan; titik bisa di-keyframe (morph). Fill / stroke lama (`sh.fill`, `stroke`, `sw`) pindah ke daftar baru, key `sw` ikut pindah.
+
+## File yang diubah
+`Model.kt` (field `ext`, dispatch key, `xpFor`, shape "path", `PRESET_SHAPES`), `Engine.kt` (`Layer.sty`, `Painter.contentBounds`, delegasi ke `RichPaint`), `GlCompositor.kt` (signature raster + batas gambar lewat Painter), `FxUI.kt`, `Inspector.kt`.
+
+## Batas yang disengaja
+- Teks di jalur: jalur statis (tanpa key). Titik shape: key animasi, tanpa mengubah jumlah titik antar key.
+- Gradient tidak ikut efek per huruf: tetap menempel pada blok teks (dikompensasi), bukan pada huruf.
+- Preset -> Path memakai aproksimasi bentuk preset (kurva halus), bukan salinan persis untuk bentuk berlekuk banyak.
+
+---
+
 # Gestur timeline, drag klip panjang, notifikasi, kontras
 
 Belum dikompilasi (tidak ada toolchain): kirim log `e:` bila build gagal. File: `Editor.kt`, `Theme.kt`, `Screens.kt`.

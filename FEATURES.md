@@ -91,3 +91,8 @@
 - [x] Keyframe: mask (mx my mw mh mr mq mf), key (kt ks kp kh kw kn ll lh lf ea es eb), dan SETIAP titik warp (w{i}x/w{i}y) animatable lewat strip keyframe, auto-keyframe, dan Motion curve (kurva warp berbagi satu kurva per waktu key). Daftar properti hanya yang relevan dengan efek yang menyala.
 - [x] Undo/redo (satu gestur = satu langkah), non-destruktif (data di `Clip.fx`, sumber tak berubah; null = proyek lama identik), preview dan export memakai shader yang sama (`GlCompositor`).
 - [ ] Belum dibuild / diuji di perangkat. Batasan yang diketahui: titik jalur pen statis (posisi/skala/putar/feather mask-nya yang beranimasi); jalur fallback Canvas (hanya bila GL gagal) mengabaikan mask/key/warp; ganti kepadatan kisi warp menghapus key warp.
+- [x] **Teks kaya**: align (kiri / tengah / kanan / justify), letter spacing, line spacing, gradient fill (linear / radial, titik warna keyable), outline (warna, lebar, join, dash), shadow (warna, blur, X, Y, opacity). Semua keyable kecuali pilihan diskret.
+- [x] **Animasi teks**: per huruf / kata / baris; fade, slide, pop, typewriter; stagger, durasi, kurva easing (preset), urutan, animasi keluar; teks mengikuti jalur lengkung (editor pen yang sama dengan mask).
+- [x] **Shape fill + stroke**: beberapa fill dan stroke sekaligus, gradient linear / radial (titik warna di-keyframe), stroke cap / join / dash.
+- [x] **Shape titik vektor**: Edit points (tambah, hapus, geser, kurvakan; pakai ulang editor pen mask); titik di-keyframe = morph antar bentuk.
+- [ ] Belum dibuild / diuji di perangkat: jalankan `./gradlew testDebugUnitTest` (PaintsTest, VecPathTest, TextAnimTest) lalu coba di perangkat.

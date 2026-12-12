@@ -33,8 +33,10 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     /** Crop bingkai: inset tiap sisi sbg pecahan kotak media (0..1) + kebulatan sudut (0..1). Semuanya keyable ("cl","ct","cr","cb","cq"). */
     val cl: Double = 0.0, val ct: Double = 0.0, val cr: Double = 0.0, val cb: Double = 0.0, val cq: Double = 0.0,
 )
-@Serializable data class TextSpec(val text: String, val size: Double = 120.0, val weight: Double = 800.0, val color: Int = -1, val font: String = "sans", val bg: Boolean = false)
-@Serializable data class ShapeSpec(val shape: String, val fill: Int, val stroke: Int? = null, val sw: Double = 0.0, val size: Double = 300.0, val asp: Double = 1.0)
+@Serializable data class TextSpec(val text: String, val size: Double = 120.0, val weight: Double = 800.0, val color: Int = -1, val font: String = "sans", val bg: Boolean = false,
+    /** teks kaya (align, spacing, gradient, outline, shadow, animasi, jalur). null = proyek lama (lihat Paints.kt) */ val ext: TextExt? = null)
+@Serializable data class ShapeSpec(val shape: String, val fill: Int, val stroke: Int? = null, val sw: Double = 0.0, val size: Double = 300.0, val asp: Double = 1.0,
+    /** fill / stroke berlapis + titik vektor. null = proyek lama (lihat Paints.kt, VecPath.kt) */ val ext: ShapeExt? = null)
 /**
  * Pengaturan suara satu klip (media video / audio). Semua default = perilaku lama, jadi proyek lama tetap terbaca.
  * vol = volume dasar (keyable lewat properti "v"); fi/fo = fade in/out (detik); pit = geser nada (semiton);
@@ -176,7 +178,11 @@ val SHAPES: Map<String, ShapeDef> = linkedMapOf(
     "heart" to ShapeDef("Heart", heartFn),
     "star" to ShapeDef("Star", starFn, starStroke = true),
     "pill" to ShapeDef("Pill", { it.addRoundRect(-46f, -24f, 46f, 24f, 24f, 24f, Path.Direction.CW) }),
+    // shape titik vektor (diedit user): bentuknya dibangun dari ShapeExt.vp, bukan dari builder ini (hanya penampung supaya SHAPES[k] tidak null)
+    "path" to ShapeDef("Path", { it.addCircle(0f, 0f, 44f, Path.Direction.CW) }),
 )
+/** Shape preset yang boleh dipilih user di picker (tanpa "path": itu hasil Edit points). */
+val PRESET_SHAPES: List<String> = SHAPES.keys.filter { it != "path" }
 val LOADER_FNS: List<(Double) -> Double> = listOf(
     { a -> 38 + 5 * cos(9 * a) }, { a -> 26 + 19 * abs(cos(2.5 * a)) },
     { a -> 35 + 9 * abs(cos(4 * a)).pow(.55) }, { a -> 37 + 7 * cos(6 * a) },
@@ -237,7 +243,7 @@ fun baseOf(c: Clip, k: String): Double = when (k) {
     "ts" -> c.tx?.size ?: 0.0; "tw" -> c.tx?.weight ?: 0.0; "ss" -> c.sh?.size ?: 0.0; "sw" -> c.sh?.sw ?: 0.0
     "cl" -> c.m?.cl ?: 0.0; "ct" -> c.m?.ct ?: 0.0; "cr" -> c.m?.cr ?: 0.0; "cb" -> c.m?.cb ?: 0.0; "cq" -> c.m?.cq ?: 0.0
     "v" -> c.au.vol
-    else -> if (isEfxKey(k)) efxBase(c, k) else fxBase(c, k)
+    else -> if (isEfxKey(k)) efxBase(c, k) else if (isStyleKey(k)) styleBase(c, k) else fxBase(c, k)
 }
 
 fun evalProp(c: Clip, k: String, tl: Double): Double {
@@ -259,7 +265,8 @@ val KS = listOf("ar", "skx", "sky")
 /** Properti crop (kiri, atas, kanan, bawah, sudut): keyable, jadi crop bisa dianimasikan seperti x/y/s/r/o. */
 val CK = listOf("cl", "ct", "cr", "cb", "cq")
 fun xpFor(c: Clip) = when (c.type) {
-    "text" -> listOf("ts", "tw"); "shape" -> listOf("ss", "sw")
+    "text" -> listOf("ts", "tw") + styleKeys(c)
+    "shape" -> (if (c.sh?.ext == null) listOf("ss", "sw") else listOf("ss")) + styleKeys(c)
     "media" -> when (c.m?.kind) { null -> emptyList(); "audio" -> listOf("v"); "video" -> CK + fxKeys(c) + "v"; else -> CK + fxKeys(c) }
     else -> emptyList()
 }
@@ -276,7 +283,7 @@ fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
     "cl" -> c.copy(m = c.m?.copy(cl = v)); "ct" -> c.copy(m = c.m?.copy(ct = v)); "cr" -> c.copy(m = c.m?.copy(cr = v))
     "cb" -> c.copy(m = c.m?.copy(cb = v)); "cq" -> c.copy(m = c.m?.copy(cq = v))
     "v" -> c.copy(au = c.au.copy(vol = v))
-    else -> if (isEfxKey(k)) efxSetBase(c, k, v) else fxSetBase(c, k, v)
+    else -> if (isEfxKey(k)) efxSetBase(c, k, v) else if (isStyleKey(k)) styleSetBase(c, k, v) else fxSetBase(c, k, v)
 }
 
 fun r3(v: Double) = (v * 1000).roundToInt() / 1000.0
