@@ -2,6 +2,8 @@
 
 package id.dinduy.splice
 
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -177,7 +179,11 @@ class KdUi(val id: String, val ts: List<Double>, val delta: Double)
 class SplitFx(val a: String, val b: String)
 /** [flat]: latar sama dengan latar editor (bukan kartu bottom sheet) dan tanpa pegangan sheet. [dp] != null: tinggi sheet normal PERSIS sebesar itu (tanpa nav bar; ditambahkan otomatis), bukan pecahan layar. */
 /** [morph] true = inspektur / panel objek: tidak ada "bingkai sheet"; tiap komponen idle bermorph ke komponen sheet (lihat SheetMorph.kt). false = bottom sheet biasa yang naik dari bawah. */
-class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val dp: Float? = null, val flat: Boolean = false, val morph: Boolean = false, val page: Boolean = false, val content: @Composable () -> Unit)
+class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDock: Boolean = false, val dp: Float? = null, val flat: Boolean = false, val morph: Boolean = false, val page: Boolean = false, val content: @Composable () -> Unit) {
+    /** sheet induk (null = bukan sheet anak) + kunci preview milik induk, dipulihkan saat kembali */
+    var parent: PanelSpec? = null
+    var parentLock: String? = null
+}
 
 /** Tombol dock yang baru dipencet (labelnya): ikon + labelnya menjadi PASANGAN morph cincin ikon + judul sheet. Dibersihkan saat sheet selesai menutup. */
 object DockPress { var key by mutableStateOf<String?>(null); var panelOpen: () -> Boolean = { false } }
@@ -831,10 +837,19 @@ class EditorState(val app: AppState, first: Project) {
 
     /* ---------- panel ---------- */
     fun openPanel(spec: PanelSpec) { if (panel != null) closePanel(); if (playing) pause(); menu = false; panelBig = false; panelDragDp = null; panel = spec }
-    fun closePanel() { val p = panel ?: return; while (subs.isNotEmpty()) subs.removeAt(subs.lastIndex).onClose(); panel = null; panelDragDp = null; p.onClose() }
+    /** tutup seluruh rantai sheet (anak lalu induk) */
+    fun closePanel() { var p: PanelSpec? = panel ?: return; while (subs.isNotEmpty()) subs.removeAt(subs.lastIndex).onClose(); panel = null; panelDragDp = null; while (p != null) { p.onClose(); p = p.parent } }
+    /** buka sheet anak di atas sheet sekarang; induk tidak ditutup */
+    fun openChild(spec: PanelSpec) {
+        val p = panel ?: return openPanel(spec)
+        while (subs.isNotEmpty()) panelBack()
+        if (playing) pause(); menu = false; panelBig = false; panelDragDp = null
+        spec.parent = p; spec.parentLock = lockId; panel = spec
+    }
+    private fun popChild() { val c = panel ?: return; val p = c.parent ?: return; if (playing) pause(); panel = p; panelDragDp = null; c.onClose(); lockId = c.parentLock }
     fun panelSub(onClose: () -> Unit = {}, frac: Float? = null, content: @Composable () -> Unit) { subs.add(SubSpec(onClose, panelBig, frac, content)); panelBig = frac == null; panelDragDp = null }
     fun panelBack() { if (subs.isEmpty()) return; val r = subs.removeAt(subs.lastIndex); r.onClose(); panelBig = r.bigBefore; panelDragDp = null }
-    fun back(): Boolean { if (rec != null) { stopRec(); return true }; if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel != null) { closePanel(); return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
+    fun back(): Boolean { if (rec != null) { stopRec(); return true }; if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel?.parent != null) { popChild(); return true }; if (panel != null) { closePanel(); return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
 
     /* ---------- penanda (marker) ---------- */
     /** penanda dalam waktu container (scope aktif); di scope kosong sama dengan waktu global. Selisih container-global itu konstan. */
@@ -1985,7 +2000,7 @@ private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boole
 }
 
 /** Warna bingkai timeline: sengaja beberapa tingkat dari latar halaman; jalurnya "cekung" memakai warna surface. */
-private fun androidx.compose.material3.ColorScheme.timelinePanel(inGroup: Boolean) = if (inGroup) surfaceContainerHighest else surfaceContainerHigh
+private fun androidx.compose.material3.ColorScheme.timelinePanel(inGroup: Boolean) = androidx.compose.ui.graphics.lerp(if (inGroup) surfaceContainerHighest else surfaceContainerHigh, surface, .45f)
 
 /** Satu jalur. `f` 0..1: jalur yang baru muncul / sedang menutup mengecil-membesar dengan pegas (skala vertikal, tanpa fade). */
 @Composable
@@ -2813,9 +2828,16 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
         Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
             CompositionLocalProvider(LocalSubMorph provides (if (spec.page) null else subCh)) {
                 if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart)) {
-                    Column(Modifier.fillMaxSize().morphOut(if (spec.page) null else subCh, 0f, .3f)) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) { spec.content() }
-                        if (!spec.page) SheetBar(sch, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.closePanel() })
+                    // induk <-> anak: isi lama mengecil & memudar, isi baru masuk searah hierarki (wadah sheet tetap)
+                    androidx.compose.animation.AnimatedContent(spec, Modifier.fillMaxSize().morphOut(if (spec.page) null else subCh, 0f, .3f), transitionSpec = {
+                        val d = if (initialState.parent === targetState) -1 else 1
+                        (slideInHorizontally(spring(.85f, 380f)) { d * it / 4 } + fadeIn(tween(220, 70)) + androidx.compose.animation.scaleIn(spring(.8f, 380f), .92f)) togetherWith
+                            (slideOutHorizontally(spring(1f, 500f)) { -d * it / 4 } + fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(180), .92f))
+                    }, label = "child") { sp ->
+                        Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }
+                            if (!sp.page) SheetBar(sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { if (sp.parent != null) ed.back() else ed.closePanel() })
+                        }
                     }
                 }
                 if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { subSpec.content() }
@@ -2826,9 +2848,15 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
 
 /** Bilah bawah sheet (gaya YouTube Create): "Batal" pil gelap di kiri, "Selesai" pil putih di kanan. Tingginya = SheetDims.BAR_H (+ bilah navigasi). */
 @Composable
-private fun SheetBar(sch: MorphChannel?, onCancel: () -> Unit, onDone: () -> Unit) {
+private fun SheetBar(sch: MorphChannel?, onCancel: (() -> Unit)?, onDone: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + navBottom()), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (onCancel == null) {
+            // sheet anak: hanya tombol kembali ke sheet induk
+            Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHighest).clickable { hap.click(); onDone() }.padding(horizontal = 24.dp), Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Kembali", fontSize = 16.sp, fontWeight = FontWeight(700)) }
+            }
+        } else {
         MorphFrame(sch, "dock", true, Modifier.height(48.dp), bg = { cs.surfaceContainerHighest }, radius = 24.dp) {
             val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
             val k by animateFloatAsState(if (pr) .94f else 1f, spring(.5f, 700f), label = "cb")
@@ -2842,6 +2870,7 @@ private fun SheetBar(sch: MorphChannel?, onCancel: () -> Unit, onDone: () -> Uni
             Box(Modifier.height(48.dp).graphicsLayer { scaleX = k; scaleY = k }.clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(src, null) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
                 Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700))
             }
+        }
         }
     }
 }

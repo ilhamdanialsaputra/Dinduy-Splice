@@ -1016,7 +1016,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Boolean = fal
     // loop preview (berhenti saat pause / scrub, lanjut dari posisi terakhir)
     val seg = (b.t - a.t).coerceIn(.8, 3.0)
     // `alive` false begitu halaman ini ditutup (selama animasi keluar isinya masih terpasang): loop berhenti supaya tidak menimpa seekTo(t0) saat tutup
-    val alive = ed.subs.isNotEmpty()
+    val alive = ed.subs.isNotEmpty() || ed.panel?.page == true
     LaunchedEffect(playing, alive) {
         if (!playing || !alive) return@LaunchedEffect
         var last = androidx.compose.runtime.withFrameNanos { it }; var ph = u * seg; var lastPush = 0L
@@ -1049,7 +1049,8 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Boolean = fal
         }
     }) {
         // ---- header ringkas ----
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        val pg = if (bch == null) sch else null   // dibuka dari daftar kurva: header & preset ikut morph kanal sheet
+        Row(Modifier.morphInAt(pg, 0).fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             MorphPart(bch, "tile", true) { IBtn(Icons.Rounded.ChevronLeft, { ed.back() }, size = 40.dp) }
             MorphPart(bch, "title", true, Modifier.weight(1f).padding(start = 6.dp)) { Text(pm?.l ?: k, fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1) }
             MorphPart(bch, "refresh", true) { IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 40.dp) }
@@ -1157,7 +1158,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Boolean = fal
         }
         // ---- slider bounce hanya muncul untuk preset Spring ----
         AnimatedVisibility(ease.t == "spring", enter = androidx.compose.animation.expandVertically(spring(.85f, 420f)) + fadeIn(tween(160)), exit = androidx.compose.animation.shrinkVertically(tween(180, easing = SmoothEase)) + fadeOut(tween(90))) {
-            Row(Modifier.morphIn(bch).padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.morphIn(bch).morphInAt(pg, 3).padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Bounce", fontWeight = FontWeight(750), fontSize = 13.sp, color = cs.onSurfaceVariant)
                 Text(String.format(java.util.Locale.US, "%.2f", ease.z), Modifier.padding(start = 8.dp), fontWeight = FontWeight(850), fontSize = 14.sp, color = cs.primary)
                 CapsuleSlider(ease.z, .15, .9, .01, .45, { v -> set(ease.copy(z = v)) }, { mark() }, Modifier.weight(1f), compact = true)
@@ -1166,7 +1167,7 @@ fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Boolean = fal
         // ---- preset: satu-satunya kontrol di bawah grafik (ringkas) ----
         val ps = rememberScrollState(); val dnp = LocalDensity.current.density
         LaunchedEffect(Unit) { val i = PRESETS.indexOfFirst { sameE(it.second, ease) }; if (i > 2) ps.animateScrollTo(((i - 1) * 74 * dnp).toInt(), spring(.9f, 300f)) }
-        MorphPart(bch, "rail", true, Modifier.padding(top = 8.dp).fillMaxWidth().height(80.dp)) {
+        MorphPart(bch, "rail", true, Modifier.morphInAt(pg, 4).padding(top = 8.dp).fillMaxWidth().height(80.dp)) {
         Row(Modifier.fillMaxSize().horizontalScroll(ps).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             PRESETS.forEach { (n, pe) ->
                 val on = sameE(pe, ease)

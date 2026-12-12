@@ -1,5 +1,37 @@
 package id.dinduy.splice
 
+import androidx.compose.material.icons.rounded.Colorize
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FilterAlt
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.Circle
+import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.Adjust
+import androidx.compose.material.icons.rounded.ChangeHistory
+import androidx.compose.material.icons.rounded.Hexagon
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.Square
+import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.SwipeRight
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Abc
+import androidx.compose.material.icons.rounded.ShortText
+import androidx.compose.material.icons.rounded.Notes
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.foundation.layout.Column
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
@@ -428,16 +460,76 @@ internal fun RailToggle(on: Boolean, onChange: (Boolean) -> Unit) {
 /** Pilihan 2-3 opsi, satu baris pil kecil. */
 @Composable
 internal fun <T> RailSeg(opts: List<Pair<T, String>>, value: T, onSel: (T) -> Unit, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val hap = LocalHaptics.current
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         opts.forEach { (v, label) ->
             val on = v == value
-            val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(220), label = "sg-bg")
-            val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "sg-fg")
-            Box(Modifier.weight(1f).height(sdp(44f)).clip(RoundedCornerShape(22.dp)).background(bg).clickable { if (!on) { hap.tick(); onSel(v) } }, Alignment.Center) {
-                Text(label, color = fg, fontSize = ssp(13.5f), fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
-            }
+            val (icon, desc) = capInfo(label)
+            Capsule(icon, label, desc, on) { if (!on) { hap.tick(); onSel(v) } }
         }
+    }
+}
+
+/** Capsule panjang: ikon + nama + penjelasan singkat. */
+@Composable
+internal fun Capsule(icon: ImageVector, title: String, desc: String, on: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(220), label = "cap-bg")
+    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "cap-fg")
+    Row(Modifier.height(56.dp).clip(RoundedCornerShape(28.dp)).background(bg).clickable(onClick = onClick).padding(start = 16.dp, end = 20.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Ic(icon, tint = fg, size = 22.dp)
+        Column {
+            Text(title, color = fg, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
+            if (desc.isNotEmpty()) Text(desc, color = fg.copy(alpha = .75f), fontSize = 11.sp, maxLines = 1)
+        }
+    }
+}
+
+private fun capInfo(l: String): Pair<ImageVector, String> {
+    val i = Icons.Rounded
+    return when (l) {
+        "Off" -> i.Block to "No keying"
+        "Color" -> i.Colorize to "Key one color"
+        "Hue" -> i.Palette to "Key a hue range"
+        "Chroma" -> i.Wallpaper to "Green / blue screen"
+        "Luma" -> i.LightMode to "Key by brightness"
+        "Remove" -> i.Delete to "Erase selection"
+        "Keep only" -> i.FilterAlt to "Erase the rest"
+        "Edit" -> i.Tune to "Recolor selection"
+        "3×3" -> i.GridOn to "Simple bend"
+        "4×4" -> i.GridOn to "More control"
+        "5×5" -> i.GridOn to "Fine detail"
+        "Sans" -> i.TextFields to "Clean, modern"
+        "Serif" -> i.TextFields to "Classic, formal"
+        "Mono" -> i.TextFields to "Equal width"
+        "Fill" -> i.Crop to "Cover the frame"
+        "Fit" -> i.FitScreen to "Show everything"
+        "Solid" -> i.Circle to "One color"
+        "Linear" -> i.Gradient to "Straight blend"
+        "Radial" -> i.Adjust to "From the center"
+        "Miter" -> i.ChangeHistory to "Sharp corner"
+        "Round" -> i.Circle to "Soft edge"
+        "Bevel" -> i.Hexagon to "Cut corner"
+        "Butt" -> i.HorizontalRule to "Ends at point"
+        "Square" -> i.Square to "Extended end"
+        "None" -> i.Block to "No animation"
+        "Fade" -> i.Opacity to "Appear softly"
+        "Slide" -> i.SwipeRight to "Move into place"
+        "Pop" -> i.AutoAwesome to "Bounce in"
+        "Type" -> i.Keyboard to "Typewriter"
+        "Letters" -> i.Abc to "One by one"
+        "Words" -> i.ShortText to "Word by word"
+        "Lines" -> i.Notes to "Line by line"
+        "Up" -> i.ArrowUpward to "Moves upward"
+        "Down" -> i.ArrowDownward to "Moves downward"
+        "Left" -> i.ArrowBack to "Moves left"
+        "Right" -> i.ArrowForward to "Moves right"
+        "Forward" -> i.ArrowForward to "Start to end"
+        "Reverse" -> i.ArrowBack to "End to start"
+        "Middle" -> i.UnfoldMore to "Center first"
+        "Random" -> i.Shuffle to "Shuffled"
+        else -> i.Tune to ""
     }
 }
 

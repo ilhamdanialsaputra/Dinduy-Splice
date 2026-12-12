@@ -73,7 +73,7 @@ fun openVec(ed: EditorState, id: String, text: Boolean) {
     }
     ed.commit()
     ed.railOpen = false; ed.inspSel.remove("$id#vec"); ed.penSel = -1; ed.fxActive = false; ed.fxSnap = 0
-    ed.openPanel(PanelSpec(.40f, onClose = {
+    ed.openChild(PanelSpec(.40f, onClose = {
         ed.fxId = null; ed.fxMode = ""; ed.fxActive = false; ed.fxSnap = 0; ed.lockId = null; ed.penSel = -1
         ed.commit()
     }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { VecPanel(ed, id, text) })
@@ -86,7 +86,7 @@ fun openVec(ed: EditorState, id: String, text: Boolean) {
 private fun removeTextCurve(ed: EditorState, id: String) {
     if (!vecOk(ed, id)) return
     ed.modify(id) { setTextExt(it) { e -> e.copy(onPath = false) } }
-    ed.commit(); ed.hap.click(); ed.closePanel()
+    ed.commit(); ed.hap.click(); ed.back()
 }
 
 @Composable

@@ -1,5 +1,19 @@
 package id.dinduy.splice
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.animateColorAsState
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -119,6 +133,11 @@ fun EffectsPanel(ed: EditorState, id: String) {
                     }
                     // tinggi tetap (label + capsule rel), supaya tidak melompat saat daftar masih kosong
                     Box(Modifier.fillMaxWidth().height((SheetDims.DIAL_H + SheetDims.STAGE_H).dp), Alignment.Center) {
+                        AnimatedContent(cur?.id, transitionSpec = {
+                            (slideInVertically(spring(.85f, 400f)) { it / 5 } + fadeIn(tween(200, 60))) togetherWith fadeOut(tween(90))
+                        }, contentAlignment = Alignment.Center, label = "efx-body") { eid ->
+                            val cur = c.efx.firstOrNull { it.id == eid }
+                            Box(Modifier.fillMaxSize(), Alignment.Center) {
                         if (cur == null) Text("Pick an effect to start", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight(650))
                         else key(cur.id) {
                             when (cur.type) {
@@ -126,6 +145,8 @@ fun EffectsPanel(ed: EditorState, id: String) {
                                 // filter: deretan thumbnail (sama dengan sheet Filters) + slider kekuatan
                                 EFX_FILTER -> FilterPicker(ed, id, cur, removeOnNone = true)
                                 else -> EffectRail(ed, id, c, cur)
+                            }
+                        }
                             }
                         }
                     }
@@ -173,24 +194,45 @@ private fun EffectRow(
     val stride = with(LocalDensity.current) { (CHIP_W + CHIP_GAP).toPx() }
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragX by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val seen = remember { c.efx.map { it.id }.toMutableSet() }
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (c.efx.isNotEmpty()) Box(
             Modifier.padding(end = CHIP_GAP).size(44.dp).efxGrow(sch, 0).clip(CircleShape).background(cs.primaryContainer).clickable { ed.hap.tick(); onToggleAdd() },
             Alignment.Center,
-        ) { Ic(if (adding) Icons.Rounded.Close else Icons.Rounded.Add, tint = cs.onPrimaryContainer, size = 24.dp) }
+        ) { val turn by animateFloatAsState(if (adding) 45f else 0f, spring(.6f, 450f), label = "efx-add")
+            Ic(Icons.Rounded.Add, Modifier.graphicsLayer { rotationZ = turn }, tint = cs.onPrimaryContainer, size = 24.dp) }
 
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP), verticalAlignment = Alignment.CenterVertically) {
+        // daftar <-> pilihan tambah: morph dari sisi tombol +
+        AnimatedContent(adding, Modifier.weight(1f), transitionSpec = {
+            val o = TransformOrigin(0f, .5f)
+            (fadeIn(tween(200, 70)) + scaleIn(spring(.75f, 420f), .7f, o)) togetherWith (fadeOut(tween(100)) + scaleOut(tween(160), .7f, o))
+        }, label = "efx-mode") { adding ->
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP), verticalAlignment = Alignment.CenterVertically) {
             if (adding) EFX_DEFS.forEachIndexed { i, d -> Chip(d.name, { onAdd(d.type) }, Modifier.efxGrow(sch, i + 1), icon = efxIcon(d.type), height = 44.dp) }
             else c.efx.forEachIndexed { i, e ->
                 key(e.id) {
                     val on = e.id == selected
                     val dragging = dragId == e.id
+                    // geser halus saat urutan berubah, tumbuh dari bulat ke capsule saat baru ditambah
+                    val off = remember { Animatable(0f) }
+                    var last by remember { mutableIntStateOf(i) }
+                    val fresh = remember { seen.add(e.id) }
+                    val grow = remember { Animatable(if (fresh) 0f else 1f) }
+                    LaunchedEffect(Unit) { grow.animateTo(1f, spring(.65f, 320f)) }
+                    LaunchedEffect(i) {
+                        if (last != i) {
+                            if (dragId == e.id) last = i
+                            else { off.snapTo(off.value + (last - i) * stride); last = i; off.animateTo(0f, spring(.8f, 420f)) }
+                        }
+                    }
+                    fun drop() { val from = dragX; scope.launch { off.snapTo(from); dragId = null; dragX = 0f; off.animateTo(0f, spring(.7f, 450f)) }; ed.commit() }
                     val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHighest, tween(220), label = "efx-bg")
                     val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "efx-fg")
                     Row(
-                        Modifier.width(CHIP_W).height(44.dp).zIndex(if (dragging) 1f else 0f).efxGrow(sch, i + 1)
-                            .graphicsLayer { if (dragging) { translationX = dragX; scaleX = 1.06f; scaleY = 1.06f } }
+                        Modifier.width(CHIP_W * (.35f + .65f * grow.value.coerceIn(0f, 1.08f))).height(44.dp).zIndex(if (dragging) 1f else 0f).efxGrow(sch, i + 1)
+                            .graphicsLayer { if (dragging) { translationX = dragX; scaleX = 1.06f; scaleY = 1.06f } else translationX = off.value + if (dragId == e.id) 0f else (last - i) * stride }
                             .clip(RoundedCornerShape(if (on) 22.dp else 14.dp)).background(bg)
                             .pointerInput(e.id) {
                                 detectDragGesturesAfterLongPress(
@@ -203,8 +245,8 @@ private fun EffectRow(
                                         val step = if (dragX > stride / 2 && i < list.size - 1) 1 else if (dragX < -stride / 2 && i > 0) -1 else 0
                                         if (step != 0) { ed.modify(id) { moveEfx(it, e.id, i + step) }; dragX -= step * stride; ed.hap.tick() }
                                     },
-                                    onDragEnd = { dragId = null; dragX = 0f; ed.commit() },
-                                    onDragCancel = { dragId = null; dragX = 0f; ed.commit() },
+                                    onDragEnd = { drop() },
+                                    onDragCancel = { drop() },
                                 )
                             }
                             .clickable { ed.hap.tick(); onSelect(e.id) }
@@ -221,6 +263,7 @@ private fun EffectRow(
                     }
                 }
             }
+        }
         }
     }
 }

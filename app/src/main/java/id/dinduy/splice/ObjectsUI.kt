@@ -2,6 +2,7 @@
 
 package id.dinduy.splice
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -230,10 +231,12 @@ internal fun manageItems(ed: EditorState, id: String, c: Clip?): List<RailItem> 
 
 @Composable
 internal fun RowScope.LayerControl(ed: EditorState) {
-    IBtn(Icons.Rounded.FlipToFront, { ed.layer("front") }, tonal = true, size = 40.dp)
-    IBtn(Icons.Rounded.FlipToBack, { ed.layer("back") }, tonal = true, size = 40.dp)
-    IBtn(Icons.Rounded.ArrowUpward, { ed.layer("forward") }, tonal = true, size = 40.dp)
-    IBtn(Icons.Rounded.ArrowDownward, { ed.layer("backward") }, tonal = true, size = 40.dp)
+    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Capsule(Icons.Rounded.FlipToFront, "To front", "Above everything", false) { ed.layer("front") }
+        Capsule(Icons.Rounded.FlipToBack, "To back", "Below everything", false) { ed.layer("back") }
+        Capsule(Icons.Rounded.ArrowUpward, "Forward", "Up one layer", false) { ed.layer("forward") }
+        Capsule(Icons.Rounded.ArrowDownward, "Backward", "Down one layer", false) { ed.layer("backward") }
+    }
 }
 
 @Composable
