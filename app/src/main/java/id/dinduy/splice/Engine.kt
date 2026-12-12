@@ -510,10 +510,12 @@ class Painter {
 
     fun boxOf(l: Layer, W: Float, H: Float): Pair<Float, Float> = when (l.c.type) {
         "text" -> { val t = l.c.tx!!; val ts = l.sty?.text
-            if (ts != null) return rich.textBox(t, ts, l.ts.toFloat().coerceAtLeast(1f), typeface(t.font, l.tw))
-            setupText(l); val lines = t.text.split('\n'); val ls = l.ts.toFloat()
-            val w = lines.maxOf { txt.measureText(it) } + if (t.bg) ls * .9f else 0f
-            val h = lines.size * ls * 1.1f + if (t.bg) ls * .3f else 0f; w to h }
+            if (ts != null) rich.textBox(t, ts, l.ts.toFloat().coerceAtLeast(1f), typeface(t.font, l.tw))
+            else {
+                setupText(l); val lines = t.text.split('\n'); val ls = l.ts.toFloat()
+                val w = lines.maxOf { txt.measureText(it) } + if (t.bg) ls * .9f else 0f
+                val h = lines.size * ls * 1.1f + if (t.bg) ls * .3f else 0f; w to h
+            } }
         "shape" -> l.ss.toFloat() to (l.ss * l.c.sh!!.asp).toFloat()
         else -> { val m = l.c.m; if (l.c.type == "media" && m != null) mediaBox(m, W, H) else W to H }
     }

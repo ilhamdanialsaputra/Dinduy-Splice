@@ -8,6 +8,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Add
