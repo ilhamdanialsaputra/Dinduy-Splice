@@ -295,7 +295,7 @@ internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onA
 
 /**
  * Deretan ikon bulat gaya YouTube Create. Digeser kiri-kanan; ikon yang melewati tengah otomatis TERPILIH (snap + haptik) dan
- * ditandai SATU cincin putih yang diam di tengah. Ukuran tiap ikon mengikuti jaraknya dari tengah (terpilih paling besar, yang di samping
+ * ditandai SATU cincin putih di tengah yang melar-morph dari ikon ke ikon. Ukuran tiap ikon mengikuti jaraknya dari tengah (terpilih paling besar, yang di samping
  * lebih kecil), terus-menerus selama digeser. Ikon tidak pernah berganti jadi angka: nilai yang sudah diubah ditandai titik kecil di pojok ikon.
  * Cincin = pasangan morph "ico" (tumbuh dari ikon dock yang ditekan).
  */
@@ -307,8 +307,6 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
     val n = items.size
     val first = remember { BooleanArray(1) { true } }
     val ring = cs.onSurface
-    val pulse = remember { Animatable(1f) }
-    LaunchedEffect(si) { if (!first[0]) { pulse.snapTo(.9f); pulse.animateTo(1f, if (m.reduced) spring(1f, 900f) else spring(.45f, 520f)) } }
     BoxWithConstraints(Modifier.fillMaxWidth().height(SheetDims.DIAL_H.dp)) {
         val dn = LocalDensity.current.density
         val vw = constraints.maxWidth.toFloat()
@@ -333,13 +331,29 @@ private fun ToolDial(items: List<RailItem>, si: Int, split: Int, onPick: (Int) -
             else if (!dragged[0]) sc.animateScrollTo(t, if (m.reduced) spring(1f, 900f) else spring(1f, 320f))
         }
         val ringD = TOOL_D
-        // cincin diam di tengah (di belakang ikon tidak perlu: hanya garis tepi)
+        // Cincin pilihan MORPH mengikuti geseran: sisi depan melar lebih dulu ke ikon tujuan (jadi kapsul),
+        // sisi belakang menyusul, lalu mengendap jadi lingkaran lagi. Digambar dari posisi scroll, jadi selalu pas dengan jari.
         MorphPart(growCh, "ico", true, Modifier.align(Alignment.TopCenter).padding(top = 2.dp).size(ringD.dp)) {
             Canvas(Modifier.fillMaxSize()) {
                 val gm = growCh?.grow("rail") ?: 1f
                 val q = growQ(gm, si)
-                val k = (.6f + .4f * q) * pulse.value
-                if (q > .01f) drawCircle(ring.copy(alpha = q), size.minDimension / 2f * k - 1.dp.toPx(), center, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                if (q <= .01f) return@Canvas
+                val r = size.minDimension / 2f * (.6f + .4f * q) - 1.dp.toPx()
+                // posisi scroll yang menaruh sel i tepat di tengah
+                fun stop(i: Int) = cx(i) + cellW / 2f - vw / 2f
+                val v = sc.value.toFloat().coerceIn(stop(0), stop(n - 1).coerceAtLeast(stop(0)))
+                var i = 0
+                while (i < n - 2 && v >= stop(i + 1)) i++
+                val span = if (n > 1) stop(i + 1) - stop(i) else 0f
+                val t = if (span > 0f) ((v - stop(i)) / span).coerceIn(0f, 1f) else 0f
+                val from = if (n > 1) stop(i) - v else 0f
+                val left = center.x + from + span * sstep(.3f, 1f, t) - r
+                val right = center.x + from + span * sstep(0f, .7f, t) + r
+                val h = 2f * r * (1f - .16f * kotlin.math.sin(Math.PI * t).toFloat())
+                drawRoundRect(
+                    ring.copy(alpha = q), Offset(left, center.y - h / 2f), Size(right - left, h), CornerRadius(h / 2f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
+                )
             }
         }
         Box(Modifier.fillMaxSize().horizontalScroll(sc)) {

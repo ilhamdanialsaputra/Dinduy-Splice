@@ -142,7 +142,12 @@ class MorphChannel {
     }
 
     /** alpha latar sisi tujuan: kecil selama wadah kanal dipakai, penuh begitu wadah menyerahkan tempatnya */
-    fun bgInAlpha(key: String): Float = if (!containerLive(key)) 1f else sstep(.78f, 1f, pk(key))
+    fun bgInAlpha(key: String): Float = when {
+        // progres masih nol (frame pertama saat buka / frame terakhir saat tutup): latar tujuan BELUM boleh tampil, kalau tidak berkedip
+        p() <= .0005f -> 0f
+        !containerLive(key) -> 1f
+        else -> sstep(.78f, 1f, pk(key))
+    }
 
     /** gambar semua wadah yang sedang bermorph; dipanggil dari drawBehind wilayah (di belakang kedua sisi) */
     fun drawContainers(scope: DrawScope) {

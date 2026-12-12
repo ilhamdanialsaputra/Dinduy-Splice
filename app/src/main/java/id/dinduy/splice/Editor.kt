@@ -94,6 +94,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
@@ -2639,7 +2640,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         Column(Modifier.fillMaxSize()) {
             // transisi dari New project: top bar turun, wadah stage menunggu wadah morph tiba
             Box(Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.05f, .6f, e); translationY = -(1f - e) * 56.dp.toPx() }) { EditorTop(ed, onBack) }
-            StageView(ed, Modifier.weight(1f).heightIn(min = 120.dp).fillMaxWidth().graphicsLayer { alpha = MorphHub.stageBoxAlpha() }.onGloballyPositioned { lc ->
+            StageView(ed, Modifier.weight(1f).heightIn(min = 72.dp).fillMaxWidth().graphicsLayer { alpha = MorphHub.stageBoxAlpha() }.onGloballyPositioned { lc ->
                 val b = lc.boundsInRoot(); val pr = ed.project; val g = stageGeo(pr, b.width, b.height, stagePad(dnS))
                 val cw = pr.canvas.w * g.k; val chh = pr.canvas.h * g.k
                 val cvr = androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2)
@@ -2654,7 +2655,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             val sheetCh = remember { MorphChannel().also { it.p = { reveal.value } } }
             val ready = remember { BooleanArray(1) }
             var mounted by remember { mutableStateOf<PanelSpec?>(null) }
-            // kontrol idle dilepas dari komposisi hanya SETELAH sheet selesai terbuka (bukan di tengah animasi, supaya tidak ada kedip)
+            // kontrol idle TETAP dikomposisi (posisi scroll dock & isi timeline tidak hilang -> tidak berkedip saat tutup);
+            // setelah sheet selesai terbuka hanya tidak ditempatkan (tidak digambar, tidak bisa disentuh)
             var idleGone by remember { mutableStateOf(false) }
             LaunchedEffect(ed.panel) {
                 val pn = ed.panel
@@ -2696,7 +2698,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             }
             val sheetH: () -> Float = { ed.panelDragDp ?: if (ready[0]) hA.value else tgt }
             // ---- tinggi untuk sheet morph: halaman utama & sub-halaman (curva) punya tinggi tetap sendiri ----
-            val mainDp = if (spec != null) min(spec.dp?.let { it + navDp } ?: (H.value * spec.frac), limDp) else 0f
+            // sheet bertinggi tetap (spec.dp) tidak boleh terpotong: kanvas yang mengecil, boleh sampai 72dp di layar pendek
+            val mainDp = if (spec != null) spec.dp?.let { min(it + navDp, H.value - topH.value - 72f) } ?: min(H.value * spec.frac, limDp) else 0f
             val subHold = remember { FloatArray(1) { .62f } }
             if (subFrac != null) subHold[0] = subFrac
             val subDp = min(H.value * subHold[0], limDp)
@@ -2756,9 +2759,12 @@ private fun SheetRegion(
     idle: @Composable () -> Unit, sheet: @Composable () -> Unit,
 ) {
     val held = remember { IntArray(1) }
-    val regionMod = (if (morph) Modifier.drawBehind { ch.drawContainers(this) } else Modifier.clipToBounds()).onGloballyPositioned { ch.region = it }
+    // sheet tidak pernah menutupi kanvas: apa pun yang berada di atas batas wilayah ini (selama animasi) dipotong
+    val regionMod = (if (morph) Modifier.drawWithContent {
+        if (sheetOn) clipRect(top = 0f, bottom = size.height + 200.dp.toPx()) { this@drawWithContent.drawContent() } else drawContent()
+    }.drawBehind { ch.drawContainers(this) } else Modifier.clipToBounds()).onGloballyPositioned { ch.region = it }
     androidx.compose.ui.layout.Layout(content = {
-        if (idleOn) Box(if (morph) Modifier else Modifier.graphicsLayer {
+        Box(if (morph) Modifier else Modifier.graphicsLayer {
             val r = reveal.value.coerceIn(0f, 1f); val sc = 1f - .05f * r
             alpha = (1f - r * 1.6f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
@@ -2766,8 +2772,8 @@ private fun SheetRegion(
         if (sheetOn) Box { sheet() }
     }, modifier = regionMod) { ms, c ->
         val w = c.maxWidth; var i = 0
-        val ip = if (idleOn) ms[i++].measure(androidx.compose.ui.unit.Constraints(w, w, 0, c.maxHeight)) else null
-        if (ip != null) held[0] = ip.height
+        val ip = ms[i++].measure(androidx.compose.ui.unit.Constraints(w, w, 0, c.maxHeight))
+        held[0] = ip.height
         val r = reveal.value.coerceAtLeast(0f)
         val rr = if (morph) r else r.coerceAtMost(1f)
         val tgt = targetDp() * density
@@ -2777,10 +2783,10 @@ private fun SheetRegion(
         layout(w, h) {
             if (morph) {
                 // dasar wadah = dasar layar: kedua sisi menempel ke bawah, jadi posisi layar asli & tujuan tiap komponen tetap (hanya morph yang bergerak)
-                ip?.place(0, h - ip.height); sp?.place(0, h - sp.height)
+                if (idleOn) ip.place(0, h - ip.height); sp?.place(0, h - sp.height)
             } else {
                 // bottom sheet: sisi atas sheet naik tepat sebesar tinggi sheet x progres (geser murni, tanpa mengubah bentuk)
-                ip?.place(0, 0); sp?.place(0, (h - spx * r.coerceIn(0f, 1f)).roundToInt())
+                if (idleOn) ip.place(0, 0); sp?.place(0, (h - spx * r.coerceIn(0f, 1f)).roundToInt())
             }
         }
     }
@@ -2803,7 +2809,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
     val orig = remember(spec) { ed.project }   // untuk tombol Batal
     val showMain by remember { derivedStateOf { ed.subs.isEmpty() || sub.value < .999f } }
     val showSub by remember { derivedStateOf { ed.subs.isNotEmpty() || sub.value > .001f } }
-    MorphFrame(sch, "tl", true, Modifier.fillMaxSize(), bg = { cs.surfaceContainerLow }, radius = 32.dp, bleed = 40.dp) {
+    MorphFrame(sch, "tl", true, Modifier.fillMaxSize(), bg = { cs.surface }, radius = 32.dp, bleed = 40.dp) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
             CompositionLocalProvider(LocalSubMorph provides (if (spec.page) null else subCh)) {
                 if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart)) {
@@ -2846,7 +2852,7 @@ private fun SheetPanel(ed: EditorState, spec: PanelSpec, normal: Float, full: Fl
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     var dragH by remember { mutableFloatStateOf(0f) }; var moved by remember { mutableStateOf(false) }
     val dragging = ed.panelDragDp != null
-    Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(cs.surfaceContainerLow)) {
+    Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(cs.surface)) {
         Box(Modifier.fillMaxWidth().height(22.dp).pointerInput(ed, normal, full) {
             awaitEachGesture {
                 val dn = awaitFirstDown(requireUnconsumed = false); val startH = if (ed.panelBig) full else normal; moved = false; dragH = startH; hap.tick()

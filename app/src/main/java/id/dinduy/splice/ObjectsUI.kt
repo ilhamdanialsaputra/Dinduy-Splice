@@ -134,7 +134,7 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     var open by remember { mutableStateOf(false) }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol di dalam capsule rel (seragam dengan inspektur klip); tidak ada panel di bawahnya
-    Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), Alignment.Center) {
+    Box(Modifier.fillMaxWidth(), Alignment.Center) {
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { PropRail(all, idx, arrange.size, open, { open = it }) { selKey = all[it].key } }
     }
 }
