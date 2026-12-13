@@ -1,3 +1,10 @@
+# Timeline tanpa bingkai
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
+
+- `Editor.kt`: wadah timeline tidak lagi diberi padding 8dp kiri-kanan, tidak membulat (`clipToBounds` menggantikan sudut 28dp), dan warnanya = latar halaman (`surface`), jadi ruler sewarna dan klip / ruler tembus sampai tepi layar. Jalur (lane) tidak digambar kecuali jadi tujuan drop.
+- `Inspector.kt` `TimelineHost`: radius wadah 0 saat idle, membulat hanya saat morph ke daftar kurva / sheet.
+
 # Navigasi cerdas playhead di ruler (Near / Far)
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.

@@ -2106,7 +2106,7 @@ private fun androidx.compose.material3.ColorScheme.timelinePanel(inGroup: Boolea
 private fun Lane(ed: EditorState, ti: Int, hot: Boolean, wDp: Dp, f: Float) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val a by animateFloatAsState(if (hot) 1f else 0f, m.bounce(1), label = "lane")
-    val col = androidx.compose.ui.graphics.lerp(cs.surface.copy(alpha = .72f), cs.tertiaryContainer.copy(alpha = .75f), a.coerceIn(0f, 1f))
+    val col = androidx.compose.ui.graphics.lerp(cs.tertiaryContainer.copy(alpha = 0f), cs.tertiaryContainer.copy(alpha = .75f), a.coerceIn(0f, 1f))   // jalur tak terlihat kecuali jadi tujuan drop
     Box(Modifier.offset { IntOffset(8.dp.roundToPx(), ((RT.value + ti * RH.value) * density - ed.sy).roundToInt()) }
         .size((wDp - 16.dp).coerceAtLeast(0.dp), CH).graphicsLayer { scaleY = f.coerceIn(0f, 1f) }.clip(RoundedCornerShape(18.dp)).background(col))
 }
@@ -2197,9 +2197,9 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     val sa = ed.scopeAnim
     val prog = remember(sa) { Animatable(0f) }
     LaunchedEffect(sa) { if (sa != null) { prog.animateTo(1f, spring<Float>(.78f, 175f, .0005f)); if (ed.scopeAnim === sa) ed.scopeAnim = null } }
-    val tlBg by animateColorAsState(cs.timelinePanel(ed.scope.isNotEmpty()), tween(380), label = "tlbg")
+    val tlBg by animateColorAsState(cs.surface, tween(380), label = "tlbg")   // sama dengan latar: ruler & klip tembus sampai tepi layar
     val sheetMorph = LocalSheetMorph.current
-    Box(modifier.clip(RoundedCornerShape(28.dp)).onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
+    Box(modifier.clipToBounds().onSizeChanged { ed.tlHpx = it.height; ed.tlWpx = it.width }.timelineInput(ed)) {
         // masuk group: level induk tetap tampak di luar jendela, lalu menyingkir (didorong menjauh) memberi ruang group yang tumbuh
         if (sa != null && sa.enter) ScopeGhost(ed, sa, prog, above = false)
         // SEMUA isi level ini (jalur, klip, hatch) satu wadah. Masuk group: isi TIDAK diskalakan (tidak ada peregangan); ia hanya dibuka oleh
@@ -2910,7 +2910,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                         Column {
                             val curveOpen = remember { mutableStateOf(false) }
                             val kfId = (ed.sel as? ClipSel)?.id?.takeIf { ed.clipOf(it) != null }
-                            val tlBgA by animateColorAsState(cs.timelinePanel(ed.scope.isNotEmpty()), tween(380), label = "tlbg2")
+                            val tlBgA by animateColorAsState(cs.surface, tween(380), label = "tlbg2")   // timeline tanpa bingkai: warna latar halaman
                             Column {
                                 Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
                                     // badge timer <-> tombol keyframe (belah ketupat) + tombol kurva yang membelah dari situ
@@ -2923,7 +2923,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                                 }
                                 Box(Modifier.morphAside(sheetCh, 0f, -1f)) { Breadcrumb(ed) }
                                 // timeline = WADAH yang berubah bentuk jadi wadah sheet (MorphFrame "tl"), atau jadi daftar kurva
-                                TimelineHost(ed, kfId, curveOpen, sheetCh, tlBgA, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp)) {
+                                TimelineHost(ed, kfId, curveOpen, sheetCh, tlBgA, Modifier.padding(top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp)) {
                                     Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.fillMaxSize())
                                 }
                             }

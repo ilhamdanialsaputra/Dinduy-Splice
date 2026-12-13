@@ -575,7 +575,7 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
     SideEffect { ed.playLoopRange = range }
     DisposableEffect(Unit) { onDispose { ed.playLoopRange = null } }
     val pc = p.coerceIn(0f, 1f)
-    MorphFrame(sch, "tl", false, modifier, bg = { androidx.compose.ui.graphics.lerp(tlBg, cs.surfaceContainerHighest, p.coerceIn(0f, 1f)) }, radius = (28f + 4f * pc).dp) {
+    MorphFrame(sch, "tl", false, modifier, bg = { androidx.compose.ui.graphics.lerp(tlBg, cs.surfaceContainerHighest, p.coerceIn(0f, 1f)) }, radius = (32f * pc).dp) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().morphOut(sch).graphicsLayer {
                 val e = p.coerceIn(0f, 1f)
