@@ -184,7 +184,7 @@ fun openFx(ed: EditorState, id: String, mode: String) {
     ed.sel = ClipSel(id)
     // Mask / Key yang belum aktif cuma punya SATU item (Shape / Method): buka langsung supaya pilihannya terlihat, bukan satu ubin kesepian.
     // Setelah aktif, rel kembali seperti biasa (tertutup, ubin per properti).
-    ed.railOpen = (mode == "mask" && (c.fx?.mk?.kind ?: "none") == "none") || (mode == "key" && (c.fx?.ky?.mode ?: "off") == "off")
+    ed.railOpen = false
     ed.inspSel.remove("$id#$mode")
     ed.penSel = -1; ed.warpSel = -1; ed.pickMode = false; ed.fxActive = false; ed.fxSnap = 0
     if (mode == "warp") ed.modify(id) { initWarp(it) }
@@ -204,30 +204,43 @@ fun openFx(ed: EditorState, id: String, mode: String) {
 /* ---------------- panel ---------------- */
 
 @Composable
-fun FxPanel(ed: EditorState, id: String, mode: String) {
+fun FxPanel(ed: EditorState, id: String, mode: String, edit: Boolean = false) {
     val exists by remember(id) { derivedStateOf { ed.clipOf(id)?.m != null } }
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, "media", when (mode) { "mask" -> "Mask"; "key" -> "Key"; else -> "Warp" }, when (mode) { "mask" -> Icons.Rounded.Gesture; "key" -> Icons.Rounded.Colorize; else -> Icons.Rounded.GridOn })
-        FxBody(ed, id, mode)
+        FxBody(ed, id, mode, edit)
     }
 }
 
 @Composable
-private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String) {
+private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: Boolean) {
     val c = ed.clipOf(id) ?: return
-    val items = when (mode) { "mask" -> maskItems(ed, id, c); "key" -> keyItems(ed, id, c); else -> warpItems(ed, id, c) }
+    // Mask / Key: halaman induk = foto pilihan, halaman anak (edit) = pengaturan saja (tanpa item Shape / Method lagi)
+    val off = if (mode == "mask") "none" else "off"
+    val kind = if (mode == "mask") c.fx?.mk?.kind ?: "none" else c.fx?.ky?.mode ?: "off"
+    val picking = mode != "warp" && !edit
+    if (edit && kind == off) { LaunchedEffect(Unit) { ed.back() }; return }
+    if (picking) LaunchedEffect(Unit) { ed.pickMode = false; ed.penSel = -1; ed.railOpen = false }
+    val items = when (mode) { "mask" -> maskItems(ed, id, c).drop(1); "key" -> keyItems(ed, id, c).drop(1); else -> warpItems(ed, id, c) }
     val ik = "$id#$mode"
-    var selKey by remember(id, mode) { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
+    var selKey by remember(id, mode) { mutableStateOf(ed.inspSel[ik] ?: items.firstOrNull()?.key.orEmpty()) }
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
         MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-            // langkah 1 wizard: belum ada jenis -> pilih dulu lewat foto contoh
-            if (mode == "mask" && (c.fx?.mk?.kind ?: "none") == "none") FxTypePicker(listOf("rect" to "Rectangle", "ellipse" to "Ellipse", "poly" to "Polygon", "star" to "Star", "pen" to "Pen")) { setMaskKind(ed, id, it) }
-            else if (mode == "key" && (c.fx?.ky?.mode ?: "off") == "off") FxTypePicker(listOf("color" to "Color", "range" to "Hue", "chroma" to "Chroma", "luma" to "Luma")) { setKeyMode(ed, id, it) }
-            else PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
+            if (picking) {
+                val types = if (mode == "mask") listOf("none" to "None", "rect" to "Rectangle", "ellipse" to "Ellipse", "poly" to "Polygon", "star" to "Star", "pen" to "Pen")
+                    else listOf("off" to "None", "color" to "Color", "range" to "Hue", "chroma" to "Chroma", "luma" to "Luma")
+                FxTypePicker(types, kind) { k ->
+                    // ketuk yang sudah aktif = langsung edit, nilainya tidak diulang
+                    if (k != kind) { if (mode == "mask") setMaskKind(ed, id, k) else setKeyMode(ed, id, k) }
+                    val now = ed.clipOf(id)?.fx.let { if (mode == "mask") it?.mk?.kind else it?.ky?.mode }
+                    if (k != off && now == k) ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode, true) })
+                }
+            }
+            else PropRail(items, idx, if (mode == "warp") 1 else 0, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
         } }
     }
 }

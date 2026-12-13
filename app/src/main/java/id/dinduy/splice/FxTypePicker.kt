@@ -5,6 +5,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,7 +26,7 @@ import kotlin.math.*
 
 /** Pilihan jenis Mask / Key: tiap kotak foto contoh dengan animasi hasilnya. */
 @Composable
-internal fun FxTypePicker(types: List<Pair<String, String>>, onPick: (String) -> Unit) {
+internal fun FxTypePicker(types: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
     val img = ImageBitmap.imageResource(R.drawable.fx_model)
     val t by rememberInfiniteTransition(label = "fxp").animateFloat(0f, 1f, infiniteRepeatable(tween(1400, 250), RepeatMode.Reverse), label = "t")
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -31,6 +34,11 @@ internal fun FxTypePicker(types: List<Pair<String, String>>, onPick: (String) ->
             Box(Modifier.size(104.dp).clip(RoundedCornerShape(20.dp)).clickable { onPick(key) }) {
                 Canvas(Modifier.fillMaxSize()) { preview(img, key, t) }
                 PhotoLabel(name, Modifier.align(Alignment.BottomStart))
+                if (key == selected && key != "none" && key != "off") {
+                    Box(Modifier.fillMaxSize().border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)))
+                    Text("Edit", Modifier.align(Alignment.TopEnd).padding(7.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).padding(10.dp, 3.dp),
+                        color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp)
+                }
             }
         }
     }
@@ -47,6 +55,7 @@ private fun DrawScope.preview(img: ImageBitmap, key: String, t: Float) {
         photo(f = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, r, g, b, 1f, add))))
     }
     when (key) {
+        "none", "off" -> photo()
         "luma" -> keyOut(-.9f * t, -1.8f * t, -.3f * t, 400f * t)
         "color", "range", "chroma" -> keyOut(5f * t, 0f, -5f * t, 0f)
         else -> {
