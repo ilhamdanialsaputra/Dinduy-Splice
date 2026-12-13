@@ -2857,7 +2857,7 @@ private fun SheetRegion(
             alpha = (1f - r * 1.6f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
         }) { idle() }
-        if (sheetOn) Box(Modifier.deadTouch(closing)) { sheet() }
+        if (sheetOn) Box { sheet(); if (closing) Box(Modifier.matchParentSize().deadTouch(true)) }
     }, modifier = regionMod) { ms, c ->
         val w = c.maxWidth; var i = 0
         val ip = ms[i++].measure(androidx.compose.ui.unit.Constraints(w, w, 0, c.maxHeight))
@@ -2871,10 +2871,10 @@ private fun SheetRegion(
         layout(w, h) {
             if (morph) {
                 // dasar wadah = dasar layar: kedua sisi menempel ke bawah, jadi posisi layar asli & tujuan tiap komponen tetap (hanya morph yang bergerak)
-                if (idleOn) ip.place(0, h - ip.height, if (closing) 1f else 0f); sp?.place(0, h - sp.height)
+                if (idleOn) ip.place(0, h - ip.height); sp?.place(0, h - sp.height)
             } else {
                 // bottom sheet: sisi atas sheet naik tepat sebesar tinggi sheet x progres (geser murni, tanpa mengubah bentuk)
-                if (idleOn) ip.place(0, 0, if (closing) 1f else 0f); sp?.place(0, (h - spx * r.coerceIn(0f, 1f)).roundToInt())
+                if (idleOn) ip.place(0, 0); sp?.place(0, (h - spx * r.coerceIn(0f, 1f)).roundToInt())
             }
         }
     }
