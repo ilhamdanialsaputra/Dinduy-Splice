@@ -1330,7 +1330,8 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val dn = LocalDensity.current.density
     var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // tinggi terbesar yang pernah dipakai stage: TextureView/GL SELALU diukur sebesar ini, jadi tidak di-resize tiap frame saat sheet beranimasi
-    val fullH = remember { mutableIntStateOf((androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * dn).toInt()) }
+    val screenHpx = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * dn).toInt()
+    val fullH = remember { mutableIntStateOf(screenHpx) }
     LaunchedEffect(ed) {
         launch { snapshotFlow { ed.renderProject }.distinctUntilChanged().collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
