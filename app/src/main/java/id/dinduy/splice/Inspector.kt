@@ -312,7 +312,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
 
 /** Judul sheet = label tombol dock yang membukanya (pasangan morph "title"). */
 internal fun inspLabel(sec: String) = when (sec) {
-    "xform" -> "Transform"; "text" -> "Text"; "style" -> "Style"; "anim" -> "Animate"; "shape" -> "Shape"; "shapeEdit" -> "Shape"
+    "xform" -> "Transform"; "text" -> "Text"; "style" -> "Style"; "anim" -> "Animate"; "shape" -> "Shape"; "shapeEdit" -> "Shape"; "animEdit" -> "Animate"
     "audio" -> "Audio"; "time" -> "Time"; "arrange" -> "Arrange"; else -> "Edit"
 }
 
@@ -910,9 +910,22 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         }
         return
     }
+    // Animate teks = wizard: pilih jenis (contoh bergerak), lalu halaman edit
+    val animNow = c.tx?.ext?.anim?.style ?: "none"
+    if (section == "anim" && type == "text") {
+        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+            AnimPicker(animNow, Modifier.fillMaxSize()) { k ->
+                if (k != animNow) pickAnim(ed, id, k)   // yang sudah aktif: langsung edit, nilainya tidak diulang
+                if (k != "none" && ed.clipOf(id)?.tx?.ext?.anim != null) ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "animEdit", false) })
+            }
+        }
+        return
+    }
+    val animEdit = section == "animEdit"
+    if (animEdit && animNow == "none") { LaunchedEffect(Unit) { ed.back() }; return }
     val edit = section == "shapeEdit"
-    val (raw, rawCuts) = inspItems(ed, id, c, type, if (edit) "shape" else section, tf, fr)
-    val all = if (edit) raw.filter { it.key != "shape" } else raw
+    val (raw, rawCuts) = inspItems(ed, id, c, type, if (edit) "shape" else if (animEdit) "anim" else section, tf, fr)
+    val all = if (edit) raw.filter { it.key != "shape" } else if (animEdit) raw.filter { it.key != "anim" } else raw
     val cuts = if (edit) rawCuts.map { it - 1 } else rawCuts
     // pilihan chip diingat per bagian: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
     val ik = "$id#insp#$section"

@@ -282,6 +282,11 @@ private fun setAnim(ed: EditorState, id: String, f: (TextAnim?) -> TextAnim?) {
     ensure(ed, id); ed.modify(id) { setTextExt(it) { e -> e.copy(anim = f(e.anim)) } }; ed.commit()
 }
 
+internal fun pickAnim(ed: EditorState, id: String, k: String) {
+            if (k == "none") setAnim(ed, id) { null }
+            else setAnim(ed, id) { old -> (old ?: TextAnim()).copy(style = k, dur = if (k == "type") .02 else (old?.dur?.takeIf { d -> d > .05 } ?: .6), stagger = if (k == "type") .06 else (old?.stagger ?: .05)) }
+}
+
 /** Item rel teks kaya (setelah Font): Align, Spacing, Lines, Style, Animate, Curve. */
 internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailItem> {
     val c = viewOf(c0); val e = c.tx?.ext ?: return emptyList()
@@ -345,10 +350,7 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
     // ---- Animate ----
     val an = e.anim
     out += RailItem("anim", "Animate", Icons.Rounded.Animation, an != null) {
-        RailSeg(listOf("none" to "None", "fade" to "Fade", "slide" to "Slide", "pop" to "Pop", "type" to "Type"), an?.style ?: "none", { k ->
-            if (k == "none") setAnim(ed, id) { null }
-            else setAnim(ed, id) { old -> (old ?: TextAnim()).copy(style = k, dur = if (k == "type") .02 else (old?.dur?.takeIf { d -> d > .05 } ?: .6), stagger = if (k == "type") .06 else (old?.stagger ?: .05)) }
-        }, Modifier.weight(1f))
+        RailSeg(listOf("none" to "None", "fade" to "Fade", "slide" to "Slide", "pop" to "Pop", "type" to "Type"), an?.style ?: "none", { k -> pickAnim(ed, id, k) }, Modifier.weight(1f))
     }
     if (an != null) {
         out += RailItem("aunit", "Unit", Icons.Rounded.TextFields, an.unit != "char") {
