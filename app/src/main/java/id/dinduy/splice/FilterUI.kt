@@ -96,7 +96,7 @@ private fun presetIdOf(e: Effect?): String = if (e == null || e.ref.isEmpty()) "
 
 /** Satu ubin filter: foto contoh + nama. Terpilih = sudut membulat (morph) + lencana centang yang meletup. */
 @Composable
-private fun FilterTile(id: String, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun FilterTile(id: String, label: String, selected: Boolean, mod: Modifier = Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val ctx = LocalContext.current
     val img by produceState(FilterThumbs.peek(id), id) { if (value == null) value = FilterThumbs.load(ctx, id) }
     val src = remember { MutableInteractionSource() }
@@ -104,7 +104,7 @@ private fun FilterTile(id: String, label: String, selected: Boolean, onClick: ()
     val r by animateDpAsState(if (pr) 12.dp else if (selected) 30.dp else 18.dp, spring(.55f, 480f), label = "ft-r")
     val k by animateFloatAsState(if (selected) 1f else 0f, spring(.5f, 520f), label = "ft-k")
     val press by animateFloatAsState(if (pr) .92f else 1f, spring(.5f, 700f), label = "ft-p")
-    Column(Modifier.width(sdp(78f)).clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(mod.width(sdp(78f)).clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(sdp(70f)).graphicsLayer { val s = press * (1f + .05f * k.coerceAtLeast(0f)); scaleX = s; scaleY = s }
                 .clip(RoundedCornerShape(r)).background(cs.surfaceContainerHigh),
@@ -139,7 +139,7 @@ private fun FilterStrip(selected: String, onPick: (String) -> Unit) {
             if (first[0]) { first[0] = false; sc.scrollTo(t) } else sc.animateScrollTo(t, spring(1f, 320f))
         }
         Row(Modifier.horizontalScroll(sc).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ids.forEach { (pid, name) -> key(pid) { FilterTile(pid, name, pid == selected) { onPick(pid) } } }
+            ids.forEach { (pid, name) -> key(pid) { FilterTile(pid, name, pid == selected, Modifier.tapWhileScrolling(sc) { onPick(pid) }) { onPick(pid) } } }
         }
     }
 }

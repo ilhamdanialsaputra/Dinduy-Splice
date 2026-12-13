@@ -1,5 +1,7 @@
 package id.dinduy.splice
 
+import androidx.compose.animation.core.calculateTargetValue
+import androidx.compose.animation.core.animateTo
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -364,14 +366,29 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
             if (first[0]) { first[0] = false; sc.scrollTo(t) }
             else if (!dragged[0]) sc.animateScrollTo(t, if (m.reduced) spring(1f, 900f) else spring(1f, 320f))
         }
+        val fling = remember(vw, n, cuts) {
+            object : androidx.compose.foundation.gestures.FlingBehavior {
+                override suspend fun androidx.compose.foundation.gestures.ScrollScope.performFling(initialVelocity: Float): Float {
+                    val from = sc.value.toFloat()
+                    val guess = androidx.compose.animation.core.exponentialDecay<Float>(1.1f).calculateTargetValue(from, initialVelocity)
+                    val to = at((0 until n).minBy { abs(at(it) - guess) }).toFloat()
+                    var last = from
+                    androidx.compose.animation.core.AnimationState(from, initialVelocity).animateTo(to, spring(1f, 130f, 1f)) {
+                        val d = value - last; last = value
+                        if (abs(d - scrollBy(d)) > 1f) cancelAnimation()
+                    }
+                    return 0f
+                }
+            }
+        }
         val ringD = TOOL_D
         // Cincin CAIR berbentuk kapsul: dua ujung (kepala cepat, ekor kental) sama-sama menuju tombol terpilih, dalam satuan indeks tombol.
         // Geser / lompat jauh -> ujungnya terpisah sehingga cincin memanjang melewati beberapa tombol sekaligus, lalu mengumpul lagi.
         val head = remember { Animatable(si.toFloat()) }
         val tail = remember { Animatable(si.toFloat()) }
         LaunchedEffect(si) {
-            launch { head.animateTo(si.toFloat(), if (m.reduced) spring(1f, 900f) else spring(.82f, 420f)) }
-            launch { tail.animateTo(si.toFloat(), if (m.reduced) spring(1f, 900f) else spring(.9f, 90f)) }
+            launch { head.animateTo(si.toFloat(), if (m.reduced) spring(1f, 900f) else spring(.85f, 900f)) }
+            launch { tail.animateTo(si.toFloat(), if (m.reduced) spring(1f, 900f) else spring(1f, 38f)) }
         }
         MorphPart(growCh, "ico", true, Modifier.align(Alignment.TopCenter).padding(top = 2.dp).size(ringD.dp)) {
             Canvas(Modifier.fillMaxSize()) {
@@ -386,7 +403,7 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
                     return center.x + a + (b - a) * (p - i) + cellW / 2f - vw / 2f - sc.value
                 }
                 val h = head.value
-                val t = tail.value.coerceIn(h - 3.5f, h + 3.5f)
+                val t = tail.value.coerceIn(h - 8f, h + 8f)
                 val xh = at(h); val xt = at(t)
                 // satu kapsul utuh yang melar: tinggi tetap, lebarnya dari ekor sampai kepala
                 val left = min(xh, xt) - r; val right = max(xh, xt) + r
@@ -396,14 +413,14 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
                 )
             }
         }
-        Box(Modifier.fillMaxSize().horizontalScroll(sc)) {
+        Box(Modifier.fillMaxSize().horizontalScroll(sc, flingBehavior = fling)) {
             Row(Modifier.padding(horizontal = (lead / dn).dp), verticalAlignment = Alignment.Top) {
                 items.forEachIndexed { i, item ->
                     if (i in cuts) Box(Modifier.width(DIV_W.dp).height((ringD + 4f).dp), Alignment.Center) {
                         Box(Modifier.size(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
                     }
                     key(item.key) {
-                        ToolCell(item, i == si, Modifier.width(TOOL_W.dp).padding(top = 2.dp).graphicsLayer {
+                        ToolCell(item, i == si, Modifier.tapWhileScrolling(sc) { onPick(i) }.width(TOOL_W.dp).padding(top = 2.dp).graphicsLayer {
                             // ukuran ikon TETAP saat digeser; hanya animasi tumbuh saat sheet dibuka
                             val gm = growCh?.grow("rail") ?: 1f
                             if (gm < 1f) { val q = growQ(gm, i); val k = .55f + .45f * q; scaleX = k; scaleY = k; alpha = q }

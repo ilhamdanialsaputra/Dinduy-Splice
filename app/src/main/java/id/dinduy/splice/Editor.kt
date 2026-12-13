@@ -2750,7 +2750,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                     idleGone = true
                 } else {
                     idleGone = false
-                    reveal.animateTo(0f, if (m.reduced) tween(160) else spring<Float>(1f, if (mounted?.morph == true) 240f else 320f, .0005f)); mounted = null; ready[0] = false; DockPress.key = null
+                    reveal.animateTo(0f, if (m.reduced) tween(160) else spring<Float>(1f, if (mounted?.morph == true) 360f else 450f, .002f)); mounted = null; ready[0] = false; DockPress.key = null
                     sub.snapTo(0f)
                 }
             }
@@ -2788,7 +2788,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             SideEffect { view.keepScreenOn = ed.playing || ExportBus.state.value is ExportState.Run }
             val tlIdle: () -> Color = { cs.timelinePanel(ed.scope.isNotEmpty()) }
             CompositionLocalProvider(LocalSheetMorph provides sheetCh) {
-                SheetRegion(reveal, sheetCh, isMorph, !idleGone, spec != null,
+                SheetRegion(reveal, sheetCh, isMorph, !idleGone, spec != null, ed.panel == null,
                     targetDp = { if (isMorph) mainDp + (subDp - mainDp) * sub.value.coerceIn(0f, 1.2f) else sheetH() },
                     panelDp = { if (isMorph) max(mainDp, subDp) else sheetH() },
                     idle = {
@@ -2842,7 +2842,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
  */
 @Composable
 private fun SheetRegion(
-    reveal: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, ch: MorphChannel, morph: Boolean, idleOn: Boolean, sheetOn: Boolean,
+    reveal: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, ch: MorphChannel, morph: Boolean, idleOn: Boolean, sheetOn: Boolean, closing: Boolean,
     targetDp: () -> Float, panelDp: () -> Float,
     idle: @Composable () -> Unit, sheet: @Composable () -> Unit,
 ) {
@@ -2857,7 +2857,7 @@ private fun SheetRegion(
             alpha = (1f - r * 1.6f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
         }) { idle() }
-        if (sheetOn) Box { sheet() }
+        if (sheetOn) Box(Modifier.deadTouch(closing)) { sheet() }
     }, modifier = regionMod) { ms, c ->
         val w = c.maxWidth; var i = 0
         val ip = ms[i++].measure(androidx.compose.ui.unit.Constraints(w, w, 0, c.maxHeight))
@@ -2871,10 +2871,10 @@ private fun SheetRegion(
         layout(w, h) {
             if (morph) {
                 // dasar wadah = dasar layar: kedua sisi menempel ke bawah, jadi posisi layar asli & tujuan tiap komponen tetap (hanya morph yang bergerak)
-                if (idleOn) ip.place(0, h - ip.height); sp?.place(0, h - sp.height)
+                if (idleOn) ip.place(0, h - ip.height, if (closing) 1f else 0f); sp?.place(0, h - sp.height)
             } else {
                 // bottom sheet: sisi atas sheet naik tepat sebesar tinggi sheet x progres (geser murni, tanpa mengubah bentuk)
-                if (idleOn) ip.place(0, 0); sp?.place(0, (h - spx * r.coerceIn(0f, 1f)).roundToInt())
+                if (idleOn) ip.place(0, 0, if (closing) 1f else 0f); sp?.place(0, (h - spx * r.coerceIn(0f, 1f)).roundToInt())
             }
         }
     }
