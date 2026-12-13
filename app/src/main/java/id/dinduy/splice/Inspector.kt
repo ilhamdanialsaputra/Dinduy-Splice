@@ -897,7 +897,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     val fr = remember { FocusRequester() }
     if (type == "text") {
         LaunchedEffect(tf.value.text) { if (tf.value.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.value.text)) }; delay(600); ed.commit() } }
-        LaunchedEffect(Unit) { if (focus && section == "text") { delay(500); runCatching { fr.requestFocus() } } }
+        LaunchedEffect(Unit) { if (focus && section == "text") { delay(500); ed.textEditId = id } }
     }
     val (all, cuts) = inspItems(ed, id, c, type, section, tf, fr)
     // pilihan chip diingat per bagian: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama

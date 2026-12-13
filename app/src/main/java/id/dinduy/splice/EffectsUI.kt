@@ -1,5 +1,6 @@
 package id.dinduy.splice
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -278,8 +279,13 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
     var dragY by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AddEffectRow(Modifier.fillMaxWidth().height(ROW_H).efxGrow(sch, 0)) {
-            ed.hap.tick(); if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects") else openEffectPicker(ed, id)
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).efxGrow(sch, 0).clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
+                .clickable { ed.hap.tick(); if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects") else openEffectPicker(ed, id) }.padding(horizontal = 18.dp),
+            Arrangement.Center, Alignment.CenterVertically,
+        ) {
+            Ic(Icons.Rounded.Add, tint = cs.onPrimaryContainer, size = 22.dp); Spacer(Modifier.width(8.dp))
+            Text("Add effect", color = cs.onPrimaryContainer, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
         }
         if (c.efx.isEmpty()) Text("No effects yet", Modifier.fillMaxWidth().padding(top = 20.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center)
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
@@ -296,11 +302,10 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
                         }
                     }
                     fun drop() { val from = dragY; scope.launch { off.snapTo(from); dragId = null; dragY = 0f; off.animateTo(0f, spring(.7f, 450f)) }; ed.commit() }
-                    val bg by animateColorAsState(if (dragging) cs.primaryContainer else cs.surfaceContainerHighest, tween(200), label = "efx-card")
-                    Row(
+                    Box(
                         Modifier.fillMaxWidth().height(ROW_H).zIndex(if (dragging) 1f else 0f).efxGrow(sch, i + 1)
                             .graphicsLayer { if (dragging) { translationY = dragY; scaleX = 1.03f; scaleY = 1.03f } else translationY = off.value + if (dragId == e.id) 0f else (last - i) * stride }
-                            .clip(RoundedCornerShape(22.dp)).background(bg)
+                            .clip(RoundedCornerShape(22.dp))
                             .pointerInput(e.id) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = { if (efxAllowed(ed, id)) { dragId = e.id; dragY = 0f; ed.hap.click() } },
@@ -317,20 +322,23 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
                                 )
                             }
                             .clickable { ed.hap.tick(); openEffect(ed, id, e.id) }
-                            .padding(start = 10.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            
                     ) {
+                        EffectThumb(e.type, Modifier.fillMaxSize(), R.drawable.fx_beach, e.on)
+                        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(.7f), Color.Black.copy(.25f), Color.Black.copy(.55f)))))
+                        Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp).clip(CircleShape).background(if (e.on) cs.primaryContainer else cs.surfaceContainerHigh), Alignment.Center) {
                             Ic(efxIcon(e.type), tint = if (e.on) cs.onPrimaryContainer else cs.onSurfaceVariant, size = 22.dp)
                         }
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = if (e.on) 1f else .5f }) {
-                            Text(efxDef(e.type)?.name ?: e.type, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(efxSummary(e), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(efxDef(e.type)?.name ?: e.type, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(efxSummary(e), color = Color.White.copy(.8f), fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Box(Modifier.size(40.dp).clip(CircleShape).clickable { efxEdit(ed, id) { toggleEfx(it, e.id) } }, Alignment.Center) {
-                            Ic(if (e.on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, tint = cs.onSurfaceVariant, size = 20.dp)
+                            Ic(if (e.on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, tint = Color.White, size = 20.dp)
                         }
-                        Ic(Icons.Rounded.ChevronRight, Modifier.padding(end = 6.dp), tint = cs.onSurfaceVariant, size = 22.dp)
+                        Ic(Icons.Rounded.ChevronRight, Modifier.padding(end = 6.dp), tint = Color.White, size = 22.dp)
+                        }
                     }
                 }
             }

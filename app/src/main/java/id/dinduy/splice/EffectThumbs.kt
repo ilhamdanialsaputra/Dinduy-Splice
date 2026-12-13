@@ -3,19 +3,14 @@ package id.dinduy.splice
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -24,11 +19,12 @@ import androidx.compose.ui.unit.sp
 
 /** Preview efek di atas foto contoh; bergerak bolak-balik antara asli (0) dan efek penuh (1). */
 @Composable
-internal fun EffectThumb(type: String, modifier: Modifier) {
-    val img = ImageBitmap.imageResource(R.drawable.fx_model)
-    val soft = remember(img) { android.graphics.Bitmap.createScaledBitmap(img.asAndroidBitmap(), 32, 23, true).asImageBitmap() }
-    val t by rememberInfiniteTransition(label = "fx").animateFloat(
+internal fun EffectThumb(type: String, modifier: Modifier, res: Int = R.drawable.fx_model, on: Boolean = true) {
+    val img = ImageBitmap.imageResource(res)
+    val soft = remember(img) { android.graphics.Bitmap.createScaledBitmap(img.asAndroidBitmap(), 48, maxOf(1, 48 * img.height / img.width), true).asImageBitmap() }
+    val anim by rememberInfiniteTransition(label = "fx").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1500, 250), RepeatMode.Reverse), label = "t")
+    val t = if (on) anim else 0f   // efek dimatikan = foto asli, diam
     Canvas(modifier) {
         // center-crop
         val k = maxOf(size.width / img.width, size.height / img.height)
@@ -61,18 +57,5 @@ internal fun EffectThumb(type: String, modifier: Modifier) {
 internal fun PhotoLabel(text: String, modifier: Modifier) {
     Box(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.75f)))).padding(12.dp, 16.dp, 12.dp, 9.dp)) {
         Text(text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
-    }
-}
-
-@Composable
-internal fun AddEffectRow(modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(22.dp)).clickable(onClick = onClick)) {
-        Image(ImageBitmap.imageResource(R.drawable.fx_beach), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(.65f), Color.Transparent))))
-        Row(Modifier.align(Alignment.CenterStart).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.Icon(Icons.Rounded.Add, null, tint = Color.White)
-            Spacer(Modifier.width(10.dp))
-            Text("Add effect", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight(750))
-        }
     }
 }

@@ -224,7 +224,10 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String) {
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
         MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-            PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
+            // langkah 1 wizard: belum ada jenis -> pilih dulu lewat foto contoh
+            if (mode == "mask" && (c.fx?.mk?.kind ?: "none") == "none") FxTypePicker(listOf("rect" to "Rectangle", "ellipse" to "Ellipse", "poly" to "Polygon", "star" to "Star", "pen" to "Pen")) { setMaskKind(ed, id, it) }
+            else if (mode == "key" && (c.fx?.ky?.mode ?: "off") == "off") FxTypePicker(listOf("color" to "Color", "range" to "Hue", "chroma" to "Chroma", "luma" to "Luma")) { setKeyMode(ed, id, it) }
+            else PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
         } }
     }
 }

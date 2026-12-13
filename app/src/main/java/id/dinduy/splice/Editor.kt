@@ -666,6 +666,9 @@ class EditorState(val app: AppState, first: Project) {
     }
     private var basicWarnAt = 0L
     /** Preview jatuh ke jalur Canvas (GL gagal): mask, key warna, dan warp tidak digambar. Beri tahu user (throttle 4 dtk). */
+    /** id klip teks yang sedang diketik dari preview */
+    var textEditId by mutableStateOf<String?>(null)
+
     fun warnBasicPreview(always: Boolean = false) {
         if (!glFailed) return
         if (!always && !project.usesGlOnlyFx()) return
@@ -1306,6 +1309,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val ah by animateFloatAsState(cv.h.toFloat(), mo.bounce(3), label = "ah")
     val primary = c.primary; val tertiary = c.tertiary; val onPrimary = c.onPrimary
     val stageFrames = app.stageFrames
+    TextEditOverlay(ed)
     val dn = LocalDensity.current.density
     var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // tinggi terbesar yang pernah dipakai stage: TextureView/GL SELALU diukur sebesar ini, jadi tidak di-resize tiap frame saat sheet beranimasi
@@ -1522,7 +1526,9 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
         }
         fun tapped(id: String) {
             val now = SystemClock.uptimeMillis()
-            if (lastTapId == id && now - lastTapMs < 320) { if (ed.clipOf(id)?.isGroup == true) ed.enter(id) else openEdit(ed, id); lastTapId = null } else { lastTapId = id; lastTapMs = now }
+            val again = lastTapId == id && now - lastTapMs < 320
+            if (ed.clipOf(id)?.type == "text" && (single == id || again)) { ed.textEditId = id; lastTapId = null }
+            else if (lastTapId == id && now - lastTapMs < 320) { if (ed.clipOf(id)?.isGroup == true) ed.enter(id) else openEdit(ed, id); lastTapId = null } else { lastTapId = id; lastTapMs = now }
         }
         if (mode == "bg") {
             // mode fokus (inspektur terbuka): hanya klip yang sedang diinspeksi yang bisa disentuh; objek lain 'tembus'
@@ -1587,6 +1593,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 when (mode) {
                     "mv" -> if (moved) ed.commit()
                             else if (ed.multiActive) { if (toggleId != null) ed.toggleSel(toggleId!!) }
+                            else if (lock != null && ed.clipOf(cid ?: "")?.type == "text") ed.textEditId = cid
                             else if (lock == null) {
                                 val tc = tapId
                                 if (fresh || keepSel) { val id = ed.sel?.id; if (id != null) tapped(id) }
