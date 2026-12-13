@@ -1,3 +1,38 @@
+# Morph berbasis titik ketuk + daftar kurva / template / editor tanpa bingkai
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
+
+## Mesin morph (`SheetMorph.kt`)
+- `MorphChannel.origin` / `tap`: titik ketuk jadi ASAL pertumbuhan. `tapCapture` merekam sentuhan (pass Initial, tidak mengonsumsi).
+- `pageBlock` (induk <-> anak <-> cucu) dan `subMainOut` / `subPageIn` (halaman utama <-> sub-halaman): halaman baru TUMBUH dari titik ketuk (skala .8 -> 1, melewati 1 sedikit karena pegas), halaman lama MENYUSUT ke titik yang sama. Menggantikan fade biasa. Halaman yang sudah punya pasangan elemen sendiri (kartu tema, rel alat) tidak disentuh (`hasPairs`).
+- `subRadiate`: elemen tanpa pasangan didorong menjauhi titik asal seperti riak (yang dekat berangkat lebih dulu), mengecil, memudar. `suck = true` = tersedot masuk (isi wadah yang sedang berubah).
+- `LocalPageSub`: kanal sub untuk halaman bertipe `page` (kurva dari timeline), dipakai morph template <-> editor.
+- Kunci pasangan baru `cico` / `clab` / `ccur` (ikon, judul, mini kurva) dan wadah `cg`.
+
+## Editor.kt `MorphPanel`
+- `PanelSpec.openOrigin`: maju = titik ketuk, mundur = tempat anak itu dulu dibuka (anak menyusut kembali ke asalnya).
+- Isi tiap halaman dibungkus `pageBlock`; sub-halaman `subPageIn`; halaman utama `subMainOut`. Padding atas sub-halaman kurva 0 (header template dan editor sejajar persis).
+
+## Daftar kurva (`Inspector.kt` `TimelineHost`)
+- Tanpa bingkai: warna dan sudut wadah tidak lagi berubah; baris datar di atas latar halaman.
+- Timeline memadat ke jalur tipis di tepi atas; baris MEKAR dari jalur itu (menumpuk di atas lalu terurai ke posisinya, tinggi tumbuh, pegas membal tipis). Baris lain terdorong menjauhi baris yang dipilih.
+- Baris yang diketuk: ikon, judul, dan mini kurvanya terbang jadi header halaman template (pasangan morph), wadah barisnya membesar jadi halaman.
+- "Semua kurva": pil tersendiri + keterangan "N properti sekaligus"; bila kurva properti berbeda-beda tampil penanda "Beragam" (bukan satu kurva yang menyesatkan). Pemisah "Atau atur satu per satu".
+
+## Template kurva (`CurveTemplates.kt`)
+- Tanpa kartu / bingkai: tile datar (thumbnail + nama + mini kurva); terpilih = cincin tipis + nama berwarna. Gulir dipertahankan antar tingkat (`CurveSession.scroll`).
+- `CurveHeader` dipakai bersama template dan editor: bentuknya identik, jadi saat pindah tingkat header tidak bergerak.
+- Untuk "Semua": penjelasan di atas daftar (berapa properti, seragam / beragam). Template TIDAK ditandai terpilih bila kurvanya beragam.
+
+## Template -> editor
+- Thumbnail template terpilih (atau tombol Edit curve bila kurva Custom) berubah bentuk jadi kartu grafik (wadah `cg`); fotonya memudar; tile lain didorong menjauh.
+- Kurva di grafik adalah mini kurva tile yang TUMBUH: tiap titik diinterpolasi dari posisi dan ukuran mini ke grafik besar (tebal garis ikut tumbuh); zona, garis bantu, handle menyusul setelah kurva tiba. Kembali = kurva menyusut ke tile.
+
+## File yang diubah
+`SheetMorph.kt`, `Editor.kt`, `Inspector.kt`, `CurveTemplates.kt`.
+
+---
+
 # Timeline tanpa bingkai
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.

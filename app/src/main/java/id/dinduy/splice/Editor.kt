@@ -194,6 +194,8 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
     /** sheet induk (null = bukan sheet anak) + kunci preview milik induk, dipulihkan saat kembali */
     var parent: PanelSpec? = null
     var parentLock: String? = null
+    /** titik ketuk (koordinat wilayah morph) yang membuka sheet anak ini; dipakai lagi saat kembali supaya anak menyusut ke tempat ia lahir */
+    var openOrigin: androidx.compose.ui.geometry.Offset? = null
 }
 
 /** Tombol dock yang baru dipencet (labelnya): ikon + labelnya menjadi PASANGAN morph cincin ikon + judul sheet. Dibersihkan saat sheet selesai menutup. */
@@ -3017,8 +3019,9 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
     val showMain by remember { derivedStateOf { ed.subs.isEmpty() || sub.value < .999f } }
     val showSub by remember { derivedStateOf { ed.subs.isNotEmpty() || sub.value > .001f } }
     MorphFrame(sch, "tl", true, Modifier.fillMaxSize(), bg = { cs.surface }, radius = 32.dp, bleed = 40.dp) {
-        Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
-            CompositionLocalProvider(LocalSubMorph provides (if (spec.page) null else subCh)) {
+        Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }
+            .tapCapture(subCh) { if (subCh.p() < .02f) subCh.origin = it }) {
+            CompositionLocalProvider(LocalSubMorph provides (if (spec.page) null else subCh), LocalPageSub provides (if (spec.page) subCh else null)) {
                 if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart)) {
                     // induk <-> anak = MORPH, bukan geser. Dua lapis ditumpuk di tempat yang sama dan satu progres `pc` (0 = induk, 1 = anak, atau sebaliknya saat kembali):
                     //  - seekbar & tombol play ada di kedua halaman pada posisi sama: tidak bergerak (salinan sisi asal disembunyikan, `pageShared`)
@@ -3030,6 +3033,11 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                     var prevSp by remember { mutableStateOf<PanelSpec?>(null) }
                     LaunchedEffect(spec) {
                         if (spec !== shownSp) {
+                            // titik tumbuh: maju (anak dibuka) = tempat jari mengetuk; mundur = tempat anak itu dulu dibuka
+                            val old = shownSp
+                            val o: androidx.compose.ui.geometry.Offset? = if (spec.parent === old) pcCh.tap.also { spec.openOrigin = it } else if (old.parent === spec) old.openOrigin else pcCh.tap
+                            if (o != null) pcCh.origin = o
+                            pcCh.tap = null
                             prevSp = shownSp; shownSp = spec; pc.snapTo(0f)
                             // halaman tujuan langsung bisa disentuh begitu morph hampir sampai (97%); ekor pegas jalan sendiri tanpa menahan apa pun
                             kotlinx.coroutines.coroutineScope {
@@ -3039,13 +3047,13 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             }
                         }
                     }
-                    Box(Modifier.fillMaxSize().morphOut(if (spec.page) null else subCh, 0f, .3f).onGloballyPositioned { pcCh.region = it }.drawBehind { pcCh.drawContainers(this) }) {
+                    Box(Modifier.fillMaxSize().subMainOut(if (spec.page) null else subCh).onGloballyPositioned { pcCh.region = it }.drawBehind { pcCh.drawContainers(this) }.tapCapture(pcCh) { pcCh.tap = it }) {
                         for (sp in listOfNotNull(prevSp, shownSp)) androidx.compose.runtime.key(sp) {
                             val isB = sp === shownSp
                             val role = remember(isB) { PageRole(pcCh, isB) }
                             CompositionLocalProvider(LocalPage provides role) {
                                 Column(Modifier.fillMaxSize().graphicsLayer { if (!isB) alpha = 1f - sstep(0f, .3f, pc.value) }.deadTouch(!isB)) {
-                                    Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }
+                                    Box(Modifier.weight(1f).fillMaxWidth().pageBlock()) { sp.content() }
                                     // sheet induk: Batal + Selesai. Sheet ANAK (di tingkat berapa pun): HANYA "Kembali" (otomatis tersimpan) -> naik satu tingkat ke induknya.
                                     if (!sp.page) SheetBar(ed, sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.back() }, if (sp.parent != null) null else ({ ed.closePanel() }))
                                 }
@@ -3053,7 +3061,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                         }
                     }
                 }
-                if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { subSpec.content() }
+                if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = if (spec.page) 0.dp else 8.dp).subPageIn(if (spec.page) null else subCh)) { subSpec.content() }
             }
         }
     }

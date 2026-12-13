@@ -3,6 +3,13 @@ package id.dinduy.splice
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.abs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,6 +98,12 @@ internal fun templateName(e: Ease): String = CURVE_TEMPLATES.firstOrNull { sameE
  * Undo / redo / reset tidak hilang saat pengguna naik-turun antar tingkat.
  */
 internal class CurveSession(val orig: Ease) {
+    /** posisi mini-kurva template aktif (koordinat wilayah kanal sub): titik awal kurva yang TUMBUH jadi grafik editor (dan menyusut kembali) */
+    var mini: Rect? = null
+    /** wadah yang berubah jadi kartu grafik: thumbnail template terpilih, atau tombol "Edit curve" bila kurva sudah Custom */
+    var cg: Rect? = null
+    /** gulir daftar template dipertahankan antar tingkat, jadi kembali dari editor mendarat di tempat yang sama */
+    val scroll = ScrollState(0)
     val hist = mutableStateListOf<Ease>()
     val fut = mutableStateListOf<Ease>()
     /** easing terakhir yang sudah di-commit (acuan undo) */
@@ -148,24 +161,102 @@ private fun DrawScope.drawTemplatePreview(img: ImageBitmap, e: Ease, ph: Float) 
     drawCircle(Color.White.copy(alpha = .9f), 2.6f * dn, Offset(ex, ty))
 }
 
+/** Easing tiap properti yang berubah di keyframe waktu [t] (segmen yang benar-benar bergerak): inilah yang ditimpa kurva "Semua". */
+internal fun peerEases(c: Clip, t: Double): List<Ease> = c.kf.values.mapNotNull { l ->
+    val j = l.indexOfFirst { abs(it.t - t) < .0015 }
+    if (j >= 0 && j + 1 < l.size && abs(l[j + 1].v - l[j].v) > 1e-6) l[j].ease else null
+}
+
+/** Penanda "kurva berbeda-beda" (dipakai baris Semua, header template dan editor): jelas, tanpa angka. */
 @Composable
-private fun TemplateTile(t: CurveTemplate, on: Boolean, photo: ImageBitmap, phase: () -> Float, modifier: Modifier, onClick: () -> Unit) {
+internal fun CurveMixedChip() {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainer, tween(220), label = "tpl-bg")
-    val edge by animateColorAsState(if (on) cs.primary else Color.Transparent, tween(200), label = "tpl-edge")
-    val fg = if (on) cs.onPrimaryContainer else cs.onSurface
-    val line = if (on) cs.primary else cs.onSurfaceVariant
-    val shape = RoundedCornerShape(20.dp)
-    Column(modifier.clip(shape).background(bg).border(2.dp, edge, shape).clickable(onClick = onClick).padding(5.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1.3f).clip(RoundedCornerShape(15.dp))) {
-            Canvas(Modifier.fillMaxSize()) { drawTemplatePreview(photo, t.ease, phase()) }
-            if (on) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp).clip(CircleShape).background(cs.primary), Alignment.Center) {
-                Ic(Icons.Rounded.Check, tint = cs.onPrimary, size = 14.dp)
+    Box(Modifier.clip(RoundedCornerShape(9.dp)).background(cs.tertiaryContainer).padding(horizontal = 8.dp, vertical = 3.dp)) {
+        Text("Beragam", fontSize = 11.sp, fontWeight = FontWeight(750), color = cs.onTertiaryContainer, maxLines = 1)
+    }
+}
+
+/** Lingkaran ikon properti (sama persis di baris daftar dan header halaman, supaya bisa jadi pasangan morph). */
+@Composable
+internal fun CurveGlyph(icon: ImageVector, all: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.size(34.dp).clip(CircleShape).background(if (all) cs.primary else cs.primaryContainer), Alignment.Center) {
+        Ic(icon, tint = if (all) cs.onPrimary else cs.onPrimaryContainer, size = 18.dp)
+    }
+}
+
+/**
+ * Header yang SAMA untuk halaman template dan editor kurva: [<] (ikon) Judul / (mini kurva) nama template ... [reset][undo][redo].
+ * Karena bentuknya identik, perpindahan template <-> editor tidak menggerakkan header sama sekali (salinan asal diganti salinan tujuan
+ * di titik tengah morph, [vis] = 1 / 0 bergantian), jadi yang bergerak hanya yang memang berbeda.
+ * [rowPairs] true = ikon, judul, dan mini kurva adalah pasangan morph baris daftar kurva ("cico" / "clab" / "ccur").
+ */
+@Composable
+internal fun CurveHeader(
+    ed: EditorState, c0: Clip, k: String, all: Boolean, ease: Ease, mixed: Boolean, peers: Int, sess: CurveSession,
+    onReset: () -> Unit, onUndo: () -> Unit, onRedo: () -> Unit, vis: () -> Float, rowPairs: Boolean,
+) {
+    val cs = MaterialTheme.colorScheme
+    val bch = LocalSubMorph.current
+    val rch = if (rowPairs) LocalSheetMorph.current else null
+    val sub = if (all) peers.toString() + " properti · " + (if (mixed) "beragam" else templateName(ease)) else templateName(ease)
+    Row(Modifier.graphicsLayer { alpha = vis() }.fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        MorphPart(bch, "tile", true) { IBtn(Icons.Rounded.ChevronLeft, { ed.back() }, size = 40.dp) }
+        MorphPart(bch, "title", true, Modifier.weight(1f).padding(start = 2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MorphPart(rch, "cico", true) { CurveGlyph(curveIcon(c0, k, all), all) }
+                Column {
+                    MorphPart(rch, "clab", true) {
+                        Text(curveTitle(c0, k, all), fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (all && mixed) MorphPart(rch, "ccur", true) { CurveMixedChip() }
+                        else MorphPart(rch, "ccur", true) { Canvas(Modifier.size(26.dp, 14.dp)) { drawMiniEase(ease, cs.primary, 2.dp.toPx()) } }
+                        Text(sub, fontSize = 12.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(t.name, Modifier.weight(1f), color = fg, fontSize = 11.5.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Canvas(Modifier.size(26.dp, 15.dp)) { drawMiniEase(t.ease, line, 2.dp.toPx()) }
+        MorphPart(bch, "refresh", true) { IBtn(Icons.Rounded.Refresh, onReset, enabled = ease != sess.orig, size = 40.dp) }
+        MorphPart(bch, "undo", true) { IBtn(Icons.AutoMirrored.Rounded.Undo, onUndo, enabled = sess.hist.isNotEmpty(), size = 40.dp) }
+        MorphPart(bch, "redo", true) { IBtn(Icons.AutoMirrored.Rounded.Redo, onRedo, enabled = sess.fut.isNotEmpty(), size = 40.dp) }
+    }
+}
+
+/**
+ * Tile template, TANPA bingkai: thumbnail bergerak + nama + mini kurva langsung di atas latar halaman.
+ * Terpilih = cincin tipis di thumbnail + nama berwarna. Thumbnail terpilih adalah WADAH "cg": saat Edit curve ia berubah bentuk
+ * jadi kartu grafik editor, foto memudar, mini kurvanya tumbuh jadi kurva besar, tile lain terdorong menjauh dari titik itu.
+ */
+@Composable
+private fun TemplateTile(
+    t: CurveTemplate, on: Boolean, photo: ImageBitmap, phase: () -> Float, idx: Int,
+    pch: MorphChannel?, sess: CurveSession, modifier: Modifier, onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val ring by animateColorAsState(if (on) cs.primary else Color.Transparent, tween(200), label = "tpl-ring")
+    val fg by animateColorAsState(if (on) cs.primary else cs.onSurface, tween(200), label = "tpl-fg")
+    val line = if (on) cs.primary else cs.onSurfaceVariant
+    val shape = RoundedCornerShape(16.dp)
+    Column(modifier.clip(RoundedCornerShape(18.dp)).then(if (on) Modifier else Modifier.subRadiate(pch, idx)).clickable(onClick = onClick)) {
+        MorphFrame(if (on) pch else null, "cg", false,
+            Modifier.fillMaxWidth().aspectRatio(1.3f).onGloballyPositioned { if (on) sess.cg = pch?.rectOfLc(it) },
+            bg = { if (on) cs.primaryContainer else Color.Transparent }, radius = 16.dp) {
+            Box(Modifier.fillMaxSize().clip(shape)) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(0f, .35f, pch?.p() ?: 0f) }) {
+                    Canvas(Modifier.fillMaxSize()) { drawTemplatePreview(photo, t.ease, phase()) }
+                    Box(Modifier.fillMaxSize().border(2.5.dp, ring, shape))
+                    if (on) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp).clip(CircleShape).background(cs.primary), Alignment.Center) {
+                        Ic(Icons.Rounded.Check, tint = cs.onPrimary, size = 14.dp)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().then(if (on) Modifier.subRadiate(pch, 0, true) else Modifier).padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(t.name, Modifier.weight(1f), color = fg, fontSize = 11.5.sp, fontWeight = FontWeight(if (on) 800 else 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Canvas(Modifier.size(26.dp, 15.dp)
+                .onGloballyPositioned { if (on) sess.mini = pch?.rectOfLc(it) }
+                .graphicsLayer { alpha = if (on && (pch?.p() ?: 0f) > .001f) 0f else 1f }) { drawMiniEase(t.ease, line, 2.dp.toPx()) }
         }
     }
 }
@@ -174,16 +265,23 @@ private fun TemplateTile(t: CurveTemplate, on: Boolean, photo: ImageBitmap, phas
  * Tingkat 2: kumpulan template. Ketuk template = langsung dipakai (stage memutar gerak dengan kurva itu).
  * "Edit curve" membuka tingkat 3. Kembali (Back) = naik ke tingkat 1.
  * [base] = kedalaman tumpukan sub-halaman saat halaman ini paling atas (0 bila ia sheet dasar dari timeline).
+ *
+ * Tampilan: tanpa kartu / bingkai; semua duduk langsung di latar sheet. Kurva "Semua" diberi penjelasan eksplisit (berapa properti yang ditimpa,
+ * seragam atau beragam) dan template tidak ditandai terpilih bila kurvanya beragam, jadi tidak ada klaim palsu.
  */
 @Composable
 internal fun CurveTemplatesPage(ed: EditorState, id: String, k: String, i: Int, all: Boolean, sess: CurveSession, base: Int) {
     val c0 = ed.clipOf(id); val arr0 = c0?.kf?.get(k)
     if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.back() }; return }
     val a = arr0[i]; val b = arr0[i + 1]
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    val bch = LocalSubMorph.current; val sch = LocalSheetMorph.current
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val dn = LocalDensity.current.density
+    val bch = LocalSubMorph.current; val sch = LocalSheetMorph.current; val pch = LocalPageSub.current
     val pg = if (bch == null) sch else null
     val cur = a.ease
+    val peers = if (all) peerEases(c0, a.t) else emptyList()
+    val mixed = all && peers.any { !sameE(it, cur) }
+    val curSel: Ease? = if (mixed) null else cur
+    val onTile = curSel != null && CURVE_TEMPLATES.any { sameE(it.ease, curSel) }
     val photo = ImageBitmap.imageResource(R.drawable.fx_model)
     var ph by remember { mutableFloatStateOf(0f) }
     var touching by remember { mutableStateOf(false) }
@@ -207,6 +305,7 @@ internal fun CurveTemplatesPage(ed: EditorState, id: String, k: String, i: Int, 
     fun write(e: Ease) = writeCurveEase(ed, id, k, i, all, e)
     fun apply(e: Ease) { write(e); sess.push(ed, e) }
     val groups = remember { CURVE_TEMPLATES.groupBy { it.group } }
+    val openEditor = { hap.click(); pch?.origin = sess.cg?.center; openCurveEditor(ed, id, k, i, all, sess) }
 
     Column(Modifier.fillMaxSize().pointerInput(Unit) {
         awaitEachGesture {
@@ -216,42 +315,59 @@ internal fun CurveTemplatesPage(ed: EditorState, id: String, k: String, i: Int, 
             touching = false
         }
     }) {
-        Row(Modifier.morphInAt(pg, 0).fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            MorphPart(bch, "tile", true) { IBtn(Icons.Rounded.ChevronLeft, { ed.back() }, size = 40.dp) }
-            MorphPart(bch, "title", true, Modifier.weight(1f).padding(start = 6.dp)) {
-                Column {
-                    Text(curveTitle(c0, k, all), fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Choose a motion style", fontSize = 12.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
-                }
-            }
-            MorphPart(bch, "refresh", true) { IBtn(Icons.Rounded.Refresh, { write(sess.orig); sess.push(ed, sess.orig) }, enabled = cur != sess.orig, size = 40.dp) }
-            MorphPart(bch, "undo", true) { IBtn(Icons.AutoMirrored.Rounded.Undo, { sess.undo()?.let { write(it); ed.commit() } }, enabled = sess.hist.isNotEmpty(), size = 40.dp) }
-            MorphPart(bch, "redo", true) { IBtn(Icons.AutoMirrored.Rounded.Redo, { sess.redo()?.let { write(it); ed.commit() } }, enabled = sess.fut.isNotEmpty(), size = 40.dp) }
-        }
-        MorphPart(sch, "crow", true, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), bg = { cs.surfaceContainerHigh }, hasBg = true, radius = 28.dp) {
+        CurveHeader(ed, c0, k, all, cur, mixed, peers.size, sess,
+            onReset = { write(sess.orig); sess.push(ed, sess.orig) },
+            onUndo = { sess.undo()?.let { write(it); ed.commit() } },
+            onRedo = { sess.redo()?.let { write(it); ed.commit() } },
+            vis = { if (pch == null || pch.p() < .5f) 1f else 0f }, rowPairs = pch != null)
+        // wadah halaman = pasangan wadah baris daftar kurva ("crow"): baris yang diketuk MEMBESAR jadi halaman ini
+        MorphFrame(sch, "crow", true, Modifier.weight(1f).fillMaxWidth(), bg = { cs.surface }, radius = 0.dp) {
             MorphPart(bch, "strip", true, Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).morphBg({ cs.surfaceContainerHigh }, 28.dp, MorphRole(sch, "crow", true))) {
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val gap = 8.dp; val cell = (maxWidth - 24.dp - gap * 2) / 3
-                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
-                            groups.forEach { (g, list) ->
-                                Text(g, Modifier.padding(start = 4.dp, top = 4.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(750))
-                                list.chunked(3).forEach { row ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                                        row.forEach { t ->
-                                            TemplateTile(t, sameE(t.ease, cur), photo, { ph }, Modifier.width(cell)) { hap.click(); apply(t.ease) }
+                Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxWidth().morphInAt(pg, 0).verticalScroll(sess.scroll).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)) {
+                        if (all) {
+                            Row(Modifier.subRadiate(pch, 0).fillMaxWidth().padding(start = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Ic(Icons.Rounded.AllInclusive, tint = cs.primary, size = 18.dp)
+                                Text(
+                                    if (mixed) "Menimpa " + peers.size + " kurva yang kini berbeda-beda. Pilih satu template untuk menyeragamkan semuanya."
+                                    else "Berlaku untuk " + peers.size + " properti di keyframe ini sekaligus.",
+                                    color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(600), lineHeight = 17.sp)
+                            }
+                        }
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val gap = 10.dp; val cell = (maxWidth - gap * 2) / 3
+                            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                                groups.forEach { (g, list) ->
+                                    Text(g, Modifier.subRadiate(pch, 1).padding(start = 4.dp, top = 6.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(750))
+                                    list.chunked(3).forEach { row ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                            row.forEach { t ->
+                                                val n = CURVE_TEMPLATES.indexOf(t)
+                                                val on = curSel != null && sameE(t.ease, curSel)
+                                                TemplateTile(t, on, photo, { ph }, n, pch, sess, Modifier.width(cell).morphInAt(pg, 1 + n / 3)) { hap.click(); apply(t.ease) }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp)) {
-                        Btn("Edit curve", { hap.click(); openCurveEditor(ed, id, k, i, all, sess) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.ShowChart)
+                    Box(Modifier.fillMaxWidth().morphInAt(pg, 3).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)) {
+                        if (!onTile) MorphFrame(pch, "cg", false,
+                            Modifier.fillMaxWidth().onGloballyPositioned {
+                                val r = pch?.rectOfLc(it); sess.cg = r
+                                if (r != null) { val c = r.center; sess.mini = Rect(c.x - 13f * dn, c.y - 7.5f * dn, c.x + 13f * dn, c.y + 7.5f * dn) }
+                            }, bg = { cs.primaryContainer }, radius = 28.dp) {
+                            Box(Modifier.graphicsLayer { alpha = 1f - sstep(0f, .3f, pch?.p() ?: 0f) }) {
+                                Btn("Edit curve", openEditor, Modifier.fillMaxWidth(), icon = Icons.Rounded.ShowChart, kind = BK.Pc)
+                            }
+                        } else Box(Modifier.subRadiate(pch, 9)) {
+                            Btn("Edit curve", openEditor, Modifier.fillMaxWidth(), icon = Icons.Rounded.ShowChart, kind = BK.Pc)
+                        }
                     }
                 }
             }
         }
-        Spacer(Modifier.height(10.dp + navBottom()))
+        Spacer(Modifier.height(4.dp + navBottom()))
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -556,7 +557,7 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
             val def = propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k)
             CRow(k, i, false, ease, CURVE_ID[k] ?: def?.l ?: k, def?.icon ?: Icons.Rounded.Tune)
         }
-        if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "Semua", Icons.Rounded.AllInclusive)) + base else base
+        if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "Semua kurva", Icons.Rounded.AllInclusive)) + base else base
     }
     // selama Play daftar dibekukan: baris tidak berganti saat playhead menyentuh ujung segmen
     val frozen = remember(ed.playing) { live }
@@ -574,55 +575,82 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
     }
     SideEffect { ed.playLoopRange = range }
     DisposableEffect(Unit) { onDispose { ed.playLoopRange = null } }
-    val pc = p.coerceIn(0f, 1f)
-    MorphFrame(sch, "tl", false, modifier, bg = { androidx.compose.ui.graphics.lerp(tlBg, cs.surfaceContainerHighest, p.coerceIn(0f, 1f)) }, radius = (32f * pc).dp) {
+    val pitchPx = with(LocalDensity.current) { 54.dp.toPx() }
+    val hasAll = shown.firstOrNull()?.all == true
+    val real = shown.filter { !it.all }
+    val mixedAll = real.any { !sameE(it.ease, real[0].ease) }
+    fun slotOf(n: Int) = if (hasAll && n >= 1) n + 1 else n
+    // wadah TIDAK berubah warna / sudut: daftar kurva duduk langsung di latar halaman (tanpa bingkai). Yang bergerak adalah isinya.
+    MorphFrame(sch, "tl", false, modifier, bg = { tlBg }, radius = 0.dp) {
         Box(Modifier.fillMaxSize()) {
+            // timeline: lajur-lajurnya MEMADAT ke jalur tipis di tepi atas (tempat baris-baris tumbuh), lalu memudar saat baris sudah terbuka
             Box(Modifier.fillMaxSize().morphOut(sch).graphicsLayer {
                 val e = p.coerceIn(0f, 1f)
-                alpha = 1f - sstep(0f, .5f, e); val k = 1f - .08f * e; scaleX = k; scaleY = k
+                alpha = 1f - sstep(0f, .5f, e)
+                transformOrigin = TransformOrigin(.5f, 0f)
+                scaleY = 1f - .72f * sstep(0f, .9f, e); scaleX = 1f - .05f * e
             }) { timeline() }
             if (p > .01f || open.value) {
                 val ctrl = ed.panel == null
-                Column(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}.verticalScroll(rememberScrollState()).morphOut(sch).padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val pickSlot = if (pick >= 0) slotOf(pick) else -1
+                Column(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}.verticalScroll(rememberScrollState()).morphOut(sch).padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     shown.forEachIndexed { n, r ->
-                        val top = if (n == 0) 22.dp else 8.dp; val bot = if (n == shown.lastIndex) 22.dp else 8.dp
-                        val rowBg = if (r.all) cs.primaryContainer else cs.surface
-                        val fg = if (r.all) cs.onPrimaryContainer else cs.onSurface
-                        val d0 = n.coerceAtMost(6) * .055f
-                        // progres baris: tiap baris mulai bergiliran, tapi semuanya selesai bersamaan (0..1, boleh sedikit > 1 karena pegas)
-                        val rp: () -> Float = { ((p - .06f - d0) / (.94f - d0)).coerceIn(0f, 1.1f) }
+                        val slot = slotOf(n)
                         val selected = pick == n
-                        val body: @Composable (Modifier) -> Unit = { bm ->
-                            Box(bm.fillMaxWidth().height(48.dp)) {
-                                Row(Modifier.fillMaxSize().padding(horizontal = 10.dp).graphicsLayer { alpha = sstep(.5f, .95f, rp()) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Box(Modifier.size(32.dp).clip(CircleShape).background(if (r.all) cs.primary.copy(alpha = .16f) else cs.primaryContainer), Alignment.Center) {
-                                        Ic(r.icon, tint = cs.onPrimaryContainer, size = 18.dp)
+                        val push: () -> Float = { if (pick >= 0 && !selected) (sch?.p() ?: 0f) else 0f }
+                        val dir = if (pickSlot < 0) 0 else (slot - pickSlot).coerceIn(-1, 1)
+                        if (hasAll && n == 1) Text("Atau atur satu per satu", Modifier.curveUnfold(1, { p }, pitchPx, push, dir).padding(start = 14.dp, top = 12.dp, bottom = 4.dp),
+                            color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(700))
+                        val tint = if (r.all) cs.primaryContainer else cs.surface.copy(alpha = 0f)
+                        val fg = if (r.all) cs.onPrimaryContainer else cs.onSurface
+                        val rad = if (r.all) 26.dp else 20.dp
+                        val shape = RoundedCornerShape(rad)
+                        val pair = if (selected) sch else null
+                        val body: @Composable () -> Unit = {
+                            Row(Modifier.fillMaxWidth().height(if (r.all) 62.dp else 52.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                MorphPart(pair, "cico", false) { CurveGlyph(r.icon, r.all) }
+                                Box(Modifier.weight(1f)) {
+                                    Column {
+                                        MorphPart(pair, "clab", false) { Text(r.label, color = fg, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1) }
+                                        // Semua: terang-terangan menyebut apa yang akan terjadi, bukan sekadar satu baris kurva
+                                        if (r.all) Text(real.size.toString() + " properti sekaligus", color = fg.copy(alpha = .7f), fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1)
                                     }
-                                    Text(r.label, Modifier.weight(1f), color = fg, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
-                                    Canvas(Modifier.size(52.dp, 28.dp)) { drawMiniEase(r.ease, if (r.all) fg else cs.primary, 3.dp.toPx()) }
                                 }
+                                if (r.all && mixedAll) MorphPart(pair, "ccur", false) { CurveMixedChip() }
+                                else MorphPart(pair, "ccur", false) { Canvas(Modifier.size(52.dp, 28.dp)) { drawMiniEase(r.ease, if (r.all) fg else cs.primary, 3.dp.toPx()) } }
                             }
                         }
-                        val click = Modifier.clickable(enabled = ctrl && pick < 0) {
-                            hap.click(); pick = n
-                            if (id != null) openCurve(ed, id, r.k, r.i, r.all)
-                        }
-                        Box(Modifier.graphicsLayer {
-                            val q = rp(); val e = if (q <= 1f) sstep(0f, 1f, q) else q
-                            // baris tumbuh dari jalur tipis (seperti klip) jadi kartu penuh
-                            alpha = sstep(0f, .3f, q); scaleY = .3f + .7f * e; scaleX = .9f + .1f * e; translationY = (1f - e.coerceAtMost(1f)) * 10.dp.toPx()
-                            if (pick >= 0 && !selected) alpha *= 1f - sstep(0f, .5f, sch?.p() ?: 0f)
-                        }) {
-                            if (selected) MorphPart(sch, "crow", false, Modifier.fillMaxWidth(), bg = { rowBg }, radius = 18.dp) {
-                                body(Modifier.clip(RoundedCornerShape(18.dp)).morphBg({ rowBg }, 18.dp, MorphRole(sch, "crow", false)))
-                            } else body(Modifier.clip(RoundedCornerShape(top, top, bot, bot))
-                                .drawBehind { drawRect(androidx.compose.ui.graphics.lerp(cs.primaryContainer, rowBg, sstep(.1f, .75f, rp()))) }.then(click))
+                        Box(Modifier.curveUnfold(slot, { p }, pitchPx, push, dir)) {
+                            if (selected) MorphFrame(sch, "crow", false, Modifier.fillMaxWidth(), bg = { tint }, radius = rad) {
+                                Box(Modifier.clip(shape)) { body() }
+                            } else Box(Modifier.fillMaxWidth().clip(shape).background(tint)
+                                .clickable(enabled = ctrl && pick < 0) { hap.click(); pick = n; if (id != null) openCurve(ed, id, r.k, r.i, r.all) }) { body() }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Baris daftar kurva MEKAR dari lajur timeline: semua baris mulai bertumpuk di tepi atas (tempat lajur timeline memadat) lalu terurai ke bawah
+ * ke posisinya sendiri, tinggi tumbuh dari jalur tipis dan sedikit membal karena pegas. Baris yang tidak diketuk terdorong menjauhi baris yang dipilih.
+ */
+private fun Modifier.curveUnfold(slot: Int, p: () -> Float, pitchPx: Float, push: () -> Float, dir: Int): Modifier = graphicsLayer {
+    val d0 = slot.coerceAtMost(6) * .055f
+    val q = ((p() - .05f - d0) / (.95f - d0)).coerceIn(0f, 1.1f)
+    val e = if (q <= 1f) sstep(0f, 1f, q) else q
+    alpha = sstep(0f, .26f, q)
+    transformOrigin = TransformOrigin(.5f, 0f)
+    scaleY = .14f + .86f * e; scaleX = .95f + .05f * e
+    translationY = -(1f - e.coerceAtMost(1f)) * slot * pitchPx
+    val ps = push()
+    if (ps > 0f && dir != 0) {
+        alpha *= 1f - sstep(0f, .55f, ps)
+        translationY += dir * ps * 22f * density
+        val kk = 1f - .06f * ps; scaleX *= kk; scaleY *= kk
     }
 }
 
@@ -1161,7 +1189,11 @@ internal fun openCurveEditor(ed: EditorState, id: String, k: String, i: Int, all
 
 /** Judul kurva yang dipakai tingkat 2 dan 3. */
 internal fun curveTitle(c: Clip, k: String, all: Boolean): String =
-    if (all) "Semua" else CURVE_ID[k] ?: (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.l ?: k
+    if (all) "Semua kurva" else CURVE_ID[k] ?: (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.l ?: k
+
+/** Ikon properti kurva (dipakai baris daftar dan header halaman template / editor). */
+internal fun curveIcon(c: Clip, k: String, all: Boolean): ImageVector =
+    if (all) Icons.Rounded.AllInclusive else (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.icon ?: Icons.Rounded.Tune
 
 /** Tulis easing ke segmen i properti k; properti yang berbagi kurva (crop, warp, kanal warna, titik vektor) / [all] ikut di waktu key yang sama. */
 internal fun writeCurveEase(ed: EditorState, id: String, k: String, i: Int, all: Boolean, e: Ease) {
@@ -1199,6 +1231,8 @@ internal fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Bool
     if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.back() }; return }
     val a = arr0[i]; val b = arr0[i + 1]
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val pch = LocalPageSub.current   // kanal morph template <-> editor (null = mode lama: halaman memudar masuk)
+    val cHold = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     var ease by remember { mutableStateOf(a.ease) }
     val orig = sess.orig; val hist = sess.hist; val fut = sess.fut   // dibagi dengan tingkat 2: undo / redo / reset tidak hilang saat pindah tingkat
     var dragIdx by remember { mutableIntStateOf(-1) }
@@ -1239,15 +1273,15 @@ internal fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Bool
     val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight(650)) }
     val zs = remember(cs.onTertiaryContainer) { TextStyle(color = cs.onTertiaryContainer, fontSize = 10.sp, fontWeight = FontWeight(700)) }
     // grafik "menggambar" dirinya saat halaman dibuka
-    val intro = remember { Animatable(if (m.reduced) 1f else 0f) }
-    LaunchedEffect(Unit) { if (!m.reduced) intro.animateTo(1f, tween(720, easing = SmoothEase)) }
+    val intro = remember { Animatable(if (m.reduced || pch != null) 1f else 0f) }
+    LaunchedEffect(Unit) { if (!m.reduced && pch == null) intro.animateTo(1f, tween(720, easing = SmoothEase)) }
 
     // halaman ini ditumpuk di atas template: muncul / hilang halus dan tidak tembus ke halaman di bawahnya
-    val fade = remember { Animatable(if (m.reduced) 1f else 0f) }
+    val fade = remember { Animatable(if (m.reduced || pch != null) 1f else 0f) }
     val shown = ed.subs.isNotEmpty()
-    LaunchedEffect(shown) { fade.animateTo(if (shown) 1f else 0f, tween(if (shown) 180 else 130)) }
+    LaunchedEffect(shown) { if (pch == null) fade.animateTo(if (shown) 1f else 0f, tween(if (shown) 180 else 130)) }
 
-    Column(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }.background(cs.surface).pointerInput(Unit) {
+    Column(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }.drawBehind { drawRect(cs.surface.copy(alpha = if (pch != null) sstep(.5f, .95f, pch.p()) else 1f)) }.pointerInput(Unit) {
         // hanya mengamati (pass Initial, tidak mengonsumsi): tahu kapan jari ada di halaman
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -1256,26 +1290,24 @@ internal fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Bool
             touching = false
         }
     }) {
-        // ---- header: Back (naik ke template) + judul + template aktif + reset / undo / redo ----
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            IBtn(Icons.Rounded.ChevronLeft, { ed.back() }, size = 40.dp)
-            Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                Text(curveTitle(c0, k, all), fontSize = 18.sp, fontWeight = FontWeight(800), letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(templateName(ease), fontSize = 12.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
-            }
-            IBtn(Icons.Rounded.Refresh, { jobRef[0]?.cancel(); set(orig); mark() }, enabled = ease != orig, size = 40.dp)
-            IBtn(Icons.AutoMirrored.Rounded.Undo, { jobRef[0]?.cancel(); sess.undo()?.let { jump(it) } }, enabled = hist.isNotEmpty(), size = 40.dp)
-            IBtn(Icons.AutoMirrored.Rounded.Redo, { jobRef[0]?.cancel(); sess.redo()?.let { jump(it) } }, enabled = fut.isNotEmpty(), size = 40.dp)
-        }
+        // ---- header: SAMA persis dengan header template (CurveHeader), jadi saat pindah tingkat header tidak bergerak ----
+        val peers = if (all) peerEases(c0, a.t) else emptyList()
+        CurveHeader(ed, c0, k, all, ease, all && peers.any { !sameE(it, ease) }, peers.size, sess,
+            onReset = { jobRef[0]?.cancel(); set(orig); mark() },
+            onUndo = { jobRef[0]?.cancel(); sess.undo()?.let { jump(it) } },
+            onRedo = { jobRef[0]?.cancel(); sess.redo()?.let { jump(it) } },
+            vis = { if (pch == null || pch.p() >= .5f) 1f else 0f }, rowPairs = false)
         // ---- grafik interaktif: mengisi sisa tinggi, jadi tidak ada scroll vertikal ----
         Box(Modifier.weight(1f).fillMaxWidth().heightIn(min = 220.dp).padding(horizontal = 12.dp)) {
-        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh)) {
-            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        // kartu grafik = WADAH "cg": thumbnail template terpilih (atau tombol Edit curve) berubah bentuk jadi kartu ini
+        MorphFrame(pch, "cg", true, Modifier.fillMaxSize(), bg = { cs.surfaceContainerLow }, radius = 28.dp) {
+        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp))) {
+            Row(Modifier.graphicsLayer { if (pch != null) { val q = sstep(.55f, 1f, pch.p()); alpha = q; translationY = (1f - q) * 10.dp.toPx() } }.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 CurvePct({ u }, { ease })
                 Spacer(Modifier.weight(1f))
                 IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 44.dp)
             }
-            Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(id, i) {
+            Canvas(Modifier.fillMaxWidth().weight(1f).onGloballyPositioned { cHold[0] = it }.pointerInput(id, i) {
                 awaitEachGesture {
                     val dn = awaitFirstDown(requireUnconsumed = false)
                     val g = CGeo(size.width.toFloat(), size.height.toFloat(), density)
@@ -1322,22 +1354,45 @@ internal fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Bool
                     dragIdx = -1; snapX = null; snapY = null; mark()
                 }
             }) {
-                val dn = density; val g = CGeo(size.width, size.height, dn); val e = ease; val pw = g.x1 - g.x0; val ip = intro.value
+                val dn = density; val g = CGeo(size.width, size.height, dn); val e = ease; val pw = g.x1 - g.x0
+                // ip = seberapa "jadi" hiasan grafik (zona, garis bantu, handle). Mode morph: mengikuti progres kanal; hiasan menyusul SETELAH kurva tiba.
+                val ip = if (pch != null) sstep(.55f, 1f, pch.p()) else intro.value
                 val y1 = g.gy(1.0); val y0 = g.gy(0.0)
                 // zona overshoot (tonal) + area 0..1
-                drawRoundRect(cs.tertiaryContainer.copy(alpha = .4f), Offset(g.x0, g.top), Size(pw, g.bot - g.top), CornerRadius(14f * dn))
-                drawRect(cs.surface, Offset(g.x0, y1), Size(pw, y0 - y1))
+                drawRoundRect(cs.tertiaryContainer.copy(alpha = .4f * ip), Offset(g.x0, g.top), Size(pw, g.bot - g.top), CornerRadius(14f * dn))
+                drawRect(cs.surface.copy(alpha = ip), Offset(g.x0, y1), Size(pw, y0 - y1))
                 val dash = PathEffect.dashPathEffect(floatArrayOf(9f * dn, 7f * dn), 0f)
-                drawLine(cs.outline, Offset(g.x0, y1), Offset(g.x1, y1), 1.5f * dn, pathEffect = dash)
-                drawLine(cs.outline, Offset(g.x0, y0), Offset(g.x1, y0), 1.5f * dn, pathEffect = dash)
+                drawLine(cs.outline.copy(alpha = ip), Offset(g.x0, y1), Offset(g.x1, y1), 1.5f * dn, pathEffect = dash)
+                drawLine(cs.outline.copy(alpha = ip), Offset(g.x0, y0), Offset(g.x1, y0), 1.5f * dn, pathEffect = dash)
                 snapX?.let { drawLine(cs.primary, Offset(g.gx(it), y1), Offset(g.gx(it), y0), 2.5f * dn) }
                 snapY?.let { drawLine(cs.primary, Offset(g.x0, g.gy(it)), Offset(g.x1, g.gy(it)), 2.5f * dn) }
                 // kurva (jalur penuh, tergambar bertahap saat intro) + bagian yang sudah "dimainkan"
                 val full = Path()
                 if (e.t == "bezier") { val p = e.p; full.moveTo(g.gx(0.0), g.gy(0.0)); full.cubicTo(g.gx(p[0]), g.gy(p[1]), g.gx(p[2]), g.gy(p[3]), g.gx(1.0), g.gy(1.0)) }
                 else for (q in 0..120) { val t = q / 120.0; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) full.moveTo(px, py) else full.lineTo(px, py) }
-                val shownPath = if (ip < .999f) Path().also { dst -> val pmz = androidx.compose.ui.graphics.PathMeasure(); pmz.setPath(full, false); pmz.getSegment(0f, pmz.length * ip, dst, true) } else full
-                drawPath(shownPath, cs.primaryContainer, style = Stroke(12f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                // morph: kurva TUMBUH dari mini-kurva template (posisi & ukuran tile) ke grafik besar. Titik demi titik diinterpolasi, jadi bentuknya
+                // betul-betul meregang, tidak ada gambar yang tiba-tiba diganti. Pegas kanal membuatnya sedikit melewati tujuan lalu mengendap.
+                val gpf = pch?.p()?.coerceIn(0f, 1.12f) ?: 1f
+                if (pch != null && (gpf < .9995f || gpf > 1.0005f)) {
+                    val cr = pch.rectOfLc(cHold[0]); val mn = sess.mini
+                    val src = if (cr != null && mn != null) mn.translate(-cr.left, -cr.top)
+                        else androidx.compose.ui.geometry.Rect(g.gx(.5) - 13f * dn, g.gy(.5) - 7.5f * dn, g.gx(.5) + 13f * dn, g.gy(.5) + 7.5f * dn)
+                    val lo = -.3; val hi = 1.4; val mp = Path()
+                    for (q in 0..80) {
+                        val t = q / 80.0; val v = evalEase(e, t)
+                        val tx = g.gx(t); val ty = g.gy(v)
+                        val sx = src.left + (t * src.width).toFloat()
+                        val sy = src.top + ((1.0 - (v.coerceIn(lo, hi) - lo) / (hi - lo)) * src.height).toFloat()
+                        val px = sx + (tx - sx) * gpf; val py = sy + (ty - sy) * gpf
+                        if (q == 0) mp.moveTo(px, py) else mp.lineTo(px, py)
+                    }
+                    val gc = gpf.coerceIn(0f, 1f)
+                    drawPath(mp, androidx.compose.ui.graphics.lerp(cs.primary, cs.primaryContainer, sstep(.3f, 1f, gc)),
+                        style = Stroke((2f + 10f * gc) * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                } else {
+                    val shownPath = if (ip < .999f) Path().also { dst -> val pmz = androidx.compose.ui.graphics.PathMeasure(); pmz.setPath(full, false); pmz.getSegment(0f, pmz.length * ip, dst, true) } else full
+                    drawPath(shownPath, cs.primaryContainer, style = Stroke(12f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
                 val uu = u.toDouble(); val steps = max(2, (uu * 90).toInt()); val done = Path()
                 for (q in 0..steps) { val t = uu * q / steps; val px = g.gx(t); val py = g.gy(evalEase(e, t)); if (q == 0) done.moveTo(px, py) else done.lineTo(px, py) }
                 if (ip > .999f) drawPath(done, cs.primary, style = Stroke(7f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -1362,6 +1417,7 @@ internal fun CurvePage(ed: EditorState, id: String, k: String, i: Int, all: Bool
                     drawKfMarker(bp, 9f * dn * ((ip - .6f) / .4f).coerceIn(0f, 1f), 1f, 0f, cs.primary, cs.surface, cs.surface)
                 }
             }
+        }
         }
         }
         // ---- slider bounce hanya muncul untuk preset Spring ----
