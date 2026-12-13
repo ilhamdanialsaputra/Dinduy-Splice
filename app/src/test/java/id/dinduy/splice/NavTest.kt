@@ -82,14 +82,12 @@ class NavTest {
     }
 
     @Test fun buttonGeometry() {
-        assertEquals(-1, TimelineNav.btnAt(500f, 1000f, 1f))
-        assertEquals(-1, TimelineNav.btnAt(530f, 1000f, 1f))      // zona kepala playhead
-        assertEquals(1, TimelineNav.btnAt(455f, 1000f, 1f))       // Near kiri
-        assertEquals(0, TimelineNav.btnAt(430f, 1000f, 1f))       // Far kiri
-        assertEquals(2, TimelineNav.btnAt(545f, 1000f, 1f))       // Near kanan
-        assertEquals(3, TimelineNav.btnAt(580f, 1000f, 1f))       // Far kanan
-        assertEquals(-1, TimelineNav.btnAt(590f, 1000f, 1f))      // di luar kapsul
-        assertEquals(2, TimelineNav.btnAt(1090f, 2000f, 2f))      // kerapatan 2x
-        assertEquals(-1, TimelineNav.btnAt(100f, 200f, 1f))       // timeline terlalu sempit: tombol tidak ada
+        assertEquals(-1, TimelineNav.btnAt(500f, 1000f, 1f))      // tengah / playhead: bukan tombol
+        assertEquals(-1, TimelineNav.btnAt(2f, 1000f, 1f))        // margin tepi
+        assertEquals(1, TimelineNav.btnAt(20f, 1000f, 1f))        // sebelumnya (kiri)
+        assertEquals(-1, TimelineNav.btnAt(60f, 1000f, 1f))
+        assertEquals(2, TimelineNav.btnAt(980f, 1000f, 1f))       // berikutnya (kanan)
+        assertEquals(1, TimelineNav.btnAt(80f, 2000f, 2f))        // kerapatan 2x
+        assertEquals(-1, TimelineNav.btnAt(20f, 200f, 1f))        // timeline terlalu sempit
     }
 }

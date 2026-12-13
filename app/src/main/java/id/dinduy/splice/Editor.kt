@@ -1817,6 +1817,7 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
     val mkStyle = remember { TextStyle(fontSize = 10.sp, fontWeight = FontWeight(800)) }
     val groups = remember { MkGroups() }
     val style = remember(c) { TextStyle(color = c, fontSize = 10.sp, fontWeight = FontWeight(600)) }
+    val tickC = remember(c) { c.copy(alpha = .38f) }
     Canvas(modifier) {
         val w = size.width; val phX = w / 2; val ppsPx = ed.pps * density; val t = ed.tc; val fps = ed.project.fps.coerceAtLeast(1); val fr = 1.0 / fps
         // (langkah mayor, jumlah subdivisi) -> semua tick selalu jatuh tepat di batas frame
@@ -1827,7 +1828,7 @@ fun Ruler(ed: EditorState, modifier: Modifier) {
         val sw = 1.5.dp.toPx()
         while (i * minor <= t1) {
             val tt = i * minor; val x = (phX + (tt - t) * ppsPx).roundToInt() + .5f; val major = i % n == 0
-            drawLine(c, Offset(x, (if (major) 15 else 21).dp.toPx()), Offset(x, 26.dp.toPx()), sw)
+            drawLine(tickC, Offset(x, (if (major) 15 else 21).dp.toPx()), Offset(x, 26.dp.toPx()), sw)   // garis ruler disamarkan: info utamanya label & penanda
             if (major) drawTextSafe(tm, fmtLabel(tt, fps), Offset(x + 4.dp.toPx(), 4.dp.toPx()), style)
             i++
         }

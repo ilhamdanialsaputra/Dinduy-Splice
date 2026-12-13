@@ -24,7 +24,7 @@ import kotlin.math.abs
 /* =====================================================================================
  * TimelineNav.kt — navigasi cerdas playhead (tombol kiri / kanan di ruler).
  *
- * Dua jenis, empat tombol (kiri -> kanan di layar): [Far kiri] [Near kiri] | playhead | [Near kanan] [Far kanan]
+ * Dua tombol bulat di ujung kiri / kanan ruler: ( |< ) ........ playhead ........ ( >| ). Logika Far (`far = true`) masih ada di TimelineNav.find / NavTest tetapi tidak dipasang ke UI.
  *
  *  - NEAR : titik penting TERDEKAT di arah itu. Titik = keyframe, penanda (marker), awal / akhir klip, awal / akhir timeline.
  *  - FAR  : lompat ke LANDMARK berikutnya: penanda, batas klip, atau ujung timeline. Seluruh keyframe di antaranya
@@ -44,9 +44,11 @@ class NavClip(val id: String, val start: Double, val end: Double, val kf: Double
 /** Snapshot titik navigasi container aktif (semua waktu = waktu container). `lo`/`hi` = awal / akhir timeline container. */
 class NavData(val clips: List<NavClip>, val markers: DoubleArray, val lo: Double, val hi: Double)
 
-/** Geometri tombol di ruler (dp, dihitung dari tengah = playhead). Kepala playhead (±40dp) tetap milik gestur kepala. */
-internal const val NAV_INNER_DP = 40f
-internal const val NAV_SEG_DP = 24f
+/** Geometri tombol di ruler (dp): dua kapsul menempel di ujung kiri dan kanan ruler, jauh dari kepala playhead. */
+internal const val NAV_EDGE_DP = 4f
+/** lebar area sentuh tiap tombol (dp); lingkaran yang digambar lebih kecil ([NAV_DISC_DP]) */
+internal const val NAV_SEG_DP = 40f
+internal const val NAV_DISC_DP = 28f
 internal const val NAV_MIN_W_DP = 230f
 /** tahan tombol Far selama ini (ms) = lompat ke awal / akhir timeline */
 internal const val NAV_LONG_MS = 420L
@@ -96,15 +98,15 @@ object TimelineNav {
     /** Tombol di ruler yang kena sentuhan (x relatif lebar [w] px, kerapatan [d]); -1 = bukan tombol. */
     fun btnAt(x: Float, w: Float, d: Float): Int {
         if (w < NAV_MIN_W_DP * d) return -1
-        val dx = x - w / 2f; val ax = abs(dx); val inner = NAV_INNER_DP * d; val seg = NAV_SEG_DP * d
-        if (ax < inner || ax >= inner + 2f * seg) return -1
-        val near = ax < inner + seg
-        return if (dx < 0f) (if (near) 1 else 0) else (if (near) 2 else 3)
+        val e = NAV_EDGE_DP * d; val seg = NAV_SEG_DP * d
+        if (x >= e && x < e + seg) return 1
+        if (x >= w - e - seg && x < w - e) return 2
+        return -1
     }
 }
 
 /**
- * Panel tombol: dua kapsul kecil mengapit kepala playhead. Hanya menggambar; sentuhannya ditangani timelineInput
+ * Panel tombol: dua kapsul kecil di ujung kiri dan kanan ruler. Hanya menggambar; sentuhannya ditangani timelineInput
  * (HitKind.Nav), supaya satu pipeline gestur dan geser dari area ini tetap jadi scrub. Meredup saat scrub / play
  * supaya angka waktu dan penanda di ruler tetap terbaca.
  */
@@ -114,44 +116,31 @@ internal fun NavPad(ed: EditorState, nd: NavData, bg: Color) {
     val selNav by remember(nd) { derivedStateOf { ed.navSel(nd) } }
     val mask by remember(nd) { derivedStateOf { TimelineNav.mask(nd, selNav, ed.tc) } }
     val calm by animateFloatAsState(if (ed.scrubbing || ed.playing) .4f else 1f, tween(160), label = "navA")
-    val on = cs.onSurface; val onV = cs.onSurfaceVariant; val hot = cs.primary
+    val on = cs.onSurface; val hot = cs.primary
     Canvas(Modifier.fillMaxWidth().height(30.dp)) {
         val w = size.width
         if (w < NAV_MIN_W_DP.dp.toPx()) return@Canvas
-        val cx = w / 2f; val inner = NAV_INNER_DP.dp.toPx(); val seg = NAV_SEG_DP.dp.toPx()
-        val h = 24.dp.toPx(); val top = 3.dp.toPx(); val r = h / 2f
+        val edge = NAV_EDGE_DP.dp.toPx(); val seg = NAV_SEG_DP.dp.toPx(); val r = NAV_DISC_DP.dp.toPx() / 2f
         val m = mask; val press = ed.navPress; val a = calm
         for (si in 0..1) {
-            val sgn = if (si == 0) -1f else 1f
-            val x0 = if (si == 0) cx - inner - 2f * seg else cx + inner
-            // dasar pekat (menutup tick ruler di bawahnya) + isi tonal tipis
-            drawRoundRect(bg.copy(alpha = .94f * a), Offset(x0, top), Size(2f * seg, h), CornerRadius(r))
-            drawRoundRect(on.copy(alpha = .08f * a), Offset(x0, top), Size(2f * seg, h), CornerRadius(r))
-            // tombol: indeks 0..3 kiri -> kanan. Segmen dalam (dekat playhead) = Near, luar = Far.
-            val farIdx = if (si == 0) 0 else 3; val nearIdx = if (si == 0) 1 else 2
-            val xFar = if (si == 0) x0 else x0 + seg; val xNear = if (si == 0) x0 + seg else x0
-            for (k in 0..1) {
-                val idx = if (k == 0) farIdx else nearIdx
-                val sx = if (k == 0) xFar else xNear
-                val en = ((m shr idx) and 1) == 1
-                if (press == idx && en) clipRect(sx, top, sx + seg, top + h) { drawRoundRect(hot.copy(alpha = .30f), Offset(x0, top), Size(2f * seg, h), CornerRadius(r)) }
-                val col = if (press == idx && en) hot else if (k == 0) onV else on
-                navGlyph(sx + seg / 2f, top + h / 2f, sgn, k == 0, col.copy(alpha = (if (en) .92f else .26f) * a))
-            }
-            drawLine(on.copy(alpha = .16f * a), Offset(x0 + seg, top + 6.dp.toPx()), Offset(x0 + seg, top + h - 6.dp.toPx()), 1.dp.toPx())
+            val idx = if (si == 0) 1 else 2
+            val cx = if (si == 0) edge + seg / 2f else w - edge - seg / 2f; val cy = size.height / 2f
+            val en = ((m shr idx) and 1) == 1
+            val pr = press == idx && en
+            // lingkaran pekat (menutup ruler di bawahnya) + isi tonal; ditekan = sedikit membesar + tint primary
+            val rr = if (pr) r * 1.08f else r
+            drawCircle(bg.copy(alpha = .96f * a), rr, Offset(cx, cy))
+            drawCircle((if (pr) hot else on).copy(alpha = (if (pr) .30f else .12f) * a), rr, Offset(cx, cy))
+            navSkip(cx, cy, if (si == 0) -1f else 1f, (if (pr) hot else on).copy(alpha = (if (en) .92f else .26f) * a))
         }
     }
 }
 
-/** Chevron tunggal (Near) atau ganda (Far) menghadap [dir] (-1 kiri, +1 kanan), terpusat di (cx, cy). */
-private fun DrawScope.navGlyph(cx: Float, cy: Float, dir: Float, double: Boolean, col: Color) {
-    val u = 1.dp.toPx(); val hh = 4.6f * u; val ww = 3.2f * u; val sw = 2f * u; val gap = 3.8f * u
-    val n = if (double) 2 else 1
-    val total = ww + (n - 1) * gap
-    for (i in 0 until n) {
-        val tip = if (dir < 0f) (cx - total / 2f) + i * gap else (cx + total / 2f) - i * gap
-        val wing = tip - dir * ww
-        drawLine(col, Offset(wing, cy - hh), Offset(tip, cy), sw, StrokeCap.Round)
-        drawLine(col, Offset(wing, cy + hh), Offset(tip, cy), sw, StrokeCap.Round)
-    }
+/** Ikon "lompat ke titik sebelumnya / berikutnya": batang + chevron menghadap [dir] (-1 kiri, +1 kanan). */
+private fun DrawScope.navSkip(cx: Float, cy: Float, dir: Float, col: Color) {
+    val u = 1.dp.toPx(); val hh = 4.8f * u; val sw = 2f * u
+    val bar = cx + dir * 4.8f * u; val tip = cx + dir * 1.8f * u; val wing = tip - dir * 4.6f * u
+    drawLine(col, Offset(bar, cy - hh), Offset(bar, cy + hh), sw, StrokeCap.Round)
+    drawLine(col, Offset(wing, cy - hh), Offset(tip, cy), sw, StrokeCap.Round)
+    drawLine(col, Offset(wing, cy + hh), Offset(tip, cy), sw, StrokeCap.Round)
 }
