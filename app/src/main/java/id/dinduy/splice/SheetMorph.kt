@@ -74,6 +74,9 @@ class MorphChannel {
     /** progres kanal: 0 = keadaan A, 1 = keadaan B (boleh sedikit melewati 1 karena pegas) */
     var p: () -> Float = { 0f }
 
+    /** kunci ini punya pasangan di kedua sisi (A dan B)? */
+    fun paired(key: String): Boolean = a[key] != null && b[key] != null
+
     fun part(key: String, isB: Boolean): MorphPart {
         val pt = MorphPart(); (if (isB) b else a)[key] = pt; return pt
     }
@@ -258,4 +261,60 @@ fun Modifier.morphAside(ch: MorphChannel?, dx: Float, dy: Float): Modifier = if 
 fun Modifier.morphInAt(ch: MorphChannel?, i: Int = 0): Modifier = if (ch == null) this else graphicsLayer {
     val d = .30f + i.coerceAtMost(6) * .05f; val q = sstep(d, d + .38f, ch.p())
     alpha = q; translationY = (1f - q) * 14f * density; val k = .94f + .06f * q; scaleX = k; scaleY = k
+}
+
+/* =====================================================================================
+ * Perpindahan HALAMAN (sheet induk <-> sheet anak) = morph, tanpa geser.
+ *  - Elemen yang SAMA di kedua halaman (seekbar, tombol play) tidak bergerak sama sekali: salinan sisi asal disembunyikan, salinan tujuan sudah di tempatnya.
+ *  - Judul bertukar di tempat (memudar bergantian dengan drift tipis).
+ *  - Elemen yang BEDA bermorph: kartu tema yang diketuk membesar dan berubah bentuk jadi rel alatnya (wadah ikut berubah, warna melebur),
+ *    kartu lain menyingkir. Kebalikannya saat kembali: rel menyusut kembali jadi kartunya.
+ * ===================================================================================== */
+
+class PageRole(val ch: MorphChannel, val isB: Boolean)
+val LocalPage = staticCompositionLocalOf<PageRole?> { null }
+
+/** Elemen yang sama persis di induk dan anak: salinan sisi asal tak terlihat, salinan tujuan diam di tempat. */
+@Composable
+fun Modifier.pageShared(): Modifier { val r = LocalPage.current; return if (r == null || r.isB) this else graphicsLayer { alpha = 0f } }
+
+/** Isi yang berbeda antar halaman: sisi asal memudar cepat, sisi tujuan muncul setelah wadahnya mulai tumbuh. */
+@Composable
+fun Modifier.pageContent(): Modifier { val r = LocalPage.current ?: return this; return graphicsLayer { val p = r.ch.p(); alpha = if (r.isB) sstep(.36f, .84f, p) else 1f - sstep(0f, .26f, p) } }
+
+/** Judul bertukar di tempat: lama naik tipis & memudar, baru turun tipis dari atas & muncul. */
+@Composable
+fun Modifier.pageTitle(): Modifier {
+    val r = LocalPage.current ?: return this
+    return graphicsLayer {
+        val p = r.ch.p()
+        if (r.isB) { val q = sstep(.2f, .8f, p); alpha = q; translationY = (1f - q) * 7f * density }
+        else { val q = sstep(0f, .5f, p); alpha = 1f - q; translationY = -q * 7f * density }
+    }
+}
+
+/** Elemen yang tidak punya pasangan (kartu yang tidak diketuk): menyingkir (mengecil) saat halaman pergi, tumbuh bergiliran saat halaman datang. */
+@Composable
+fun Modifier.pageUnpaired(key: String, i: Int = 0): Modifier {
+    val r = LocalPage.current ?: return this
+    return graphicsLayer {
+        if (r.ch.paired(key)) return@graphicsLayer
+        val p = r.ch.p()
+        if (r.isB) { val q = sstep(.30f + .04f * i.coerceAtMost(6), .82f + .04f * i.coerceAtMost(6), p); alpha = q; val k = .9f + .1f * q; scaleX = k; scaleY = k }
+        else { val q = sstep(0f, .45f, p); val k = 1f - .1f * q; scaleX = k; scaleY = k }
+    }
+}
+
+/** Wadah bersama antar halaman: dipakai kartu tema (induk) dan rel alatnya (anak) dengan kunci yang sama, jadi yang satu berubah bentuk jadi yang lain. */
+@Composable
+fun PageFrame(key: String, modifier: Modifier, bg: () -> Color, radius: Dp, content: @Composable () -> Unit) {
+    val r = LocalPage.current
+    MorphFrame(r?.ch, key, r?.isB ?: true, modifier, bg = bg, radius = radius) { content() }
+}
+
+/** Rel alat di sheet anak: wadah tak terlihat saat diam, tapi saat morph ia adalah tujuan (atau asal) kartu tema berkunci [key]. */
+@Composable
+fun PageRailFrame(key: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val c = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0f)
+    PageFrame(key, modifier, { c }, 22.dp) { Box(Modifier.pageContent()) { content() } }
 }

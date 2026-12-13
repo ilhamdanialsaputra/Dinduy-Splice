@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,22 +81,26 @@ internal fun WizardHub(groups: List<WizGroup>, onOpen: (WizGroup) -> Unit) {
 private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOpen: (WizGroup) -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val changed = g.items.any { railModified(it) }
+    // dibuat di tengah perpindahan halaman (kembali dari anak)? Jangan mekar lagi: kartu sudah bermorph / tumbuh sendiri
+    val role = LocalPage.current; val key = "card${g.index}"
+    val skipPop = remember { role != null && role.ch.p() < .999f }
+    val outer = (if (skipPop) modifier else modifier.popIn(i)).pageUnpaired(key, i).melar()
     // Kisi 2 kolom (4+ tema): sengaja polos, hanya ikon + judul di tengah (tanpa keterangan / panah) supaya tidak ramai
     if (!wide) {
-        Column(
-            modifier.popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh).clickable { hap.tick(); onOpen(g) },
+        PageFrame(key, outer, { cs.surfaceContainerHigh }, 22.dp) { Column(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).clickable { hap.tick(); onOpen(g) }.pageContent(),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
             Box(Modifier.size(38.dp).clip(CircleShape).background(if (changed) cs.primaryContainer else Color.Transparent), Alignment.Center) {
                 Ic(g.icon, tint = if (changed) cs.onPrimaryContainer else cs.onSurface, size = 24.dp)
             }
             Text(g.title, Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp), color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        } }
         return
     }
-    Row(
-        modifier.popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh)
-            .clickable { hap.tick(); onOpen(g) }.padding(start = 12.dp, end = 8.dp),
+    PageFrame(key, outer, { cs.surfaceContainerHigh }, 22.dp) { Row(
+        Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp))
+            .clickable { hap.tick(); onOpen(g) }.padding(start = 12.dp, end = 8.dp).pageContent(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(if (changed) cs.primaryContainer else cs.surfaceContainerHighest), Alignment.Center) {
@@ -107,5 +112,5 @@ private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOp
         }
         if (changed) Box(Modifier.size(8.dp).clip(CircleShape).background(cs.primary))
         Ic(Icons.Rounded.ChevronRight, tint = cs.onSurfaceVariant, size = 22.dp)
-    }
+    } }
 }

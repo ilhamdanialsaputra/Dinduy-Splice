@@ -347,11 +347,11 @@ fun InspectorPanel(ed: EditorState, id: String, section: String, focus: Boolean,
 internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () -> Unit) {
     val sch = LocalSheetMorph.current
     Column(Modifier.fillMaxWidth().padding(top = SheetDims.TOP_PAD.dp)) {
-        MorphPart(sch, "seek", true, Modifier.fillMaxWidth().height(SheetDims.SEEK_H.dp).padding(horizontal = 24.dp)) { SeekBar(ed) }
-        Box(Modifier.fillMaxWidth().height(SheetDims.PLAY_H.dp), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
+        MorphPart(sch, "seek", true, Modifier.fillMaxWidth().height(SheetDims.SEEK_H.dp).padding(horizontal = 24.dp).pageShared()) { SeekBar(ed) }
+        Box(Modifier.fillMaxWidth().height(SheetDims.PLAY_H.dp).pageShared(), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
         // judul = area kosong tanpa tombol: geser horizontal di sini ikut menggeser rel di bawahnya (zona sentuh lebar untuk jempol)
         Box(Modifier.fillMaxWidth().height(SheetDims.TITLE_H.dp).railSwipeZone(), Alignment.Center) {
-            MorphPart(sch, "title", true) { Text(title, fontSize = 20.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
+            MorphPart(sch, "title", true, Modifier.pageTitle()) { Text(title, fontSize = 20.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
         }
     }
 }
@@ -986,7 +986,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
         MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-            PropRail(all, idx, 0, ed.railOpen, { ed.railOpen = it }, cuts) { selKey = all[it].key; ed.inspSel[ik] = selKey }
+            PageRailFrame("card${wizIdx ?: -1}", Modifier.fillMaxWidth()) { PropRail(all, idx, 0, ed.railOpen, { ed.railOpen = it }, cuts) { selKey = all[it].key; ed.inspSel[ik] = selKey } }
         } }
     }
 }

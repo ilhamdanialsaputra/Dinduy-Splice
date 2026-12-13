@@ -287,7 +287,7 @@ fun AdjustPanel(ed: EditorState, id: String, group: Int? = null, groupTitle: Str
                     ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { AdjustPanel(ed, id, g.index, g.title) })
                 }
             } else MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-                PropRail(railItems, idx, 0, false, {}) { selKey = railItems[it].key; ed.inspSel[ik] = selKey }
+                PageRailFrame("card${group ?: -1}", Modifier.fillMaxWidth()) { PropRail(railItems, idx, 0, false, {}) { selKey = railItems[it].key; ed.inspSel[ik] = selKey } }
             } }
         }
     }

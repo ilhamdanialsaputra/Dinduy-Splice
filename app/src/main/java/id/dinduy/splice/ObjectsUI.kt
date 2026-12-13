@@ -155,7 +155,7 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     val idx = railItems.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol di dalam capsule rel (seragam dengan inspektur klip); tidak ada panel di bawahnya
     Box(Modifier.fillMaxWidth(), Alignment.Center) {
-        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { PropRail(railItems, idx, 0, open, { open = it }, railCuts) { selKey = railItems[it].key } }
+        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { PageRailFrame("card${group ?: -1}", Modifier.fillMaxWidth()) { PropRail(railItems, idx, 0, open, { open = it }, railCuts) { selKey = railItems[it].key } } }
     }
 }
 

@@ -2940,7 +2940,7 @@ private fun SheetRegion(
 @Composable
 private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, mainDp: Float, subDp: Float) {
     val cs = MaterialTheme.colorScheme
-    val sch = LocalSheetMorph.current
+    val sch = LocalSheetMorph.current; val mo = LocalMotion.current
     val subCh = remember { MorphChannel().also { it.p = { sub.value } } }
     val holder = remember { arrayOfNulls<SubSpec>(1) }
     val cur = ed.subs.lastOrNull(); if (cur != null) holder[0] = cur
@@ -2952,29 +2952,35 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
         Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
             CompositionLocalProvider(LocalSubMorph provides (if (spec.page) null else subCh)) {
                 if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart)) {
-                    // induk <-> anak: wadah sheet TETAP, isinya bertukar seperti dua lapis kartu berbobot.
-                    //  - masuk lebih dalam: sheet anak datang penuh dari tepi kanan DI ATAS induk (hampir opak sejak awal, tumbuh dari .96); induk mundur
-                    //    ke belakang: geser pendek (30%), mengecil .93 ke arah sisi yang ditinggalkan, memudar belakangan setelah tertutup.
-                    //  - kembali: kebalikannya (anak keluar ke kanan di atas, induk muncul dari belakang). Kedua lapis memakai pegas berbeda
-                    //    (yang datang sedikit lebih lembut, yang pergi hampir kritis) supaya terasa punya massa, bukan fade silang.
-                    androidx.compose.animation.AnimatedContent(spec, Modifier.fillMaxSize().morphOut(if (spec.page) null else subCh, 0f, .3f), transitionSpec = {
-                        val d = if (initialState.parent === targetState) -1 else 1
-                        val inO = androidx.compose.ui.graphics.TransformOrigin(if (d > 0) 1f else 0f, .5f)
-                        val outO = androidx.compose.ui.graphics.TransformOrigin(if (d > 0) 0f else 1f, .5f)
-                        ContentTransform(
-                            targetContentEnter = slideInHorizontally(spring(.9f, 240f)) { if (d > 0) it else -it * 3 / 10 } + fadeIn(tween(140, 30)) + androidx.compose.animation.scaleIn(spring(.9f, 240f), if (d > 0) .96f else .93f, inO),
-                            initialContentExit = slideOutHorizontally(spring(1f, 300f)) { if (d > 0) -it * 3 / 10 else it } + fadeOut(tween(200, 110)) + androidx.compose.animation.scaleOut(tween(320, easing = CubicBezierEasing(.3f, 0f, .2f, 1f)), if (d > 0) .93f else .96f, outO),
-                            targetContentZIndex = if (d > 0) 1f else -1f,
-                        )
-                    }, label = "child") { sp ->
-                        // gerak kedua yang menyertai geseran: lapis yang datang "turun" sedikit lalu mengendap, lapis yang pergi tenggelam sedikit (bobot / kedalaman)
-                        val settle by transition.animateFloat(transitionSpec = { spring(.8f, 260f) }, label = "settle") { if (it == EnterExitState.Visible) 1f else 0f }
-                        val enter = transition.currentState == EnterExitState.PreEnter || transition.targetState == EnterExitState.Visible
-                        Column(Modifier.fillMaxSize().graphicsLayer { val q = settle; translationY = (1f - q) * (if (enter) -10f else 14f) * density }) {
-                            Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }
-                            // sheet induk: Batal + Selesai. Sheet ANAK (di tingkat berapa pun): HANYA "Kembali" (otomatis tersimpan) -> naik satu tingkat ke induknya.
-                            if (!sp.page) SheetBar(ed, sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.back() }, if (sp.parent != null) null else ({ ed.closePanel() }))
+                    // induk <-> anak = MORPH, bukan geser. Dua lapis ditumpuk di tempat yang sama dan satu progres `pc` (0 = induk, 1 = anak, atau sebaliknya saat kembali):
+                    //  - seekbar & tombol play ada di kedua halaman pada posisi sama: tidak bergerak (salinan sisi asal disembunyikan, `pageShared`)
+                    //  - judul bertukar di tempat; bilah bawah memudar bergantian
+                    //  - kartu tema yang diketuk MEMBESAR dan berubah bentuk jadi rel alatnya (wadah, sudut, warna melebur); kartu lain menyingkir. Kembali = kebalikannya.
+                    val pc = remember { Animatable(1f).apply { updateBounds(0f, 1.2f) } }
+                    val pcCh = remember { MorphChannel().also { it.p = { pc.value } } }
+                    var shownSp by remember { mutableStateOf(spec) }
+                    var prevSp by remember { mutableStateOf<PanelSpec?>(null) }
+                    LaunchedEffect(spec) {
+                        if (spec !== shownSp) {
+                            prevSp = shownSp; shownSp = spec; pc.snapTo(0f)
+                            pc.animateTo(1f, if (mo.reduced) tween(160) else spring<Float>(.9f, 200f, .0005f))
+                            prevSp = null
                         }
+                    }
+                    Box(Modifier.fillMaxSize().morphOut(if (spec.page) null else subCh, 0f, .3f).onGloballyPositioned { pcCh.region = it }.drawBehind { pcCh.drawContainers(this) }) {
+                        for (sp in listOfNotNull(prevSp, shownSp)) androidx.compose.runtime.key(sp) {
+                            val isB = sp === shownSp
+                            val role = remember(isB) { PageRole(pcCh, isB) }
+                            CompositionLocalProvider(LocalPage provides role) {
+                                Column(Modifier.fillMaxSize().graphicsLayer { if (!isB) alpha = 1f - sstep(0f, .3f, pc.value) }) {
+                                    Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }
+                                    // sheet induk: Batal + Selesai. Sheet ANAK (di tingkat berapa pun): HANYA "Kembali" (otomatis tersimpan) -> naik satu tingkat ke induknya.
+                                    if (!sp.page) SheetBar(ed, sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.back() }, if (sp.parent != null) null else ({ ed.closePanel() }))
+                                }
+                            }
+                        }
+                        // selama morph berjalan kedua lapis tidak menerima sentuhan
+                        if (prevSp != null) Box(Modifier.matchParentSize().deadTouch(true))
                     }
                 }
                 if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { subSpec.content() }
@@ -3063,7 +3069,7 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, onCancel: (() -> Unit)
     val showRedo = solo && undone && ed.canRedo
     // Sheet anak: [<- Back] .......... [undo][redo]. Back di kiri (jempol kiri, jarak sama dengan isi sheet), undo / redo di kanan.
     // Undo / redo memuai dari titik dan MENGAMBIL lebar hanya saat muncul, jadi tidak ada ruang kosong saat belum dibutuhkan.
-    Row(Modifier.fillMaxWidth().padding(start = if (solo) 10.dp else 16.dp, end = if (solo) 12.dp else 16.dp, top = 12.dp, bottom = 12.dp + navBottom()),
+    Row(Modifier.fillMaxWidth().pageContent().padding(start = if (solo) 10.dp else 16.dp, end = if (solo) 12.dp else 16.dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar(), bg = { if (solo) Color.Transparent else cs.surfaceContainerHighest }, radius = 24.dp) {
             Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); if (onCancel != null) onCancel() else onBack() }

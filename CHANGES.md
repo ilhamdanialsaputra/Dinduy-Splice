@@ -1,3 +1,14 @@
+# Transisi induk <-> anak jadi morph (tanpa geser)
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
+
+- `Editor.kt` `MorphPanel`: `AnimatedContent` (geser + fade) diganti dua lapis yang ditumpuk di tempat yang sama dengan satu progres `pc` (0 = halaman asal, 1 = tujuan; kembali = peran dibalik). Lapis asal memudar cepat dan tidak menerima sentuhan selama morph.
+- `SheetMorph.kt`: `PageRole` / `LocalPage`, `pageShared` (seekbar & tombol play tidak bergerak: salinan asal disembunyikan, salinan tujuan sudah di tempatnya), `pageTitle` (judul bertukar di tempat), `pageContent`, `pageUnpaired` (kartu yang tidak diketuk menyingkir / tumbuh bergiliran), `PageFrame` / `PageRailFrame` (wadah bersama), `MorphChannel.paired`.
+- `Wizard.kt`: kartu tema = `PageFrame` berkunci `card<indeks>`. Kartu yang diketuk MEMBESAR dan berubah bentuk (rect, sudut, warna melebur) menjadi rel alat tema itu; kembali = rel menyusut kembali jadi kartunya.
+- `Inspector.kt`, `FilterUI.kt`, `ObjectsUI.kt`: rel anak dibungkus `PageRailFrame` dengan kunci yang sama. `SheetHeader`: seek & play `pageShared`, judul `pageTitle`.
+- Bilah bawah (`SheetBar`) memudar bergantian di tempat (Batal/Selesai <-> Back/undo/redo).
+- Sheet anak yang bukan wizard (Crop, Effects, Fx, ...) ikut: header diam, judul bertukar, isi lama memudar cepat lalu isi baru muncul.
+
 # Split hanya klip terpilih, preview besar, bilah sheet anak, transisi sheet berbobot
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
