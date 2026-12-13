@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +80,19 @@ internal fun WizardHub(groups: List<WizGroup>, onOpen: (WizGroup) -> Unit) {
 private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOpen: (WizGroup) -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val changed = g.items.any { railModified(it) }
+    // Kisi 2 kolom (4+ tema): sengaja polos, hanya ikon + judul di tengah (tanpa keterangan / panah) supaya tidak ramai
+    if (!wide) {
+        Column(
+            modifier.popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh).clickable { hap.tick(); onOpen(g) },
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        ) {
+            Box(Modifier.size(38.dp).clip(CircleShape).background(if (changed) cs.primaryContainer else Color.Transparent), Alignment.Center) {
+                Ic(g.icon, tint = if (changed) cs.onPrimaryContainer else cs.onSurface, size = 24.dp)
+            }
+            Text(g.title, Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp), color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
     Row(
         modifier.popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh)
             .clickable { hap.tick(); onOpen(g) }.padding(start = 12.dp, end = 8.dp),

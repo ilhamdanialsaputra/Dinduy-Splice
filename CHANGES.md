@@ -1,3 +1,11 @@
+# Hub wizard lebih polos, Back tanpa kapsul + undo / redo, foto sampel baru
+
+- `Wizard.kt`: hub 4 tema (Transform, Audio) memakai kisi 2x2 polos: ikon + judul saja, tanpa keterangan dan panah. Hub 1-3 tema tetap baris lebar berketerangan.
+- `Editor.kt` `SheetBar`: sheet anak = `[undo]  <- Back  [redo]`. Tombol Back tanpa kapsul / latar (panah + tulisan "Back" di tengah), undo / redo di kiri-kanan bilah yang sama, jadi tidak menambah baris dan terjangkau kedua jempol.
+- `res/drawable-nodpi/fx_model.jpg`: diganti foto baru (dipotong landscape sekitar wajah) untuk sampel Effects, Mask, dan Key. `fx_beach.jpg` tidak diubah.
+
+---
+
 # Gesture geser tidak bentrok dengan melar, hitbox lebar, sheet anak satu tombol, wizard di banyak sheet
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.

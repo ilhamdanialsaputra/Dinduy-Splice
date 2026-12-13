@@ -2911,7 +2911,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }
                             // sheet induk: Batal + Selesai. Sheet ANAK (di tingkat berapa pun): HANYA "Kembali" (otomatis tersimpan) -> naik satu tingkat ke induknya.
-                            if (!sp.page) SheetBar(sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.back() }, if (sp.parent != null) null else ({ ed.closePanel() }))
+                            if (!sp.page) SheetBar(ed, sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.back() }, if (sp.parent != null) null else ({ ed.closePanel() }))
                         }
                     }
                 }
@@ -2927,20 +2927,23 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
  * jadi saat sheet (induk maupun anak) menutup, bilah ini mengecil kembali ke capsule dock dengan animasi, tidak diam lalu hilang.
  */
 @Composable
-private fun SheetBar(sch: MorphChannel?, onCancel: (() -> Unit)?, onBack: () -> Unit, onDone: (() -> Unit)?) {
+private fun SheetBar(ed: EditorState, sch: MorphChannel?, onCancel: (() -> Unit)?, onBack: () -> Unit, onDone: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    // onDone == null (sheet anak): satu tombol Kembali selebar bilah, mudah dijangkau jempol, tidak ada pilihan yang membingungkan
     val solo = onDone == null
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + navBottom()), horizontalArrangement = Arrangement.SpaceBetween) {
-        MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar().then(if (solo) Modifier.fillMaxWidth() else Modifier), bg = { cs.surfaceContainerHighest }, radius = 24.dp) {
+    // Sheet anak: [undo]  <- Back  [redo]. Tanpa kapsul / latar: panah + tulisan di tengah, undo / redo di kiri-kanan (jempol kiri & kanan sama-sama kena), tidak menambah baris baru.
+    Row(Modifier.fillMaxWidth().padding(start = if (solo) 8.dp else 16.dp, end = if (solo) 8.dp else 16.dp, top = 12.dp, bottom = 12.dp + navBottom()),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        if (solo) GhostBtn(Icons.AutoMirrored.Rounded.Undo, ed.canUndo) { ed.undo() }
+        MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar().then(if (solo) Modifier.weight(1f) else Modifier), bg = { if (solo) Color.Transparent else cs.surfaceContainerHighest }, radius = 24.dp) {
             Box(Modifier.fillMaxHeight().then(if (solo) Modifier.fillMaxWidth() else Modifier).clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); if (onCancel != null) onCancel() else onBack() }
                 .padding(horizontal = if (onCancel != null) 26.dp else 24.dp).morphInAt(sch, 2), Alignment.Center) {
                 if (onCancel != null) Text("Batal", color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(600))
                 else Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Kembali", fontSize = 16.sp, fontWeight = FontWeight(700))
+                    Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Back", fontSize = 16.sp, fontWeight = FontWeight(700))
                 }
             }
         }
+        if (solo) GhostBtn(Icons.AutoMirrored.Rounded.Redo, ed.canRedo) { ed.redo() }
         if (onDone != null) MorphPart(sch, "done", true, Modifier.melar()) {
             Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
                 Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700))
