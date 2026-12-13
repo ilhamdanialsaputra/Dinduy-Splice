@@ -2917,24 +2917,24 @@ private fun SheetBar(sch: MorphChannel?, onCancel: (() -> Unit)?, onClose: () ->
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + navBottom()), horizontalArrangement = Arrangement.SpaceBetween) {
         if (onCancel == null) {
             // sheet anak: Kembali ke sheet induk di kiri, Selesai (tutup semua sheet) di kanan
-            Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHighest).clickable { hap.click(); onDone() }.padding(horizontal = 24.dp), Alignment.Center) {
+            Box(Modifier.melar().height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHighest).clickable { hap.click(); onDone() }.padding(horizontal = 24.dp), Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Kembali", fontSize = 16.sp, fontWeight = FontWeight(700)) }
             }
-            Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable { hap.confirm(); onClose() }.padding(horizontal = 30.dp), Alignment.Center) {
+            Box(Modifier.melar().height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable { hap.confirm(); onClose() }.padding(horizontal = 30.dp), Alignment.Center) {
                 Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700))
             }
         } else {
         MorphFrame(sch, "dock", true, Modifier.height(48.dp), bg = { cs.surfaceContainerHighest }, radius = 24.dp) {
             val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
             val k by animateFloatAsState(if (pr) .94f else 1f, spring(.5f, 700f), label = "cb")
-            Box(Modifier.fillMaxHeight().graphicsLayer { scaleX = k; scaleY = k }.clip(RoundedCornerShape(24.dp)).clickable(src, null) { hap.click(); onCancel() }.padding(horizontal = 26.dp).morphInAt(sch, 2), Alignment.Center) {
+            Box(Modifier.fillMaxHeight().melar().graphicsLayer { scaleX = k; scaleY = k }.clip(RoundedCornerShape(24.dp)).clickable(src, null) { hap.click(); onCancel() }.padding(horizontal = 26.dp).morphInAt(sch, 2), Alignment.Center) {
                 Text("Batal", color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(600))
             }
         }
         MorphPart(sch, "done", true) {
             val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
             val k by animateFloatAsState(if (pr) .94f else 1f, spring(.5f, 700f), label = "sb")
-            Box(Modifier.height(48.dp).graphicsLayer { scaleX = k; scaleY = k }.clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(src, null) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
+            Box(Modifier.height(48.dp).melar().graphicsLayer { scaleX = k; scaleY = k }.clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(src, null) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
                 Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700))
             }
         }

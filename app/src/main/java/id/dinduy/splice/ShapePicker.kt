@@ -6,6 +6,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,8 +28,9 @@ internal fun ShapePicker(selected: String, modifier: Modifier, onPick: (String) 
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             keys.forEachIndexed { i, k ->
                 val on = k == selected
+                val rad by animateDpAsState(if (on) 40.dp else 20.dp, spring(.45f, 450f), label = "sp-r")
                 Column(
-                    Modifier.width(96.dp).popIn(i).clip(RoundedCornerShape(20.dp)).background(if (on) cs.primaryContainer else cs.surfaceContainerHighest)
+                    Modifier.width(96.dp).popIn(i).melar().clip(RoundedCornerShape(rad.coerceAtLeast(0.dp))).background(if (on) cs.primaryContainer else cs.surfaceContainerHighest)
                         .clickable { onPick(k) }.padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

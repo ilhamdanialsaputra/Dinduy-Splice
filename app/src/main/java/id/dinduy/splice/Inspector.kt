@@ -902,9 +902,11 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     // Shape = wizard dua halaman: pilih bentuk lewat foto, lalu halaman edit (tanpa deretan bentuk lagi)
     if (section == "shape") {
         val cur = c.sh?.shape ?: return
-        ShapePicker(cur, Modifier.weight(1f).padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) { k ->
+        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+        ShapePicker(cur, Modifier.fillMaxSize()) { k ->
             if (k != cur) { ed.modify(id) { pruneStyle(it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k))) }; ed.commit() }
             ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "shapeEdit", false) })
+        }
         }
         return
     }

@@ -454,7 +454,7 @@ internal fun RailToggle(on: Boolean, onChange: (Boolean) -> Unit) {
     val th by animateColorAsState(if (on) cs.onPrimary else cs.outline, tween(220), label = "tg-th")
     val x by animateDpAsState(if (on) 24.dp else 4.dp, tween(240, easing = RAIL_EASE), label = "tg-x")
     val d by animateDpAsState(if (on) 24.dp else 18.dp, tween(240, easing = RAIL_EASE), label = "tg-d")
-    Box(Modifier.size(54.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(bg).clickable { hap.click(); onChange(!on) }, Alignment.CenterStart) {
+    Box(Modifier.melar().size(54.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(bg).clickable { hap.click(); onChange(!on) }, Alignment.CenterStart) {
         Box(Modifier.offset(x = x + (24.dp - d) / 2).size(d).clip(CircleShape).background(th))
     }
 }
@@ -478,7 +478,10 @@ internal fun Capsule(icon: ImageVector, title: String, desc: String, on: Boolean
     val cs = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(220), label = "cap-bg")
     val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "cap-fg")
-    Row(Modifier.height(56.dp).clip(RoundedCornerShape(28.dp)).background(bg).clickable(onClick = onClick).padding(start = 16.dp, end = 20.dp),
+    // morph: yang terpilih berubah dari pil jadi kotak membulat, dengan pegas
+    val rad by animateDpAsState(if (on) 18.dp else 28.dp, spring(.45f, 500f), label = "cap-r")
+    val pad by animateDpAsState(if (on) 24.dp else 16.dp, spring(.55f, 500f), label = "cap-p")
+    Row(Modifier.melar().height(56.dp).clip(RoundedCornerShape(rad.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick).padding(start = pad, end = pad + 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Ic(icon, tint = fg, size = 22.dp)
         Column {

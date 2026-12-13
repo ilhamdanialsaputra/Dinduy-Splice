@@ -1,5 +1,6 @@
 package id.dinduy.splice
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.AnimatedContent
@@ -254,7 +255,7 @@ private fun EffectPicker(ed: EditorState, id: String, fromChild: Boolean) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEachIndexed { k, d ->
                     Box(
-                        Modifier.weight(1f).height(112.dp).popIn(r * 2 + k).clip(RoundedCornerShape(20.dp))
+                        Modifier.weight(1f).height(112.dp).popIn(r * 2 + k).melar().clip(RoundedCornerShape(20.dp))
                             .clickable { ed.hap.tick(); addEffect(ed, id, d.type, fromChild) },
                     ) {
                         EffectThumb(d.type, Modifier.fillMaxSize())
@@ -280,7 +281,7 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            Modifier.fillMaxWidth().height(48.dp).efxGrow(sch, 0).clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
+            Modifier.fillMaxWidth().height(48.dp).efxGrow(sch, 0).melar().clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
                 .clickable { ed.hap.tick(); if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects") else openEffectPicker(ed, id) }.padding(horizontal = 18.dp),
             Arrangement.Center, Alignment.CenterVertically,
         ) {
@@ -303,7 +304,7 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
                     }
                     fun drop() { val from = dragY; scope.launch { off.snapTo(from); dragId = null; dragY = 0f; off.animateTo(0f, spring(.7f, 450f)) }; ed.commit() }
                     Box(
-                        Modifier.fillMaxWidth().height(ROW_H).zIndex(if (dragging) 1f else 0f).efxGrow(sch, i + 1)
+                        Modifier.fillMaxWidth().height(ROW_H).zIndex(if (dragging) 1f else 0f).efxGrow(sch, i + 1).melar()
                             .graphicsLayer { if (dragging) { translationY = dragY; scaleX = 1.03f; scaleY = 1.03f } else translationY = off.value + if (dragId == e.id) 0f else (last - i) * stride }
                             .clip(RoundedCornerShape(22.dp))
                             .pointerInput(e.id) {
@@ -404,8 +405,10 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
             Row(Modifier.clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainerHighest).padding(3.dp)) {
                 CURVE_CHANNELS.forEach { k ->
                     val tint = when (k) { "r" -> Color(0xFFE5484D); "g" -> Color(0xFF30A46C); "b" -> Color(0xFF3E8BFF); else -> cs.primary }
+                    val wd by animateDpAsState(if (k == ch) 58.dp else 38.dp, spring(.5f, 500f), label = "crv-w")
+                    val fill by animateColorAsState(if (k == ch) tint else tint.copy(alpha = 0f), tween(220), label = "crv-c")
                     Box(
-                        Modifier.width(42.dp).fillMaxHeight().clip(RoundedCornerShape(15.dp)).background(if (k == ch) tint else Color.Transparent)
+                        Modifier.melar().width(wd.coerceAtLeast(0.dp)).fillMaxHeight().clip(RoundedCornerShape(15.dp)).background(fill)
                             .clickable { ed.hap.tick(); ch = k; ed.inspSel["$id#crv#${e.id}"] = k },
                         Alignment.Center,
                     ) { Text(if (k == "m") "All" else k.uppercase(), color = if (k == ch) Color.White.takeIf { k != "m" } ?: cs.onPrimary else if (k == "m") cs.onSurface else tint, fontSize = 13.sp, fontWeight = FontWeight(750)) }
