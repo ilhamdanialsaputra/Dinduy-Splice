@@ -254,7 +254,7 @@ private fun EffectPicker(ed: EditorState, id: String, fromChild: Boolean) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEachIndexed { k, d ->
                     Box(
-                        Modifier.weight(1f).height(112.dp).efxGrow(sch, r * 2 + k).clip(RoundedCornerShape(20.dp))
+                        Modifier.weight(1f).height(112.dp).popIn(r * 2 + k).clip(RoundedCornerShape(20.dp))
                             .clickable { ed.hap.tick(); addEffect(ed, id, d.type, fromChild) },
                     ) {
                         EffectThumb(d.type, Modifier.fillMaxSize())
@@ -325,7 +325,7 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
                             
                     ) {
                         EffectThumb(e.type, Modifier.fillMaxSize(), R.drawable.fx_beach, e.on)
-                        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(.7f), Color.Black.copy(.25f), Color.Black.copy(.55f)))))
+                        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(.6f), Color.Transparent, Color.Black.copy(.45f)))))
                         Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp).clip(CircleShape).background(if (e.on) cs.primaryContainer else cs.surfaceContainerHigh), Alignment.Center) {
                             Ic(efxIcon(e.type), tint = if (e.on) cs.onPrimaryContainer else cs.onSurfaceVariant, size = 22.dp)

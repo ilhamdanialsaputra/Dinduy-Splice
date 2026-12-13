@@ -30,8 +30,8 @@ internal fun FxTypePicker(types: List<Pair<String, String>>, selected: String, o
     val img = ImageBitmap.imageResource(R.drawable.fx_model)
     val t by rememberInfiniteTransition(label = "fxp").animateFloat(0f, 1f, infiniteRepeatable(tween(1400, 250), RepeatMode.Reverse), label = "t")
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        types.forEach { (key, name) ->
-            Box(Modifier.size(104.dp).clip(RoundedCornerShape(20.dp)).clickable { onPick(key) }) {
+        types.forEachIndexed { i, (key, name) ->
+            Box(Modifier.size(104.dp).popIn(i).clip(RoundedCornerShape(20.dp)).clickable { onPick(key) }) {
                 Canvas(Modifier.fillMaxSize()) { preview(img, key, t) }
                 PhotoLabel(name, Modifier.align(Alignment.BottomStart))
                 if (key == selected && key != "none" && key != "off") {

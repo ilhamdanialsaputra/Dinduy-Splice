@@ -2895,8 +2895,8 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                     // induk <-> anak: isi lama mengecil & memudar, isi baru masuk searah hierarki (wadah sheet tetap)
                     androidx.compose.animation.AnimatedContent(spec, Modifier.fillMaxSize().morphOut(if (spec.page) null else subCh, 0f, .3f), transitionSpec = {
                         val d = if (initialState.parent === targetState) -1 else 1
-                        (slideInHorizontally(spring(.85f, 380f)) { d * it / 4 } + fadeIn(tween(220, 70)) + androidx.compose.animation.scaleIn(spring(.8f, 380f), .92f)) togetherWith
-                            (slideOutHorizontally(spring(1f, 500f)) { -d * it / 4 } + fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(180), .92f))
+                        (slideInHorizontally(spring(.86f, 320f)) { if (d > 0) it else -it / 3 } + fadeIn(tween(200)) + androidx.compose.animation.scaleIn(spring(.86f, 320f), .9f)) togetherWith
+                            (slideOutHorizontally(spring(1f, 320f)) { if (d > 0) -it / 3 else it } + fadeOut(tween(220)) + androidx.compose.animation.scaleOut(tween(260), .9f))
                     }, label = "child") { sp ->
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }

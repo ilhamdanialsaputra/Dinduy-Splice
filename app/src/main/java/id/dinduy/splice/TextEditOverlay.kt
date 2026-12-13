@@ -12,6 +12,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -30,13 +31,19 @@ internal fun TextEditOverlay(ed: EditorState) {
     val id = ed.textEditId ?: return
     val start = remember(id) { ed.clipOf(id)?.tx?.text } ?: return
     var tf by remember(id) { mutableStateOf(TextFieldValue(start, TextRange(start.length))) }
-    fun done() { ed.commit(); ed.textEditId = null }
+    var closing by remember(id) { mutableStateOf(false) }
+    val a = remember(id) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(id, closing) {
+        a.animateTo(if (closing) 0f else 1f, androidx.compose.animation.core.tween(if (closing) 160 else 260))
+        if (closing) { ed.commit(); ed.textEditId = null }
+    }
+    fun done() { closing = true }
     Dialog(::done, DialogProperties(usePlatformDefaultWidth = false)) {
         // di dalam Dialog supaya focus & keyboard milik window dialog
         val fr = remember { FocusRequester() }
         val kb = LocalSoftwareKeyboardController.current
         LaunchedEffect(Unit) { delay(150); runCatching { fr.requestFocus() }; kb?.show() }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(.45f)).imePadding()) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 48.dp.toPx() }.background(Color.Black.copy(.45f)).imePadding()) {
             TextButton(::done, Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("Done", color = Color.White, fontSize = 16.sp) }
             BasicTextField(
                 tf,
