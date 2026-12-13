@@ -1,3 +1,16 @@
+# Navigasi cerdas playhead di ruler (Near / Far)
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
+
+- `TimelineNav.kt` (baru): logika murni `TimelineNav.find` (tanpa Android, diuji di `NavTest.kt`) + `NavPad` (gambar tombol). Pencarian selalu dalam WAKTU container, bukan piksel, jadi zoom tidak berpengaruh.
+- Empat tombol dalam dua kapsul yang mengapit kepala playhead (di luar zona kepala ±40dp): `[Far «] [Near ‹] playhead [Near ›] [Far »]`. Near = chevron tunggal, Far = chevron ganda.
+- **Near**: titik penting terdekat: keyframe, penanda, awal / akhir klip, awal / akhir timeline.
+- **Far**: landmark berikutnya (penanda, batas klip, ujung timeline); semua keyframe di antaranya dilewati sekaligus. Tahan Far = ke awal / akhir keseluruhan timeline.
+- **Konteks klip terpilih**: playhead di dalam klip terpilih dan bergerak ke dalam -> hanya key / batas klip itu + penanda + ujung timeline (tidak pernah melewati ujung klip). Di luar klip, bergerak keluar, atau tanpa seleksi -> semua klip di container aktif. Di dalam group: batas = jendela group.
+- Titik < 2 ms dari playhead dianggap "sudah di sana": setiap tekan selalu maju, tidak mengulang posisi yang sama. Tekan cepat beruntun memakai tujuan tekan sebelumnya sebagai titik awal. Tidak ada tujuan = diam (haptic tick), tombolnya redup.
+- Hanya memindahkan playhead (spring yang sama dengan ketuk ruler, lalu mendarat tepat di waktu target); tidak menyentuh klip, key, penanda, snapping, maupun magnet scrub.
+- `Editor.kt`: `HitKind.Nav` + `Hit.nav`; `timelineInput` mode `"nav"` (ketuk = loncat, tahan Far = ke ujung, geser melewati slop = scrub / pan biasa, tanpa `touchStart` supaya luncuran sebelumnya tidak terputus); `EditorState.navData / navSel / navGo / navEdge`; `Timeline` menggambar `NavPad` tepat di atas ruler. Kapsul meredup saat scrub / play supaya angka waktu & penanda terbaca.
+
 # Transisi induk <-> anak jadi morph (tanpa geser)
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.

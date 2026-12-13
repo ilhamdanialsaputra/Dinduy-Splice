@@ -201,8 +201,9 @@ object DockPress { var key by mutableStateOf<String?>(null); var panelOpen: () -
 /** `frac` != null: halaman sub memakai tinggi sheet sendiri (pecahan tinggi layar, bukan layar penuh) dan transisinya morph vertikal */
 class SubSpec(val onClose: () -> Unit, val bigBefore: Boolean, val frac: Float?, val content: @Composable () -> Unit)
 
-enum class HitKind { None, Ruler, Head, Join, Handle, Kd, Clip, Open }
-class Hit(val kind: HitKind, val clip: Clip? = null, val side: Char = 'r', val kfT: Double = 0.0)
+enum class HitKind { None, Ruler, Head, Join, Handle, Kd, Clip, Open, Nav }
+/** `nav` = indeks tombol navigasi di ruler (0 = Far kiri, 1 = Near kiri, 2 = Near kanan, 3 = Far kanan); hanya bermakna untuk HitKind.Nav */
+class Hit(val kind: HitKind, val clip: Clip? = null, val side: Char = 'r', val kfT: Double = 0.0, val nav: Int = -1)
 
 class EditorState(val app: AppState, first: Project) {
     val hist = History(first)
@@ -902,6 +903,52 @@ class EditorState(val app: AppState, first: Project) {
         commit(); markTick++; if (has != null) hap.click() else hap.confirm()
     }
 
+    /* ---------- navigasi cerdas playhead (tombol Near / Far di ruler; logika murni ada di TimelineNav.kt) ---------- */
+    /** tombol navigasi yang sedang ditekan (0..3, lihat Hit.nav), -1 = tidak ada */
+    var navPress by mutableIntStateOf(-1)
+    private var navJob: Job? = null; private var navPend = 0.0; private var navPendScope: List<String> = emptyList()
+
+    /** Snapshot titik navigasi container aktif. Hanya membaca model (tidak membaca waktu playhead), aman dipanggil dari remember(project, scope). */
+    fun navData(): NavData {
+        val off = scopeTime(project, scope, 0.0)   // waktu container = waktu global + off (konstan selama scope sama)
+        val g = if (scope.isEmpty()) null else project.groupAt(scope)
+        val lo = g?.inn ?: 0.0; val hi = if (g != null) g.inn + g.dur else dur()
+        val cl = ArrayList<NavClip>()
+        for (tr in rows) for (c in tr.clips) cl.add(NavClip(c.id, c.start, c.start + c.dur, kfTimesVisible(c).map { r3(c.start + it) }.sorted().toDoubleArray()))
+        val mk = project.markers
+        return NavData(cl, DoubleArray(mk.size) { mk[it] + off }, lo, hi)
+    }
+    /** klip terpilih (atau yang sedang diinspeksi) di container ini */
+    fun navSel(nd: NavData): List<NavClip> {
+        val ids = selIds.ifEmpty { listOfNotNull(lockId) }
+        return if (ids.isEmpty()) emptyList() else nd.clips.filter { it.id in ids }
+    }
+    /** Titik awal pencarian: bila meluncur dari tekan sebelumnya, pakai TUJUAN-nya (bukan posisi di tengah jalan), supaya tekan cepat beruntun selalu maju ke titik berikutnya. */
+    private fun navBase(): Double {
+        val j = navJob
+        return if (j != null && j.isActive && animJob === j && navPendScope == scope) navPend else tc
+    }
+    private fun navTo(to: Double) {
+        navPend = to; navPendScope = scope
+        animJob?.cancel(); flingJob?.cancel(); if (playing) pause()
+        val g = toGlobal(to).coerceIn(0.0, dur())
+        val job = cscope.launch { Animatable(t.toFloat()).animateTo(g.toFloat(), spring(.876f, 220f)) { seekTo(value.toDouble()) }; seekTo(g) }
+        animJob = job; navJob = job
+    }
+    /** Pindahkan playhead ke titik navigasi berikutnya ke arah [dir] (+1 kanan, -1 kiri). Tidak ada tujuan valid = diam (haptic tick). */
+    fun navGo(dir: Int, far: Boolean): Boolean {
+        val nd = navData()
+        val to = TimelineNav.find(nd, navSel(nd), navBase(), dir, far)
+        if (to.isNaN()) { hap.tick(); return false }
+        navTo(to); hap.click(); return true
+    }
+    /** Tahan Far: awal / akhir keseluruhan timeline container. */
+    fun navEdge(dir: Int) {
+        val to = TimelineNav.edge(navData(), dir)
+        if (abs(to - navBase()) <= TimelineNav.EPS) { hap.tick(); return }
+        navTo(to); hap.confirm()
+    }
+
     /* ---------- magnet penanda saat scrub: niat dibaca dari KECEPATAN jari ----------
      *  - geser cepat = hanya menggeser: tidak ada tarikan sama sekali
      *  - melambat / berhenti dekat penanda = membidik: playhead ditarik halus (peredam eksponensial, bukan loncat) + haptic
@@ -1000,7 +1047,11 @@ class EditorState(val app: AppState, first: Project) {
     /** pergeseran baris (0 / 1) akibat celah yang terbuka untuk pratinjau NewRow; klip yang sedang diseret tidak ikut bergeser */
     fun rowShift(ti: Int): Float { val s = drag?.slot as? NewRow ?: return 0f; return if (ti >= s.at) 1f else 0f }
     fun hit(x: Float, y: Float, w: Float, d: Float, handles: Boolean = true): Hit {
-        if (y < 30f * d) return Hit(if (abs(x - w / 2) <= 40f * d) HitKind.Head else HitKind.Ruler)   // kepala playhead: ketuk = penanda
+        if (y < 30f * d) {
+            val nb = TimelineNav.btnAt(x, w, d)   // tombol navigasi cerdas mengapit kepala playhead (di luar zona kepala ±40dp)
+            if (nb >= 0) return Hit(HitKind.Nav, nav = nb)
+            return Hit(if (abs(x - w / 2) <= 40f * d) HitKind.Head else HitKind.Ruler)   // kepala playhead: ketuk = penanda
+        }
         val ppsPx = pps * d; val phX = w / 2
         fun xOf(time: Double) = phX + ((time - tc) * ppsPx).toFloat()
         val rs = rows
@@ -1071,6 +1122,7 @@ class EditorState(val app: AppState, first: Project) {
                 }
             }
             HitKind.None -> if (!multiActive) sel = null
+            HitKind.Nav -> {}   // ditangani langsung oleh gestur (timelineInput): ketuk / tahan
         }
     }
 
@@ -2227,6 +2279,8 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
             }
         }
         Ruler(ed, Modifier.fillMaxWidth().height(30.dp).background(tlBg))
+        val navData = remember(ed.project, ed.scope) { ed.navData() }
+        NavPad(ed, navData, tlBg)
         // playhead: batang + kepala. Saat scrub kepala melebar jadi pil berisi waktu; saat play ia menyempit & memanjang.
         val beat = rememberBeat(ed)
         Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight().graphicsLayer { scaleX = 1f + 1.2f * beat().coerceAtLeast(0f) }.drawBehind {
@@ -2382,22 +2436,27 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
         // (cocok menandai ketukan lagu). Digeser melebihi slop = ternyata mau scrub: penanda tadi dibatalkan, play dijeda.
         val padMode = ed.playing && (hit.kind == HitKind.Ruler || hit.kind == HitKind.Head)
         val wasFlinging = ed.isFlinging()
+        // tombol navigasi (Near / Far): ketuk = loncat; tahan Far = ke ujung timeline; geser melewati slop = jadi scrub biasa. TIDAK memanggil touchStart (tidak memutus luncuran tekan sebelumnya).
+        val navBtn = if (hit.kind == HitKind.Nav) hit.nav else -1
+        val navDir = if (navBtn <= 1) -1 else 1; val navFar = navBtn == 0 || navBtn == 3; var navLong = false
+        if (navBtn >= 0) ed.navPress = navBtn
         var live: Double? = null
-        if (padMode) live = ed.markLive() else ed.touchStart()
+        if (padMode) live = ed.markLive() else if (navBtn < 0) ed.touchStart()
         // magnet penanda hanya bila geseran dimulai di penggaris (ruler / kepala playhead); geser di area klip = bebas tanpa tarikan
-        val magnetOk = hit.kind == HitKind.Ruler || hit.kind == HitKind.Head
+        val magnetOk = hit.kind == HitKind.Ruler || hit.kind == HitKind.Head || hit.kind == HitKind.Nav
         // "edge" = menyentuh gagang tapi belum diputuskan: geser datar = trim, tahan = angkat klip, lepas = ketuk biasa
-        var mode = if (padMode) "pad" else if (hit.kind == HitKind.Handle) "edge" else "down"
+        var mode = if (padMode) "pad" else if (navBtn >= 0) "nav" else if (hit.kind == HitKind.Handle) "edge" else "down"
         var trimX0 = 0f
         var t0 = ed.t; val sy0 = ed.sy; val canLong = hit.kind == HitKind.Clip || hit.kind == HitKind.Kd || hit.kind == HitKind.Handle
         val holdMs = if (hit.kind == HitKind.Kd) KF_HOLD_MS else LONG_PRESS_MS
         var lastX = x0; var lastMs = down.uptimeMillis; var vel = 0f; var pinchD0 = 1f; var pps0 = ed.pps
         try {
             while (true) {
-                val rem = holdMs - (SystemClock.uptimeMillis() - down.uptimeMillis)
-                val waiting = (mode == "down" || mode == "edge") && canLong
+                val rem = (if (mode == "nav") NAV_LONG_MS else holdMs) - (SystemClock.uptimeMillis() - down.uptimeMillis)
+                val waiting = ((mode == "down" || mode == "edge") && canLong) || (mode == "nav" && navFar && !navLong)
                 val ev = if (waiting) { if (rem <= 0L) null else withTimeoutOrNull(rem) { awaitPointerEvent() } } else awaitPointerEvent()
                 if (ev == null) {
+                    if (mode == "nav") { navLong = true; ed.navEdge(navDir); continue }
                     if (hit.kind == HitKind.Kd) { ed.kfBegin(hit.clip!!.id, listOf(hit.kfT), x0, w, dn); mode = if (ed.kd != null) "kd" else "none" }
                     else {
                         // tahan di area luar gagang yang menimpa klip tetangga = angkat tetangganya
@@ -2418,7 +2477,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 }
                 if (pressed.size >= 2) {
                     val dd = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
-                    if (mode != "pinch") { if (mode == "scrub") ed.magnetCancel(); if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); if (mode == "kd") ed.kfEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
+                    if (mode != "pinch") { if (mode == "nav") ed.navPress = -1; if (mode == "scrub") ed.magnetCancel(); if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); if (mode == "kd") ed.kfEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
                     ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 6000f); KfTol.forPps(ed.pps); ev.changes.forEach { it.consume() }; continue
                 }
                 if (mode == "pinch") { if (pressed.isEmpty()) break else continue }
@@ -2427,6 +2486,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 if (!ch.pressed) {
                     when (mode) {
                         "down" -> if (!wasFlinging || hit.kind == HitKind.Ruler || hit.kind == HitKind.Head) ed.tap(hit, x0, w, dn)
+                        "nav" -> if (!navLong) ed.navGo(navDir, navFar)
                         "edge" -> ed.hit(x0, y0, w, dn, handles = false).let { u -> if (u.clip?.id != hit.clip?.id || u.kind == HitKind.Join) ed.tap(u, x0, w, dn) }
                         "scrub" -> ed.magnetEnd(-vel / (ed.pps * dn).toDouble())
                         "drag" -> ed.dragEnd()
@@ -2434,6 +2494,12 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                         "kd" -> ed.kfEnd()
                     }
                     break
+                }
+                if (mode == "nav" && !navLong && hypot(dx, dy) > slop) {
+                    // ternyata mau menggeser: perlakukan seperti geseran di ruler (scrub / pan vertikal)
+                    ed.navPress = -1; ed.touchStart(); t0 = ed.t
+                    mode = if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
+                    if (mode == "scrub") { ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, magnetOk) }
                 }
                 if (mode == "edge" && hypot(dx, dy) > slop * .6f) {
                     if (abs(dx) >= abs(dy)) { ed.trimInit(hit.clip!!.id, hit.side); trimX0 = dx; mode = "trim" }
@@ -2455,10 +2521,10 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                     "trim" -> ed.trimMove(dx - trimX0, dn, px, w)
                     "kd" -> ed.kfMoveTo(px, w, dn)
                 }
-                if (mode != "down" && mode != "edge") ch.consume()
+                if (mode != "down" && mode != "edge" && mode != "nav") ch.consume()
             }
         } finally {
-            ed.scrubbing = false; ed.magnetCancel()
+            ed.scrubbing = false; ed.magnetCancel(); ed.navPress = -1
             if (ed.kd != null) ed.kfEnd()
         }
     }
