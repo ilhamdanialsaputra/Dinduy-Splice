@@ -1,3 +1,32 @@
+# Gesture geser tidak bentrok dengan melar, hitbox lebar, sheet anak satu tombol, wizard di banyak sheet
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
+
+## Geser vs tahan (melar)
+- `Melar.kt`: melar sekarang membaca niat jari dulu (60 ms). Jari yang BERGESER (melewati touchSlop, atau gerakannya sudah diambil scroll / slider) tidak memicu melar sama sekali, jadi tidak ada kedip ubin / tetangga bergeser di tengah geseran rel, strip Filter, strip Blend. Ketukan cepat tetap dapat denyut melar. Tahan (hold) hanya berlaku untuk jari yang DIAM; bergeser kapan pun = melar dilepas seketika.
+- `BlendUI.kt`: ubin Blend ikut memakai melar + `tapWhileScrolling` (sama dengan ubin Filter).
+
+## Hitbox geser lebih lebar
+- `Rail.kt`: slider rel sekarang memakai SELURUH panggung (selebar sheet, setinggi panggung) sebagai zona sentuh; trek tetap rapi lewat parameter `inset` di `ExpressiveSlider`. `FilterPicker` (slider kekuatan) juga selebar kotaknya.
+- `Sentuh.kt`: `railSwipeZone()` + `RegisterRailSwipe()`: area KOSONG (judul sheet di `SheetHeader`, teks petunjuk Filter / Blend) ikut menggeser rel / strip yang sama (ScrollState + fling yang sama, jadi snap, pilihan, haptik identik). Hanya dipasang di area tanpa tombol, jadi tidak menabrak hitbox lain (seekbar, play, ubin).
+
+## Kartu efek paling atas tidak lagi terpotong
+- `EffectsUI.kt`: padding daftar efek dipindah KE DALAM kolom gulir (atas / bawah / kiri / kanan), jadi kartu yang memuai saat ditahan atau diseret tidak terpotong tepi gulir di bawah tombol Add effect. Pemilih jenis efek diberi napas atas yang sama.
+
+## Sheet anak: satu tombol
+- `Editor.kt` `SheetBar`: semua sheet anak (tingkat berapa pun) hanya punya tombol **Kembali** (selebar bilah), otomatis tersimpan, naik satu tingkat ke induknya. Sheet induk tetap Batal + Selesai; Batal di induk juga membatalkan isi sheet anak.
+
+## Wizard (induk = kartu tema, anak = rel tema)
+- `Wizard.kt` (baru): `WizardHub` + `wizGroups`; pembagian tema memakai titik pemisah grup yang sudah ada.
+- Transform: Position & size | Rotate & skew | Opacity | Anchor point. Text: Size & font | Layout | Curve on a path. Audio: Volume | Pitch | Fade in & out | Sound on / off. Time: Speed | Duration. Adjust: Light | Color. Panel objek / group: Position & size | Rotate & skew | Opacity | Pivot point, dan Arrange: Layer & visibility | Name.
+- Titik pada kartu = ada nilai yang sudah diubah. Sheet dengan satu tema saja langsung ke rel (tanpa langkah tambahan). Edit teks langsung dari stage tetap membuka rel penuh supaya keyboard cepat muncul.
+- Tidak dijadikan wizard (disengaja): Filters (pilih look + kekuatan sudah satu layar), Blend (satu pilihan), Crop / Mask / Effects / Shape / Style / Animate (sudah wizard).
+
+## File yang diubah
+`Melar.kt`, `Sentuh.kt`, `Rail.kt`, `FilterUI.kt`, `BlendUI.kt`, `EffectsUI.kt`, `Editor.kt`, `Inspector.kt`, `ObjectsUI.kt`, `Wizard.kt` (baru).
+
+---
+
 # Daftar kurva: morph mulus, dock Back + Reset curves, Play per segmen, keyframe lebih presisi
 
 Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.

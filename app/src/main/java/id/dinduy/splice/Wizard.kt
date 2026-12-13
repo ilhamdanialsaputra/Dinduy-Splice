@@ -1,0 +1,97 @@
+package id.dinduy.splice
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/* =====================================================================================
+ * Wizard.kt — pola WIZARD untuk sheet beralat banyak (Transform, Text, Audio, Time, Adjust, Objek).
+ *
+ * Sebelumnya: satu rel panjang berisi belasan alat (awam bingung mau mulai dari mana).
+ * Sekarang:   sheet INDUK = beberapa kartu bertema ("Position & size", "Rotate & skew", ...), tiap kartu menjelaskan isinya.
+ *             Ketuk kartu = SHEET ANAK berisi rel khusus tema itu. Sheet anak hanya punya SATU tombol "Kembali" (otomatis tersimpan)
+ *             dan boleh beranak lagi (mis. halaman Motion curve, editor titik) tanpa mengubah aturan itu.
+ * Pembagian grup memakai titik pemisah ([grouped]) yang sudah ada, jadi isi alat tidak berubah, hanya cara menemukannya.
+ * ===================================================================================== */
+
+/** Satu tema = satu sheet anak. [index] = urutan grup di rel aslinya. */
+internal class WizGroup(val index: Int, val title: String, val items: List<RailItem>) {
+    val hint: String get() = items.joinToString(" · ") { it.label }
+    val icon: ImageVector get() = items.first().icon
+}
+
+/** Sheet inspektur yang dipecah jadi wizard (bila punya >= 2 grup alat). */
+internal val WIZ_SECTIONS = setOf("xform", "text", "audio", "time")
+
+/** Judul tema, dicari lewat kunci alat PERTAMA di grup (grup kosong dilewati [grouped], jadi indeks tidak bisa dipakai). Tak ada = label alat pertama. */
+private val WIZ_TITLES = mapOf(
+    "x" to "Position & size", "r" to "Rotate & skew", "o" to "Opacity", "ax" to "Anchor point", "pivx" to "Pivot point",
+    "ts" to "Size & font", "align" to "Layout", "curve" to "Curve on a path",
+    "v" to "Volume", "pitch" to "Pitch", "fin" to "Fade in & out", "mute" to "Sound on / off",
+    "speed" to "Speed", "time" to "Duration",
+    "layer" to "Layer & visibility", "name" to "Name",
+)
+
+internal fun wizGroups(items: List<RailItem>, cuts: List<Int>, titles: List<String>? = null): List<WizGroup> {
+    if (items.isEmpty()) return emptyList()
+    val bounds = listOf(0) + cuts.filter { it in 1 until items.size }.distinct().sorted() + items.size
+    return (0 until bounds.size - 1).map { i ->
+        val sub = items.subList(bounds[i], bounds[i + 1])
+        WizGroup(i, titles?.getOrNull(i) ?: WIZ_TITLES[sub.first().key] ?: sub.first().label, sub)
+    }
+}
+
+/**
+ * Halaman induk wizard: kartu tema. 1-3 tema = baris lebar bertumpuk; 4+ = kisi 2 kolom. Titik di kartu = ada nilai yang sudah diubah.
+ * Mengisi seluruh area yang diberikan pemanggil (tinggi sama dengan rel biasa, jadi sheet tidak melompat).
+ */
+@Composable
+internal fun WizardHub(groups: List<WizGroup>, onOpen: (WizGroup) -> Unit) {
+    val wide = groups.size <= 3
+    if (wide) Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        groups.forEachIndexed { i, g -> WizCard(g, i, true, Modifier.weight(1f).fillMaxWidth(), onOpen) }
+    } else Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        groups.chunked(2).forEachIndexed { r, pair ->
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEachIndexed { k, g -> WizCard(g, r * 2 + k, false, Modifier.weight(1f).fillMaxHeight(), onOpen) }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOpen: (WizGroup) -> Unit) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    val changed = g.items.any { railModified(it) }
+    Row(
+        modifier.popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh)
+            .clickable { hap.tick(); onOpen(g) }.padding(start = 12.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(if (changed) cs.primaryContainer else cs.surfaceContainerHighest), Alignment.Center) {
+            Ic(g.icon, tint = if (changed) cs.onPrimaryContainer else cs.onSurface, size = 22.dp)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(g.title, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(g.hint, color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = if (wide) 1 else 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (changed) Box(Modifier.size(8.dp).clip(CircleShape).background(cs.primary))
+        Ic(Icons.Rounded.ChevronRight, tint = cs.onSurfaceVariant, size = 22.dp)
+    }
+}

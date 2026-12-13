@@ -67,7 +67,7 @@ private fun composeBlend(code: Int): BlendMode = when (code) {
 
 /** Satu ubin mode. Terpilih = sudut membulat (morph) + lencana centang yang meletup, sama dengan ubin Filters. */
 @Composable
-private fun BlendTile(def: BlendDef, selected: Boolean, onClick: () -> Unit) {
+private fun BlendTile(def: BlendDef, selected: Boolean, mod: Modifier = Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
     val pr by src.collectIsPressedAsState()
@@ -75,7 +75,7 @@ private fun BlendTile(def: BlendDef, selected: Boolean, onClick: () -> Unit) {
     val k by animateFloatAsState(if (selected) 1f else 0f, spring(.5f, 520f), label = "bt-k")
     val press by animateFloatAsState(if (pr) .92f else 1f, spring(.5f, 700f), label = "bt-p")
     val mode = remember(def.code) { composeBlend(def.code) }
-    Column(Modifier.width(sdp(78f)).clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(mod.width(sdp(78f)).melar().clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(sdp(70f)).graphicsLayer { val s = press * (1f + .05f * k.coerceAtLeast(0f)); scaleX = s; scaleY = s }
                 .clip(RoundedCornerShape(r)).background(cs.surfaceContainerHigh),
@@ -111,12 +111,13 @@ private fun BlendStrip(selected: String, onPick: (String) -> Unit) {
         val vw = constraints.maxWidth.toFloat()
         val cellW = 78f * LocalSheetScale.current * dn; val gap = 6f * dn; val lead = 12f * dn
         val idx = BLEND_MODES.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+        RegisterRailSwipe(sc)   // teks petunjuk di bawah strip ikut menggeser strip
         LaunchedEffect(idx, vw) {
             val t = (lead + idx * (cellW + gap) + cellW / 2f - vw / 2f).roundToInt().coerceAtLeast(0)
             if (first[0]) { first[0] = false; sc.scrollTo(t) } else sc.animateScrollTo(t, spring(1f, 320f))
         }
         Row(Modifier.horizontalScroll(sc).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BLEND_MODES.forEach { d -> key(d.id) { BlendTile(d, d.id == selected) { onPick(d.id) } } }
+            BLEND_MODES.forEach { d -> key(d.id) { BlendTile(d, d.id == selected, Modifier.tapWhileScrolling(sc) { onPick(d.id) }) { onPick(d.id) } } }
         }
     }
 }
@@ -146,7 +147,7 @@ fun BlendPanel(ed: EditorState, id: String) {
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth()) {
                     BlendStrip(def.id) { pid -> if (pid != def.id) efxEdit(ed, id) { setBlend(it, pid) } }
-                    Box(Modifier.fillMaxWidth().height(sdp(54f)).padding(horizontal = 18.dp), Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(sdp(54f)).railSwipeZone().padding(horizontal = 18.dp), Alignment.Center) {
                         Text(
                             BLEND_HINT[def.code].orEmpty() + if (c.isGroup && def.code != BM_NORMAL) "\nThe whole group is combined first, then blended" else "",
                             color = cs.onSurfaceVariant, fontSize = ssp(13f), fontWeight = FontWeight(650), textAlign = TextAlign.Center, maxLines = 2,

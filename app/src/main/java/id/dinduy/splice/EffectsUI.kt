@@ -250,7 +250,7 @@ private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
 @Composable
 private fun EffectPicker(ed: EditorState, id: String, fromChild: Boolean) {
     val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         EFX_DEFS.chunked(2).forEachIndexed { r, pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEachIndexed { k, d ->
@@ -279,17 +279,19 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragY by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Padding horizontal + vertikal ada DI DALAM kolom gulir (bukan di luarnya): kartu yang memuai saat ditahan / diseret tidak
+    // lagi terpotong tepi gulir (dulu kartu paling atas terpotong pembatas di bawah tombol Add effect).
+    Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().height(48.dp).efxGrow(sch, 0).melar().clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
+            Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(48.dp).efxGrow(sch, 0).melar().clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
                 .clickable { ed.hap.tick(); if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects") else openEffectPicker(ed, id) }.padding(horizontal = 18.dp),
             Arrangement.Center, Alignment.CenterVertically,
         ) {
             Ic(Icons.Rounded.Add, tint = cs.onPrimaryContainer, size = 22.dp); Spacer(Modifier.width(8.dp))
             Text("Add effect", color = cs.onPrimaryContainer, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
         }
-        if (c.efx.isEmpty()) Text("No effects yet", Modifier.fillMaxWidth().padding(top = 20.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center)
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
+        if (c.efx.isEmpty()) Text("No effects yet", Modifier.fillMaxWidth().padding(top = 28.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center)
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
             c.efx.forEachIndexed { i, e ->
                 key(e.id) {
                     val dragging = dragId == e.id

@@ -213,19 +213,21 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
 @Composable
 private fun ControlStage(item: RailItem) {
     val sl = item.slider
+    // slider: seluruh panggung (selebar sheet, setinggi panggung) adalah zona sentuh, jempol tidak perlu tepat di gagang / trek
+    if (sl != null) { SliderStage(item, sl); return }
     Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (sl != null) SliderStage(item, sl) else item.control?.invoke(this)
+        item.control?.invoke(this)
     }
 }
 
 @Composable
-private fun RowScope.SliderStage(item: RailItem, sl: RailSlider) {
+private fun SliderStage(item: RailItem, sl: RailSlider) {
     val cs = MaterialTheme.colorScheme
     var active by remember { mutableStateOf(false) }
     // angka hanya muncul saat gagang disentuh (kecil, di atas gagang) supaya sheet tetap lega; ikon tidak pernah berubah jadi angka
     val tip by animateFloatAsState(if (active) 1f else 0f, spring(.7f, 600f), label = "tip")
-    Box(Modifier.weight(1f).fillMaxHeight()) {
-        ExpressiveSlider(sl, Modifier.fillMaxSize().padding(horizontal = 12.dp), onActive = { active = it })
+    Box(Modifier.fillMaxSize()) {
+        ExpressiveSlider(sl, Modifier.fillMaxSize(), onActive = { active = it }, inset = 28.dp)
         Text(
             sl.text(), Modifier.align(Alignment.TopCenter).padding(top = 6.dp).graphicsLayer { alpha = tip; scaleX = .9f + .1f * tip; scaleY = .9f + .1f * tip },
             color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false,
@@ -241,10 +243,11 @@ private fun RowScope.SliderStage(item: RailItem, sl: RailSlider) {
  *  - Geser RELATIF dari mana saja (gagang tidak pernah melompat ke jari) -> presisi di layar kecil.
  *  - Saat disentuh: trek menebal, gagang memanjang (pegas memantul). Magnet + haptik di titik default.
  *  - Ketuk dua kali = kembali ke default. Gestur vertikal dilepas ke scroll.
+ *  - [inset]: jarak trek dari tepi kotak; kotak sentuhnya tetap SELURUH [modifier], jadi bisa dibuat sebesar panggung (hitbox lebar, trek tetap rapi).
  *  - [onActive] dipanggil true saat jari turun, false saat lepas (dipakai chip angka untuk ikut membesar).
  */
 @Composable
-internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onActive: ((Boolean) -> Unit)? = null) {
+internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onActive: ((Boolean) -> Unit)? = null, inset: androidx.compose.ui.unit.Dp = 0.dp) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val slS by rememberUpdatedState(sl)
     val activeCb by rememberUpdatedState(onActive)
@@ -269,7 +272,7 @@ internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onA
             val d = awaitFirstDown(requireUnconsumed = false)
             val s = slS
             val slop = viewConfiguration.touchSlop
-            val pad = 12f * density; val usable = (size.width - 2 * pad).coerceAtLeast(1f)
+            val pad = 12f * density + inset.toPx(); val usable = (size.width - 2 * pad).coerceAtLeast(1f)
             val f0 = ((vS - s.min) / range).toFloat().coerceIn(0f, 1f)
             var claimed = false; var cancelled = false; var lastV = Double.NaN; var lastTick = (f0 * 40).toInt(); var inDef = false
             down = true; activeCb?.invoke(true)
@@ -311,7 +314,7 @@ internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onA
         // slider tipis: trek 4dp, gagang bulat putih polos (tanpa celah / batang), gagang sedikit membesar saat disentuh
         val cy = size.height / 2f + 10.dp.toPx()
         val g = grow.coerceAtLeast(0f)
-        val trk = (4f + 1.5f * g).dp.toPx(); val pad = 16.dp.toPx(); val x = pad + fr * (size.width - 2 * pad)
+        val trk = (4f + 1.5f * g).dp.toPx(); val pad = 16.dp.toPx() + inset.toPx(); val x = pad + fr * (size.width - 2 * pad)
         val top = cy - trk / 2f; val rr = CornerRadius(trk / 2f)
         val gb = grad?.let { Brush.horizontalGradient(it, startX = pad, endX = size.width - pad) }
         if (gb != null) drawRoundRect(gb, Offset(pad, top), Size(size.width - 2 * pad, trk), rr) else drawRoundRect(track, Offset(pad, top), Size(size.width - 2 * pad, trk), rr)
@@ -351,7 +354,10 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
         val dragged = remember { BooleanArray(1) }
         val pick by rememberUpdatedState(onPick)
         fun at(i: Int) = (cx(i) + cellW / 2f - vw / 2f).roundToInt()
+        // geseran dari zona kosong (judul sheet) dihitung sama dengan geseran di rel sendiri: pilihan ikut berpindah + snap saat lepas
+        val zoneSrc = remember { MutableInteractionSource() }
         LaunchedEffect(sc) { sc.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged[0] = true } }
+        LaunchedEffect(zoneSrc) { zoneSrc.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged[0] = true } }
         LaunchedEffect(vw, n, cuts) {
             androidx.compose.runtime.snapshotFlow { sc.value }.collect { v -> if (dragged[0]) pick((0 until n).minBy { abs(at(it) - v) }) }
         }
@@ -381,6 +387,8 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
                 }
             }
         }
+        // area kosong di sekitar rel (judul sheet) ikut menggeser rel ini
+        RegisterRailSwipe(sc, fling, zoneSrc)
         val ringD = TOOL_D
         // Cincin CAIR berbentuk kapsul: dua ujung (kepala cepat, ekor kental) sama-sama menuju tombol terpilih, dalam satuan indeks tombol.
         // Geser / lompat jauh -> ujungnya terpisah sehingga cincin memanjang melewati beberapa tombol sekaligus, lalu mengumpul lagi.
@@ -433,12 +441,17 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
     }
 }
 
+/** true bila nilai alat ini sudah diubah dari bawaan (dipakai titik penanda di ikon rel dan kartu wizard). */
+internal fun railModified(item: RailItem): Boolean {
+    val sl = item.slider
+    return if (sl != null) (sl.def != null && abs(sl.value() - sl.def) > 1e-9) else item.mark
+}
+
 @Composable
 private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val sl = item.slider
-    val v = sl?.value?.invoke() ?: 0.0
-    val modified = if (sl != null) (sl.def != null && abs(v - sl.def) > 1e-9) else item.mark
+    val modified = railModified(item)
     val fg by animateColorAsState(if (selected) cs.onSurface else cs.onSurface.copy(alpha = .86f), tween(150), label = "tc-fg")
     val lab by animateColorAsState(if (selected) cs.onSurface else cs.onSurfaceVariant, tween(200), label = "tc-l")
     Column(modifier.melar().clickable(remember { MutableInteractionSource() }, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {

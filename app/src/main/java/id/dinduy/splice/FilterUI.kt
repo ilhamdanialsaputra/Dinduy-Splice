@@ -125,6 +125,7 @@ private fun FilterStrip(selected: String, onPick: (String) -> Unit) {
         val vw = constraints.maxWidth.toFloat()
         val cellW = 78f * LocalSheetScale.current * dn; val gap = 6f * dn; val lead = 12f * dn
         val idx = ids.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+        RegisterRailSwipe(sc)   // area kosong di bawah strip ikut menggeser strip
         LaunchedEffect(idx, vw) {
             val t = (lead + idx * (cellW + gap) + cellW / 2f - vw / 2f).roundToInt().coerceAtLeast(0)
             if (first[0]) { first[0] = false; sc.scrollTo(t) } else sc.animateScrollTo(t, spring(1f, 320f))
@@ -151,16 +152,21 @@ internal fun FilterPicker(ed: EditorState, id: String, e: Effect?, removeOnNone:
                 else -> addFilter(ed, id, pid)
             }
         }
-        Box(Modifier.fillMaxWidth().height(sdp(54f)).padding(horizontal = 14.dp), Alignment.Center) {
-            if (e == null) Text("Tap a look to apply it", color = cs.onSurfaceVariant, fontSize = ssp(13f), fontWeight = FontWeight(650))
+        Box(Modifier.fillMaxWidth().height(sdp(54f)), Alignment.Center) {
+            if (e == null) Box(Modifier.fillMaxSize().railSwipeZone(), Alignment.Center) {
+                Text("Tap a look to apply it", color = cs.onSurfaceVariant, fontSize = ssp(13f), fontWeight = FontWeight(650))
+            }
             else {
                 val key = efxKey(e.id, "amt")
                 fun cur(): Double { val c = ed.clipOf(id) ?: return 1.0; return valOf(c, key, (ed.tc - c.start).coerceIn(0.0, c.dur)) }
                 val sl = RailSlider({ cur() }, 0.0, 1.0, .01, 1.0, { v -> ed.setProp(id, key, v) }, { ed.commit() }, { "${(cur() * 100).roundToInt()}%" })
-                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Ic(Icons.Rounded.Opacity, tint = cs.onSurfaceVariant, size = sicon(22f))
-                    ExpressiveSlider(sl, Modifier.weight(1f))
-                    Text(sl.text(), Modifier.widthIn(min = sdp(44f)), fontSize = ssp(15f), fontWeight = FontWeight(800), maxLines = 1, textAlign = TextAlign.End)
+                // seluruh kotak (selebar sheet) = zona sentuh slider; ikon dan angka hanya hiasan di atasnya
+                Box(Modifier.fillMaxSize()) {
+                    ExpressiveSlider(sl, Modifier.fillMaxSize(), inset = 44.dp)
+                    Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Ic(Icons.Rounded.Opacity, tint = cs.onSurfaceVariant, size = sicon(22f))
+                        Text(sl.text(), Modifier.widthIn(min = sdp(44f)), fontSize = ssp(15f), fontWeight = FontWeight(800), maxLines = 1, textAlign = TextAlign.End)
+                    }
                 }
             }
         }
@@ -255,21 +261,33 @@ fun openAdjust(ed: EditorState, id: String) {
     if (!c.isGroup) ed.lockId = id
 }
 
+/**
+ * Adjust = wizard 2 langkah: induk = dua kartu (Light, Color) yang menjelaskan isinya; ketuk kartu = sheet anak berisi rel slider tema itu
+ * (hanya tombol Kembali, otomatis tersimpan). [group] null = halaman induk.
+ */
 @Composable
-fun AdjustPanel(ed: EditorState, id: String) {
+fun AdjustPanel(ed: EditorState, id: String, group: Int? = null, groupTitle: String? = null) {
     val ctype by remember(id) { derivedStateOf { ed.clipOf(id)?.type } }
     val type = ctype
     if (type == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val (items, split) = remember(id) { adjustItems(ed, id) }
-    val ik = "$id#adj"
-    var selKey by remember(id) { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
-    val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
+    val groups = remember(items, split) { wizGroups(items, listOf(split), listOf("Light", "Color")) }
+    val pick = if (group != null) groups.getOrNull(group) else null
+    val railItems = pick?.items ?: items
+    val ik = "$id#adj#${group ?: -1}"
+    var selKey by remember(id, group) { mutableStateOf(ed.inspSel[ik] ?: railItems.first().key) }
+    val idx = railItems.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, type, "Adjust", Icons.Rounded.Tune)
+        InspHeader(ed, id, type, groupTitle ?: "Adjust", Icons.Rounded.Tune)
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
-            MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-                PropRail(items, idx, split, false, {}) { selKey = items[it].key; ed.inspSel[ik] = selKey }
+            if (group == null) MorphPart(sch, "rail", true, Modifier.fillMaxSize()) {
+                WizardHub(groups) { g ->
+                    ed.inspSel.remove("$id#adj#${g.index}")
+                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { AdjustPanel(ed, id, g.index, g.title) })
+                }
+            } else MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+                PropRail(railItems, idx, 0, false, {}) { selKey = railItems[it].key; ed.inspSel[ik] = selKey }
             } }
         }
     }

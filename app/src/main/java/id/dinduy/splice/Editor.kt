@@ -2910,7 +2910,8 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                     }, label = "child") { sp ->
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }
-                            if (!sp.page) SheetBar(sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.back() }, { if (sp.parent != null && sp.doneBack) ed.back() else ed.closePanel() })
+                            // sheet induk: Batal + Selesai. Sheet ANAK (di tingkat berapa pun): HANYA "Kembali" (otomatis tersimpan) -> naik satu tingkat ke induknya.
+                            if (!sp.page) SheetBar(sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.back() }, if (sp.parent != null) null else ({ ed.closePanel() }))
                         }
                     }
                 }
@@ -2926,11 +2927,13 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
  * jadi saat sheet (induk maupun anak) menutup, bilah ini mengecil kembali ke capsule dock dengan animasi, tidak diam lalu hilang.
  */
 @Composable
-private fun SheetBar(sch: MorphChannel?, onCancel: (() -> Unit)?, onBack: () -> Unit, onDone: () -> Unit) {
+private fun SheetBar(sch: MorphChannel?, onCancel: (() -> Unit)?, onBack: () -> Unit, onDone: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    // onDone == null (sheet anak): satu tombol Kembali selebar bilah, mudah dijangkau jempol, tidak ada pilihan yang membingungkan
+    val solo = onDone == null
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + navBottom()), horizontalArrangement = Arrangement.SpaceBetween) {
-        MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar(), bg = { cs.surfaceContainerHighest }, radius = 24.dp) {
-            Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); if (onCancel != null) onCancel() else onBack() }
+        MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar().then(if (solo) Modifier.fillMaxWidth() else Modifier), bg = { cs.surfaceContainerHighest }, radius = 24.dp) {
+            Box(Modifier.fillMaxHeight().then(if (solo) Modifier.fillMaxWidth() else Modifier).clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); if (onCancel != null) onCancel() else onBack() }
                 .padding(horizontal = if (onCancel != null) 26.dp else 24.dp).morphInAt(sch, 2), Alignment.Center) {
                 if (onCancel != null) Text("Batal", color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(600))
                 else Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2938,7 +2941,7 @@ private fun SheetBar(sch: MorphChannel?, onCancel: (() -> Unit)?, onBack: () -> 
                 }
             }
         }
-        MorphPart(sch, "done", true, Modifier.melar()) {
+        if (onDone != null) MorphPart(sch, "done", true, Modifier.melar()) {
             Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
                 Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700))
             }

@@ -308,7 +308,8 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
 }
 
 /** Judul sheet = label tombol dock yang membukanya (pasangan morph "title"). */
-internal fun inspLabel(sec: String) = when (sec) {
+internal fun inspLabel(secFull: String): String = inspLabelBase(secFull.substringBefore('#'))
+private fun inspLabelBase(sec: String) = when (sec) {
     "xform" -> "Transform"; "text" -> "Text"; "style" -> "Style"; "anim" -> "Animate"; "shape" -> "Shape"; "shapeEdit" -> "Shape"; "animEdit" -> "Animate"; "styleEdit" -> "Style"
     "audio" -> "Audio"; "time" -> "Time"; "arrange" -> "Arrange"; else -> "Edit"
 }
@@ -324,7 +325,7 @@ internal fun segAt(c: Clip, k: String, tl: Double): Int {
 }
 
 @Composable
-fun InspectorPanel(ed: EditorState, id: String, section: String, focus: Boolean) {
+fun InspectorPanel(ed: EditorState, id: String, section: String, focus: Boolean, titleOverride: String? = null) {
     // hanya baca type & nama (derived): geseran slider/dial tidak me-recompose seluruh sheet
     val ctype by remember(id) { derivedStateOf { ed.clipOf(id)?.type } }
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
@@ -332,7 +333,7 @@ fun InspectorPanel(ed: EditorState, id: String, section: String, focus: Boolean)
     val type = ctype
     if (type == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, type, inspLabel(section), if (caud) AIcons.Wave else null)
+        InspHeader(ed, id, type, titleOverride ?: inspLabel(section), if (caud) AIcons.Wave else null)
         InspBody(ed, id, type, section, focus)
     }
 }
@@ -348,7 +349,8 @@ internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () 
     Column(Modifier.fillMaxWidth().padding(top = SheetDims.TOP_PAD.dp)) {
         MorphPart(sch, "seek", true, Modifier.fillMaxWidth().height(SheetDims.SEEK_H.dp).padding(horizontal = 24.dp)) { SeekBar(ed) }
         Box(Modifier.fillMaxWidth().height(SheetDims.PLAY_H.dp), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
-        Box(Modifier.fillMaxWidth().height(SheetDims.TITLE_H.dp), Alignment.Center) {
+        // judul = area kosong tanpa tombol: geser horizontal di sini ikut menggeser rel di bawahnya (zona sentuh lebar untuk jempol)
+        Box(Modifier.fillMaxWidth().height(SheetDims.TITLE_H.dp).railSwipeZone(), Alignment.Center) {
             MorphPart(sch, "title", true) { Text(title, fontSize = 20.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
         }
     }
@@ -953,12 +955,29 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         }
         if (gone) { LaunchedEffect(Unit) { ed.back() }; return }
     }
+    // Wizard: Transform / Text / Audio / Time = sheet induk berisi kartu tema, tiap kartu membuka sheet anak (section "base#indeksGrup").
+    // Mengedit teks langsung dari stage (focus) tetap membuka rel penuh supaya keyboard cepat muncul.
+    val wizBase = section.substringBefore('#'); val wizIdx = section.substringAfter('#', "").toIntOrNull()
+    if (wizBase in WIZ_SECTIONS && wizIdx == null && !(focus && wizBase == "text")) {
+        val (wi, wc) = inspItems(ed, id, c, type, wizBase, tf, fr)
+        val wg = wizGroups(wi, wc)
+        if (wg.size >= 2) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+                WizardHub(wg) { g ->
+                    ed.inspSel.remove("$id#insp#$wizBase#${g.index}")
+                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "$wizBase#${g.index}", false, g.title) })
+                }
+            }
+            return
+        }
+    }
     val animEdit = section == "animEdit"
     if (animEdit && animNow == "none") { LaunchedEffect(Unit) { ed.back() }; return }
     val edit = section == "shapeEdit"
-    val (raw, rawCuts) = inspItems(ed, id, c, type, if (edit) "shape" else if (animEdit) "anim" else section, tf, fr)
-    val all = if (edit) raw.filter { it.key != "shape" } else if (animEdit) raw.filter { it.key != "anim" } else raw
-    val cuts = if (edit) rawCuts.map { it - 1 } else rawCuts
+    val (raw, rawCuts) = inspItems(ed, id, c, type, if (edit) "shape" else if (animEdit) "anim" else wizBase, tf, fr)
+    val wGroup = if (wizIdx != null && wizBase in WIZ_SECTIONS) wizGroups(raw, rawCuts).getOrNull(wizIdx) else null
+    val all = wGroup?.items ?: if (edit) raw.filter { it.key != "shape" } else if (animEdit) raw.filter { it.key != "anim" } else raw
+    val cuts = if (wGroup != null) emptyList() else if (edit) rawCuts.map { it - 1 } else rawCuts
     // pilihan chip diingat per bagian: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
     val ik = "$id#insp#$section"
     var selKey by remember(id, section) { mutableStateOf(ed.inspSel[ik] ?: if (section == "text" && focus) "text" else all.firstOrNull()?.key ?: "") }

@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -39,6 +40,9 @@ import kotlin.math.min
  *  - Ditahan (hold) = melarnya bertambah sedikit. Dilepas = kembali dengan pegas halus (tanpa efek "kental" yang membal berlebihan).
  * Geometri tetangga dibaca SEKALI saat jari menyentuh (foto posisi), bukan tiap frame, jadi tidak ada umpan balik antara posisi dan transformasi.
  */
+private const val MELAR_INTENT_MS = 60L
+private const val MELAR_HOLD_MS = 280L
+
 internal object MelarHub {
     private val live = HashMap<Any, LayoutCoordinates>()
     private val shifts = HashMap<Any, Offset>()
@@ -104,12 +108,18 @@ internal object MelarHub {
     }
 }
 
-/** true = gestur selesai (jari diangkat) atau berubah jadi scroll / geser yang diambil komponen lain. */
-private suspend fun AwaitPointerEventScope.melarEnded(): Boolean {
+/**
+ * Mengamati satu jari. false = jari diangkat (ketukan / tahanan selesai).
+ * true = jari ini BERGESER: melewati ambang geser (touchSlop), atau gerakannya sudah diambil komponen lain (scroll, slider, drag).
+ * Melar hanya untuk jari yang DIAM: begitu jari bergeser, melar tidak boleh ikut campur.
+ */
+private suspend fun AwaitPointerEventScope.melarWatch(id: PointerId, origin: Offset, slop: Float): Boolean {
     while (true) {
         val e = awaitPointerEvent(PointerEventPass.Final)
-        if (e.changes.none { it.pressed }) return true
-        if (e.changes.any { it.isConsumed && it.positionChange() != Offset.Zero }) return true
+        val c = e.changes.firstOrNull { it.id == id } ?: return false
+        if (!c.pressed) return false
+        if (c.isConsumed && c.positionChange() != Offset.Zero) return true
+        if ((c.position - origin).getDistance() > slop) return true
     }
 }
 
@@ -126,10 +136,17 @@ internal fun Modifier.melar(): Modifier = composed {
         .onGloballyPositioned { MelarHub.register(token, it) }
         .pointerInput(Unit) {
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val d = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val slop = viewConfiguration.touchSlop
+                // Fase 1 (60 ms): baca niat jari. Bergeser = geseran (rel, strip filter, blend, dll): melar TIDAK menyala sama sekali,
+                // jadi tidak ada kedip / tetangga bergeser di tengah geseran. Diangkat cepat = ketukan: tetap dapat denyut melar.
+                val early = withTimeoutOrNull(MELAR_INTENT_MS) { melarWatch(d.id, d.position, slop) }
+                if (early == true) return@awaitEachGesture
                 MelarHub.press(token, dn, scope)
-                val finished = withTimeoutOrNull(280L) { melarEnded() } ?: false
-                if (!finished) { MelarHub.hold(token, scope); melarEnded() }
+                if (early == false) { MelarHub.release(token, scope); return@awaitEachGesture }
+                // Fase 2: jari masih diam. Tahan sampai 280 ms total = melar bertambah; bergeser kapan pun = lepas seketika, tidak bentrok dengan geseran.
+                val finished = withTimeoutOrNull(MELAR_HOLD_MS - MELAR_INTENT_MS) { melarWatch(d.id, d.position, slop) }
+                if (finished == null) { MelarHub.hold(token, scope); melarWatch(d.id, d.position, slop) }
                 MelarHub.release(token, scope)
             }
         }

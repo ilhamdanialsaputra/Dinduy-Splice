@@ -87,19 +87,19 @@ private val OBJ_DEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" 
 private val OBJ_SHORT = mapOf("x" to "Left–right", "y" to "Up–down", "s" to "Size", "r" to "Rotate", "o" to "Opacity")
 
 @Composable
-fun ObjectPanel(ed: EditorState, section: String = "xform") {
+fun ObjectPanel(ed: EditorState, section: String = "xform", group: Int? = null, groupTitle: String? = null) {
     val ids = ed.selIds
     if (ids.isEmpty()) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val single = ids.singleOrNull()?.takeIf { ed.clipOf(it)?.isGroup == true }
     Column(Modifier.fillMaxSize()) {
-        ObjHeader(ed, ids, single, section)
-        ObjBody(ed, ids, single, section)
+        ObjHeader(ed, ids, single, section, groupTitle)
+        ObjBody(ed, ids, single, section, group)
     }
 }
 
 @Composable
-private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?, section: String) {
-    val title = if (section == "arrange") "Arrange" else "Transform"
+private fun ObjHeader(ed: EditorState, ids: List<String>, single: String?, section: String, groupTitle: String? = null) {
+    val title = groupTitle ?: if (section == "arrange") "Arrange" else "Transform"
     SheetHeader(ed, title) {
         val n = ids.sumOf { ed.clipOf(it)?.let { c -> if (c.isGroup) c.leafCount() else 1 } ?: 0 }
         StatusLine(if (ids.size > 1 && single == null) "$n clips · select Group to animate together" else if (n == 1) "1 clip" else "$n clips", true, false)
@@ -117,7 +117,7 @@ private fun project0(ed: EditorState, ids: List<String>, k: String): Double {
 }
 
 @Composable
-private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: String?, section: String) {
+private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: String?, section: String, group: Int? = null) {
     // dipecah seperti inspektur klip: Transform (posisi & ukuran | putar & miring | opacity | pivot) dan Arrange (layer, visible & lock | nama)
     val (all, cuts) = if (section == "arrange") {
         grouped(
@@ -137,12 +137,25 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
         ) else emptyList()
         grouped(xf.take(5), xf.drop(5).take(4), xf.drop(9), pivots)
     }
-    var selKey by remember(section) { mutableStateOf(all.first().key) }
+    // Wizard: induk = kartu tema, anak = rel satu tema (hanya tombol Kembali). Satu tema saja = langsung rel.
+    val wg = wizGroups(all, cuts)
+    if (group == null && wg.size >= 2) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom())) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxSize()) {
+                WizardHub(wg) { g -> ed.openChild(PanelSpec(.3f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { ObjectPanel(ed, section, g.index, g.title) }) }
+            }
+        }
+        return
+    }
+    val pick = if (group != null) wg.getOrNull(group) else null
+    val railItems = pick?.items ?: all
+    val railCuts = if (pick != null) emptyList() else cuts
+    var selKey by remember(section, group) { mutableStateOf(railItems.first().key) }
     var open by remember { mutableStateOf(false) }
-    val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
+    val idx = railItems.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol di dalam capsule rel (seragam dengan inspektur klip); tidak ada panel di bawahnya
     Box(Modifier.fillMaxWidth(), Alignment.Center) {
-        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { PropRail(all, idx, 0, open, { open = it }, cuts) { selKey = all[it].key } }
+        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { PropRail(railItems, idx, 0, open, { open = it }, railCuts) { selKey = railItems[it].key } }
     }
 }
 
