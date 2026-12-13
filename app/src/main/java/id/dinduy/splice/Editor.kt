@@ -2547,7 +2547,9 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
                                     // "Edit" dipecah per urusan: tiap tombol membuka satu sheet kecil yang fokus (urutan = alur kerja ngedit)
                                     val isTxt = sc?.type == "text"; val isShp = sc?.type == "shape"
+                                    Spacer(Modifier.width(10.dp))
                                     if (!isAud) DockTool(Icons.Rounded.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
+                                    DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     if (isTxt) {
                                         DockTool(Icons.Rounded.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
                                         DockTool(Icons.Rounded.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
@@ -2560,7 +2562,6 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     if (isAud || isVid) DockTool(AIcons.VolUp, "Audio") { ed.selClip?.let { openInspector(ed, it.id, section = "audio") } }
                                     DockTool(Icons.Rounded.Timer, "Time") { ed.selClip?.let { openInspector(ed, it.id, section = "time") } }
                                     DockTool(Icons.Rounded.Layers, "Arrange") { ed.selClip?.let { openInspector(ed, it.id, section = "arrange") } }
-                                    DockTool(Icons.Rounded.ContentCut, "Split") { ed.split() }
                                     if (isAud) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, if (sc?.au?.mute == true) "Unmute" else "Mute") { ed.toggleMute() }
                                     else DockTool(Icons.Rounded.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
                                     if (!isAud) {

@@ -838,11 +838,6 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
         "text" -> {
             val t = c.tx ?: return NO_ITEMS
             val head = listOf(
-                RailItem("text", "Text", Icons.Rounded.TextFields) {
-                    val cs = MaterialTheme.colorScheme
-                    BasicTextField(tf.value, { tf.value = it }, Modifier.weight(1f).focusRequester(fr),
-                        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), maxLines = 2)
-                },
                 propItem(ed, id, XPD["ts"]!!, c), propItem(ed, id, XPD["tw"]!!, c),
                 RailItem("font", "Font", Icons.Rounded.Title) {
                     RailSeg(listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono"), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, Modifier.weight(1f))

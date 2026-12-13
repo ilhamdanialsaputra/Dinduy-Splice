@@ -1,5 +1,6 @@
 package id.dinduy.splice
 
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -137,11 +138,6 @@ private fun addEffect(ed: EditorState, id: String, type: String, fromChild: Bool
     openEffect(ed, id, nid)
 }
 
-private fun efxBlurb(type: String) = when (type) {
-    EFX_BLUR -> "Soften the picture"; EFX_BC -> "Exposure and contrast"; EFX_COLOR -> "Saturation and tint"
-    EFX_FILTER -> "One-tap color looks"; EFX_CURVE -> "Shape the tones"; EFX_LUT -> "Import a .cube look"; else -> ""
-}
-
 /** Ringkasan satu baris untuk kartu efek: apa yang sudah diubah (nilai dasar, bukan nilai di playhead). */
 private fun efxSummary(e: Effect): String {
     val d = efxDef(e.type) ?: return ""
@@ -169,7 +165,7 @@ fun EffectsPanel(ed: EditorState, id: String) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
             // daftar / pemilih = SATU bagian morph "rail": tumbuh dari capsule dock
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxSize()) {
-                if (c.efx.isEmpty()) EffectPicker(ed, id, false) else EffectList(ed, id, c)
+                EffectList(ed, id, c)
             }
         }
     }
@@ -256,16 +252,12 @@ private fun EffectPicker(ed: EditorState, id: String, fromChild: Boolean) {
         EFX_DEFS.chunked(2).forEachIndexed { r, pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEachIndexed { k, d ->
-                    Row(
-                        Modifier.weight(1f).height(80.dp).efxGrow(sch, r * 2 + k).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHighest)
-                            .clickable { ed.hap.tick(); addEffect(ed, id, d.type, fromChild) }.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        Modifier.weight(1f).height(112.dp).efxGrow(sch, r * 2 + k).clip(RoundedCornerShape(20.dp))
+                            .clickable { ed.hap.tick(); addEffect(ed, id, d.type, fromChild) },
                     ) {
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(cs.primaryContainer), Alignment.Center) { Ic(efxIcon(d.type), tint = cs.onPrimaryContainer, size = 22.dp) }
-                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                            Text(d.name, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(efxBlurb(d.type), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
+                        EffectThumb(d.type, Modifier.fillMaxSize())
+                        PhotoLabel(d.name, Modifier.align(Alignment.BottomStart))
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -286,14 +278,10 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
     var dragY by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            Modifier.fillMaxWidth().height(48.dp).efxGrow(sch, 0).clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
-                .clickable { ed.hap.tick(); if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects") else openEffectPicker(ed, id) }.padding(horizontal = 18.dp),
-            Arrangement.Center, Alignment.CenterVertically,
-        ) {
-            Ic(Icons.Rounded.Add, tint = cs.onPrimaryContainer, size = 22.dp); Spacer(Modifier.width(8.dp))
-            Text("Add effect", color = cs.onPrimaryContainer, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
+        AddEffectRow(Modifier.fillMaxWidth().height(ROW_H).efxGrow(sch, 0)) {
+            ed.hap.tick(); if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects") else openEffectPicker(ed, id)
         }
+        if (c.efx.isEmpty()) Text("No effects yet", Modifier.fillMaxWidth().padding(top = 20.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center)
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
             c.efx.forEachIndexed { i, e ->
                 key(e.id) {
