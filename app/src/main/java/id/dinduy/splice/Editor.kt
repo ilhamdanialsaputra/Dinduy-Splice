@@ -155,6 +155,7 @@ import coil.compose.rememberAsyncImagePainter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import java.io.File
@@ -2963,8 +2964,12 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                     LaunchedEffect(spec) {
                         if (spec !== shownSp) {
                             prevSp = shownSp; shownSp = spec; pc.snapTo(0f)
-                            pc.animateTo(1f, if (mo.reduced) tween(160) else spring<Float>(.9f, 200f, .0005f))
-                            prevSp = null
+                            // halaman tujuan langsung bisa disentuh begitu morph hampir sampai (97%); ekor pegas jalan sendiri tanpa menahan apa pun
+                            kotlinx.coroutines.coroutineScope {
+                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else spring<Float>(.9f, 210f, .01f)) }
+                                snapshotFlow { pc.value }.first { it >= .97f }
+                                prevSp = null
+                            }
                         }
                     }
                     Box(Modifier.fillMaxSize().morphOut(if (spec.page) null else subCh, 0f, .3f).onGloballyPositioned { pcCh.region = it }.drawBehind { pcCh.drawContainers(this) }) {
@@ -2972,15 +2977,13 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             val isB = sp === shownSp
                             val role = remember(isB) { PageRole(pcCh, isB) }
                             CompositionLocalProvider(LocalPage provides role) {
-                                Column(Modifier.fillMaxSize().graphicsLayer { if (!isB) alpha = 1f - sstep(0f, .3f, pc.value) }) {
+                                Column(Modifier.fillMaxSize().graphicsLayer { if (!isB) alpha = 1f - sstep(0f, .3f, pc.value) }.deadTouch(!isB)) {
                                     Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }
                                     // sheet induk: Batal + Selesai. Sheet ANAK (di tingkat berapa pun): HANYA "Kembali" (otomatis tersimpan) -> naik satu tingkat ke induknya.
                                     if (!sp.page) SheetBar(ed, sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.back() }, if (sp.parent != null) null else ({ ed.closePanel() }))
                                 }
                             }
                         }
-                        // selama morph berjalan kedua lapis tidak menerima sentuhan
-                        if (prevSp != null) Box(Modifier.matchParentSize().deadTouch(true))
                     }
                 }
                 if (showSub && subSpec != null) Box(Modifier.fillMaxWidth().height(subDp.dp).align(Alignment.BottomStart).padding(top = 8.dp)) { subSpec.content() }
