@@ -22,7 +22,9 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun EffectThumb(type: String, modifier: Modifier, res: Int = R.drawable.fx_model, on: Boolean = true) {
     val img = ImageBitmap.imageResource(res)
-    val soft = remember(img) { android.graphics.Bitmap.createScaledBitmap(img.asAndroidBitmap(), 16, maxOf(1, 16 * img.height / img.width), true).asImageBitmap() }
+    // Blur SUNGGUHAN: kecilkan sedikit (96 px), kaburkan dengan box blur 3 lintasan (mendekati Gaussian), lalu gambar dengan interpolasi halus.
+    // Dulu: dikecilkan ke 16 px lalu dibesarkan = kotak-kotak resolusi rendah, bukan blur.
+    val soft = remember(img) { blurredCopy(img.asAndroidBitmap(), 96, 5).asImageBitmap() }
     // asli (ditahan sebentar) -> efek penuh (ditahan) -> asli; satu putaran 1,1 detik
     val anim by rememberInfiniteTransition(label = "fx").animateFloat(0f, 0f, infiniteRepeatable(keyframes {
         durationMillis = 1100; 0f at 0; 0f at 180; 1f at 480; 1f at 920; 0f at 1100
@@ -40,7 +42,12 @@ internal fun EffectThumb(type: String, modifier: Modifier, res: Int = R.drawable
         if (!on) return@Canvas
         val t = anim; val w = size.width; val h = size.height
         when (type) {
-            EFX_BLUR -> drawImage(soft, dstSize = dst, alpha = t, filterQuality = FilterQuality.High)
+            EFX_BLUR -> {
+                // area potong yang sama dengan foto asli (dipetakan ke ukuran bitmap kabur), jadi blur tepat menimpa foto, tidak bergeser
+                val f = soft.width.toFloat() / img.width
+                drawImage(soft, srcOffset = androidx.compose.ui.unit.IntOffset((src.x * f).toInt(), (src.y * f).toInt()),
+                    srcSize = IntSize((sw * f).toInt().coerceIn(1, soft.width), (sh * f).toInt().coerceIn(1, soft.height)), dstSize = dst, alpha = t, filterQuality = FilterQuality.High)
+            }
             EFX_BC -> photo(mat(.45f + 1.35f * t, .45f + 1.35f * t, .45f + 1.35f * t, 10f * t))   // gelap <-> terang menyala
             EFX_COLOR -> photo(sat(3f * t))                                                        // hitam putih <-> pekat
             EFX_FILTER -> {   // tiga tampilan berjajar, turun bergiliran
@@ -70,5 +77,36 @@ internal fun EffectThumb(type: String, modifier: Modifier, res: Int = R.drawable
 internal fun PhotoLabel(text: String, modifier: Modifier) {
     Box(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.75f)))).padding(12.dp, 16.dp, 12.dp, 9.dp)) {
         Text(text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight(750), maxLines = 1)
+    }
+}
+
+/** Salinan kabur: lebar [w] px, [r] = radius box blur, 3 lintasan. Dihitung sekali per gambar. */
+private fun blurredCopy(src: android.graphics.Bitmap, w: Int, r: Int): android.graphics.Bitmap {
+    val h = maxOf(1, w * src.height / src.width)
+    val b = android.graphics.Bitmap.createScaledBitmap(src, w, h, true)
+    val a = IntArray(w * h); b.getPixels(a, 0, w, 0, 0, w, h)
+    val t = IntArray(w * h)
+    repeat(3) { boxPass(a, t, w, h, r, true); boxPass(t, a, w, h, r, false) }
+    val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    out.setPixels(a, 0, w, 0, 0, w, h)
+    return out
+}
+
+/** Satu lintasan box blur (jendela 2r+1, tepi dijepit) dari [s] ke [d]; [horiz] = arah. */
+private fun boxPass(s: IntArray, d: IntArray, w: Int, h: Int, r: Int, horiz: Boolean) {
+    val lines = if (horiz) h else w; val len = if (horiz) w else h
+    val div = 2 * r + 1
+    for (ln in 0 until lines) {
+        fun at(i: Int): Int { val c = i.coerceIn(0, len - 1); return if (horiz) s[ln * w + c] else s[c * w + ln] }
+        var sr = 0; var sg = 0; var sb = 0
+        for (i in -r..r) { val p = at(i); sr += (p shr 16) and 255; sg += (p shr 8) and 255; sb += p and 255 }
+        for (i in 0 until len) {
+            val o = (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+            if (horiz) d[ln * w + i] = o else d[i * w + ln] = o
+            val add = at(i + r + 1); val sub = at(i - r)
+            sr += ((add shr 16) and 255) - ((sub shr 16) and 255)
+            sg += ((add shr 8) and 255) - ((sub shr 8) and 255)
+            sb += (add and 255) - (sub and 255)
+        }
     }
 }

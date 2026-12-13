@@ -1,3 +1,10 @@
+# Undo / redo dinamis di sheet anak, thumbnail Blur sungguhan
+
+- `Editor.kt`: `histNet` (selisih langkah riwayat bersih). Di bilah sheet anak, **undo** baru muncul setelah ada perubahan di sheet itu, **redo** baru muncul setelah undo dipakai di sheet itu. Tombol membesar / mengecil dengan pegas; slotnya tetap 42dp sehingga "Back" selalu di tengah.
+- `EffectThumbs.kt`: thumbnail Blur dulu = gambar 16 px dibesarkan (tampak resolusi rendah, dan areanya tidak sama dengan foto yang dipotong). Sekarang box blur 3 lintasan pada salinan 96 px, digambar dengan interpolasi halus dan area potong yang sama dengan foto asli.
+
+---
+
 # Hub wizard lebih polos, Back tanpa kapsul + undo / redo, foto sampel baru
 
 - `Wizard.kt`: hub 4 tema (Transform, Audio) memakai kisi 2x2 polos: ikon + judul saja, tanpa keterangan dan panah. Hub 1-3 tema tetap baris lebar berketerangan.

@@ -411,11 +411,13 @@ class EditorState(val app: AppState, first: Project) {
     }
 
     /* ---------- history ---------- */
+    /** selisih langkah riwayat bersih (+1 tiap commit / redo, -1 tiap undo; tidak ikut terpangkas batas 80): dipakai bilah sheet anak untuk memunculkan undo / redo hanya saat berguna */
+    var histNet by mutableIntStateOf(0)
     fun commit() {
         val p = sortNorm(project)
         if (p.copy(ts = hist.last.ts) == hist.last) { project = p; return }
         val q = p.copy(ts = System.currentTimeMillis())
-        hist.push(q); project = q; canUndo = hist.canUndo; canRedo = hist.canRedo; persist(); maybeStackGate()
+        hist.push(q); histNet++; project = q; canUndo = hist.canUndo; canRedo = hist.canRedo; persist(); maybeStackGate()
         t = t.coerceIn(0.0, dur())
         if (fixScope()) Toasts.show("Group closed — moved up")
     }
@@ -430,8 +432,8 @@ class EditorState(val app: AppState, first: Project) {
         fixSel()
         t = t.coerceIn(0.0, dur()); persist()
     }
-    fun undo() { hist.undo()?.let { restored(it); hap.tick() } }
-    fun redo() { hist.redo()?.let { restored(it); hap.tick() } }
+    fun undo() { hist.undo()?.let { histNet--; restored(it); hap.tick() } }
+    fun redo() { hist.redo()?.let { histNet++; restored(it); hap.tick() } }
     fun live(p: Project) { project = p }
 
     /* ---------- time / playback ---------- */
@@ -2930,10 +2932,15 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
 private fun SheetBar(ed: EditorState, sch: MorphChannel?, onCancel: (() -> Unit)?, onBack: () -> Unit, onDone: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val solo = onDone == null
+    // undo muncul hanya setelah ada perubahan di sheet ini; redo hanya setelah undo dipakai di sheet ini. Muncul / hilang dengan membesar-mengecil, bukan loncat.
+    val base = remember { ed.histNet }
+    var undone by remember { mutableStateOf(false) }
+    val showUndo = solo && ed.histNet > base && ed.canUndo
+    val showRedo = solo && undone && ed.canRedo
     // Sheet anak: [undo]  <- Back  [redo]. Tanpa kapsul / latar: panah + tulisan di tengah, undo / redo di kiri-kanan (jempol kiri & kanan sama-sama kena), tidak menambah baris baru.
     Row(Modifier.fillMaxWidth().padding(start = if (solo) 8.dp else 16.dp, end = if (solo) 8.dp else 16.dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        if (solo) GhostBtn(Icons.AutoMirrored.Rounded.Undo, ed.canUndo) { ed.undo() }
+        if (solo) UndoSlot(showUndo, Icons.AutoMirrored.Rounded.Undo) { undone = true; ed.undo() }
         MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar().then(if (solo) Modifier.weight(1f) else Modifier), bg = { if (solo) Color.Transparent else cs.surfaceContainerHighest }, radius = 24.dp) {
             Box(Modifier.fillMaxHeight().then(if (solo) Modifier.fillMaxWidth() else Modifier).clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); if (onCancel != null) onCancel() else onBack() }
                 .padding(horizontal = if (onCancel != null) 26.dp else 24.dp).morphInAt(sch, 2), Alignment.Center) {
@@ -2943,12 +2950,24 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, onCancel: (() -> Unit)
                 }
             }
         }
-        if (solo) GhostBtn(Icons.AutoMirrored.Rounded.Redo, ed.canRedo) { ed.redo() }
+        if (solo) UndoSlot(showRedo, Icons.AutoMirrored.Rounded.Redo) { ed.redo() }
         if (onDone != null) MorphPart(sch, "done", true, Modifier.melar()) {
             Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
                 Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700))
             }
         }
+    }
+}
+
+/**
+ * Slot undo / redo di bilah sheet anak. Selalu memakai lebar 42dp supaya "Back" tetap persis di tengah; tombolnya sendiri
+ * membesar dari titik (pegas) saat dibutuhkan dan mengecil saat tidak.
+ */
+@Composable
+private fun UndoSlot(show: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    val k by animateFloatAsState(if (show) 1f else 0f, spring(.65f, 520f), label = "undo-slot")
+    Box(Modifier.size(42.dp).graphicsLayer { scaleX = k; scaleY = k; alpha = k.coerceIn(0f, 1f) }, Alignment.Center) {
+        if (k > .02f) GhostBtn(icon, show, onClick)
     }
 }
 
