@@ -2,6 +2,16 @@ package id.dinduy.splice
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -389,29 +399,43 @@ private fun LutRow(ed: EditorState, id: String, e: Effect, modifier: Modifier = 
 
 private const val LUT_MAX_BYTES = 12 * 1024 * 1024
 
-/** Grafik kurva: pilih kanal, lalu geser salah satu dari lima titik ke arah mana pun. Titik bisa di-keyframe. */
+/**
+ * COLOR Curves (kurva nada gambar / video) di sheet Effect. BUKAN Motion curve (easing antar-keyframe): tidak ada template, tidak ada tingkat sheet.
+ * Pilih kanal (All / R / G / B), lalu geser salah satu dari lima titik ke arah mana pun. Titik bisa di-keyframe.
+ * Desain: bidang plot dengan grid seperempat, garis diagonal sebagai acuan "tanpa perubahan", area berwarna di bawah kurva,
+ * kurva kanal lain samar di belakang, titik dengan halo saat dipegang + garis bantu ke sumbu + nilai (%) di pojok.
+ */
 @Composable
 private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
     val cs = MaterialTheme.colorScheme
     var ch by remember { mutableStateOf(ed.inspSel["$id#crv#${e.id}"] ?: "m") }
+    var active by remember { mutableIntStateOf(-1) }       // titik yang terakhir dipegang (diberi halo)
+    var dragging by remember { mutableStateOf(false) }
     val tl = (ed.tc - c.start).coerceIn(0.0, c.dur)
+    fun tintOf(k: String) = when (k) { "r" -> Color(0xFFE5484D); "g" -> Color(0xFF30A46C); "b" -> Color(0xFF3E8BFF); else -> cs.primary }
     val keys = curveKeys(e.id, ch)
-    val now = keys.map { evalProp(c, it, tl).toFloat() }
+    // nilai semua kanal di playhead (kanal aktif = tebal, lainnya = samar)
+    val allNow = CURVE_CHANNELS.associateWith { k -> curveKeys(e.id, k).map { evalProp(c, it, tl).toFloat() } }
+    val now = allNow[ch] ?: keys.map { evalProp(c, it, tl).toFloat() }
     val ys = now.take(CURVE_PTS); val xs = now.drop(CURVE_PTS)
     // segmen easing: key pertama di kanal ini yang nilainya berubah di sekitar playhead
     val seg = keys.firstNotNullOfOrNull { k -> segAt(c, k, ed.tc - c.start).takeIf { it >= 0 }?.let { k to it } }
-    val line = when (ch) { "r" -> Color(0xFFE5484D); "g" -> Color(0xFF30A46C); "b" -> Color(0xFF3E8BFF); else -> cs.primary }
+    val line = tintOf(ch)
+    val halo by animateFloatAsState(if (dragging) 1f else 0f, spring(.6f, 500f), label = "crv-halo")
+    val tm = rememberTextMeasurer(cacheSize = 16)
+    val hint = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant.copy(alpha = .75f), fontSize = 9.5.sp, fontWeight = FontWeight(650)) }
+    val readStyle = remember(line) { TextStyle(color = line, fontSize = 11.5.sp, fontWeight = FontWeight(800)) }
     // satu baris kontrol di atas (kanal + reset / easing / hapus), kurva memakai lebar penuh
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainerHighest).padding(3.dp)) {
                 CURVE_CHANNELS.forEach { k ->
-                    val tint = when (k) { "r" -> Color(0xFFE5484D); "g" -> Color(0xFF30A46C); "b" -> Color(0xFF3E8BFF); else -> cs.primary }
+                    val tint = tintOf(k)
                     val wd by animateDpAsState(if (k == ch) 58.dp else 38.dp, spring(.5f, 500f), label = "crv-w")
                     val fill by animateColorAsState(if (k == ch) tint else tint.copy(alpha = 0f), tween(220), label = "crv-c")
                     Box(
                         Modifier.melar().width(wd.coerceAtLeast(0.dp)).fillMaxHeight().clip(RoundedCornerShape(15.dp)).background(fill)
-                            .clickable { ed.hap.tick(); ch = k; ed.inspSel["$id#crv#${e.id}"] = k },
+                            .clickable { ed.hap.tick(); ch = k; active = -1; ed.inspSel["$id#crv#${e.id}"] = k },
                         Alignment.Center,
                     ) { Text(if (k == "m") "All" else k.uppercase(), color = if (k == ch) Color.White.takeIf { k != "m" } ?: cs.onPrimary else if (k == "m") cs.onSurface else tint, fontSize = 13.sp, fontWeight = FontWeight(750)) }
                 }
@@ -420,15 +444,15 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
             IBtn(Icons.Rounded.Refresh, {
                 val flat = List(CURVE_PTS) { it / (CURVE_PTS - 1.0) }
                 ed.editCurve(id, e.id, ch) { cl, t -> setCurveChannel(cl, e.id, ch, flat, flat, t) }
-                ed.hap.click(); ed.commit()
+                active = -1; ed.hap.click(); ed.commit()
             }, size = 36.dp)
             if (seg != null) IBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, seg.first, seg.second) }, sel = true, size = 36.dp)
             IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, size = 36.dp)
         }
         Canvas(
-            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHigh)
+            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh)
                 .pointerInput(id, e.id, ch) {
-                    val pad = 10.dp.toPx()
+                    val padX = 14.dp.toPx(); val padT = 14.dp.toPx(); val padB = 22.dp.toPx()
                     var idx = -1
                     var grab = Offset.Zero   // jarak titik ke jari, supaya titik tidak melompat saat dipegang
                     detectDragGestures(
@@ -438,32 +462,69 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
                             if (!efxAllowed(ed, id)) return@start
                             val t = (ed.tc - cc.start).coerceIn(0.0, cc.dur)
                             val v = curveKeys(e.id, ch).map { evalProp(cc, it, t).toFloat() }
-                            val w = size.width - 2 * pad; val h = size.height - 2 * pad
-                            val spots = List(CURVE_PTS) { Offset(pad + v[CURVE_PTS + it] * w, pad + (1f - v[it]) * h) }
+                            val w = size.width - 2 * padX; val h = size.height - padT - padB
+                            val spots = List(CURVE_PTS) { Offset(padX + v[CURVE_PTS + it] * w, padT + (1f - v[it]) * h) }
                             idx = spots.indices.minByOrNull { (spots[it] - o).getDistanceSquared() } ?: -1
-                            if (idx >= 0) { grab = spots[idx] - o; ed.hap.tick() }
+                            if (idx >= 0) { grab = spots[idx] - o; active = idx; dragging = true; ed.hap.tick() }
                         },
                         onDrag = { change, _ ->
                             change.consume()
                             if (idx >= 0) {
                                 val p = change.position + grab
-                                val x = ((p.x - pad) / (size.width - 2 * pad)).toDouble()
-                                val y = 1.0 - (p.y - pad) / (size.height - 2 * pad)
+                                val x = ((p.x - padX) / (size.width - 2 * padX)).toDouble()
+                                val y = 1.0 - (p.y - padT) / (size.height - padT - padB)
                                 ed.editCurve(id, e.id, ch) { cl, t -> moveCurvePoint(cl, e.id, ch, idx, x, y, t) }
                             }
                         },
-                        onDragEnd = { ed.commit() }, onDragCancel = { ed.commit() },
+                        onDragEnd = { dragging = false; ed.commit() }, onDragCancel = { dragging = false; ed.commit() },
                     )
                 },
         ) {
-            val pad = 10.dp.toPx()
-            val w = size.width - 2 * pad; val h = size.height - 2 * pad
-            fun at(x: Float, y: Float) = Offset(pad + x * w, pad + (1f - y) * h)
-            for (i in 0 until CURVE_PTS) { val x = i / (CURVE_PTS - 1f); drawLine(cs.outlineVariant, at(x, 0f), at(x, 1f), 1.dp.toPx()) }
-            drawLine(cs.outlineVariant, at(0f, 0f), at(1f, 1f), 1.dp.toPx())
-            var prev = at(0f, curveAt(xs, ys, 0f))
-            for (i in 1..64) { val next = at(i / 64f, curveAt(xs, ys, i / 64f)); drawLine(line, prev, next, 2.5.dp.toPx()); prev = next }
-            for (i in 0 until CURVE_PTS) drawCircle(line, 5.dp.toPx(), at(xs[i], ys[i]))
+            val dn = density
+            val padX = 14.dp.toPx(); val padT = 14.dp.toPx(); val padB = 22.dp.toPx()
+            val w = size.width - 2 * padX; val h = size.height - padT - padB
+            fun at(x: Float, y: Float) = Offset(padX + x * w, padT + (1f - y) * h)
+            val dash = PathEffect.dashPathEffect(floatArrayOf(7f * dn, 6f * dn), 0f)
+            fun curvePath(v: List<Float>, close: Boolean): Path {
+                val vy = v.take(CURVE_PTS); val vx = v.drop(CURVE_PTS)
+                val p = Path()
+                for (q in 0..64) { val x = q / 64f; val o = at(x, curveAt(vx, vy, x).coerceIn(0f, 1f)); if (q == 0) p.moveTo(o.x, o.y) else p.lineTo(o.x, o.y) }
+                if (close) { p.lineTo(at(1f, 0f).x, at(1f, 0f).y); p.lineTo(at(0f, 0f).x, at(0f, 0f).y); p.close() }
+                return p
+            }
+            // bidang plot + grid seperempat (bayangan / midtone / highlight)
+            drawRoundRect(cs.surface.copy(alpha = .55f), at(0f, 1f), Size(w, h), CornerRadius(10f * dn))
+            for (q in 1..3) {
+                val f = q / 4f
+                val a = if (q == 2) .9f else .5f
+                drawLine(cs.outlineVariant.copy(alpha = a), at(f, 0f), at(f, 1f), 1f * dn)
+                drawLine(cs.outlineVariant.copy(alpha = a), at(0f, f), at(1f, f), 1f * dn)
+            }
+            drawRoundRect(cs.outlineVariant, at(0f, 1f), Size(w, h), CornerRadius(10f * dn), style = Stroke(1f * dn))
+            drawLine(cs.outline.copy(alpha = .55f), at(0f, 0f), at(1f, 1f), 1.2f * dn, pathEffect = dash)   // acuan: tanpa perubahan
+            drawText(tm, "Shadows", Offset(padX + 2f * dn, size.height - padB + 5f * dn), hint)
+            val hl = tm.measure("Highlights", hint)
+            drawText(tm, "Highlights", Offset(padX + w - hl.size.width - 2f * dn, size.height - padB + 5f * dn), hint)
+            // kanal lain samar di belakang
+            CURVE_CHANNELS.forEach { k -> if (k != ch) allNow[k]?.let { v -> drawPath(curvePath(v, false), tintOf(k).copy(alpha = .3f), style = Stroke(1.6f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round)) } }
+            // area di bawah kurva aktif + kurva aktif
+            drawPath(curvePath(now, true), Brush.verticalGradient(listOf(line.copy(alpha = .24f), line.copy(alpha = 0f)), startY = padT, endY = padT + h))
+            drawPath(curvePath(now, false), line, style = Stroke(3f * dn, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            // garis bantu ke sumbu + nilai saat titik dipegang
+            if (active in 0 until CURVE_PTS) {
+                val pt = at(xs[active], ys[active])
+                if (halo > .01f) {
+                    drawLine(line.copy(alpha = .5f * halo), pt, Offset(pt.x, at(0f, 0f).y), 1.4f * dn, pathEffect = dash)
+                    drawLine(line.copy(alpha = .5f * halo), pt, Offset(padX, pt.y), 1.4f * dn, pathEffect = dash)
+                    drawText(tm, "In ${(xs[active] * 100).roundToInt()}%   Out ${(ys[active] * 100).roundToInt()}%", Offset(padX + 8f * dn, padT + 6f * dn), readStyle)
+                }
+            }
+            for (i in 0 until CURVE_PTS) {
+                val pt = at(xs[i], ys[i]); val on = i == active
+                if (on) drawCircle(line.copy(alpha = .16f + .12f * halo), (15f + 7f * halo) * dn, pt)
+                drawCircle(cs.surface, (if (on) 9f else 7.5f) * dn, pt)
+                drawCircle(line, (if (on) 6.5f else 5.5f) * dn, pt)
+            }
         }
     }
 }

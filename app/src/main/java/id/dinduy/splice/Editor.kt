@@ -2676,21 +2676,21 @@ private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
     }
 }
 
-/** Isi capsule saat daftar kurva aktif: Back (tutup daftar) + Reset (semua kurva segmen ini ke bawaan; nonaktif bila sudah bawaan). */
+/** Isi capsule saat daftar kurva aktif: Back (tutup daftar, kembali ke timeline) = tombol utama yang di-highlight; Reset (semua kurva segmen ini ke bawaan) = tonal biasa, nonaktif bila sudah bawaan. */
 @Composable
 private fun CurveDockBar(cv: DockCurve) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxSize().padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        MorphSurface(cv.onBack, Modifier.weight(1f).fillMaxHeight(), rest = 24.dp, pressed = 12.dp, scale = .94f, color = cs.surfaceContainerHighest) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 22.dp); Text("Back", fontWeight = FontWeight(750), fontSize = 15.sp, maxLines = 1, softWrap = false)
-            }
-        }
-        MorphSurface(cv.onReset, Modifier.weight(1.5f).fillMaxHeight().graphicsLayer { alpha = if (cv.canReset) 1f else .4f }, rest = 24.dp, pressed = 12.dp, scale = .94f, enabled = cv.canReset, color = cs.primary) {
+        MorphSurface(cv.onBack, Modifier.weight(1.5f).fillMaxHeight(), rest = 24.dp, pressed = 12.dp, scale = .94f, color = cs.primary) {
             CompositionLocalProvider(LocalContentColor provides cs.onPrimary) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Ic(Icons.Rounded.Refresh, size = 22.dp); Text("Reset curves", fontWeight = FontWeight(750), fontSize = 15.sp, maxLines = 1, softWrap = false)
+                    Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 22.dp); Text("Back", fontWeight = FontWeight(750), fontSize = 15.sp, maxLines = 1, softWrap = false)
                 }
+            }
+        }
+        MorphSurface(cv.onReset, Modifier.weight(1f).fillMaxHeight().graphicsLayer { alpha = if (cv.canReset) 1f else .4f }, rest = 24.dp, pressed = 12.dp, scale = .94f, enabled = cv.canReset, color = cs.surfaceContainerHighest) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ic(Icons.Rounded.Refresh, size = 22.dp); Text("Reset curves", fontWeight = FontWeight(750), fontSize = 15.sp, maxLines = 1, softWrap = false)
             }
         }
     }
