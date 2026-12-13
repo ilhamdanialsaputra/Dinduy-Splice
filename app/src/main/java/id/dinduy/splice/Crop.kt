@@ -332,20 +332,23 @@ fun openCrop(ed: EditorState, id: String) {
 
 private class CropPreset(val key: String, val label: String, val aspect: Double?)
 
+/**
+ * Crop = wizard dua halaman (sama seperti Mask): halaman induk memilih RASIO lewat ubin foto, ketuk ubin = rasio dipasang dan halaman anak
+ * (tepi + sudut + reset) terbuka. Halaman anak tidak punya pemilih rasio lagi; Kembali = balik ke pemilih.
+ */
 @Composable
-fun CropPanel(ed: EditorState, id: String) {
+fun CropPanel(ed: EditorState, id: String, edit: Boolean = false) {
     val exists by remember(id) { derivedStateOf { ed.clipOf(id)?.m != null } }
-    val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, "media", "Crop", Icons.Rounded.Crop)
-        CropBody(ed, id)
+        CropBody(ed, id, edit)
     }
 }
 
-/** Rel kapsul yang sama dengan inspektur: Ratio (chip di dalam kapsul), lalu tepi + sudut (slider + tombol kurva di dalam kapsul), lalu Reset. */
+/** Halaman induk: pemilih rasio (ubin foto). Halaman anak: rel kapsul seperti inspektur (tepi + sudut dengan tombol kurva, lalu Reset). */
 @Composable
-private fun ColumnScope.CropBody(ed: EditorState, id: String) {
+private fun ColumnScope.CropBody(ed: EditorState, id: String, edit: Boolean) {
     val c = ed.clipOf(id) ?: return; val m = c.m ?: return
     val cv = ed.project.canvas
     val presets = remember(cv.w, cv.h, m.w, m.h) {
@@ -356,15 +359,25 @@ private fun ColumnScope.CropBody(ed: EditorState, id: String) {
             RATIOS.forEach { add(CropPreset(it.id, it.id, it.w.toDouble() / it.h)) }
         }
     }
+    if (!edit) {
+        LaunchedEffect(Unit) { ed.railOpen = false }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
+            val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
+            MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+                CropRatioPicker(presets.map { Triple(it.key, it.label, it.aspect) }, ed.cropAspectKey) { k ->
+                    val p = presets.firstOrNull { it.key == k } ?: return@CropRatioPicker
+                    // ketuk yang sudah aktif = langsung edit, rasionya tidak diulang
+                    if (ed.cropAspectKey != p.key || ed.cropAspect != p.aspect) {
+                        ed.cropAspectKey = p.key; ed.cropAspect = p.aspect; ed.hap.click(); p.aspect?.let { ed.fitCropAspect(id, it) }
+                    }
+                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { CropPanel(ed, id, true) })
+                }
+            } }
+        }
+        return
+    }
     val cropped = cropAt(c, (ed.tc - c.start).coerceIn(0.0, c.dur)) != null
     val items = mutableListOf<RailItem>()
-    items += RailItem("ratio", "Ratio", Icons.Rounded.AspectRatio, ed.cropAspect != null) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            presets.forEach { p ->
-                Chip(p.label, { ed.cropAspectKey = p.key; ed.cropAspect = p.aspect; ed.hap.click(); p.aspect?.let { ed.fitCropAspect(id, it) } }, on = ed.cropAspectKey == p.key)
-            }
-        }
-    }
     for (k in listOf("cl", "cr", "ct", "cb", "cq")) items += propItem(ed, id, XPD[k]!!, c)
     items += RailItem("reset", "Reset", Icons.Rounded.Refresh, cropped) {
         Text(if (cropped) "Back to full frame" else "Already full frame", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
@@ -376,7 +389,7 @@ private fun ColumnScope.CropBody(ed: EditorState, id: String) {
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
         MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-            PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
+            PropRail(items, idx, 4, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
         } }
     }
 }

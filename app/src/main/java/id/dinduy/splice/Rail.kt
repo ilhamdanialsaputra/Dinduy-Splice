@@ -130,10 +130,10 @@ internal class RailItem(
  * Belum termasuk bilah navigasi sistem (ditambahkan SheetBar / EditorScreen).
  */
 internal object SheetDims {
-    const val TOP_PAD = 8f      // napas atas
-    const val SEEK_H = 30f      // seekbar tipis
-    const val PLAY_H = 48f      // tombol play / pause
-    const val TITLE_H = 44f     // judul di tengah
+    const val TOP_PAD = 5f      // napas atas (seekbar + play sengaja naik ke atas, tetap ada celah)
+    const val SEEK_H = 22f      // seekbar tipis
+    const val PLAY_H = 44f      // tombol play / pause (rapat ke seekbar)
+    const val TITLE_H = 59f     // judul di tengah (menyerap sisa tinggi supaya total HEAD tetap 130)
     const val HEAD = TOP_PAD + SEEK_H + PLAY_H + TITLE_H
     const val DIAL_H = 112f     // cincin 68 + label + napas
     const val STAGE_H = 92f     // panggung slider: sengaja lega, gagang jauh dari ikon
@@ -439,13 +439,10 @@ private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, onCl
     val sl = item.slider
     val v = sl?.value?.invoke() ?: 0.0
     val modified = if (sl != null) (sl.def != null && abs(v - sl.def) > 1e-9) else item.mark
-    val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) .88f else 1f, spring(.5f, 700f), label = "tc-p")
     val fg by animateColorAsState(if (selected) cs.onSurface else cs.onSurface.copy(alpha = .86f), tween(150), label = "tc-fg")
     val lab by animateColorAsState(if (selected) cs.onSurface else cs.onSurfaceVariant, tween(200), label = "tc-l")
-    Column(modifier.clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(TOOL_D.dp).graphicsLayer { scaleX = press; scaleY = press }, Alignment.Center) {
+    Column(modifier.melar().clickable(remember { MutableInteractionSource() }, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(TOOL_D.dp), Alignment.Center) {
             Box(Modifier.size(28.dp), Alignment.Center) {
                 Ic(item.icon, tint = fg, size = 28.dp)
                 // penanda nilai berubah: titik kecil, bukan angka

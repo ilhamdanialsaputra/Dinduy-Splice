@@ -3,6 +3,13 @@ package id.dinduy.splice
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -439,4 +446,106 @@ internal fun styleSiblings(c: Clip, k: String): List<String>? {
         return (if (p.size == 4) listOf("r", "g", "b", "a") else listOf("r", "g", "b")).map { "$base:$it" }.filter { c.kf.containsKey(it) }
     }
     return null
+}
+
+/* ================= wizard Style: pemilih paint (halaman induk) ================= */
+
+private class StyleTile(val key: String, val label: String, val kind: String, val colors: List<Color>, val on: Boolean)
+
+private fun fillColors(ed: EditorState, v: Clip, f: Fill): List<Color> {
+    val tl = (ed.tc - v.start).coerceIn(0.0, v.dur)
+    val n = fillNow(v, f, tl)
+    return (n?.colors?.toList() ?: listOf(f.color)).map { Color(it) }
+}
+
+/**
+ * Halaman induk sheet Style (teks dan shape) = wizard seperti Mask / Effects: deretan ubin, satu per paint.
+ * Teks: Fill / Outline / Shadow (yang belum ada tampil "+" dan dibuat saat diketuk). Shape: semua fill + stroke, ditambah ubin "Add fill" / "Add stroke".
+ * Ketuk ubin = paint itu dipilih (dibuat bila perlu) lalu halaman anak (pengaturannya) terbuka lewat [onOpen].
+ */
+@Composable
+internal fun StylePicker(ed: EditorState, id: String, onOpen: () -> Unit) {
+    val c0 = ed.clipOf(id) ?: return
+    val v = viewOf(c0)
+    val tiles = ArrayList<StyleTile>()
+    val selId: String?
+    if (v.type == "text") {
+        val e = v.tx?.ext ?: return
+        val f = e.fill
+        tiles += StyleTile("fill", "Fill", "fill", if (f != null) fillColors(ed, v, f) else listOf(Color(v.tx!!.color)), true)
+        tiles += StyleTile("stroke", "Outline", "stroke", e.stroke?.let { fillColors(ed, v, it.fill) } ?: emptyList(), e.stroke != null)
+        tiles += StyleTile("shadow", "Shadow", "shadow", e.shadow?.let { listOf(Color(it.color)) } ?: emptyList(), e.shadow != null)
+        selId = paintSel["$id#t"] ?: "fill"
+    } else {
+        val x = v.sh?.ext ?: return
+        x.fills.forEachIndexed { i, f -> tiles += StyleTile(f.id, "Fill ${i + 1}", "fill", fillColors(ed, v, f), true) }
+        x.strokes.forEachIndexed { i, s -> tiles += StyleTile(s.id, "Stroke ${i + 1}", "stroke", fillColors(ed, v, s.fill), true) }
+        tiles += StyleTile("+fill", "Add fill", "fill", emptyList(), false)
+        tiles += StyleTile("+stroke", "Add stroke", "stroke", emptyList(), false)
+        selId = paintSel["$id#s"] ?: x.fills.firstOrNull()?.id
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        tiles.forEachIndexed { i, t -> key(t.key) { StyleTileView(t, t.on && t.key == selId, i) { styleTap(ed, id, t.key, onOpen) } } }
+    }
+}
+
+private fun styleTap(ed: EditorState, id: String, k: String, onOpen: () -> Unit) {
+    ensure(ed, id)
+    val v = ed.clipOf(id)?.let { viewOf(it) } ?: return
+    if (v.type == "text") {
+        val e = v.tx?.ext ?: return
+        when (k) {
+            "stroke" -> if (e.stroke == null) {
+                // warna awal outline = kebalikan fill supaya langsung terlihat
+                val base = e.fill?.let { fillColorNow(ed, v, it) } ?: v.tx!!.color
+                val lum = (((base shr 16) and 255) * .299 + ((base shr 8) and 255) * .587 + (base and 255) * .114) / 255.0
+                val col = if (lum > .6) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
+                ed.modify(id) { setTextStroke(it, StrokeSpec(uid("k"), solidFill(col, uid("f")), w = 4.0)) }; ed.commit(); ed.hap.click()
+            }
+            "shadow" -> if (e.shadow == null) {
+                ed.modify(id) { setTextShadow(it, ShadowSpec(uid("d"), color = 0xFF000000.toInt())) }; ed.commit(); ed.hap.click()
+            }
+        }
+        paintSel["$id#t"] = k
+    } else {
+        val x = v.sh?.ext ?: return
+        val key = "$id#s"
+        when (k) {
+            "+fill" -> { var nid = ""; ed.modify(id) { cl -> val (nc, n) = addShapeFill(cl, PAL[(x.fills.size * 3 + 1) % 8]); nid = n; nc }; paintSel[key] = nid; ed.commit(); ed.hap.click() }
+            "+stroke" -> { var nid = ""; ed.modify(id) { cl -> val (nc, n) = addShapeStroke(cl, PAL[(x.strokes.size * 3 + 8) % 8]); nid = n; nc }; paintSel[key] = nid; ed.commit(); ed.hap.click() }
+            else -> paintSel[key] = k
+        }
+    }
+    onOpen()
+}
+
+@Composable
+private fun StyleTileView(t: StyleTile, selected: Boolean, i: Int, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val k by animateFloatAsState(if (selected) 1f else 0f, spring(.7f, 420f), label = "st-on")
+    Box(Modifier.size(104.dp).popIn(i).melar().clip(RoundedCornerShape(20.dp)).clickable { onClick() }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val dn = density
+            when {
+                !t.on -> drawRect(cs.surfaceContainerHighest)
+                t.kind == "fill" -> drawRect(if (t.colors.size > 1) Brush.linearGradient(t.colors) else SolidColor(t.colors.first()))
+                t.kind == "stroke" -> {
+                    drawRect(Color(0xFF26262B))
+                    drawRoundRect(t.colors.firstOrNull() ?: Color.White, Offset(26 * dn, 16 * dn), Size(52 * dn, 44 * dn), CornerRadius(12 * dn), style = Stroke(5 * dn))
+                }
+                else -> {
+                    drawRect(Color(0xFFD9D9DE))
+                    drawRoundRect((t.colors.firstOrNull() ?: Color.Black).copy(alpha = .75f), Offset(32 * dn, 24 * dn), Size(46 * dn, 40 * dn), CornerRadius(10 * dn))
+                    drawRoundRect(Color.White, Offset(24 * dn, 16 * dn), Size(46 * dn, 40 * dn), CornerRadius(10 * dn))
+                }
+            }
+        }
+        if (!t.on) Box(Modifier.fillMaxSize(), Alignment.Center) { Ic(Icons.Rounded.Add, tint = cs.onSurfaceVariant, size = 30.dp) }
+        // terpilih: kontras + ikon panel kontrol (sama dengan Mask)
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = .42f)))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = k; scaleX = .6f + .4f * k; scaleY = .6f + .4f * k }, Alignment.Center) {
+            Icon(Icons.Rounded.Tune, null, Modifier.size(30.dp), Color.White)
+        }
+        PhotoLabel(t.label, Modifier.align(Alignment.BottomStart))
+    }
 }

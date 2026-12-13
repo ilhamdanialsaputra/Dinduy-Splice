@@ -724,3 +724,24 @@ Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: 
 - Dock klip teks sekarang panjang (Transform, Text, Style, Animate, Time, Arrange, Split, ...): cek urutan dan fade tepi saat digulir.
 - Drag urut efek di dalam daftar yang bisa digulir (tidak ada auto-scroll saat drag; delapan efek perlu gulir manual).
 - Tinggi sheet induk-anak Effects sama; cek tidak ada kedip saat Add effect -> editor.
+
+
+---
+
+# Polesan sheet: melar baru, bar bawah bermorph, wizard Style & Crop
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: `Melar.kt`, `Components.kt`, `Editor.kt`, `EffectsUI.kt`, `Rail.kt`, `Inspector.kt`, `FilterUI.kt`, `FxTypePicker.kt`, `FxUI.kt`, `Crop.kt`, `PaintUI.kt`.
+
+- **Bar bawah sheet anak** (Kembali / Selesai, mis. Add effect) kini memakai pasangan morph yang sama dengan Batal / Selesai induk (`dock` + `done`), jadi menutup sheet beranimasi kembali ke capsule dock, tidak kaku.
+- **Selesai di Add effect** = kembali ke daftar efek (`PanelSpec.doneBack`), bukan menutup semua sheet.
+- **Melar** (`Modifier.melar()` ditulis ulang, `MelarHub`): tombol yang ditekan / ditahan memuai searah sisi panjangnya, komponen di sekitarnya (di mana pun di layar) menyingkir; makin dekat makin jauh bergeser. Tanpa pegas membal "kental". Berlaku ke semua tombol yang sudah memakai `melar()` + HeadBtn, GhostBtn, SheetPlay, ToolCell, ShapeGlyph, swatch, ubin filter.
+- **Header sheet**: seekbar + play naik ke atas (tinggi total `HEAD` tetap 130dp), jarak seekbar-play dirapatkan, judul 22 -> 20sp.
+- **Mask / Key**: ubin terpilih tanpa outline & tulisan "Edit"; digelapkan + ikon panel kontrol (Tune) di tengah.
+- **Filter**: ubin terpilih membulat penuh, tanpa ikon centang.
+- **Style (teks & shape) = wizard**: induk = ubin paint (Fill / Outline / Shadow, atau daftar fill + stroke + Add), ketuk = sheet anak pengaturan (`styleEdit`). Paint dihapus = otomatis kembali.
+- **Crop = wizard**: induk = ubin rasio (foto + bingkai), ketuk = rasio dipasang + sheet anak (tepi, sudut, reset).
+
+## Cek di perangkat
+- Melar: tetangga bergeser wajar di baris yang digulir, tidak ada yang nyangkut melar setelah item hilang (mis. ketuk lalu pindah halaman).
+- Bar Kembali / Selesai saat menutup dari sheet anak, dan saat Add effect -> Selesai (slide balik ke daftar).
+- Tinggi header: seekbar handle tidak terpotong di atas.

@@ -5,6 +5,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.unit.sp
@@ -24,24 +27,65 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
 
-/** Pilihan jenis Mask / Key: tiap kotak foto contoh dengan animasi hasilnya. */
+/**
+ * Deretan ubin foto bergulir (dipakai Mask, Key, dan rasio Crop). Ubin terpilih TIDAK diberi garis tepi / tulisan:
+ * fotonya digelapkan (kontras) dan di tengahnya muncul ikon panel kontrol, tanda bahwa ketuk lagi = buka pengaturannya.
+ */
 @Composable
-internal fun FxTypePicker(types: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+internal fun PhotoTilePicker(
+    items: List<Pair<String, String>>, selected: String, isSet: (String) -> Boolean, onPick: (String) -> Unit,
+    draw: DrawScope.(ImageBitmap, String, Float) -> Unit,
+) {
     val img = ImageBitmap.imageResource(R.drawable.fx_model)
     val t by rememberInfiniteTransition(label = "fxp").animateFloat(0f, 1f, infiniteRepeatable(tween(1400, 250), RepeatMode.Reverse), label = "t")
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        types.forEachIndexed { i, (key, name) ->
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEachIndexed { i, (key, name) ->
+            val on = key == selected && isSet(key)
+            val k by animateFloatAsState(if (on) 1f else 0f, spring(.7f, 420f), label = "fxp-on")
             Box(Modifier.size(104.dp).popIn(i).melar().clip(RoundedCornerShape(20.dp)).clickable { onPick(key) }) {
-                Canvas(Modifier.fillMaxSize()) { preview(img, key, t) }
-                PhotoLabel(name, Modifier.align(Alignment.BottomStart))
-                if (key == selected && key != "none" && key != "off") {
-                    Box(Modifier.fillMaxSize().border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)))
-                    Text("Edit", Modifier.align(Alignment.TopEnd).padding(7.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).padding(10.dp, 3.dp),
-                        color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp)
+                Canvas(Modifier.fillMaxSize()) { draw(img, key, t) }
+                // terpilih: kontras (digelapkan) + ikon panel kontrol di tengah
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = .42f)))
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = k; scaleX = .6f + .4f * k; scaleY = .6f + .4f * k }, Alignment.Center) {
+                    Icon(Icons.Rounded.Tune, null, Modifier.size(30.dp), Color.White)
                 }
+                PhotoLabel(name, Modifier.align(Alignment.BottomStart))
             }
         }
     }
+}
+
+/** Pilihan jenis Mask / Key: tiap kotak foto contoh dengan animasi hasilnya. */
+@Composable
+internal fun FxTypePicker(types: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+    PhotoTilePicker(types, selected, { it != "none" && it != "off" }, onPick) { img, key, t -> preview(img, key, t) }
+}
+
+/**
+ * Pilihan rasio Crop: foto contoh dengan bingkai crop berrasio itu (bagian di luar bingkai digelapkan).
+ * [items] = (kunci, nama, rasio lebar/tinggi; null = bebas, kunci "orig" = seluruh foto).
+ */
+@Composable
+internal fun CropRatioPicker(items: List<Triple<String, String, Double?>>, selected: String, onPick: (String) -> Unit) {
+    val aspect = remember(items) { items.associate { it.first to it.third } }
+    PhotoTilePicker(items.map { it.first to it.second }, selected, { true }, onPick) { img, key, t -> cropPreview(img, key, aspect[key], t) }
+}
+
+private fun DrawScope.cropPreview(img: ImageBitmap, key: String, ratio: Double?, t: Float) {
+    val side = minOf(img.width, img.height)
+    fun photo(alpha: Float = 1f) = drawImage(img, IntOffset((img.width - side) / 2, 0), IntSize(side, side),
+        dstSize = IntSize(size.width.toInt(), size.height.toInt()), alpha = alpha)
+    if (key == "orig") { photo(); return }
+    // bingkai: rasio tertentu (muat di dalam kotak, sedikit "bernapas"), atau bebas (persegi panjang yang bergoyang)
+    val pad = size.width * (.12f - .04f * t)
+    val bw = size.width - 2 * pad; val bh = size.height - 2 * pad
+    val fw: Float; val fh: Float
+    if (ratio == null) { fw = bw * (1f - .25f * t); fh = bh * (.75f + .15f * t) }
+    else { val r = ratio.toFloat(); if (r >= 1f) { fw = bw; fh = bw / r } else { fh = bh; fw = bh * r } }
+    val box = Rect(Offset((size.width - fw) / 2, (size.height - fh) / 2), Size(fw, fh))
+    photo(.35f)
+    clipPath(Path().apply { addRect(box) }) { photo() }
+    drawRect(Color.White, box.topLeft, box.size, style = Stroke(1.5.dp.toPx()))
 }
 
 private fun DrawScope.preview(img: ImageBitmap, key: String, t: Float) {

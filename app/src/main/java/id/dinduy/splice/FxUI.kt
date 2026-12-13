@@ -249,7 +249,7 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: 
 private fun ShapeGlyph(kind: String, on: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val fg = if (on) cs.onPrimary else cs.onSurface
-    Box(Modifier.size(sicon(42f)).clip(RoundedCornerShape(if (on) 20.dp else 12.dp)).background(if (on) cs.primary else cs.surfaceContainerHighest)
+    Box(Modifier.size(sicon(42f)).melar().clip(RoundedCornerShape(if (on) 20.dp else 12.dp)).background(if (on) cs.primary else cs.surfaceContainerHighest)
         .clickable { hap.click(); onClick() }, Alignment.Center) {
         when (kind) {
             "none" -> Ic(Icons.Rounded.Block, tint = fg, size = 22.dp)

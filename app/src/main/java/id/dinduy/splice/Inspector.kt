@@ -224,12 +224,9 @@ fun StatusLine(text: String, has: Boolean, at: Boolean) {
 @Composable
 fun HeadBtn(icon: ImageVector, onClick: () -> Unit, enabled: Boolean = true, shape: RoundedCornerShape = RoundedCornerShape(12.dp), size: androidx.compose.ui.unit.DpSize = androidx.compose.ui.unit.DpSize(36.dp, 40.dp), done: Boolean = false) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val ss = LocalSheetScale.current
-    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val pr by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pr) .9f else 1f, spring(.5f, 700f), label = "hb-s")
     Box(
-        Modifier.size(size.width * ss, size.height * ss).graphicsLayer { scaleX = sc; scaleY = sc }.clip(shape)
-            .background(if (done) cs.primary else cs.surfaceContainerHigh).clickable(src, null, enabled = enabled) { hap.tick(); onClick() },
+        Modifier.size(size.width * ss, size.height * ss).melar().clip(shape)
+            .background(if (done) cs.primary else cs.surfaceContainerHigh).clickable(remember { MutableInteractionSource() }, null, enabled = enabled) { hap.tick(); onClick() },
         Alignment.Center,
     ) {
         Ic(icon, tint = if (done) cs.onPrimary else if (enabled) cs.onSurface else cs.outline, size = sicon(if (done) 26f else 22f))
@@ -270,7 +267,7 @@ fun SwatchRow(cur: Int?, onPick: (Int?) -> Unit, none: Boolean = false, list: Li
                         val ic by animateFloatAsState(if (on) 1f else 0f, m.bounce(1), label = "si")
                         val bg = if (col == null) cs.surfaceContainerHighest else Color(col)
                         val fg = if (col == null) cs.onSurface else if (col == 0xFF141414.toInt()) Color.White else Color(0xFF111111)
-                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(r)).background(bg).then(if (border) Modifier.border(2.dp, cs.outlineVariant, RoundedCornerShape(r)) else Modifier)
+                        Box(Modifier.size(46.dp).melar().clip(RoundedCornerShape(r)).background(bg).then(if (border) Modifier.border(2.dp, cs.outlineVariant, RoundedCornerShape(r)) else Modifier)
                             .clickable { hap.tick(); onPick(col) }, Alignment.Center) {
                             Ic(if (col == null) Icons.Rounded.Block else Icons.Rounded.Check, Modifier.graphicsLayer { scaleX = ic; scaleY = ic }, tint = fg, size = 22.dp)
                         }
@@ -312,7 +309,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
 
 /** Judul sheet = label tombol dock yang membukanya (pasangan morph "title"). */
 internal fun inspLabel(sec: String) = when (sec) {
-    "xform" -> "Transform"; "text" -> "Text"; "style" -> "Style"; "anim" -> "Animate"; "shape" -> "Shape"; "shapeEdit" -> "Shape"; "animEdit" -> "Animate"
+    "xform" -> "Transform"; "text" -> "Text"; "style" -> "Style"; "anim" -> "Animate"; "shape" -> "Shape"; "shapeEdit" -> "Shape"; "animEdit" -> "Animate"; "styleEdit" -> "Style"
     "audio" -> "Audio"; "time" -> "Time"; "arrange" -> "Arrange"; else -> "Edit"
 }
 
@@ -352,7 +349,7 @@ internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () 
         MorphPart(sch, "seek", true, Modifier.fillMaxWidth().height(SheetDims.SEEK_H.dp).padding(horizontal = 24.dp)) { SeekBar(ed) }
         Box(Modifier.fillMaxWidth().height(SheetDims.PLAY_H.dp), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
         Box(Modifier.fillMaxWidth().height(SheetDims.TITLE_H.dp), Alignment.Center) {
-            MorphPart(sch, "title", true) { Text(title, fontSize = 22.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
+            MorphPart(sch, "title", true) { Text(title, fontSize = 20.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
         }
     }
 }
@@ -392,10 +389,8 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
 @Composable
 internal fun SheetPlay(ed: EditorState) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val m = LocalMotion.current
-    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val k by animateFloatAsState(if (pr) .84f else 1f, if (m.reduced) tween(80) else spring(.45f, 600f), label = "sp")
     val on = ed.playing
-    Box(Modifier.size(48.dp).graphicsLayer { scaleX = k; scaleY = k }.clip(CircleShape).clickable(src, null) { hap.click(); ed.toggle() }, Alignment.Center) {
+    Box(Modifier.size(44.dp).melar().clip(CircleShape).clickable(remember { MutableInteractionSource() }, null) { hap.click(); ed.toggle() }, Alignment.Center) {
         androidx.compose.animation.Crossfade(on, animationSpec = tween(if (m.reduced) 60 else 140), label = "sp-i") { pl ->
             Ic(if (pl) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tint = cs.onSurface, size = 34.dp)
         }
@@ -408,8 +403,7 @@ internal fun GhostBtn(icon: ImageVector, enabled: Boolean, onClick: () -> Unit) 
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pr by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pr) .84f else 1f, spring(.5f, 700f), label = "gb")
-    Box(Modifier.size(sdp(42f)).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).background(if (pr) cs.surfaceContainerHighest else Color.Transparent)
+    Box(Modifier.size(sdp(42f)).melar().clip(CircleShape).background(if (pr) cs.surfaceContainerHighest else Color.Transparent)
         .clickable(src, null, enabled = enabled) { hap.tick(); onClick() }, Alignment.Center) {
         Ic(icon, tint = if (enabled) cs.onSurface else cs.outline.copy(alpha = .6f), size = sicon(22f))
     }
@@ -858,6 +852,19 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             "shape" -> grouped(shapeStyleItems(ed, id, c))
             else -> NO_ITEMS
         }
+        "styleEdit" -> when (type) {
+            "text" -> {
+                val t = c.tx ?: return NO_ITEMS
+                val paint = if (iPaint < 0) emptyList() else ts.subList(iPaint, if (iAnim < iPaint) ts.size else iAnim).filter { it.key != "tpaint" }
+                val pill = RailItem("bg", "Pill", Icons.Rounded.Category) {
+                    Text("Pill background", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+                    RailToggle(t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
+                }
+                grouped(paint, if ((paintSel["$id#t"] ?: "fill") == "fill") listOf(pill) else emptyList())
+            }
+            "shape" -> grouped(shapeStyleItems(ed, id, c).filter { it.key != "paints" })
+            else -> NO_ITEMS
+        }
         "anim" -> if (iAnim < 0) NO_ITEMS else grouped(ts.subList(iAnim, if (iCurve < iAnim) ts.size else iCurve))
         "shape" -> {
             val sh = c.sh ?: return NO_ITEMS
@@ -920,6 +927,31 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
             }
         }
         return
+    }
+    // Style (teks & shape) = wizard: halaman induk memilih paint (Fill / Outline / Shadow, atau daftar fill + stroke), halaman anak = pengaturannya
+    if (section == "style" && (type == "text" || type == "shape")) {
+        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                StylePicker(ed, id) {
+                    ed.inspSel.remove("$id#insp#styleEdit")
+                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "styleEdit", false) })
+                }
+            }
+        }
+        return
+    }
+    if (section == "styleEdit") {
+        // paint yang sedang diedit hilang (Remove / outline dihapus / undo) = otomatis kembali ke daftar paint
+        val v = viewOf(c)
+        val opened = remember(id) { paintSel["$id#s"] }
+        val gone = if (type == "text") {
+            val w = paintSel["$id#t"] ?: "fill"; val e = v.tx?.ext
+            (w == "stroke" && e?.stroke == null) || (w == "shadow" && e?.shadow == null)
+        } else {
+            val x = v.sh?.ext
+            opened != null && x != null && x.fills.none { it.id == opened } && x.strokes.none { it.id == opened }
+        }
+        if (gone) { LaunchedEffect(Unit) { ed.back() }; return }
     }
     val animEdit = section == "animEdit"
     if (animEdit && animNow == "none") { LaunchedEffect(Unit) { ed.back() }; return }

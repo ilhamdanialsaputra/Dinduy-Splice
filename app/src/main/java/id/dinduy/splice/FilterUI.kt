@@ -94,27 +94,18 @@ internal object FilterThumbs {
 
 private fun presetIdOf(e: Effect?): String = if (e == null || e.ref.isEmpty()) "none" else e.ref.removePrefix(presetRef(""))
 
-/** Satu ubin filter: foto contoh + nama. Terpilih = sudut membulat (morph) + lencana centang yang meletup. */
+/** Satu ubin filter: foto contoh + nama. Terpilih = membulat penuh (lingkaran), tanpa lencana. Ditekan = melar, tetangganya menyingkir. */
 @Composable
 private fun FilterTile(id: String, label: String, selected: Boolean, mod: Modifier = Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val ctx = LocalContext.current
     val img by produceState(FilterThumbs.peek(id), id) { if (value == null) value = FilterThumbs.load(ctx, id) }
     val src = remember { MutableInteractionSource() }
     val pr by src.collectIsPressedAsState()
-    val r by animateDpAsState(if (pr) 12.dp else if (selected) 30.dp else 18.dp, spring(.55f, 480f), label = "ft-r")
-    val k by animateFloatAsState(if (selected) 1f else 0f, spring(.5f, 520f), label = "ft-k")
-    val press by animateFloatAsState(if (pr) .92f else 1f, spring(.5f, 700f), label = "ft-p")
-    Column(mod.width(sdp(78f)).clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(sdp(70f)).graphicsLayer { val s = press * (1f + .05f * k.coerceAtLeast(0f)); scaleX = s; scaleY = s }
-                .clip(RoundedCornerShape(r)).background(cs.surfaceContainerHigh),
-        ) {
+    val round = sdp(35f)
+    val r by animateDpAsState(if (pr && !selected) 12.dp else if (selected) round else 18.dp, spring(.7f, 520f), label = "ft-r")
+    Column(mod.width(sdp(78f)).melar().clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(sdp(70f)).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(cs.surfaceContainerHigh)) {
             img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            Box(
-                Modifier.align(Alignment.BottomEnd).padding(6.dp).size(22.dp).graphicsLayer { val q = k.coerceAtLeast(0f); scaleX = q; scaleY = q }
-                    .clip(CircleShape).background(cs.primary),
-                Alignment.Center,
-            ) { Ic(Icons.Rounded.Check, tint = cs.onPrimary, size = 16.dp) }
         }
         Text(
             label, Modifier.padding(top = 6.dp).fillMaxWidth(), fontSize = ssp(12f), fontWeight = FontWeight(if (selected) 800 else 600),

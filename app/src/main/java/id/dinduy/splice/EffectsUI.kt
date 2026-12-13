@@ -124,9 +124,9 @@ internal fun openEffect(ed: EditorState, id: String, eid: String) {
     ed.openChild(PanelSpec(.46f, fromDock = true, dp = SHEET_EFFECTS_DP, flat = true, morph = true) { EffectPage(ed, id, eid) })
 }
 
-/** Sheet anak: pilih jenis efek yang akan ditambahkan. */
+/** Sheet anak: pilih jenis efek yang akan ditambahkan. Selesai di sini kembali ke daftar efek (sheet induk), tidak menutup semuanya. */
 internal fun openEffectPicker(ed: EditorState, id: String) {
-    ed.openChild(PanelSpec(.46f, fromDock = true, dp = SHEET_EFFECTS_DP, flat = true, morph = true) { PickerPage(ed, id) })
+    ed.openChild(PanelSpec(.46f, fromDock = true, dp = SHEET_EFFECTS_DP, flat = true, morph = true, doneBack = true) { PickerPage(ed, id) })
 }
 
 /** Tambah efek [type] lalu langsung buka editornya. [fromChild]: dipanggil dari sheet pemilih, jadi kembali ke daftar dulu supaya Kembali dari editor jatuh ke daftar. */

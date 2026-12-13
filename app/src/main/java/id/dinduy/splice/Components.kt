@@ -62,10 +62,9 @@ fun MorphSurface(
 ) {
     val m = LocalMotion.current; val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
     val r by animateDpAsState(if (pr) pressed else rest, m.bounce(1), label = "r")
-    val sc by animateFloatAsState(if (pr) scale else 1f, m.bounce(1), label = "s")
     val col by animateColorAsState(color, tween(250), label = "c")
     val click = if (onClick != null || onLongClick != null) Modifier.combinedClickable(src, null, enabled, onClick = onClick ?: {}, onLongClick = onLongClick) else Modifier
-    Box(modifier.melar().graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(col).then(click), align, content = content)
+    Box(modifier.melar().clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(col).then(click), align, content = content)
 }
 
 enum class BK { Primary, Tonal, Pc, Out, On, Danger }
