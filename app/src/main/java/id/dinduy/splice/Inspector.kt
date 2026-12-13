@@ -312,7 +312,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
 
 /** Judul sheet = label tombol dock yang membukanya (pasangan morph "title"). */
 internal fun inspLabel(sec: String) = when (sec) {
-    "xform" -> "Transform"; "text" -> "Text"; "style" -> "Style"; "anim" -> "Animate"; "shape" -> "Shape"
+    "xform" -> "Transform"; "text" -> "Text"; "style" -> "Style"; "anim" -> "Animate"; "shape" -> "Shape"; "shapeEdit" -> "Shape"
     "audio" -> "Audio"; "time" -> "Time"; "arrange" -> "Arrange"; else -> "Edit"
 }
 
@@ -899,7 +899,19 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         LaunchedEffect(tf.value.text) { if (tf.value.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.value.text)) }; delay(600); ed.commit() } }
         LaunchedEffect(Unit) { if (focus && section == "text") { delay(500); ed.textEditId = id } }
     }
-    val (all, cuts) = inspItems(ed, id, c, type, section, tf, fr)
+    // Shape = wizard dua halaman: pilih bentuk lewat foto, lalu halaman edit (tanpa deretan bentuk lagi)
+    if (section == "shape") {
+        val cur = c.sh?.shape ?: return
+        ShapePicker(cur, Modifier.weight(1f).padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) { k ->
+            if (k != cur) { ed.modify(id) { pruneStyle(it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k))) }; ed.commit() }
+            ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "shapeEdit", false) })
+        }
+        return
+    }
+    val edit = section == "shapeEdit"
+    val (raw, rawCuts) = inspItems(ed, id, c, type, if (edit) "shape" else section, tf, fr)
+    val all = if (edit) raw.filter { it.key != "shape" } else raw
+    val cuts = if (edit) rawCuts.map { it - 1 } else rawCuts
     // pilihan chip diingat per bagian: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
     val ik = "$id#insp#$section"
     var selKey by remember(id, section) { mutableStateOf(ed.inspSel[ik] ?: if (section == "text" && focus) "text" else all.firstOrNull()?.key ?: "") }

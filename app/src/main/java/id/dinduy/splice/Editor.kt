@@ -2900,7 +2900,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                     }, label = "child") { sp ->
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).fillMaxWidth()) { sp.content() }
-                            if (!sp.page) SheetBar(sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { if (sp.parent != null) ed.back() else ed.closePanel() })
+                            if (!sp.page) SheetBar(sch, if (sp.parent != null) null else ({ ed.live(orig); ed.commit(); ed.closePanel() }), { ed.closePanel() }, { if (sp.parent != null) ed.back() else ed.closePanel() })
                         }
                     }
                 }
@@ -2912,13 +2912,16 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
 
 /** Bilah bawah sheet (gaya YouTube Create): "Batal" pil gelap di kiri, "Selesai" pil putih di kanan. Tingginya = SheetDims.BAR_H (+ bilah navigasi). */
 @Composable
-private fun SheetBar(sch: MorphChannel?, onCancel: (() -> Unit)?, onDone: () -> Unit) {
+private fun SheetBar(sch: MorphChannel?, onCancel: (() -> Unit)?, onClose: () -> Unit, onDone: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + navBottom()), horizontalArrangement = Arrangement.SpaceBetween) {
         if (onCancel == null) {
-            // sheet anak: hanya tombol kembali ke sheet induk
+            // sheet anak: Kembali ke sheet induk di kiri, Selesai (tutup semua sheet) di kanan
             Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHighest).clickable { hap.click(); onDone() }.padding(horizontal = 24.dp), Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Kembali", fontSize = 16.sp, fontWeight = FontWeight(700)) }
+            }
+            Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable { hap.confirm(); onClose() }.padding(horizontal = 30.dp), Alignment.Center) {
+                Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700))
             }
         } else {
         MorphFrame(sch, "dock", true, Modifier.height(48.dp), bg = { cs.surfaceContainerHighest }, radius = 24.dp) {

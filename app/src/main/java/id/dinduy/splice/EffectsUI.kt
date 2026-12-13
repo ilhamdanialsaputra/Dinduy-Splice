@@ -398,19 +398,30 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
     // segmen easing: key pertama di kanal ini yang nilainya berubah di sekitar playhead
     val seg = keys.firstNotNullOfOrNull { k -> segAt(c, k, ed.tc - c.start).takeIf { it >= 0 }?.let { k to it } }
     val line = when (ch) { "r" -> Color(0xFFE5484D); "g" -> Color(0xFF30A46C); "b" -> Color(0xFF3E8BFF); else -> cs.primary }
-    Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            CURVE_CHANNELS.forEach { k ->
-                Box(
-                    Modifier.width(44.dp).weight(1f).padding(vertical = 1.dp).clip(RoundedCornerShape(10.dp))
-                        .background(if (k == ch) cs.primary else cs.surfaceContainerHighest)
-                        .clickable { ed.hap.tick(); ch = k; ed.inspSel["$id#crv#${e.id}"] = k },
-                    Alignment.Center,
-                ) { Text(if (k == "m") "All" else k.uppercase(), color = if (k == ch) cs.onPrimary else cs.onSurface, fontSize = 12.sp, fontWeight = FontWeight(700)) }
+    // satu baris kontrol di atas (kanal + reset / easing / hapus), kurva memakai lebar penuh
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainerHighest).padding(3.dp)) {
+                CURVE_CHANNELS.forEach { k ->
+                    val tint = when (k) { "r" -> Color(0xFFE5484D); "g" -> Color(0xFF30A46C); "b" -> Color(0xFF3E8BFF); else -> cs.primary }
+                    Box(
+                        Modifier.width(42.dp).fillMaxHeight().clip(RoundedCornerShape(15.dp)).background(if (k == ch) tint else Color.Transparent)
+                            .clickable { ed.hap.tick(); ch = k; ed.inspSel["$id#crv#${e.id}"] = k },
+                        Alignment.Center,
+                    ) { Text(if (k == "m") "All" else k.uppercase(), color = if (k == ch) Color.White.takeIf { k != "m" } ?: cs.onPrimary else if (k == "m") cs.onSurface else tint, fontSize = 13.sp, fontWeight = FontWeight(750)) }
+                }
             }
+            Spacer(Modifier.weight(1f))
+            IBtn(Icons.Rounded.Refresh, {
+                val flat = List(CURVE_PTS) { it / (CURVE_PTS - 1.0) }
+                ed.editCurve(id, e.id, ch) { cl, t -> setCurveChannel(cl, e.id, ch, flat, flat, t) }
+                ed.hap.click(); ed.commit()
+            }, size = 36.dp)
+            if (seg != null) IBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, seg.first, seg.second) }, sel = true, size = 36.dp)
+            IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, size = 36.dp)
         }
         Canvas(
-            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh)
+            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHigh)
                 .pointerInput(id, e.id, ch) {
                     val pad = 10.dp.toPx()
                     var idx = -1
@@ -448,15 +459,6 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
             var prev = at(0f, curveAt(xs, ys, 0f))
             for (i in 1..64) { val next = at(i / 64f, curveAt(xs, ys, i / 64f)); drawLine(line, prev, next, 2.5.dp.toPx()); prev = next }
             for (i in 0 until CURVE_PTS) drawCircle(line, 5.dp.toPx(), at(xs[i], ys[i]))
-        }
-        Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            IBtn(Icons.Rounded.Refresh, {
-                val flat = List(CURVE_PTS) { it / (CURVE_PTS - 1.0) }
-                ed.editCurve(id, e.id, ch) { cl, t -> setCurveChannel(cl, e.id, ch, flat, flat, t) }
-                ed.hap.click(); ed.commit()
-            }, tonal = true, size = 40.dp * LocalSheetScale.current)
-            if (seg != null) IBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, seg.first, seg.second) }, sel = true, size = 40.dp * LocalSheetScale.current)
-            IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, tonal = true, size = 40.dp * LocalSheetScale.current)
         }
     }
 }
