@@ -2698,6 +2698,15 @@ private fun ToolRow(tools: @Composable RowScope.() -> Unit) {
 fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose.ui.geometry.Rect) -> Unit = {}, onPickMedia: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     SideEffect { ed.hap = hap; DockPress.panelOpen = { ed.panel != null } }
+    // Add media: langsung photo picker Android (seperti di beranda), tanpa halaman Add media
+    val pickMedia = rememberNewPicker { uris ->
+        ed.app.scope.launch {
+            Toasts.show("Importing…")
+            val got = ArrayList<Asset>()
+            for (u in uris) try { got += importUri(ed.app.ctx, u) } catch (e: Exception) { Toasts.show("Could not read that file") }
+            if (got.isNotEmpty()) ed.addAssets(got)
+        }
+    }
     BackHandler(enabled = ed.panel != null || ed.menu || ed.multiActive || ed.sel != null || ed.scope.isNotEmpty() || ed.rec != null) { ed.back() }
     // audio: pemilih file audio (salin ke app lalu jadi klip di playhead) + izin mikrofon untuk Record voice
     val ctx = LocalContext.current
@@ -2808,7 +2817,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                                 val dockCurve = if (curveOpen.value && kfId != null) {
                                     DockCurve({ curveOpen.value = false }, { hap.confirm(); resetCurves(ed, kfId) }, !ed.playing && !curvesAreDefault(ed, kfId))
                                 } else null
-                                Dock(ed, onPickMedia, onAudio, onRecord, dockCurve)
+                                Dock(ed, pickMedia, onAudio, onRecord, dockCurve)
                             }
                         }
                     },
