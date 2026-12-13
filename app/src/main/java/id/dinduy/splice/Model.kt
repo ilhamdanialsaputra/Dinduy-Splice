@@ -717,9 +717,11 @@ fun deepCopy(c: Clip): Clip = c.copy(id = uid("c"), children = c.children.map { 
 fun splitClip(p: Project, t: Double, selId: String?, scope: List<String> = emptyList()): Pair<Project, String>? {
     val rows = p.rowsAtOrNull(scope) ?: return null
     fun ok(c: Clip) = t > c.start + .1 && t < c.start + c.dur - .1
+    // HANYA klip yang dipilih (dicari lewat id di baris scope ini) dan hanya bila playhead di dalam rentangnya.
+    // Tidak ada fallback ke klip lain di bawah playhead: itulah yang dulu memotong klip panjang yang bukan pilihan.
+    if (selId == null) return null
     var fti = -1; var fci = -1
-    if (selId != null) for (ti in rows.indices) { val ci = rows[ti].clips.indexOfFirst { it.id == selId }; if (ci >= 0 && ok(rows[ti].clips[ci])) { fti = ti; fci = ci } }
-    if (fti < 0) for (ti in rows.indices) { val ci = rows[ti].clips.indexOfFirst { ok(it) }; if (ci >= 0) { fti = ti; fci = ci; break } }
+    for (ti in rows.indices) { val ci = rows[ti].clips.indexOfFirst { it.id == selId }; if (ci >= 0) { if (ok(rows[ti].clips[ci])) { fti = ti; fci = ci }; break } }
     if (fti < 0) return null
     val c = rows[fti].clips[fci]; val cut = t - c.start
     val lk = mutableMapOf<String, List<Kf>>(); val rk = mutableMapOf<String, List<Kf>>()

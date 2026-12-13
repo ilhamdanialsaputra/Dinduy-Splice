@@ -1,3 +1,33 @@
+# Split hanya klip terpilih, preview besar, bilah sheet anak, transisi sheet berbobot
+
+Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
+
+## Bug Split
+- `Model.kt` `splitClip`: dulu bila klip terpilih tidak berada di playhead, fungsi jatuh ke klip PERTAMA mana pun di bawah playhead (biasanya klip panjang lain) dan memotongnya. Sekarang HANYA klip terpilih, dan hanya bila playhead di dalam rentangnya; selain itu mengembalikan `null` (tidak ada yang berubah).
+- `Editor.kt`: `canSplit` (klip terpilih di scope ini + playhead di dalam rentang). Tombol Split di dock nonaktif (redup) bila tidak sah; `split()` juga menjaga sendiri dan menampilkan toast.
+
+## Preview besar
+- `Editor.kt`: `EditorState.stageBig`, tombol `StageZoomButton` (lingkaran kecil tonal, pojok kanan bawah stage; ikon Fullscreen <-> FullscreenExit bertukar sambil berputar).
+- Morph = satu pegas `zoom`: header menyusut sampai celah status bar dan naik keluar, kontrol bawah (timeline + dock) meluncur turun & memudar sambil tinggi wilayahnya menyusut ke tinggi transport mini, stage (`weight(1f)`) tumbuh mengisi ruang, kanvas ikut membesar tiap frame. Transport mini (`BigTransport`: Play/Pause + `MiniSeek` + waktu) naik belakangan.
+- Mode besar = menonton: sentuhan stage dimatikan, handle seleksi disembunyikan. Back menutup mode besar lebih dulu; membuka sheet apa pun otomatis keluar dari mode besar.
+- `StageView`: tekstur GL langsung dibuat setinggi layar supaya tidak di-resize tiap frame saat stage tumbuh.
+
+## Bilah sheet anak
+- `SheetBar`: `[<- Back] ........ [undo][redo]`. Back di kiri (tanpa kapsul), undo / redo di kanan. `UndoSlot` kini ikut menyempit ke lebar 0 saat tidak dibutuhkan (undo yang muncul menyorong redo dengan pegas), tetap kontekstual (undo setelah ada perubahan di sheet itu, redo setelah undo dipakai).
+
+## Transisi induk <-> anak
+- Sheet anak datang DI ATAS induk (z-index), hampir opak sejak awal, tumbuh dari .96; induk mundur ke belakang: geser 30%, mengecil .93 ke arah sisi yang ditinggalkan, memudar belakangan. Kembali = kebalikannya. Pegas lapis datang (.9 / 240) dan pergi (kritis / 300) dibedakan; ditambah gerak kedua (mengendap turun / tenggelam sedikit) lewat `transition.animateFloat`.
+- Tinggi sheet induk <-> anak yang berbeda kini meluncur dengan pegas (`mainA`), tidak loncat.
+
+## Animasi buka-tutup sheet
+- `SheetMorph.kt`: pasangan elemen meregang searah geraknya di tengah perjalanan (volume dijaga) lalu kembali; wadah kartu: tepi atas memimpin, tepi bawah menyusul (meregang lalu mengendap); `morphAside`: undo / redo dan breadcrumb idle MENYINGKIR (geser + mengecil + memudar) memberi ruang; `morphInAt` ikut tumbuh dari .94.
+- Pegas buka induk dibuat lebih berat (.8 / 172), tutup (.96 / 330).
+
+## File yang diubah
+`Model.kt`, `Editor.kt`, `SheetMorph.kt`.
+
+---
+
 # Undo / redo dinamis di sheet anak, thumbnail Blur sungguhan
 
 - `Editor.kt`: `histNet` (selisih langkah riwayat bersih). Di bilah sheet anak, **undo** baru muncul setelah ada perubahan di sheet itu, **redo** baru muncul setelah undo dipakai di sheet itu. Tombol membesar / mengecil dengan pegas; slotnya tetap 42dp sehingga "Back" selalu di tengah.

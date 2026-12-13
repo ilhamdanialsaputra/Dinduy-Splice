@@ -118,17 +118,24 @@ class MorphChannel {
             return
         }
         val cx = mlerp(ra.center.x, rb.center.x, q); val cy = mlerp(ra.center.y, rb.center.y, q)
+        // regang & susut alami: di tengah perjalanan elemen memanjang searah geraknya (volume dijaga: sumbu lain menyempit), lalu kembali ke bentuk akhir
+        val dx = rb.center.x - ra.center.x; val dy = rb.center.y - ra.center.y
+        val travel = kotlin.math.sqrt(dx * dx + dy * dy)
+        val amt = (travel / (260f * s.density)).coerceIn(0f, 1f) * .085f * kotlin.math.sin(Math.PI.toFloat() * q.coerceIn(0f, 1f))
+        val vertical = kotlin.math.abs(dy) >= kotlin.math.abs(dx)
+        val sx = if (vertical) 1f - amt * .55f else 1f + amt
+        val sy = if (vertical) 1f + amt else 1f - amt * .55f
         if (isB) {
             val k0 = min(ra.width / rb.width, ra.height / rb.height).coerceIn(.3f, 1.8f)
             val sc = mlerp(k0, 1f, q)
             s.translationX = cx - rb.center.x; s.translationY = cy - rb.center.y
-            s.scaleX = sc; s.scaleY = sc
+            s.scaleX = sc * sx; s.scaleY = sc * sy
             s.alpha = sstep(cfg.inA, cfg.inB, q)
         } else {
             val k1 = min(rb.width / ra.width, rb.height / ra.height).coerceIn(.3f, 1.8f)
             val sc = mlerp(1f, k1, q)
             s.translationX = cx - ra.center.x; s.translationY = cy - ra.center.y
-            s.scaleX = sc; s.scaleY = sc
+            s.scaleX = sc * sx; s.scaleY = sc * sy
             s.alpha = 1f - sstep(cfg.outA, cfg.outB, q)
         }
     }
@@ -156,9 +163,13 @@ class MorphChannel {
             if (!containerLive(key)) continue
             val ra = rectOf(pa) ?: continue; val pb = b[key]; val rb = rectOf(pb) ?: continue
             val q = pk(key); val t = q.coerceIn(0f, 1.12f)
-            val l = mlerp(ra.left, rb.left, t); val tp = mlerp(ra.top, rb.top, t)
+            // tepi atas memimpin (lebih dulu sampai) dan tepi bawah menyusul: wadah terasa meregang lalu mengendap, bukan kotak yang diskalakan.
+            // Saat menutup (progres turun) tepi atas turun lebih dulu dengan aturan yang sama.
+            val lead = (.075f * kotlin.math.sin(Math.PI.toFloat() * t.coerceIn(0f, 1f)))
+            val tl = t + lead; val tr = t - lead * .35f
+            val l = mlerp(ra.left, rb.left, t); val tp = mlerp(ra.top, rb.top, tl)
             val r = mlerp(ra.right, rb.right, t)
-            val bt = mlerp(ra.bottom, rb.bottom, t) + with(scope) { mlerp(pa.bleed.toPx(), (pb?.bleed ?: pa.bleed).toPx(), t.coerceIn(0f, 1f)) }
+            val bt = mlerp(ra.bottom, rb.bottom, tr) + with(scope) { mlerp(pa.bleed.toPx(), (pb?.bleed ?: pa.bleed).toPx(), t.coerceIn(0f, 1f)) }
             with(scope) {
                 val rad = mlerp(pa.radius.toPx(), (pb?.radius ?: pa.radius).toPx(), t.coerceIn(0f, 1f))
                 val ca = pa.bg!!.invoke()
@@ -233,8 +244,18 @@ fun MorphFrame(
 fun Modifier.morphOut(ch: MorphChannel?, from: Float = 0f, to: Float = .3f): Modifier =
     if (ch == null) this else graphicsLayer { alpha = 1f - sstep(from, to, ch.p()) }
 
+/**
+ * Komponen idle tanpa pasangan yang MENYINGKIR memberi ruang: bergeser ke arah ([dx], [dy]) (kelipatan 22dp) sambil mengecil sedikit dan memudar,
+ * jadi sheet yang tumbuh terasa mendorongnya pergi, bukan sekadar menutupinya.
+ */
+fun Modifier.morphAside(ch: MorphChannel?, dx: Float, dy: Float): Modifier = if (ch == null) this else graphicsLayer {
+    val q = sstep(0f, .5f, ch.p().coerceAtLeast(0f))
+    alpha = 1f - q; translationX = dx * q * 22f * density; translationY = dy * q * 22f * density
+    val k = 1f - .08f * q; scaleX = k; scaleY = k
+}
+
 /** Isi sisi tujuan tanpa pasangan: masuk setelah isi lama hilang; [i] menggeser jeda supaya bergiliran. */
 fun Modifier.morphInAt(ch: MorphChannel?, i: Int = 0): Modifier = if (ch == null) this else graphicsLayer {
     val d = .30f + i.coerceAtMost(6) * .05f; val q = sstep(d, d + .38f, ch.p())
-    alpha = q; translationY = (1f - q) * 14f * density
+    alpha = q; translationY = (1f - q) * 14f * density; val k = .94f + .06f * q; scaleX = k; scaleY = k
 }
