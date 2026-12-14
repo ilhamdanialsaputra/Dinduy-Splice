@@ -66,6 +66,8 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val efx: List<Effect> = emptyList(),
     /** blend mode (id dari BLEND_MODES, lihat Blend.kt). Klip / group dirender dulu, baru di-blend dengan isi di bawahnya. Proyek lama: "normal". */
     val bm: String = "normal",
+    /** reverse / freeze / kurva kecepatan (lihat TimeMap.kt). null = klip lama: sumber = inn + tl * speed. */
+    val tm: TimeSpec? = null,
 )
 /** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
 @Serializable data class Grp(
@@ -731,9 +733,12 @@ fun splitClip(p: Project, t: Double, selId: String?, scope: List<String> = empty
         lk[k] = arr.filter { it.t < cut - .001 } + Kf(r3(cut), v)
         rk[k] = listOf(Kf(0.0, v, eC)) + arr.filter { it.t > cut + .001 }.map { it.copy(t = r3(it.t - cut)) }
     }
-    val left = c.copy(dur = r3(cut), kf = lk, au = c.au.copy(fo = 0.0))
+    // inn kedua belahan sadar waktu: klip mundur (reverse) / berkurva menyambung tepat di sumber (lihat TimeMap.kt)
+    val isMed = c.type == "media"
+    val (leftInn, rightInn) = if (isMed) splitInns(c, cut) else (c.inn to (if (c.type == GROUP) c.inn + cut * c.speed else c.inn))
+    val left = c.copy(dur = r3(cut), inn = leftInn, kf = lk, au = c.au.copy(fo = 0.0))
     val base = if (c.type == GROUP) deepCopy(c) else c.copy(id = uid("c"))
-    val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = if (c.type == "media" || c.type == GROUP) c.inn + cut * c.speed else c.inn, kf = rk, au = c.au.copy(fi = 0.0))
+    val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = rightInn, kf = rk, au = c.au.copy(fi = 0.0))
     val nr = rows.mapIndexed { i, tk -> if (i != fti) tk else tk.copy(clips = tk.clips.flatMap { if (it.id == c.id) listOf(left, right) else listOf(it) }) }
     return p.withRowsAt(scope, nr) to right.id
 }
@@ -801,7 +806,7 @@ fun cAudio(a: Asset, start: Double): Clip = cMedia(a, start)
  */
 fun extractAudio(p: Project, id: String): Pair<Project, String>? {
     val f = p.find(id) ?: return null; val src = f.c; val m = src.m ?: return null
-    if (src.type != "media" || m.kind != "video" || m.path == null) return null
+    if (src.type != "media" || m.kind != "video" || m.path == null || src.isFrozen) return null
     val a = src.copy(
         id = uid("c"), name = src.name.ifBlank { "Clip" } + " · Audio", trans = null, base = Base(), ax = 0.0, ay = 0.0, hidden = false, locked = false,
         kf = src.kf.filterKeys { it == "v" }, au = src.au.copy(mute = false), fx = null, efx = emptyList(), bm = "normal",

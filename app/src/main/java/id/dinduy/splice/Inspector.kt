@@ -828,9 +828,10 @@ private fun speedItem(ed: EditorState, id: String): RailItem =
     RailItem("speed", "Speed", Icons.Rounded.Speed, slider = RailSlider({ ed.clipOf(id)?.speed ?: 1.0 }, .25, 4.0, .05, 1.0, { v ->
         val c = ed.clipOf(id) ?: return@RailSlider
         val f = ed.project.find(id); val next = f?.let { ed.project.rowsAt(it.path).getOrNull(it.ti)?.clips?.getOrNull(it.ci + 1) }
-        val used = c.dur * c.speed; val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
+        val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
         val sp = (v * 100).roundToInt() / 100.0
-        ed.modify(id) { it.copy(speed = sp, dur = r3(min(used / sp, lim))) }; ed.seekTo(ed.t)
+        // jendela sumber tetap, dur dihitung ulang dari profil waktu (kurva kecepatan ikut berskala)
+        ed.modify(id) { retime(it, sp, it.tm, lim) }; ed.seekTo(ed.t)
     }, { ed.commit() }, { "${ed.clipOf(id)?.speed ?: 1.0}x" })) {}
 
 private fun framingItem(ed: EditorState, id: String, c: Clip): RailItem? {
@@ -939,7 +940,13 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             val a = audioItems(ed, id, c, true)   // volume, pitch, kunci pitch, fade in, fade out, mute
             grouped(a.take(1), a.drop(1).take(2), a.drop(3).take(2), a.drop(5))
         }
-        "time" -> grouped(if (type == "text" || type == "shape") emptyList() else listOf(speedItem(ed, id)), mg("time"))
+        "time" -> when {
+            type == "text" || type == "shape" -> grouped(emptyList(), mg("time"))
+            c.isFrozen -> grouped(listOf(unfreezeItem(ed, id)), mg("time"))   // klip beku: hanya durasi + kembali jadi video
+            type == "media" -> grouped(listOf(speedItem(ed, id)), mg("time"),
+                listOf(reverseItem(ed, id)) + (if (c.m?.kind == "video") listOf(freezeItem(ed, id)) else emptyList()), listOf(rampItem(ed, id)))
+            else -> grouped(listOf(speedItem(ed, id)), mg("time"))
+        }
         "arrange" -> grouped(mg("layer", "vis", "lock"))
         else -> NO_ITEMS
     }
@@ -1012,6 +1019,8 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         if (wg.size >= 2) {
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
                 WizardHub(wg) { g ->
+                    // kartu Speed curve membuka grafiknya langsung (bukan rel berisi satu tombol)
+                    if (wizBase == "time" && g.items.firstOrNull()?.key == "ramp") { openSpeedCurve(ed, id, g.index); return@WizardHub }
                     ed.inspSel.remove("$id#insp#$wizBase#${g.index}")
                     ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "$wizBase#${g.index}", false, g.title) }.also { it.wizIdx = g.index })
                 }

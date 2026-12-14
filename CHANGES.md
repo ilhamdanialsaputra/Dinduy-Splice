@@ -1,3 +1,15 @@
+# Fase 3: Reverse, Freeze frame, Speed ramp (time remap)
+
+- **Satu fungsi waktu untuk semua (`TimeMap.kt`)**: `clipSrcAt(clip, tl)` = waktu lokal klip -> waktu sumber. Preview (`PvChain`), export, `renderFrame`, mixer audio, filmstrip, gelombang audio, split, trim, dan jendela group memakainya, jadi tidak ada jalur yang hasilnya berbeda. Field baru `Clip.tm` (`TimeSpec`: `rev`, `frz`, `ramp`); `tm == null` = klip lama, rumusnya persis seperti dulu (`inn + tl * speed`), proyek lama tidak berubah.
+- **Reverse**: tombol Reverse / Forward di dock (video dan audio) dan kartu "Reverse & freeze" di sheet Time. Jendela sumber tetap, arahnya berbalik, durasi tetap. Preview memaksa proxy all-intra untuk klip mundur (muncul di "Optimizing media") lalu mencari frame demi frame; export mencari frame tiap langkah (`ExpSource.advance(back = true)`). Audio dibalik lewat `RevPcm` (WSOLA tetap menjaga nada).
+- **Freeze frame**: tombol Freeze di dock (video). Klip dibelah di playhead, klip beku 2 dtk disisipkan di tengah, klip sesudahnya di baris itu bergeser (ripple). Di tepi klip (<= 0,1 dtk) klip beku disisipkan sebelum / sesudahnya. Klip beku mewarisi tampilan di detik itu (nilai keyframe dipanggang), efek, blend, mask / key / warp, senyap, panjangnya bebas diubah (trim kiri / kanan, slider Duration). Sheet Time klip beku punya tombol "Play as video from this frame".
+- **Speed ramp**: kartu "Speed curve" di sheet Time membuka grafik. X = isi klip (waktu sumber), Y = kecepatan 0,1x - 10x (skala log, 1x di tengah). Titik digeser bebas (magnet ke 1x + haptik), tambah di playhead, hapus, reset. Kurva halus (PCHIP monoton: tidak pernah meleset di luar titik tetangga, kecepatan selalu positif). Preset: Montage, Hero time, Bullet time, Flash in, Flash out. Durasi klip dihitung dari integral 1/kecepatan; klip sesudahnya terdorong. Titik kurva disimpan di koordinat sumber absolut, jadi split / trim tetap menyambung mulus.
+- **Audio ikut**: `mappedVoice` di `EngineAudio.kt`. Nada dijaga = WSOLA dengan posisi analisis mengikuti peta waktu (`Stretcher` kini menerima fungsi posisi); mode kaset = `MapSeq` (nada ikut kecepatan sesaat). Berlaku sama di preview dan export (satu mixer). Fallback ExoPlayer tidak mendukung mundur / kurva (klip itu senyap di jalur darurat).
+- Trim / split / duration / group-window sadar waktu: `headInn`, `tailInn`, `splitInns`, `windowInn`, `slackHead`, `slackTail`, `maxDurOf`. Label klip: " · reverse", " · curve", " · freeze".
+- Test: `TimeMapTest` (formula lama tidak berubah, reverse, ramp, split menyambung maju / mundur / berkurva, freeze tengah / tepi, JSON lama masih terbaca).
+
+---
+
 # Timeline ala app native: playhead kapsul, ruler polos, label klip diam, baris kontrol baru, duplikat mulus
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek): kirim log `e:` bila build gagal.

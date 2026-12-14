@@ -340,6 +340,9 @@ object ProxyStore {
         enqueue(ctx, path, true)
     }
 
+    /** Reverse: mundur frame demi frame butuh salinan all-intra (tiap frame = keyframe). Paksa proxy untuk media ini. */
+    fun needSeekable(ctx: Context, path: String) { requireProxy(ctx, path) }
+
     private fun enqueue(ctx: Context, path: String, boost: Boolean) {
         val f = File(path); if (!f.exists() || f.length() == 0L) return
         val d = dirOf(ctx)
@@ -396,6 +399,11 @@ object ProxyStore {
             request(ctx, it.path)
             val pr = it.pr
             if (it.c.m?.kind == "video" && pr != null && pr.heavy) { vids.add(it.path); reasons[it.path] = pr.reasons().joinToString(", ") }
+            // klip mundur (reverse) butuh proxy all-intra supaya preview bisa mencari tiap frame
+            else if (it.c.m?.kind == "video" && pr != null && pr.hasVideo && it.c.isReversed && lookup(it.path) == null) {
+                if (vids.add(it.path)) reasons[it.path] = "reverse playback needs a seekable copy"
+                requireProxy(ctx, it.path)
+            }
         }
         // beban gabungan: sapuan waktu atas klip video
         val vclips = items.filter { it.c.m?.kind == "video" && it.pr != null && it.pr.hasVideo }

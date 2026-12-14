@@ -249,6 +249,8 @@ internal fun DrawScope.drawWaveform(
     if (i1 <= i0) return
     val reach = 26f * dn
     val halfSpan = (pitch / pxPerSec * c.speed.toFloat() / 2f).toDouble()
+    val tmOn = c.tmOn   // reverse / kurva kecepatan: waktu sumber dan lebar sampel gelombang ikut peta waktu klip
+    val dtBar = (pitch / pxPerSec).toDouble()
 
     fun colorAt(x: Float): Color = if (x <= phx) played else idle
     fun silentRun(a: Int, b: Int) {   // bar a..b-1 hening
@@ -267,8 +269,9 @@ internal fun DrawScope.drawWaveform(
         if (tl > c.dur) break
         end = i + 1
         val xc = x0 + (i + .5f) * pitch
-        val srcT = c.inn + tl * c.speed
-        var a = peakAt(pk, srcT, halfSpan).pow(.7f)
+        val srcT = if (tmOn) clipSrcAt(c, tl.toDouble()) else c.inn + tl * c.speed
+        val hs = if (tmOn) abs(clipSrcAt(c, tl + dtBar / 2) - clipSrcAt(c, max(0.0, tl - dtBar / 2))) / 2.0 + 1e-4 else halfSpan
+        var a = peakAt(pk, srcT, hs).pow(.7f)
         if (live) a = (a * clipGain(c, tl.toDouble()).toFloat()).coerceIn(0f, 1f)
         if (a < WAVE_SILENT) { if (runStart < 0) runStart = i; continue }
         if (runStart >= 0) { silentRun(runStart, i); runStart = -1 }

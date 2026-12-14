@@ -74,6 +74,8 @@ import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
@@ -847,6 +849,41 @@ class EditorState(val app: AppState, first: Project) {
         splitFx = if (lid != null) SplitFx(lid, r.second) else null
         commit(); sel = ClipSel(r.second); hap.heavy()
     }
+    /** Freeze frame: tahan frame di playhead jadi klip beku (lihat freezeClipAt). */
+    val canFreeze: Boolean get() {
+        val c = selClip ?: return false
+        return c.type == "media" && c.m?.kind == "video" && !c.isFrozen && tc >= c.start - 1e-6 && tc <= c.start + c.dur + 1e-6
+    }
+    fun freeze() {
+        val id = (sel as? ClipSel)?.id
+        if (id == null || !canFreeze) { Toasts.show("Select a video clip and put the playhead on the frame to freeze"); hap.tick(); return }
+        if (project.isLockedId(id)) { lockedToast(); return }
+        val r = freezeClipAt(project, tc, id, scope)
+        if (r == null) { Toasts.show("This frame can't be frozen"); return }
+        project = r.first; commit(); sel = ClipSel(r.second); hap.heavy()
+        project.find(r.second)?.let { seekC(it.c.start + .05) }
+    }
+    /** Reverse: putar klip mundur. Jendela sumber sama, hanya arahnya berbalik. */
+    fun toggleReverse(id: String) {
+        val c = clipOf(id) ?: return
+        if (c.type != "media" || c.isFrozen || (c.m?.kind != "video" && c.m?.kind != "audio")) return
+        if (project.isLockedId(id)) { lockedToast(); return }
+        val on = !c.isReversed
+        project = reTimeClip(project, id) { setReverse(it, on) }
+        if (on && c.m?.kind == "video") c.m?.path?.let { ProxyStore.needSeekable(app.ctx.applicationContext, it) }
+        commit(); hap.click(); seekTo(t)
+    }
+    /** Pasang kurva kecepatan baru (titik kosong = hapus kurva). Panjang klip menyesuaikan; klip sesudahnya terdorong. */
+    fun setRamp(id: String, pts: List<RampPt>) {
+        if (project.isLockedId(id)) { lockedToast(); return }
+        project = reTimeClip(project, id) { withRamp(it, pts) }
+        seekTo(t)
+    }
+    fun enableRamp(id: String) {
+        if (project.isLockedId(id)) { lockedToast(); return }
+        project = reTimeClip(project, id) { if (it.hasRamp) it else rampFromConstant(it) }
+        commit()
+    }
     fun duplicate() {
         val s = sel
         if (s is ClipSel) { val r = dupClip(project, s.id, scope) ?: return; project = r.first; commit(); sel = ClipSel(r.second); hap.confirm(); revealObjects(listOf(r.second)); return }
@@ -1275,12 +1312,14 @@ class EditorState(val app: AppState, first: Project) {
     private var tFollow: List<Clip> = emptyList()
     /** key klip saat trim dimulai: trim kiri selalu menghitung ulang dari sini (tanpa akumulasi pembulatan) */
     private var tKf0: Map<String, List<Kf>> = emptyMap()
+    /** klip saat trim dimulai: batas sisa sumber dan jendela baru selalu dihitung dari sini (sadar reverse / kurva kecepatan, lihat TimeMap.kt) */
+    private var tC0: Clip? = null
     /** auto-scroll saat trim: waktu playhead saat mulai, posisi jari terakhir, dan apakah tepi sudah mentok (-1 bawah, +1 atas, 0 bebas) */
     private var tTc0 = 0.0; private var trDx = 0f; private var trPx = 0f; private var trW = 0f; private var trD = 1f
     private var trArmed = false; private var trOver = 0
     fun trimInit(id: String, side: Char) {
         if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
-        val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; trimSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf
+        val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; trimSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf; tC0 = f.c
         tTc0 = tc; trDx = 0f; trPx = 0f; trW = 0f; trArmed = false; trOver = 0
         val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tFollow = tr.clips.drop(f.ci + 1); hap.tick()
     }
@@ -1294,12 +1333,13 @@ class EditorState(val app: AppState, first: Project) {
         val dt = dxPx / (pps * d) + (tc - tTc0)
         if (tSide == 'r') {
             val sn = snapEdge(tStart + tDur + dt, c, tFollow); showSnap(sn.second); val nd = sn.first - tStart
-            val mx = if (c.type == "media") (c.m!!.srcDur - c.inn) / c.speed else 3600.0
+            val c0 = tC0
+            val mx = if (c.type == "media" && c0 != null) tDur + slackTail(c0) else if (c.type == "media") maxDurOf(c) else 3600.0
             // memanjang ke kanan TIDAK lagi berhenti di klip sebelah (mis. yang tersambung transisi): klip sesudahnya ikut terdorong.
             // Batas hanya sisa media (klip media); teks / shape bebas.
             val hi = max(.2, mx); val nd2 = r3(min(max(nd, .2), hi))
             trOver = if (nd > hi + 1e-6) 1 else if (nd < .2 - 1e-6) -1 else 0
-            modify(tId) { it.copy(dur = nd2) }
+            modify(tId) { if (c0 != null) it.copy(dur = nd2, inn = tailInn(c0, nd2)) else it.copy(dur = nd2) }
             pushFollow(tStart + nd2)
         } else {
             val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0
@@ -1309,14 +1349,15 @@ class EditorState(val app: AppState, first: Project) {
             showSnap(sn.second)
             val media = c.type == "media" || c.type == GROUP
             // batas kiri yang sebenarnya = sisa media di depan in-point (bukan tepi klip sebelumnya / 00:00)
-            val lo = if (media) min(tStart - tIn / c.speed, endF - .2) else Double.NEGATIVE_INFINITY; val hi = endF - .2
+            val h0 = tC0
+            val lo = if (media) min(tStart - (if (h0 != null) slackHead(h0) else tIn / c.speed), endF - .2) else Double.NEGATIVE_INFINITY; val hi = endF - .2
             val want = r3(min(max(sn.first, lo), hi))
             trOver = if (sn.first > hi + 1e-6) 1 else if (sn.first < lo - 1e-6) -1 else 0
             // Seperti CapCut: bila tepi kiri sudah mentok (00:00 atau klip sebelumnya) tapi media masih ada di depan (teks / shape: tanpa batas),
             // klip TETAP memanjang: awalnya diam di tepi itu dan sisa panjangnya mendorong klip ke belakang (ke kanan).
             // Key tersimpan dalam waktu LOKAL: digeser (startLama - want) supaya tetap menempel pada isi media yang sama.
             val ns2 = r3(if (joined) tStart else max(want, minS)); val nd2 = r3(endF - want)
-            modify(tId) { it.copy(start = ns2, dur = nd2, inn = if (media) max(0.0, tIn + (want - tStart) * it.speed) else it.inn, kf = shiftKf(tKf0, tStart - want)) }
+            modify(tId) { it.copy(start = ns2, dur = nd2, inn = if (media) (if (h0 != null && h0.type == "media") headInn(h0, want - tStart) else max(0.0, tIn + (want - tStart) * it.speed)) else it.inn, kf = shiftKf(tKf0, tStart - want)) }
             pushFollow(ns2 + nd2)
         }
         if (trOver != 0 && trOver != wasOver) hap.tick()
@@ -2005,7 +2046,8 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         // video: frame demi frame (tile = frame asli di waktu sumbernya; ikut zoom). Thumbnail tunggal di atas jadi alas selama frame belum siap.
         if (mr != null && mr.kind == "video" && mr.path != null) Canvas(Modifier.fillMaxSize()) {
             val viewL = ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff; val viewR = viewL + ed.tlWpx
-            drawFilmStrip(c.id, mr, c.inn, c.speed, -winOff.toFloat(), size.height, ed.pps * dn, 0f, size.width, viewL.toFloat(), viewR.toFloat())
+            drawFilmStrip(c.id, mr, c.inn, if (c.tmOn) clipAvgSpeed(c) else c.speed, -winOff.toFloat(), size.height, ed.pps * dn, 0f, size.width, viewL.toFloat(), viewR.toFloat(),
+                if (c.tmOn) ({ t0: Double -> clipSrcAt(c, t0.coerceIn(0.0, c.dur)) }) else null)
         }
         // klip audio: gelombang M3 Expressive (bar kapsul, hening = garis bergelombang, mengembung dekat playhead). Tinggi bar = gain nyata (volume + keyframe + fade + mute).
         val wavePath = if (c.isAudioOnly) mr?.path else null
@@ -2048,7 +2090,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         }
 
         val icon = when (c.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; GROUP -> Icons.Rounded.Layers; else -> if (mr?.kind == "image") Icons.Rounded.Image else if (c.isAudioOnly) AIcons.Wave else Icons.Rounded.Movie }
-        val label0 = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; GROUP -> c.name + " · " + c.leafCount(); else -> c.name + (if (c.speed != 1.0) " · ${c.speed}x" else "") + (if (c.hasSound && c.au.pit != 0.0) " · ${fmtSt(c.au.pit)}" else "") }
+        val label0 = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; GROUP -> c.name + " · " + c.leafCount(); else -> c.name + timeTag(c) + (if (c.speed != 1.0 && !c.hasRamp) " · ${c.speed}x" else "") + (if (c.hasSound && c.au.pit != 0.0) " · ${fmtSt(c.au.pit)}" else "") }
         val label = if (trimmingMe) label0 + " · " + fmtKfTime(c.dur) else label0
         // label klip: DIAM di awal klip (tidak ikut playhead). Teks / shape: ikon + nama langsung di badan klip; lainnya: pil kecil di atas thumbnail / gelombang.
         if (winOff == 0 && w >= 60.dp) ClipLabel(c, bad, if (bad) "Missing · $label" else label, icon, wPx, { hw })
@@ -2712,6 +2754,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     Spacer(Modifier.width(10.dp))
                                     if (!isAud) DockTool(Icons.Rounded.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
                                     DockTool(Icons.Rounded.ContentCut, "Split", enabled = ed.canSplit) { ed.split() }
+                                    if (isVid) DockTool(Icons.Rounded.AcUnit, "Freeze", enabled = ed.canFreeze) { ed.freeze() }
+                                    if (isVid || isAud) DockTool(Icons.Rounded.FastRewind, if (sc?.isReversed == true) "Forward" else "Reverse") { ed.selClip?.let { ed.toggleReverse(it.id) } }
                                     if (isTxt) {
                                         DockTool(Icons.Rounded.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
                                         DockTool(Icons.Rounded.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }

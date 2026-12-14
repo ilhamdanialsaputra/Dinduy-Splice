@@ -163,9 +163,15 @@ object AudioProxyBuilder {
 
 /* ---------------- PCM file reader ---------------- */
 
-internal class PcmFile(path: String) : Closeable {
+/** Sumber PCM acak (frame stereo s16): file biasa atau tampilan terbalik untuk reverse. */
+internal interface PcmSrc {
+    val frames: Long
+    fun read(pos: Long, dst: ShortArray, dOff: Int, n: Int): Int
+}
+
+internal class PcmFile(path: String) : Closeable, PcmSrc {
     private val raf = RandomAccessFile(path, "r")
-    val frames: Long = raf.length() / 4
+    override val frames: Long = raf.length() / 4
     private val buf = ByteArray(32768 * 4)
     private var cacheStart = -1L
     private var cacheN = 0
@@ -177,7 +183,7 @@ internal class PcmFile(path: String) : Closeable {
     }
 
     /** Baca hingga n frame mulai frame [pos] ke dst (interleaved, mulai indeks short dOff). Mengembalikan frame terbaca. */
-    fun read(pos: Long, dst: ShortArray, dOff: Int, n: Int): Int {
+    override fun read(pos: Long, dst: ShortArray, dOff: Int, n: Int): Int {
         if (pos < 0L || pos >= frames || n <= 0) return 0
         var done = 0; var p = pos
         while (done < n && p < frames) {
@@ -256,7 +262,73 @@ internal class Resampler(private val src: FrameSrc, private val ratio: Double) :
 
 /* ---------------- time-stretch WSOLA (pitch terjaga), sumber acak dari PcmFile ---------------- */
 
-internal class Stretcher(private val pcm: PcmFile, private val srcStart: Double, private val speed: Double) : FrameSrc {
+/** Tampilan TERBALIK dari sebuah PCM (reverse): frame ke-j tampilan = frame (frames-1-j) asli. Satu instance per suara (buffer sendiri). */
+internal class RevPcm(private val p: PcmFile) : PcmSrc {
+    override val frames: Long get() = p.frames
+    private var tmp = ShortArray(4096 * 2)
+    override fun read(pos: Long, dst: ShortArray, dOff: Int, n: Int): Int {
+        if (pos < 0L || pos >= frames || n <= 0) return 0
+        val cnt = min(n.toLong(), frames - pos).toInt()
+        if (tmp.size < cnt * 2) tmp = ShortArray(cnt * 2)
+        java.util.Arrays.fill(tmp, 0, cnt * 2, 0.toShort())
+        p.read(frames - pos - cnt, tmp, 0, cnt)
+        for (i in 0 until cnt) { val j = cnt - 1 - i; dst[dOff + 2 * i] = tmp[2 * j]; dst[dOff + 2 * i + 1] = tmp[2 * j + 1] }
+        return cnt
+    }
+}
+
+/**
+ * Gaya kaset dengan peta posisi bebas: frame keluaran o membaca sumber di posAt(o) (frame, boleh pecahan), interpolasi linear.
+ * Nada ikut kecepatan. Dipakai untuk kurva kecepatan tanpa kunci nada. Membaca satu rentang berurutan per blok, jadi aman untuk reverse.
+ */
+internal class MapSeq(private val pcm: PcmSrc, private val posAt: (Double) -> Double) : FrameSrc {
+    private var o = 0L
+    private var buf = ShortArray(4096)
+    override fun pull(dst: FloatArray, frames: Int) {
+        var done = 0
+        while (done < frames) {
+            val n = min(2048, frames - done)
+            val pa = posAt(o.toDouble()); val pb = posAt((o + n - 1).toDouble())
+            val lo = Math.floor(min(pa, pb)).toLong() - 1L
+            val hi = Math.ceil(max(pa, pb)).toLong() + 2L
+            val len = (hi - lo + 1L).coerceIn(2L, (1L shl 18)).toInt()
+            if (buf.size < len * 2) buf = ShortArray(len * 2)
+            java.util.Arrays.fill(buf, 0, len * 2, 0.toShort())
+            val s0 = max(0L, lo); val skip = (s0 - lo).toInt()
+            if (skip < len && s0 < pcm.frames) pcm.read(s0, buf, skip * 2, len - skip)
+            for (i in 0 until n) {
+                val p = posAt((o + i).toDouble()); val fi = Math.floor(p)
+                val fr = (p - fi).toFloat()
+                val k = (fi.toLong() - lo).toInt().coerceIn(0, len - 2)
+                val a0 = buf[k * 2].toFloat(); val a1 = buf[k * 2 + 1].toFloat()
+                dst[(done + i) * 2] = (a0 + (buf[k * 2 + 2] - a0) * fr) / 32768f
+                dst[(done + i) * 2 + 1] = (a1 + (buf[k * 2 + 3] - a1) * fr) / 32768f
+            }
+            o += n; done += n
+        }
+    }
+}
+
+/**
+ * Suara klip dengan peta waktu khusus (reverse / kurva kecepatan), mulai di waktu lokal klip tl0.
+ * Nada dijaga: WSOLA mengikuti peta waktu (posAt), lalu semiton lewat Resampler. Mode kaset: MapSeq (nada ikut kecepatan sesaat).
+ */
+internal fun mappedVoice(pcm: PcmFile, c: Clip, tl0: Double): FrameSrc {
+    val rev = c.isReversed
+    val view: PcmSrc = if (rev) RevPcm(pcm) else pcm
+    val tot = pcm.frames.toDouble()
+    fun vpos(tl: Double): Double { val s = clipSrcAt(c, tl).coerceAtLeast(0.0) * MIX_RATE; return if (rev) tot - s else s }
+    val semi = 2.0.pow(c.au.pit.coerceIn(-12.0, 12.0) / 12.0)
+    if (c.au.keep) {
+        val st = Stretcher(view) { o -> vpos(tl0 + o / semi / MIX_RATE) }
+        return if (abs(semi - 1.0) > 1e-4) Resampler(st, semi) else st
+    }
+    val p0 = vpos(tl0)
+    return MapSeq(view) { o -> p0 + semi * (vpos(tl0 + o / MIX_RATE) - p0) }
+}
+
+internal class Stretcher(private val pcm: PcmSrc, private val posAt: (Double) -> Double) : FrameSrc {
+    constructor(pcm: PcmSrc, srcStart: Double, speed: Double) : this(pcm, { o -> srcStart + o * speed })
     private companion object {
         const val N = 1024
         const val HS = 512
@@ -281,7 +353,7 @@ internal class Stretcher(private val pcm: PcmFile, private val srcStart: Double,
     }
 
     private fun produce() {
-        val a = srcStart + (k * HS + N / 2) * speed - N / 2
+        val a = posAt((k * HS + N / 2).toDouble()) - N / 2
         val an = Math.round(a)
         var s = an
         fetch(an - DELTA, N + 2 * DELTA, seg)
@@ -351,6 +423,7 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
             for (c in p.leafClips()) {
                 val m = c.m ?: continue
                 if (c.type != "media" || (m.kind != "video" && m.kind != "audio")) continue
+                if (c.isFrozen) { if (voices.isNotEmpty()) voices.remove(c.id); continue }   // klip beku (freeze frame) senyap
                 val gs = Math.round((c.start - startT) * MIX_RATE)
                 val ge = Math.round((c.start + c.dur - startT) * MIX_RATE)
                 if (ge <= g || gs >= g + frames) { if (voices.isNotEmpty()) voices.remove(c.id); continue }
@@ -359,7 +432,7 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
                 val e0 = min(frames.toLong(), ge - g).toInt()
                 val n = e0 - s0
                 if (n <= 0) continue
-                val sig = path + "|" + c.start + "|" + c.dur + "|" + c.inn + "|" + c.speed + "|" + c.au.pit + "|" + c.au.keep
+                val sig = path + "|" + c.start + "|" + c.dur + "|" + c.inn + "|" + c.speed + "|" + c.au.pit + "|" + c.au.keep + "|" + (c.tm?.hashCode() ?: 0)
                 var v = voices[c.id]
                 if (v == null || v.sig != sig) {
                     val pcm = pcmFor(path) ?: continue
@@ -368,6 +441,7 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
                     val pr = pitchRatio(c); val sp = c.speed
                     val needStretch = abs(sp / pr - 1.0) > 1e-4; val needResample = abs(pr - 1.0) > 1e-4
                     val src: FrameSrc? = when {
+                        c.tmOn -> mappedVoice(pcm, c, (g + s0 - gs).toDouble() / MIX_RATE)   // reverse / kurva kecepatan (peta waktu bebas)
                         !needStretch && !needResample -> null
                         needStretch && !needResample -> Stretcher(pcm, srcFrame, sp)
                         !needStretch -> Resampler(PcmSeq(pcm, Math.round(srcFrame)), pr)
@@ -622,7 +696,7 @@ internal class LegacyAudio(private val ctx: Context, private val clockOf: () -> 
     private fun srcMs(c: Clip, t: Double): Long {
         val tl = (t - c.start).coerceIn(0.0, max(0.0, c.dur))
         val sd = c.m?.srcDur ?: 0.0
-        return (min(sd, c.inn + tl * c.speed) * 1000).toLong()
+        return (min(sd, clipSrcAt(c, tl)) * 1000).toLong()
     }
 
     private fun checkAudio(path: String): Boolean {
@@ -640,6 +714,7 @@ internal class LegacyAudio(private val ctx: Context, private val clockOf: () -> 
         val m = c.m ?: return null
         val path = m.path ?: return null
         if (c.type != "media" || (m.kind != "video" && m.kind != "audio")) return null
+        if (c.tmOn) return null   // fallback ExoPlayer tidak bisa mundur / berkurva: klip itu senyap di jalur darurat
         if (!File(path).exists()) return null
         var ha = hasAudio[path]
         if (ha == null) { ha = checkAudio(path); hasAudio[path] = ha }

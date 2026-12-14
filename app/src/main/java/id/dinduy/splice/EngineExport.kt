@@ -163,9 +163,11 @@ private class ExpSource(val chain: PvChain, private val path: String, private va
     private fun shift() { hIdx[0] = hIdx[1]; hPts[0] = hPts[1]; hN-- }
 
     /** Pastikan tekstur memuat frame yang menutupi waktu sumber [want] (us). */
-    fun advance(want: Long) {
+    fun advance(want: Long, back: Boolean = false) {
         val c = codec!!; val tol = fd / 2
         if (!started) seek(want)
+        // mundur (reverse): setiap frame yang diminta lebih awal dari yang tampil = seek (ambang normal akan menahan frame sampai 3 langkah)
+        else if (back && shownPts != Long.MIN_VALUE && want < shownPts - tol) seek(want)
         else if ((shownPts != Long.MIN_VALUE && want < shownPts - fd * 2) || (frontier >= 0 && want - frontier > 1_500_000L)) seek(want)
         while (true) {
             fill(1)
@@ -559,7 +561,7 @@ private class ExportSession(
                 }
                 val sx: ExpSource = s ?: return null
                 sx.lastFrame = frameNo
-                sx.advance((chn.srcAt(curT) * 1_000_000.0).toLong())
+                sx.advance((chn.srcAt(curT) * 1_000_000.0).toLong(), chn.backAt(curT))
                 return sx
             }
             override fun isMissing(l: Layer): Boolean { val m = l.c.m; val pth = m?.path; return if (pth != null) pth in bad else (m != null && m.kind != "sample") }

@@ -239,7 +239,7 @@ object FilmStrip {
  * @param clipL/R  batas kiri/kanan klip di canvas (px)
  * @param visL/R   batas yang terlihat di canvas (px); hanya tile di irisan ini yang digambar / diminta
  */
-internal fun DrawScope.drawFilmStrip(owner: String, m: MediaRef, inn: Double, speed: Double, x0: Float, th: Float, pxPerSec: Float, clipL: Float, clipR: Float, visL: Float, visR: Float) {
+internal fun DrawScope.drawFilmStrip(owner: String, m: MediaRef, inn: Double, speed: Double, x0: Float, th: Float, pxPerSec: Float, clipL: Float, clipR: Float, visL: Float, visR: Float, srcOf: ((Double) -> Double)? = null) {
     FilmStrip.version.intValue   // baca state: frame baru siap -> gambar ulang
     val path = m.path ?: return
     if (pxPerSec <= 0f || th <= 1f) return
@@ -259,7 +259,8 @@ internal fun DrawScope.drawFilmStrip(owner: String, m: MediaRef, inn: Double, sp
     clipRect(lo, 0f, hi, th) {
         for (i in i0 until i1) {
             val xl = x0 + i * tw; val cx = xl + tw / 2f
-            val srcT = (inn + ((cx - x0) / pxPerSec) * spd).coerceIn(0.0, srcMax)
+            val tlx = ((cx - x0) / pxPerSec).toDouble()
+            val srcT = (if (srcOf != null) srcOf(tlx) else inn + tlx * spd).coerceIn(0.0, srcMax)
             val ms = FilmStrip.bucketMs(srcT, step)
             wants.add(abs(cx - mid) to FilmStrip.Want(path, ms, m.w, m.h, (step * 500.0).toLong()))
             val bmp = FilmStrip.get(path, ms, gap) ?: continue

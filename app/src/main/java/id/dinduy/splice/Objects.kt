@@ -29,7 +29,7 @@ private fun collectLeafRows(rows: List<Track>, offset: Double, lo: Double, hi: D
                 if (e - s <= 1e-6) continue
                 val d = s - aS
                 val same = d <= 1e-9 && abs(e - aE) < 1e-9 && offset == 0.0 && hh == c.hidden && ll == c.locked
-                mine.add(if (same) c else c.copy(start = s, dur = e - s, inn = if (c.type == "media") c.inn + d * c.speed else c.inn,
+                mine.add(if (same) c else c.copy(start = s, dur = e - s, inn = if (c.type == "media") windowInn(c, d, e - s) else c.inn,
                     kf = if (d > 1e-9) shiftKf(c.kf, -d) else c.kf, hidden = hh, locked = ll))
             }
         }
@@ -186,10 +186,10 @@ fun setAnchor(c: Clip, ax: Double, ay: Double, tl: Double): Clip {
 fun setClipDuration(p: Project, id: String, d: Double): Project {
     val f = p.find(id) ?: return p; val c = f.c
     val follow = p.rowsAt(f.path).getOrNull(f.ti)?.clips?.drop(f.ci + 1) ?: emptyList()
-    val mx = if (c.type == "media") (c.m!!.srcDur - c.inn) / c.speed else 3600.0
+    val mx = maxDurOf(c)
     val nd = r3(d.coerceAtLeast(.2).coerceAtMost(max(.2, mx)))
     val starts = rippleStarts(follow, c.start + c.dur, c.start + nd)
-    var out = p.mapClip(id) { it.copy(dur = nd) }
+    var out = p.mapClip(id) { withTailDur(it, nd) }
     follow.forEachIndexed { i, o -> out = out.mapClip(o.id) { it.copy(start = starts[i]) } }
     return out
 }
@@ -315,7 +315,7 @@ fun ungroup(p: Project, gid: String, scope: List<String> = emptyList()): Pair<Pr
             if (e - s <= 1e-6) continue
             val d = s - aS
             val trimmed = c.copy(start = r3(s), dur = r3(e - s), trans = null,
-                inn = if (c.type == "media" || c.type == GROUP) c.inn + d * c.speed else c.inn, kf = if (d > 1e-9) shiftKf(c.kf, -d) else c.kf)
+                inn = if (c.type == "media") windowInn(c, d, r3(e - s)) else if (c.type == GROUP) c.inn + d * c.speed else c.inn, kf = if (d > 1e-9) shiftKf(c.kf, -d) else c.kf)
             // efek group diwariskan ke tiap anak; key efek group tidak ikut memicu sampling transform
             val plain = g.copy(kf = g.kf.filterKeys { !isEfxKey(it) }, efx = emptyList())
             val shift = trimmed.start - g.start

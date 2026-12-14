@@ -35,7 +35,7 @@ import kotlin.math.*
 
 /* ================= Sumber video: decoder per layer ================= */
 
-internal class PvSeg(val s: Double, val e: Double, val inn: Double, val speed: Double, val srcDur: Double)
+internal class PvSeg(val s: Double, val e: Double, val c: Clip, val srcDur: Double)
 
 /** Rangkaian klip bersambung (hasil split) dari file yang sama: satu decoder, tanpa seek di sambungan. */
 internal class PvChain(val head: String, val path: String, val segs: Array<PvSeg>) {
@@ -46,7 +46,13 @@ internal class PvChain(val head: String, val path: String, val segs: Array<PvSeg
         var sg = segs[0]
         for (g in segs) { if (t >= g.s) sg = g else break }
         val tl = (t - sg.s).coerceIn(0.0, max(0.0, sg.e - sg.s))
-        return min(sg.srcDur, sg.inn + tl * sg.speed)
+        return min(sg.srcDur, clipSrcAt(sg.c, tl))
+    }
+    /** Klip di waktu t diputar MUNDUR (reverse): decoder / export harus mencari frame tiap langkah, bukan maju. */
+    fun backAt(t: Double): Boolean {
+        var sg = segs[0]
+        for (g in segs) { if (t >= g.s) sg = g else break }
+        return sg.c.isReversed
     }
 }
 
@@ -59,7 +65,7 @@ internal fun buildChains(p: Project): HashMap<String, PvChain> {
                 val m0 = cur[0].m
                 val path = m0?.path
                 if (m0 != null && path != null) {
-                    val segs = Array(cur.size) { i -> val c = cur[i]; PvSeg(c.start, c.start + c.dur, c.inn, c.speed, c.m?.srcDur ?: 0.0) }
+                    val segs = Array(cur.size) { i -> val c = cur[i]; PvSeg(c.start, c.start + c.dur, c, c.m?.srcDur ?: 0.0) }
                     val ch = PvChain(cur[0].id, path, segs)
                     ch.mw = m0.w; ch.mh = m0.h
                     for (c in cur) out[c.id] = ch
@@ -75,8 +81,8 @@ internal fun buildChains(p: Project): HashMap<String, PvChain> {
                 val prev = cur[cur.size - 1]
                 val tt = c.trans
                 val cont = prev.m?.path == m.path && abs(prev.start + prev.dur - c.start) < 0.02 &&
-                    (tt == null || tt.type == "none") && abs(prev.speed - c.speed) < 1e-6 &&
-                    abs((prev.inn + prev.dur * prev.speed) - c.inn) < 0.02
+                    (tt == null || tt.type == "none") && abs(prev.speed - c.speed) < 1e-6 && prev.tm == c.tm &&
+                    abs(clipSrcAt(prev, prev.dur) - clipSrcAt(c, 0.0)) < 0.02
                 if (!cont) flush()
             }
             cur.add(c)
@@ -190,8 +196,12 @@ internal class HwSource(private val eng: PreviewEngine, chain: PvChain, private 
             val hIdx = IntArray(3); val hPts = LongArray(3); var hN = 0
             var inEos = false; var outEos = false; var started = false; var afterSeek = true
             var presentedPts = -1L; var frontier = -1L; var lastDq = -1L; var idle = 0
+            var prevWant = Long.MIN_VALUE
             while (alive) {
                 val want = wantUs()
+                // mundur (reverse): tiap frame = seek ke frame itu (proxy all-intra), cukup satu sampel per seek
+                val stepBack = prevWant != Long.MIN_VALUE && want < prevWant
+                prevWant = want
                 var busy = false
                 if (!started || (!afterSeek && presentedPts >= 0 && want < presentedPts - fd / 2 - 1) ||
                     (!outEos && frontier >= 0 && want - frontier > 1_000_000L)) {
@@ -202,7 +212,8 @@ internal class HwSource(private val eng: PreviewEngine, chain: PvChain, private 
                     presentedPts = -1L; frontier = -1L; lastDq = -1L; busy = true
                 }
                 var fed = 0
-                while (!inEos && fed < 3) {
+                val feedMax = if (stepBack || afterSeek && presentedPts < 0 && chain.backAt(if (eng.clock.running) eng.clock.now() else eng.pausedT)) 1 else 3
+                while (!inEos && fed < feedMax) {
                     val ii = c.dequeueInputBuffer(0); if (ii < 0) break
                     val b = c.getInputBuffer(ii)
                     val n = if (b != null) e.readSampleData(b, 0) else -1

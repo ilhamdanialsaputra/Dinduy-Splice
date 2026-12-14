@@ -45,7 +45,7 @@ private val WIZ_TITLES = mapOf(
     "x" to "Position & size", "r" to "Rotate & skew", "o" to "Opacity", "ax" to "Anchor point", "pivx" to "Pivot point",
     "ts" to "Size & font", "align" to "Layout", "curve" to "Curve on a path",
     "v" to "Volume", "pitch" to "Pitch", "fin" to "Fade in & out", "mute" to "Sound on / off",
-    "speed" to "Speed", "time" to "Duration",
+    "speed" to "Speed", "time" to "Duration", "reverse" to "Reverse & freeze", "ramp" to "Speed curve", "unfreeze" to "Frozen frame",
     "layer" to "Layer & visibility", "name" to "Name",
 )
 

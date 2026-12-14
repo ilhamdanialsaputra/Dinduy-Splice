@@ -223,12 +223,12 @@ internal fun AnchorPane(ed: EditorState, id: String) {
 @Composable
 internal fun DurationPane(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
-    val mx = if (c.type == "media") ((c.m!!.srcDur - c.inn) / c.speed).coerceIn(.2, 3600.0) else 600.0
+    val mx = if (c.type == "media") maxDurOf(c).coerceIn(.2, 3600.0) else 600.0
     DialPanel("Duration", Icons.Rounded.Timer, fmtKfTime(c.dur), c.dur.coerceIn(.2, mx), .2, max(.4, mx), .1, null, { ed.setDuration(id, it) }, { ed.commit() })
 }
 
 internal fun manageItems(ed: EditorState, id: String, c: Clip?): List<RailItem> {
-    val mx = if (c != null && c.type == "media") ((c.m!!.srcDur - c.inn) / c.speed).coerceIn(.2, 3600.0) else 600.0
+    val mx = if (c != null && c.type == "media") maxDurOf(c).coerceIn(.2, 3600.0) else 600.0
     if (c != null && c.isAudioOnly) return listOf(
         RailItem("time", "Time", Icons.Rounded.Timer, slider = RailSlider({ (ed.clipOf(id)?.dur ?: .2).coerceIn(.2, mx) }, .2, max(.4, mx), .1, null,
             { v -> ed.setDuration(id, v) }, { ed.commit() }, { fmtKfTime(ed.clipOf(id)?.dur ?: .2) })) {},

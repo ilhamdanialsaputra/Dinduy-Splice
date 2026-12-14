@@ -170,7 +170,7 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
             }
             var q = anchorFold(c, propsAt(c, tl))
             for (k in parents.indices.reversed()) { val (g, gp) = parents[k]; q = composeGroupP(g, gp, q) }
-            val src = c.m?.let { min(it.srcDur, c.inn + tl * c.speed) } ?: 0.0
+            val src = c.m?.let { min(it.srcDur, clipSrcAt(c, tl)) } ?: 0.0
             ctx.out.add(Layer(c, q.x, q.y, q.s, q.r, q.o, dx, dy, dr, sm, clip, 0, tl, src,
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,

@@ -101,3 +101,11 @@
 - [x] Dock klip: Edit diganti Transform / Text / Style / Animate / Shape / Audio / Time / Arrange (sesuai tipe klip); group & multi: Transform + Arrange. Animasi morph dock -> sheet tidak berubah.
 - [x] Effects: daftar kartu efek (urutkan dengan tekan-lama + geser, mata nyala/mati), tiap efek & pemilih jenis efek = sheet anak; Add effect = alur 2 langkah (pilih jenis -> editor).
 - [ ] Belum dibuild; cek di perangkat (lihat CHANGES.md bagian terakhir).
+
+## Update: Fase 3 waktu (reverse, freeze frame, speed ramp)
+
+- [x] Reverse video dan audio (dock + kartu Time), proxy all-intra otomatis, export mundur
+- [x] Freeze frame (klip beku 2 dtk di playhead, ripple, tampilan diwarisi)
+- [x] Speed ramp: grafik kecepatan, titik digeser, kurva halus, preset montage / hero / bullet / flash in / flash out
+- [x] Audio ikut kurva (WSOLA) dan durasi klip menyesuaikan
+- Belum diuji build / device. Fallback ExoPlayer: klip mundur / berkurva senyap.
