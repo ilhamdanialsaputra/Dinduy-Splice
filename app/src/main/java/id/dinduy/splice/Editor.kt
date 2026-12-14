@@ -168,8 +168,9 @@ import kotlin.math.*
  * ===================================================================================== */
 
 val RT = 36.dp   // tinggi ruler + jarak ke baris pertama
-val RH = 60.dp   // tinggi baris (52 clip + 8 jarak)
-val CH = 52.dp   // tinggi clip
+/** Tinggi klip & baris mengikuti ukuran preview (lihat [TlMetrics]): 52 normal, 64 saat preview kecil (lega), 30 saat preview besar (rapat). */
+val CH: androidx.compose.ui.unit.Dp get() = (52f + 12f * TlMetrics.tall - 22f * TlMetrics.compact).dp
+val RH: androidx.compose.ui.unit.Dp get() = CH + (8f + 2f * TlMetrics.tall - 2f * TlMetrics.compact).dp
 
 sealed interface Sel { val id: String }
 data class ClipSel(override val id: String) : Sel
@@ -213,7 +214,20 @@ class EditorState(val app: AppState, first: Project) {
     var t by mutableDoubleStateOf(0.0); private set
     var playing by mutableStateOf(false); private set
     /** Preview diperbesar (hampir selayar penuh): kontrol idle & header menyingkir, stage tumbuh, transport mini muncul. */
-    var stageBig by mutableStateOf(false)
+    var stageBig: Boolean
+        get() = pvLvl == 2
+        set(v) { pvLvl = if (v) 2 else 0 }
+    /** Pegangan preview (PreviewHandle.kt). Tingkat = target akhir (-1 kecil, 0 normal, 1 besar, 2 penuh); pv = posisi hidup (-1..1) saat tanpa sheet. */
+    var pvLvl by mutableIntStateOf(0)
+    var pv by mutableFloatStateOf(0f)
+    /** padanan untuk sheet: tingkat -1 memanjang, 0 normal, 1 menggepeng; sv = posisi hidup */
+    var svLvl by mutableIntStateOf(0)
+    var sv by mutableFloatStateOf(0f)
+    var pvDrag by mutableStateOf(false)
+    var pvTick by mutableIntStateOf(0)
+    var pvVel = 0f
+    val pvGeo = PvGeo()
+    var pvCtx: PvCtx = PvCtx.NONE
     var sel by mutableStateOf<Sel?>(null)
     /** id klip yang sedang di-inspeksi. Selama non-null, stage & timeline hanya boleh menyentuh klip ini (fokus). */
     var lockId by mutableStateOf<String?>(null)
@@ -255,7 +269,9 @@ class EditorState(val app: AppState, first: Project) {
 
     var panel by mutableStateOf<PanelSpec?>(null)
     val subs = mutableStateListOf<SubSpec>()
-    var panelBig by mutableStateOf(false)
+    var panelBig: Boolean
+        get() = svLvl < 0
+        set(v) { svLvl = if (v) -1 else 0 }
     var tlWpx by mutableIntStateOf(1080)
     var panelDragDp by mutableStateOf<Float?>(null)
     /** lebar (dp) capsule clip di dock; dipakai sheet supaya bisa mengembang (morph) tepat dari capsule itu */
@@ -867,14 +883,14 @@ class EditorState(val app: AppState, first: Project) {
     fun rename(n: String) { project = project.copy(name = n.trim().ifBlank { "Untitled" }); commit() }
 
     /* ---------- panel ---------- */
-    fun openPanel(spec: PanelSpec) { stageBig = false; if (panel != null) closePanel(); if (playing) pause(); menu = false; panelBig = false; panelDragDp = null; panel = spec }
+    fun openPanel(spec: PanelSpec) { stageBig = false; if (panel != null) closePanel(); if (playing) pause(); menu = false; svLvl = 0; sv = 0f; panelDragDp = null; panel = spec }
     /** tutup seluruh rantai sheet (anak lalu induk) */
     fun closePanel() { var p: PanelSpec? = panel ?: return; while (subs.isNotEmpty()) subs.removeAt(subs.lastIndex).onClose(); panel = null; panelDragDp = null; while (p != null) { p.onClose(); p = p.parent } }
     /** buka sheet anak di atas sheet sekarang; induk tidak ditutup */
     fun openChild(spec: PanelSpec) {
         val p = panel ?: return openPanel(spec)
         while (subs.isNotEmpty()) panelBack()
-        stageBig = false; if (playing) pause(); menu = false; panelBig = false; panelDragDp = null
+        stageBig = false; if (playing) pause(); menu = false; panelDragDp = null
         spec.parent = p; spec.parentLock = lockId; panel = spec
     }
     private fun popChild() { val c = panel ?: return; val p = c.parent ?: return; if (playing) pause(); panel = p; panelDragDp = null; c.onClose(); lockId = c.parentLock }
@@ -1091,7 +1107,7 @@ class EditorState(val app: AppState, first: Project) {
             tr.clips.forEach { c ->
                 val x0 = xOf(c.start); val x1 = xOf(c.start + c.dur)
                 if (x < x0 || x > x1) return@forEach
-                if (y >= top + (CH.value - 28f) * d) {
+                if (y >= top + max(CH.value - 28f, CH.value * .46f) * d) {
                     // key TERDEKAT ke jari yang menang, dengan jangkauan kecil (12dp): zoom-in / pinch di dekat key tidak lagi "tertelan" hitbox-nya
                     var bestKt = Double.NaN; var bestD = 12f * d
                     for (kt in kfTimesVisible(c)) { val kx = x0 + (x1 - x0) * (kt / c.dur).toFloat(); val dd = abs(x - kx); if (dd <= bestD) { bestD = dd; bestKt = kt } }
@@ -1926,7 +1942,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         else if (wasDragging) { wasDragging = false; tilt.snapTo((ed.dragVel * .22f).coerceIn(-5f, 5f)); ed.dragVel = 0f; tilt.animateTo(0f, spring<Float>(.7f, 320f)) }
     }
     val kfs = remember(c.kf, c.dur) { kfTimesVisible(c) }
-    Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(winOff, 0) }.width(w).height(CH).graphicsLayer {
+    Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(winOff, 0) }.width(w).rowH().graphicsLayer {
         val dg = ed.drag; val s = ed.settle; val mine = dg != null && dg.id == c.id
         var tx = 0f; var ty = 0f
         if (mine) { tx = dg!!.ox; ty = dg.oy }
@@ -1968,7 +1984,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             Canvas(Modifier.fillMaxSize()) {
                 val k = ed.pps * dn; val phx = (ed.tc * ed.pps * dn - leftPx - winOff).toFloat()
                 val viewL = (ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff).toFloat(); val viewR = viewL + ed.tlWpx
-                val top = 13.dp.toPx(); val hh = 36.dp.toPx()
+                val top = size.height * .25f; val hh = size.height * .69f
                 if (pk != null) drawWaveform(pk, c, k, -winOff.toFloat(), top, hh, viewL, viewR, phx, wIdle, wPlayed, wAccent, live = true)
                 else drawWaveSkeleton(c, k, -winOff.toFloat(), top, hh, viewL, viewR, wIdle)
             }
@@ -1978,7 +1994,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         // ---- kapsul group: mini-bar anak di dalam kapsul (baris relatif, posisi relatif ke jendela group) ----
         if (c.type == GROUP) {
             val barC = cs.onSurface
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(.1f, .5f, TlMetrics.compact) }) {
                 val k = ed.pps * dn; val nR = c.children.size.coerceAtMost(4); val bh = 5.dp.toPx(); val gp = 3.dp.toPx()
                 val y0 = size.height - 8.dp.toPx() - nR * (bh + gp) + gp
                 for (ri in 0 until nR) for (ch in c.children[ri].clips) {
@@ -2007,7 +2023,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
                 val pl = mea.measure(cs0.copy(maxWidth = (wPx - 12 * dn).roundToInt().coerceAtLeast(0)))
                 val sticky = (ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff).toInt().coerceIn(0, max(0, (wPx - pl.width - 12 * dn).toInt()))
                 layout(pl.width, pl.height) { pl.place(sticky + 6.dp.roundToPx(), 6.dp.roundToPx()) }
-            }.height(20.dp).clip(RoundedCornerShape(10.dp)).background(cs.inverseSurface).padding(horizontal = 8.dp),
+            }.graphicsLayer { val k = 1f - .2f * TlMetrics.compact; scaleX = k; scaleY = k; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }.height(20.dp).clip(RoundedCornerShape(10.dp)).background(cs.inverseSurface).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Ic(if (bad) Icons.Rounded.Warning else icon, tint = cs.inverseOnSurface, size = 13.dp)
             if (c.locked) Ic(Icons.Rounded.Lock, tint = cs.inverseOnSurface, size = 12.dp)
@@ -2022,15 +2038,16 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
                 val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed((60 * dn).roundToInt(), (28 * dn).roundToInt()))
                 val viewR = (ed.tc * ed.pps * dn + ed.tlWpx / 2.0 - leftPx - winOff).toFloat()
                 val px = (min(wPx.toFloat(), viewR) - 8 * dn - pl.width).roundToInt().coerceAtLeast(0)
-                layout(pl.width, pl.height) { pl.place(px, (12 * dn).roundToInt()) }
+                layout(pl.width, pl.height) { pl.place(px, ((CH.toPx() - pl.height) / 2f).roundToInt().coerceAtLeast(0)) }
             }.graphicsLayer { scaleX = openA; scaleY = openA }.clip(RoundedCornerShape(14.dp)).background(cs.primary), Alignment.Center) {
             Text("Open", color = cs.onPrimary, fontSize = 12.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
         }
 
         // ---- titik keyframe: permata yang morph jadi cookie saat playhead lewat, terangkat + berhalo saat di-drag ----
         val kc = if (selected) cs.tertiary else cs.primary; val kRing = cs.surface; val kCore = cs.surface
-        Canvas(Modifier.fillMaxSize()) {
-            val r = kdS.toPx(); val cy = size.height - 14.dp.toPx(); val reach = 22.dp.toPx()
+        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(.3f, .8f, TlMetrics.compact) }) {
+            val ks = (size.height / 52.dp.toPx()).coerceIn(.6f, 1.2f)
+            val r = kdS.toPx() * ks; val cy = size.height - 14.dp.toPx() * ks; val reach = 22.dp.toPx()
             val phx = (ed.tc * ed.pps * dn - leftPx - winOff).toFloat(); val u = ed.kd
             val xs = ArrayList<Float>(kfs.size)
             for (kt in kfs) { if (kt < 0 || kt > c.dur) continue; val x = (kt / c.dur).toFloat() * fullPx - winOff; if (x < -30f || x > size.width + 30f) continue; xs.add(x) }
@@ -2072,6 +2089,13 @@ private class CutShape(val r: Dp, val p: Float, val cutRight: Boolean) : android
 }
 
 private class CRef(val ti: Int, val ci: Int, val tr: Track, val c: Clip)
+
+/** Tinggi klip dibaca di fase layout (bukan komposisi): pegangan preview mengubah [CH] tiap frame tanpa merekomposisi klip. */
+private fun Modifier.rowH(): Modifier = this.layout { m, c ->
+    val h = CH.roundToPx()
+    val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+    layout(p.width, h) { p.place(0, 0) }
+}
 
 /** Satu klip di timeline: posisi (waktu & baris) beranimasi pegas, kecuali saat di-trim / baru dilepas dari drag. */
 @Composable
@@ -2195,6 +2219,12 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         hold.text = fmtLabel(sl.start, ed.project.fps); hold.abs = sl.start; hold.row = when (sl) { is Free -> sl.ti; is Swap -> sl.ti; is NewRow -> sl.at }
     }
     SideEffect { ed.dens = d }
+    // ukuran baris berubah (pegangan preview): baris yang sama tetap di atas (skala sy), dan gulir vertikal tidak pernah melewati ujung
+    LaunchedEffect(ed) {
+        var prev = RH.value
+        snapshotFlow { RH.value }.collect { n -> if (prev > 0f && n > 0f) ed.sy = ed.sy * (n / prev); prev = n }
+    }
+    LaunchedEffect(ed, d) { snapshotFlow { ed.maxSyPx(d) }.collect { mx -> if (ed.sy > mx) ed.sy = mx } }
     // morph masuk/keluar group: SATU progres pegas (0 -> 1), dibuat ulang tiap animasi baru supaya tidak ada frame basi
     val sa = ed.scopeAnim
     val prog = remember(sa) { Animatable(0f) }
@@ -2416,7 +2446,7 @@ private fun JoinChip(ed: EditorState, c: Clip, selected: Boolean, x: () -> Float
     val bg by animateColorAsState(if (selected) cs.tertiary else if (has) cs.primary else cs.surfaceContainerHighest, tween(220), label = "jbg")
     val fg = if (selected) cs.onTertiary else if (has) cs.onPrimary else cs.onSurfaceVariant
     val name = TRANS.firstOrNull { it.first == tr?.type }?.second ?: ""
-    Box(Modifier.zIndex(.5f).offset { IntOffset((x() * ed.pps * density).roundToInt() - (wdt.toPx() / 2f).roundToInt(), ((RT.value + row() * RH.value + 13) * density - ed.sy).roundToInt()) }
+    Box(Modifier.zIndex(.5f).offset { IntOffset((x() * ed.pps * density).roundToInt() - (wdt.toPx() / 2f).roundToInt(), ((RT.value + row() * RH.value + (CH.value - 26f) / 2f) * density - ed.sy).roundToInt()) }
         .graphicsLayer { scaleX = sc; scaleY = sc }.size(wdt, 26.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg), Alignment.Center) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Ic(if (has) Icons.Rounded.Animation else Icons.Rounded.Add, tint = fg, size = 16.dp)
@@ -2800,26 +2830,41 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
     val onAudio: () -> Unit = { audioPick.launch(arrayOf("audio/*")) }
     val onRecord: () -> Unit = { if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) ed.startRec() else micPerm.launch(Manifest.permission.RECORD_AUDIO) }
     BackHandler(enabled = ed.gateShow) { ed.cancelGate() }
-    BackHandler(enabled = ed.stageBig && ed.panel == null) { ed.stageBig = false }
+    BackHandler(enabled = ed.pvLvl != 0 && ed.panel == null) { ed.stageBig = false }
     val view = androidx.compose.ui.platform.LocalView.current
     val sh = LocalConfiguration.current.screenHeightDp; val dnS = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawRect(cs.surface, alpha = MorphHub.surfaceAlpha()) }) {
         val H = maxHeight; val topH = statusTop() + 52.dp
         // progres perbesar preview: 0 = editor normal, 1 = preview besar (satu pegas berbobot menggerakkan header, stage, kontrol bawah, dan transport mini)
-        val zoom = remember { Animatable(0f) }
-        LaunchedEffect(ed.stageBig) { zoom.animateTo(if (ed.stageBig) 1f else 0f, if (m.reduced) tween(180) else if (ed.stageBig) spring<Float>(.9f, 360f, .0005f) else spring<Float>(.92f, 420f, .0005f)) }
+        // pv (preview: -1 kecil .. 1 penuh) dan sv (sheet: -1 memanjang .. 1 menggepeng) = posisi hidup pegangan. Jari menulis langsung; saat dilepas
+        // pegas membawanya ke tingkat tujuan dengan kecepatan lempar jari. Semua layout membaca nilai ini di fase layout / gambar.
+        val pvA = remember { Animatable(0f) }; val svA = remember { Animatable(0f) }
+        LaunchedEffect(ed.pvLvl, ed.pvTick, ed.pvDrag) {
+            if (ed.pvDrag) return@LaunchedEffect
+            pvA.snapTo(ed.pv)
+            val tg = pvOfLevel(ed.pvLvl)
+            pvA.animateTo(tg, if (m.reduced) tween(180) else spring<Float>(.84f, 380f, .0005f), if (ed.panel == null) ed.pvVel else 0f) { ed.pv = value }
+            ed.pv = tg
+        }
+        LaunchedEffect(ed.svLvl, ed.pvTick, ed.pvDrag) {
+            if (ed.pvDrag) return@LaunchedEffect
+            svA.snapTo(ed.sv)
+            val tg = ed.svLvl.toFloat()
+            svA.animateTo(tg, if (m.reduced) tween(180) else spring<Float>(.86f, 400f, .0005f), if (ed.panel != null) ed.pvVel else 0f) { ed.sv = value }
+            ed.sv = tg
+        }
+        SideEffect { TlMetrics.src = ed }
+        val zoom: () -> Float = { ed.pv.coerceIn(0f, 1f) }
         val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
         val stTop = statusTop()
-        val zoomOn by remember { derivedStateOf { zoom.value > .01f } }
-        val miniH = 92.dp + navBottom()
         Column(Modifier.fillMaxSize()) {
             // transisi dari New project: top bar turun, wadah stage menunggu wadah morph tiba
             // header: saat preview membesar, tingginya menyusut sampai tinggal celah status bar & isinya naik keluar (stage mengambil ruangnya)
             Box(Modifier.layout { mea, c ->
-                val pl = mea.measure(c); val z = zoom.value.coerceIn(0f, 1f); val keep = stTop.roundToPx().coerceAtMost(pl.height)
+                val pl = mea.measure(c); val z = zoom(); val keep = stTop.roundToPx().coerceAtMost(pl.height)
                 val h = (pl.height + (keep - pl.height) * z).roundToInt()
                 layout(pl.width, h) { pl.place(0, h - pl.height) }
-            }.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.05f, .6f, e) * (1f - sstep(0f, .5f, zoom.value)); translationY = -(1f - e) * 56.dp.toPx() }) { EditorTop(ed, onBack) }
+            }.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.05f, .6f, e) * (1f - sstep(0f, .5f, zoom())); translationY = -(1f - e) * 56.dp.toPx() }) { EditorTop(ed, onBack) }
             Box(Modifier.weight(1f).heightIn(min = 72.dp).fillMaxWidth()) {
                 StageView(ed, Modifier.fillMaxSize().graphicsLayer { alpha = MorphHub.stageBoxAlpha() }.onGloballyPositioned { lc ->
                     val b = lc.boundsInRoot(); val pr = ed.project; val g = stageGeo(pr, b.width, b.height, stagePad(dnS))
@@ -2832,8 +2877,10 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 })
                 // mode besar = hanya menonton: sentuhan di stage tidak mengubah seleksi / objek
                 if (ed.stageBig) Box(Modifier.matchParentSize().deadTouch(true))
-                if (ed.panel == null) StageZoomButton(ed, { zoom.value }, Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).graphicsLayer { alpha = MorphHub.stageBoxAlpha() * (1f - sstep(0f, .6f, reveal.value)) })
+                if (ed.panel == null) StageZoomButton(ed, zoom, Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).graphicsLayer { alpha = MorphHub.stageBoxAlpha() * (1f - sstep(0f, .6f, reveal.value)) * (1f - sstep(0f, .5f, -ed.pv)) })
             }
+            // pegangan kecil di batas preview / kontrol bawah: tarik = ubah ukuran preview, atau (bila sheet terbuka) panjang sheet
+            PreviewHandle(ed, { reveal.value <= .01f || reveal.value >= .98f }, Modifier.graphicsLayer { alpha = MorphHub.stageBoxAlpha() })
             // progres pindah halaman di dalam sheet morph (inspektur -> Motion curve): 0 = halaman utama, 1 = sub-halaman
             val sub = remember { Animatable(0f).apply { updateBounds(0f, 1.2f) } }
             val sheetCh = remember { MorphChannel().also { it.p = { reveal.value } } }
@@ -2869,18 +2916,23 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 min(want, limDp)
             } else 0f
             val full = H.value - topH.value - 88f
-            val live = ed.panelDragDp ?: if (ed.panelBig) full else normal
+            val live = normal
             val keep = remember { FloatArray(1) }
             if (ed.panel != null) keep[0] = live
             // tinggi sheet: saat PERTAMA terbuka langsung dipasang di tinggi tujuan (sheet naik utuh, tidak memuai);
             // spring tinggi hanya dipakai untuk pindah sheet / normal<->full saat sheet sudah terbuka
             val hA = remember { Animatable(0f) }
             val tgt = if (ed.panel != null) live else keep[0]
-            LaunchedEffect(tgt, ed.panelDragDp != null, ed.panel != null) {
+            LaunchedEffect(tgt, ed.panel != null) {
                 if (ed.panel == null) return@LaunchedEffect
-                if (!ready[0] || ed.panelDragDp != null) { hA.snapTo(tgt); ready[0] = true } else hA.animateTo(tgt, androidx.compose.animation.core.spring(.9f, 520f, .05f))
+                if (!ready[0]) { hA.snapTo(tgt); ready[0] = true } else hA.animateTo(tgt, androidx.compose.animation.core.spring(.9f, 520f, .05f))
             }
-            val sheetH: () -> Float = { ed.panelDragDp ?: if (ready[0]) hA.value else tgt }
+            // tinggi dasar (meluncur saat pindah sheet) lalu dibentuk oleh sv: menggepeng ke ~60% (min 160dp) / memanjang sampai `full`
+            val nmCmp = (live * .6f).coerceAtLeast(160f).coerceAtMost(live)
+            val sheetH: () -> Float = {
+                val b = if (ready[0]) hA.value else tgt; val v = ed.sv
+                if (v >= 0f) b + (min(nmCmp, b) - b) * v else b + (max(full, b) - b) * (-v)
+            }
             // ---- tinggi untuk sheet morph: halaman utama & sub-halaman (curva) punya tinggi tetap sendiri ----
             // sheet bertinggi tetap (spec.dp) tidak boleh terpotong: kanvas yang mengecil, boleh sampai 72dp di layar pendek
             val mainDpT = if (spec != null) spec.dp?.let { min(it + navDp, H.value - topH.value - 72f) } ?: min(H.value * spec.frac, limDp) else 0f
@@ -2888,29 +2940,38 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             val settled by remember { derivedStateOf { reveal.value >= .98f } }
             val mainA = remember { Animatable(mainDpT) }
             LaunchedEffect(mainDpT, settled) { if (settled && ed.panel != null && mainDpT > 0f) mainA.animateTo(mainDpT, spring<Float>(.9f, 460f, .01f)) else mainA.snapTo(mainDpT) }
-            val mainDp = if (!settled || spec == null) mainDpT else mainA.value
+            val mainBase = if (!settled || spec == null) mainDpT else mainA.value
+            // pegangan: sheet alat (spec.dp) bisa menggepeng (header memadat, lihat SheetDims.COMPACT_SAVE) dan memanjang; sheet lain hanya memanjang
+            val fullLim = H.value - topH.value - 88f
+            val saveDp = if (spec?.dp != null) SheetDims.COMPACT_SAVE else 0f
+            val extDp = if (spec == null) 0f else if (spec.dp != null) min(130f, fullLim - mainBase).coerceAtLeast(0f) else (fullLim - mainBase).coerceIn(0f, 200f)
+            val mainDp: () -> Float = { val v = ed.sv.coerceIn(-1.2f, 1.2f); mainBase + if (v >= 0f) -saveDp * v else -extDp * v }
             val subHold = remember { FloatArray(1) { .62f } }
             if (subFrac != null) subHold[0] = subFrac
             val subDp = min(H.value * subHold[0], limDp)
+            val idleGeo = remember(ed) { PvCtx(ed.pvGeo::disp, ed.pvGeo::inv, PV_STOPS, PV_LVLS) }
+            SideEffect {
+                ed.pvCtx = if (ed.panel == null) idleGeo
+                else if (isMorph) sheetCtx(if (ed.subs.isEmpty()) saveDp * dnS else 0f, if (ed.subs.isEmpty()) extDp * dnS else 0f, false)
+                else sheetCtx((normal - nmCmp).coerceAtLeast(0f) * dnS, (full - normal).coerceAtLeast(0f) * dnS, true)
+            }
             SideEffect { view.keepScreenOn = ed.playing || ExportBus.state.value is ExportState.Run }
             val tlIdle: () -> Color = { cs.timelinePanel(ed.scope.isNotEmpty()) }
-            // bawah: kontrol idle meluncur turun & memudar, tinggi wilayah menyusut ke tinggi transport mini; transport mini naik dan muncul bergiliran
+            // bawah: IdleStack menyusun baris kontrol, breadcrumb, timeline, dock, dan transport mini dari ukuran preview (pv); lihat PreviewHandle.kt
+            val tl0Dp = (sh * .27f).coerceIn(150f, 232f) + 8f
+            val tlCDp = 122f
+            val tlExtraDp = ((H.value - 560f) * .5f).coerceIn(40f, 150f)
             Box {
-            Box(Modifier.layout { mea, c ->
-                val pl = mea.measure(c); val z = zoom.value.coerceIn(0f, 1f); val mini = miniH.roundToPx()
-                val h = (pl.height + (mini - pl.height) * z).roundToInt().coerceAtLeast(0)
-                layout(pl.width, h) { pl.placeWithLayer(0, 0) { alpha = 1f - sstep(0f, .42f, z); translationY = z * 36.dp.toPx() } }
-            }) {
             CompositionLocalProvider(LocalSheetMorph provides sheetCh) {
                 SheetRegion(reveal, sheetCh, isMorph, !idleGone, spec != null, ed.panel == null,
-                    targetDp = { if (isMorph) mainDp + (subDp - mainDp) * sub.value.coerceIn(0f, 1.2f) else sheetH() },
-                    panelDp = { if (isMorph) max(mainDp, subDp) else sheetH() },
+                    targetDp = { if (isMorph) mainDp() + (subDp - mainDp()) * sub.value.coerceIn(0f, 1.2f) else sheetH() },
+                    panelDp = { if (isMorph) max(mainDp(), subDp) else sheetH() },
                     idle = {
-                        Column {
-                            val curveOpen = remember { mutableStateOf(false) }
-                            val kfId = (ed.sel as? ClipSel)?.id?.takeIf { ed.clipOf(it) != null }
-                            val tlBgA by animateColorAsState(cs.surface, tween(380), label = "tlbg2")   // timeline tanpa bingkai: warna latar halaman
-                            Column {
+                        val curveOpen = remember { mutableStateOf(false) }
+                        val kfId = (ed.sel as? ClipSel)?.id?.takeIf { ed.clipOf(it) != null }
+                        val tlBgA by animateColorAsState(cs.surface, tween(380), label = "tlbg2")   // timeline tanpa bingkai: warna latar halaman
+                        IdleStack(ed, tl0Dp, tlCDp, tlExtraDp,
+                            controls = {
                                 Box(Modifier.fillMaxWidth().graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)) {
                                     // badge timer <-> tombol keyframe (belah ketupat) + tombol kurva yang membelah dari situ
                                     KfBadge(ed, kfId, curveOpen, sheetCh, Modifier.align(Alignment.CenterStart))
@@ -2920,20 +2981,26 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                                         IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo)
                                     }
                                 }
-                                Box(Modifier.morphAside(sheetCh, 0f, -1f)) { Breadcrumb(ed) }
-                                // timeline = WADAH yang berubah bentuk jadi wadah sheet (MorphFrame "tl"), atau jadi daftar kurva
-                                TimelineHost(ed, kfId, curveOpen, sheetCh, tlBgA, Modifier.padding(top = 8.dp).fillMaxWidth().height((sh * .27f).coerceIn(150f, 232f).dp)) {
+                            },
+                            crumb = { Box(Modifier.morphAside(sheetCh, 0f, -1f)) { Breadcrumb(ed) } },
+                            timeline = {
+                                // timeline = WADAH yang berubah bentuk jadi wadah sheet (MorphFrame "tl"), atau jadi daftar kurva.
+                                // Tingginya dari IdleStack; saat preview besar (pv > .55) tidak menerima sentuhan lagi.
+                                val tlDead by remember { derivedStateOf { ed.pv > .55f } }
+                                TimelineHost(ed, kfId, curveOpen, sheetCh, tlBgA, Modifier.padding(top = 8.dp).fillMaxSize().deadTouch(tlDead)) {
                                     Timeline(ed, Modifier.graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e); translationY = (1f - e) * 100.dp.toPx() }.fillMaxSize())
                                 }
-                            }
-                            Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) {
-                                // daftar kurva aktif: dock berubah jadi Back + Reset curves
-                                val dockCurve = if (curveOpen.value && kfId != null) {
-                                    DockCurve({ curveOpen.value = false }, { hap.confirm(); resetCurves(ed, kfId) }, !ed.playing && !curvesAreDefault(ed, kfId))
-                                } else null
-                                Dock(ed, pickMedia, onAudio, onRecord, dockCurve)
-                            }
-                        }
+                            },
+                            dock = {
+                                Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) {
+                                    // daftar kurva aktif: dock berubah jadi Back + Reset curves
+                                    val dockCurve = if (curveOpen.value && kfId != null) {
+                                        DockCurve({ curveOpen.value = false }, { hap.confirm(); resetCurves(ed, kfId) }, !ed.playing && !curvesAreDefault(ed, kfId))
+                                    } else null
+                                    Dock(ed, pickMedia, onAudio, onRecord, dockCurve)
+                                }
+                            },
+                            transport = { BigTransport(ed) })
                     },
                     sheet = {
                         if (spec != null) {
@@ -2942,9 +3009,6 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                         }
                     })
             }
-            }
-            if (ed.stageBig) Box(Modifier.matchParentSize().deadTouch(true))
-            if (zoomOn || ed.stageBig) BigTransport(ed, { zoom.value }, Modifier.align(Alignment.BottomCenter))
             }
         }
         PreparingPill(ed, Modifier.align(Alignment.TopCenter).padding(top = statusTop() + 62.dp))
@@ -3005,9 +3069,10 @@ private fun SheetRegion(
  *  - Halaman utama dan sub-halaman (Motion curve) berukuran tetap & menempel di dasar; perpindahan di antaranya memakai kanal `sub`.
  */
 @Composable
-private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, mainDp: Float, subDp: Float) {
+private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, mainDp: () -> Float, subDp: Float) {
     val cs = MaterialTheme.colorScheme
     val sch = LocalSheetMorph.current; val mo = LocalMotion.current
+    val pvLocal = remember(ed) { { ed.sv } }
     val subCh = remember { MorphChannel().also { it.p = { sub.value } } }
     val holder = remember { arrayOfNulls<SubSpec>(1) }
     val cur = ed.subs.lastOrNull(); if (cur != null) holder[0] = cur
@@ -3017,8 +3082,8 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
     val showSub by remember { derivedStateOf { ed.subs.isNotEmpty() || sub.value > .001f } }
     MorphFrame(sch, "tl", true, Modifier.fillMaxSize(), bg = { cs.surface }, radius = 32.dp, bleed = 40.dp) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { subCh.region = it }.drawBehind { subCh.drawContainers(this) }) {
-            CompositionLocalProvider(LocalSubMorph provides (if (spec.page) null else subCh)) {
-                if (showMain) Box(Modifier.fillMaxWidth().height(mainDp.dp).align(Alignment.BottomStart)) {
+            CompositionLocalProvider(LocalSubMorph provides (if (spec.page) null else subCh), LocalSheetPv provides pvLocal) {
+                if (showMain) Box(Modifier.fillMaxWidth().fixedH(mainDp).align(Alignment.BottomStart)) {
                     // induk <-> anak = MORPH, bukan geser. Dua lapis ditumpuk di tempat yang sama dan satu progres `pc` (0 = induk, 1 = anak, atau sebaliknya saat kembali):
                     //  - seekbar & tombol play ada di kedua halaman pada posisi sama: tidak bergerak (salinan sisi asal disembunyikan, `pageShared`)
                     //  - judul bertukar di tempat; bilah bawah memudar bergantian
@@ -3064,6 +3129,13 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
     }
 }
 
+/** Tinggi tetap (dp) yang dibaca di fase layout: sheet memanjang / menggepeng tiap frame tanpa merekomposisi isinya. */
+private fun Modifier.fixedH(dp: () -> Float): Modifier = this.layout { m, c ->
+    val h = (dp() * density).roundToInt().coerceAtLeast(0)
+    val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+    layout(p.width, h) { p.place(0, 0) }
+}
+
 /* ================= preview besar ================= */
 
 /** Tombol perbesar / perkecil preview: lingkaran kecil tonal di pojok kanan bawah stage. Dua ikon panah saling bertukar (memutar & membesar-mengecil) mengikuti progres [zoom]. */
@@ -3079,52 +3151,16 @@ private fun StageZoomButton(ed: EditorState, zoom: () -> Float, modifier: Modifi
     }
 }
 
-/** Transport mini di mode preview besar: Play/Pause + slider timeline + penunjuk waktu. Naik dari bawah dan muncul setelah stage hampir selesai tumbuh. */
+/** Transport mini di mode preview penuh: Play/Pause + overview proyek (balok klip, bisa digeser) + penunjuk waktu. Muncul dari dasar saat preview membesar (lihat IdleStack). */
 @Composable
-private fun BigTransport(ed: EditorState, zoom: () -> Float, modifier: Modifier = Modifier) {
+private fun BigTransport(ed: EditorState, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    Row(modifier.fillMaxWidth().graphicsLayer {
-        val q = sstep(.4f, .95f, zoom().coerceIn(0f, 1f)); alpha = q; translationY = (1f - q) * 44.dp.toPx(); val k = .94f + .06f * q; scaleX = k; scaleY = k
-    }.padding(start = 8.dp, end = 18.dp, top = 8.dp, bottom = 8.dp + navBottom()), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(start = 8.dp, end = 18.dp, top = 10.dp, bottom = 10.dp + navBottom()), verticalAlignment = Alignment.CenterVertically) {
         PlayButton(ed.playing) { hap.click(); ed.toggle() }
         Spacer(Modifier.width(6.dp))
-        MiniSeek(ed, Modifier.weight(1f))
+        OverviewSeek(ed, Modifier.weight(1f).height(52.dp), g = { 1f }, resume = true)
         Spacer(Modifier.width(12.dp))
         Text(fmtLabel(ed.t, ed.project.fps) + " / " + fmtLabel(ed.dur(), ed.project.fps), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, softWrap = false)
-    }
-}
-
-/** Slider timeline polos untuk mode preview besar: seret = geser playhead (play dijeda selama menyeret lalu dilanjutkan), trek menebal saat disentuh. */
-@Composable
-private fun MiniSeek(ed: EditorState, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    var down by remember { mutableStateOf(false) }
-    val grow by animateFloatAsState(if (down) 1f else 0f, spring(.5f, 600f), label = "ms-g")
-    val track = cs.onSurface.copy(alpha = .18f); val fill = cs.primary; val handle = cs.onSurface
-    val d = ed.dur().coerceAtLeast(.001); val frac = (ed.t / d).toFloat().coerceIn(0f, 1f)
-    Canvas(modifier.height(48.dp).pointerInput(ed) {
-        awaitEachGesture {
-            val d0 = awaitFirstDown(requireUnconsumed = false)
-            val pad = 14.dp.toPx(); val usable = (size.width - 2 * pad).coerceAtLeast(1f)
-            fun at(x: Float): Double = ((x - pad) / usable).coerceIn(0f, 1f).toDouble() * ed.dur()
-            val wasPlaying = ed.playing
-            ed.touchStart(); down = true; hap.tick()
-            ed.seekTo(at(d0.position.x)); d0.consume()
-            while (true) {
-                val ev = awaitPointerEvent(); val ch = ev.changes.first()
-                if (!ch.pressed) break
-                ed.seekTo(at(ch.position.x)); ch.consume()
-            }
-            down = false
-            if (wasPlaying) ed.play()
-        }
-    }) {
-        val pad = 14.dp.toPx(); val usable = (size.width - 2 * pad).coerceAtLeast(1f); val cy = size.height / 2
-        val th = (6.dp.toPx() + 4.dp.toPx() * grow); val x = pad + usable * frac
-        drawRoundRect(track, Offset(pad, cy - th / 2), Size(usable, th), CornerRadius(th / 2))
-        drawRoundRect(fill, Offset(pad, cy - th / 2), Size((x - pad).coerceAtLeast(th), th), CornerRadius(th / 2))
-        val hh = 22.dp.toPx() + 8.dp.toPx() * grow; val hw = 4.dp.toPx() - 1.dp.toPx() * grow
-        drawRoundRect(handle, Offset(x - hw / 2, cy - hh / 2), Size(hw, hh), CornerRadius(hw / 2))
     }
 }
 
@@ -3190,34 +3226,11 @@ internal fun UndoSlot(show: Boolean, icon: androidx.compose.ui.graphics.vector.I
     }
 }
 
-/** Bottom sheet biasa (Canvas, Export, Transition, Hierarchy, Rename, ...): kartu bertepi atas tumpul + pegangan; seluruh animasinya = naik dari bawah. */
+/** Bottom sheet biasa (Canvas, Export, Transition, Hierarchy, Rename, ...): kartu bertepi atas tumpul; seluruh animasinya = naik dari bawah. Panjangnya diatur pegangan di bawah preview (PreviewHandle). */
 @Composable
 private fun SheetPanel(ed: EditorState, spec: PanelSpec, normal: Float, full: Float) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    var dragH by remember { mutableFloatStateOf(0f) }; var moved by remember { mutableStateOf(false) }
-    val dragging = ed.panelDragDp != null
+    val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(cs.surface)) {
-        Box(Modifier.fillMaxWidth().height(22.dp).pointerInput(ed, normal, full) {
-            awaitEachGesture {
-                val dn = awaitFirstDown(requireUnconsumed = false); val startH = if (ed.panelBig) full else normal; moved = false; dragH = startH; hap.tick()
-                // Yang dipakai: selisih posisi antar-event, yang selalu sama dengan gerak jari sesungguhnya (posisi lokal handle ikut naik-turun bersama sheet).
-                var accDp = 0f
-                while (true) {
-                    val ev = awaitPointerEvent(); val chg = ev.changes.first()
-                    if (!chg.pressed) {
-                        if (!moved) { ed.panelBig = !ed.panelBig; ed.panelDragDp = null } else if (dragH < normal * .8f) ed.closePanel() else { ed.panelBig = dragH > (normal + full) / 2; ed.panelDragDp = null }
-                        hap.tick(); break
-                    }
-                    accDp += -(chg.position.y - chg.previousPosition.y) / density
-                    if (abs(accDp) > 6f) moved = true
-                    dragH = (startH + accDp).coerceIn(normal * .5f, full); if (moved) ed.panelDragDp = dragH; chg.consume()
-                }
-            }
-        }, Alignment.Center) {
-            val gw by animateDpAsState(if (dragging) 84.dp else 48.dp, m.bounce(1), label = "gw")
-            val gh by animateDpAsState(if (dragging) 8.dp else 6.dp, m.bounce(1), label = "gh")
-            Box(Modifier.size(gw, gh).clip(RoundedCornerShape(4.dp)).background(if (dragging) cs.primary else cs.outline))
-        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val st = ed.subs.lastOrNull()
             if (st != null) st.content() else spec.content()

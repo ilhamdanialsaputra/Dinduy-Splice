@@ -1,3 +1,30 @@
+# Pegangan drag di bawah preview: preview, timeline, dan sheet berubah ukuran mulus
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek): kirim log `e:` bila build gagal.
+
+## Pegangan (`PreviewHandle.kt`, baru)
+- Satu garis kecil (26dp area sentuh, garis 30dp) di batas preview dan kontrol bawah. Disentuh = menebal & memanjang; di ujung rentang menekuk jadi chevron yang menunjuk arah yang masih bisa ditarik. Ketuk = normal <-> penuh (sheet: normal <-> memanjang).
+- Jari menempel 1:1: jarak pegangan dihitung dari fungsi tinggi yang SAMA dengan layout (`PvGeo.disp`), dibalik dengan bisection (`PvGeo.inv`, diuji di `PvGeoTest`). Lepas = pegas dengan kecepatan lempar jari, snap ke tingkat terdekat (diproyeksikan), haptik tiap melewati tingkat, rubber-band di ujung.
+
+## Preview: empat tingkat (`EditorState.pv`, -1..1)
+- **-1 kecil**: preview mengecil, timeline LEGA (klip 64dp, baris 74dp, lebih banyak baris terlihat).
+- **0 normal**: seperti sebelumnya.
+- **.5 besar**: dock + breadcrumb menyingkir, timeline RAPAT (klip 30dp berbentuk kapsul, label klip mengecil, penanda keyframe & mini-bar group memudar).
+- **1 penuh**: baris kontrol + timeline menyerahkan tempat ke transport: Play + `OverviewSeek` (balok klip tiap baris, klip terpilih berbingkai, bagian lewat berona, gagang jadi batang playhead) + waktu.
+- Timeline TIDAK diperas dengan skala: `CH` / `RH` kini dinamis (`TlMetrics`), jadi tiap tingkat punya ukuran baris sendiri dan hit-test ikut. Gulir vertikal (`sy`) diskalakan supaya baris yang sama tetap di atas dan dijepit ke ujung.
+- `IdleStack` menyusun baris kontrol / breadcrumb / timeline / dock / transport dari `PvGeo`: tiap bagian diukur sekali pada tinggi alaminya dan hanya dipotong slot-nya.
+- `stageBig` tetap ada (= tingkat penuh) supaya tombol zoom, Back, dan kode lama jalan; Back dari tingkat mana pun kembali ke normal.
+
+## Sheet: memanjang / menggepeng (`EditorState.sv`)
+- Pegangan yang sama menggerakkan sheet. Sheet alat: menggepeng -118dp (header jadi satu baris [play][seekbar] tanpa judul, label ikon dial hilang, panggung 80dp), memanjang +130dp (seekbar tumbuh jadi overview proyek). Sheet lain (kurva, dll.): hanya memanjang. Bottom sheet biasa: menggepeng ke 60%, memanjang sampai penuh, tarik jauh ke bawah = tutup (seperti dulu).
+- `SheetHeader` kini satu `Layout` yang menginterpolasi posisi seek / play / judul; `PropRail` / `ToolDial` memotong tinggi (isi tidak diperas). `LocalSheetPv` dibaca hanya di fase layout / gambar, jadi tidak ada rekomposisi per frame.
+- Grabber internal `SheetPanel` dihapus (diganti pegangan global).
+
+## File yang diubah
+`PreviewHandle.kt` (baru), `PvGeoTest.kt` (baru), `Editor.kt`, `Inspector.kt`, `Rail.kt`.
+
+---
+
 # Kartu wizard -> sheet anak: tanpa morph bingkai
 
 - Kartu tema (Position & size, Rotate & skew, dst.) tidak lagi di-morph jadi bingkai rel. Warna kartu dan latar sheet memang tidak nyambung, jadi morph bentuknya terbaca seperti fade. Sekarang **ikon kartu terbang ke ikon alat pertama di rel** dan **judul kartu terbang ke judul header sheet anak** (membesar saat terbang); latar kartu melepas isinya lalu surut, kartu lain diserap. Kembali = kebalikannya, latar kartu muncul belakangan setelah ikon dan judulnya tiba.

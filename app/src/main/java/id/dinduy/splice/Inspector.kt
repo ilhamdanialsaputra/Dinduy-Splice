@@ -346,15 +346,48 @@ fun InspectorPanel(ed: EditorState, id: String, section: String, focus: Boolean,
 @Composable
 internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () -> Unit) {
     val sch = LocalSheetMorph.current
-    Column(Modifier.fillMaxWidth().padding(top = SheetDims.TOP_PAD.dp)) {
-        MorphPart(sch, "seek", true, Modifier.fillMaxWidth().height(SheetDims.SEEK_H.dp).padding(horizontal = 24.dp).pageShared()) { SeekBar(ed) }
-        Box(Modifier.fillMaxWidth().height(SheetDims.PLAY_H.dp).pageShared(), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
+    val pvF = LocalSheetPv.current
+    // Tiga bagian ditata satu Layout supaya bentuknya berubah MULUS mengikuti pegangan (sv): normal = seekbar / play / judul bertumpuk;
+    // menggepeng (sv > 0) = satu baris [play][seekbar] tanpa judul; memanjang (sv < 0) = seekbar tumbuh jadi overview proyek.
+    androidx.compose.ui.layout.Layout(content = {
+        Box { MorphPart(sch, "seek", true, Modifier.fillMaxSize().pageShared()) { OverviewSeek(ed, Modifier.fillMaxSize(), g = { (-pvF()).coerceIn(0f, 1f) }) } }
+        Box(Modifier.pageShared(), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
         // judul = area kosong tanpa tombol: geser horizontal di sini ikut menggeser rel di bawahnya (zona sentuh lebar untuk jempol)
-        Box(Modifier.fillMaxWidth().height(SheetDims.TITLE_H.dp).railSwipeZone(), Alignment.Center) {
+        Box(Modifier.railSwipeZone(), Alignment.Center) {
             // sheet anak dari kartu wizard: judulnya TERBANG dari judul kartu (pasangan "wt"); sheet lain: judul bertukar di tempat
             val wt = LocalWizTitle.current
             val tt: @Composable () -> Unit = { Text(title, fontSize = 20.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
             MorphPart(sch, "title", true, if (wt == null) Modifier.pageTitle() else Modifier) { if (wt != null) PagePart("wt$wt") { tt() } else tt() }
+        }
+    }, modifier = Modifier.fillMaxWidth()) { ms, c ->
+        val d = density; val w = c.maxWidth
+        val v = pvF(); val cp = v.coerceIn(0f, 1f); val ex = (-v).coerceIn(0f, 1f)
+        fun px(x: Float) = (x * d).roundToInt()
+        val top = px(SheetDims.TOP_PAD)
+        val seekH = px(SheetDims.SEEK_H + SheetDims.EXT_HEAD * ex)
+        val playS = px(SheetDims.PLAY_H)
+        val titleH = px(SheetDims.TITLE_H * (1f - cp))
+        val headFull = px(SheetDims.HEAD + SheetDims.EXT_HEAD * ex); val headC = px(SheetDims.HEAD_C)
+        val hdr = (headFull + (headC - headFull) * cp).roundToInt()
+        // seek: lebar penuh (24dp tepi) -> sisa baris di kanan play
+        val sx0 = px(24f); val sx1 = px(12f + SheetDims.PLAY_H + 6f)
+        // dua fase supaya seekbar & play tidak pernah bertumpuk: (1) seek menyempit & play bergeser ke kiri, play tetap di bawah seek; (2) play naik, seek turun ke tengah baris
+        val p1 = sstep(0f, 1f, (cp * 2f).coerceIn(0f, 1f)); val p2 = sstep(0f, 1f, (cp * 2f - 1f).coerceIn(0f, 1f))
+        val seekX = (sx0 + (sx1 - sx0) * p1).roundToInt(); val seekW = (w - seekX - px(24f)).coerceAtLeast(0)
+        val seekYn = top; val seekYc = (headC - px(SheetDims.SEEK_H)) / 2
+        val seekY = (seekYn + (seekYc - seekYn) * p2).roundToInt()
+        val ps = ms[1].measure(Constraints.fixed(playS, playS))
+        val playXn = (w - playS) / 2; val playXc = px(12f)
+        val playX = (playXn + (playXc - playXn) * p1).roundToInt()
+        val playYn = top + seekH; val playYc = (headC - playS) / 2
+        val playY = (playYn + (playYc - playYn) * p2).roundToInt()
+        val sk = ms[0].measure(Constraints.fixed(seekW, seekH + ((px(SheetDims.SEEK_H) - seekH) * cp).roundToInt()))
+        val tt = ms[2].measure(Constraints.fixed(w, titleH.coerceAtLeast(0)))
+        val titleY = top + seekH + playS
+        layout(w, hdr) {
+            sk.place(seekX, seekY)
+            ps.place(playX, playY)
+            tt.placeWithLayer(0, titleY) { alpha = 1f - sstep(0f, .45f, cp) }
         }
     }
 }

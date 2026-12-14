@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -138,10 +139,18 @@ internal object SheetDims {
     const val DIAL_H = 112f     // cincin 68 + label + napas
     const val STAGE_H = 92f     // panggung slider: sengaja lega, gagang jauh dari ikon
     const val BAR_H = 72f       // Batal / Selesai (12 + 48 + 12)
+    // bentuk MENGGEPENG (EditorState.sv = 1): header jadi satu baris, label ikon hilang, panggung sedikit lebih rendah. Memanjang (sv = -1): seekbar jadi overview proyek.
+    const val HEAD_C = 52f
+    const val DIAL_C = 84f
+    const val STAGE_C = 80f
+    const val COMPACT_SAVE = (HEAD - HEAD_C) + (DIAL_H - DIAL_C) + (STAGE_H - STAGE_C)
+    const val EXT_HEAD = 34f
     const val EFFECT_ROW = 60f  // ruang ekstra sheet Effects (daftar efek / pemilih jenis / editor efek, ketiganya setinggi sama)
     const val TOOL = HEAD + DIAL_H + STAGE_H + BAR_H
     const val EFFECTS = TOOL + EFFECT_ROW
 }
+/** Seberapa menggepeng (+) / memanjang (-) sheet (EditorState.sv). Lambda: hanya dibaca di fase layout / gambar, tidak merekomposisi tiap frame saat pegangan ditarik. */
+internal val LocalSheetPv = compositionLocalOf<() -> Float> { { 0f } }
 internal const val SHEET_TOOL_DP = SheetDims.TOOL
 internal const val SHEET_EFFECTS_DP = SheetDims.EFFECTS
 /** Isi sheet berada di atas SheetBar (yang sudah memegang jarak bawah + bilah navigasi), jadi tidak ada jarak bawah tambahan. */
@@ -190,9 +199,16 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
     val hap = LocalHaptics.current
     val m = LocalMotion.current
     val si = sel.coerceIn(0, n - 1)
+    val pvF = LocalSheetPv.current
     Column(Modifier.fillMaxWidth()) {
         ToolDial(items, si, cuts) { i -> if (i != si) { hap.tick(); onSel(i) } }
-        Box(Modifier.fillMaxWidth().height(SheetDims.STAGE_H.dp).clipToBounds().graphicsLayer {
+        // tinggi panggung menyusut saat sheet menggepeng; isi tetap diukur penuh dan hanya dipotong (slider tidak berubah)
+        Box(Modifier.fillMaxWidth().clipToBounds().layout { m, c ->
+            val full = SheetDims.STAGE_H.dp.roundToPx(); val k = pvF().coerceIn(0f, 1f)
+            val h = (full + (SheetDims.STAGE_C.dp.roundToPx() - full) * k).roundToInt()
+            val p = m.measure(c.copy(minHeight = full, maxHeight = full))
+            layout(p.width, h) { p.place(0, 0) }
+        }.graphicsLayer {
             val gm = growCh?.grow("rail") ?: 1f
             if (gm < 1f) { val q = sstep(.25f, 1f, gm); alpha = q; translationY = (1f - q) * 18f * density }
         }) {
@@ -347,6 +363,14 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
     val n = items.size
     val first = remember { BooleanArray(1) { true } }
     val ring = cs.onSurface
+    val pvF = LocalSheetPv.current
+    // tinggi dial menyusut saat sheet menggepeng (label memudar); isi diukur penuh, dipotong oleh pembungkus
+    Box(Modifier.fillMaxWidth().clipToBounds().layout { m, c ->
+        val full = SheetDims.DIAL_H.dp.roundToPx(); val k = pvF().coerceIn(0f, 1f)
+        val h = (full + (SheetDims.DIAL_C.dp.roundToPx() - full) * k).roundToInt()
+        val p = m.measure(c.copy(minHeight = full, maxHeight = full))
+        layout(p.width, h) { p.place(0, 0) }
+    }) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(SheetDims.DIAL_H.dp)) {
         val dn = LocalDensity.current.density
         val vw = constraints.maxWidth.toFloat()
@@ -440,6 +464,7 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
             }
         }
     }
+    }
 }
 
 /** true bila nilai alat ini sudah diubah dari bawaan (dipakai titik penanda di ikon rel dan kartu wizard). */
@@ -453,6 +478,7 @@ private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, pair
     val cs = MaterialTheme.colorScheme
     val sl = item.slider
     val modified = railModified(item)
+    val pvF = LocalSheetPv.current
     val fg by animateColorAsState(if (selected) cs.onSurface else cs.onSurface.copy(alpha = .86f), tween(150), label = "tc-fg")
     val lab by animateColorAsState(if (selected) cs.onSurface else cs.onSurfaceVariant, tween(200), label = "tc-l")
     Column(modifier.melar().clickable(remember { MutableInteractionSource() }, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -466,7 +492,7 @@ private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, pair
             }
         }
         Text(
-            item.label, Modifier.padding(top = 4.dp).fillMaxWidth(), color = lab, fontSize = 12.sp, fontWeight = FontWeight(if (selected) 750 else 600),
+            item.label, Modifier.padding(top = 4.dp).fillMaxWidth().graphicsLayer { alpha = 1f - sstep(0f, .55f, pvF().coerceIn(0f, 1f)) }, color = lab, fontSize = 12.sp, fontWeight = FontWeight(if (selected) 750 else 600),
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
         )
     }
