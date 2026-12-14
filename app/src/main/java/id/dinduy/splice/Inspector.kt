@@ -482,80 +482,94 @@ private fun kfLerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 private fun <T> xSpring(m: Motion, z: Float, k: Float): androidx.compose.animation.core.FiniteAnimationSpec<T> = if (m.reduced) tween(110) else spring(z, k)
 
 /**
- * Badge kiri tombol play. Tanpa klip terpilih = pil timer (waktu / total). Klip terpilih = pil itu BERUBAH BENTUK (ukuran mengecil, sudut
- * mengeras, berputar 45 derajat) jadi tombol keyframe belah ketupat dengan + / - di dalamnya (+ = tambah di playhead, - = hapus).
- * Bila ada variabel yang berubah dari keyframe A ke B, tombol kurva kecil MEMBELAH keluar dari belakang belah ketupat, dan menyatu lagi saat hilang.
- * Keyframe hanya ditambah / dihapus dari tombol ini. Klip grup memakai keyframe objek (keyObj) sehingga anggotanya ikut.
+ * Tombol keyframe + kurva di sebelah kanan Play (tanpa latar, hanya ikon). Keyframe: belah ketupat + "+" (tambah di playhead) yang saat playhead
+ * tepat di sebuah key berputar jadi belah ketupat terisi + "-" (hapus). Tiap ketukan: ikon mengempis lalu membal, belah ketupat berputar.
+ * Tombol kurva (hanya bila ada variabel yang berubah dari keyframe A ke B) tumbuh dari sisi keyframe dengan pegas; kurvanya menggambar dirinya
+ * sendiri, dan saat daftar kurva terbuka ia berputar jadi "x". Tanpa klip terpilih keyframe meredup. Klip grup memakai keyframe objek (keyObj).
  */
 @Composable
-internal fun KfBadge(ed: EditorState, id: String?, menu: MutableState<Boolean>, sch: MorphChannel?, modifier: Modifier) {
+internal fun KfControls(ed: EditorState, id: String?, menu: MutableState<Boolean>, sch: MorphChannel?, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val m = LocalMotion.current
     val c = id?.let { ed.clipOf(it) }
-    val kfm by animateFloatAsState(if (c != null) 1f else 0f, xSpring(m, .62f, 360f), label = "kfm")
     val times = if (c == null) emptyList() else if (c.isGroup) ed.allKfObj(c.id) else ed.allKf(c)
     val at = !ed.playing && times.any { abs(it - ed.tc) < KfTol.eps }
     val atP by animateFloatAsState(if (at) 1f else 0f, xSpring(m, .42f, 420f), label = "kfat")
+    val en by animateFloatAsState(if (c != null) 1f else 0f, xSpring(m, .7f, 380f), label = "kfen")
     val has = c != null && id != null && changedCurves(ed, id).isNotEmpty()
     // daftar kurva tidak boleh menutup sendiri selama Play (playhead menyentuh ujung segmen sesaat): hanya saat berhenti
     LaunchedEffect(has, ed.playing) { if (!has && !ed.playing) menu.value = false }
     val cvs by animateFloatAsState(if (has) 1f else 0f, xSpring(m, .55f, 420f), label = "cvs")
-    val src = remember { MutableInteractionSource() }
-    val down by src.collectIsPressedAsState()
-    val press by animateFloatAsState(if (down) .84f else 1f, xSpring(m, .35f, 600f), label = "kfp")
-    val pop = remember { Animatable(1f) }
-    LaunchedEffect(at) { if (c != null && !m.reduced) { pop.snapTo(.72f); pop.animateTo(1f, spring(.32f, 520f)) } }
-    val tBg by animateColorAsState(if (ed.playing) cs.tertiaryContainer else cs.surfaceContainerHigh, tween(320), label = "kb-bg")
-    val tRad by animateDpAsState(if (ed.playing) 14.dp else 22.dp, xSpring(m, .5f, 380f), label = "kb-r")
-    val kfCol = androidx.compose.ui.graphics.lerp(cs.primary, cs.tertiary, atP.coerceIn(0f, 1f))
-    val onCol = androidx.compose.ui.graphics.lerp(cs.onPrimary, cs.onTertiary, atP.coerceIn(0f, 1f))
+    val open by animateFloatAsState(if (menu.value) 1f else 0f, xSpring(m, .55f, 420f), label = "cvo")
+
+    // ---- keyframe ----
+    val kSrc = remember { MutableInteractionSource() }; val kDown by kSrc.collectIsPressedAsState()
+    val kPress by animateFloatAsState(if (kDown) .76f else 1f, xSpring(m, .35f, 600f), label = "kfp")
+    val spin = remember { Animatable(1f) }; val seen = remember { booleanArrayOf(false) }
+    LaunchedEffect(at) {
+        if (!seen[0]) { seen[0] = true; return@LaunchedEffect }
+        if (c != null && !m.reduced) { spin.snapTo(0f); spin.animateTo(1f, spring(.46f, 240f)) }
+    }
+    val ink = cs.onSurface; val acc = cs.tertiary; val onAcc = cs.onTertiary
+
+    // ---- kurva ----
+    val cSrc = remember { MutableInteractionSource() }; val cDown by cSrc.collectIsPressedAsState()
+    val cPress by animateFloatAsState(if (cDown) .76f else 1f, xSpring(m, .35f, 600f), label = "cvp")
+    val drawP = remember { Animatable(1f) }
+    LaunchedEffect(has, menu.value) { if (has && !menu.value && !m.reduced) { drawP.snapTo(0f); drawP.animateTo(1f, spring(.75f, 120f)) } else drawP.snapTo(1f) }
+    val primary = cs.primary
+
     Row(modifier.morphOut(sch), verticalAlignment = Alignment.CenterVertically) {
-        Layout(
-            content = {
-                Canvas(Modifier.fillMaxSize()) {
-                    val k = kfm.coerceIn(0f, 1.1f); val kk = k.coerceIn(0f, 1f)
-                    val side = 28.dp.toPx()
-                    val sw = kfLerp(size.width, side, kk); val sh = kfLerp(size.height, side, kk)
-                    val rad = kfLerp(tRad.toPx(), 9.dp.toPx(), kk)
-                    val col = androidx.compose.ui.graphics.lerp(tBg, kfCol, kk)
-                    rotate(45f * k, center) { drawRoundRect(col, Offset(center.x - sw / 2f, center.y - sh / 2f), Size(sw, sh), CornerRadius(rad)) }
+        Box(Modifier.size(46.dp).graphicsLayer { scaleX = kPress; scaleY = kPress; alpha = .38f + .62f * en }
+            .clickable(kSrc, null, enabled = c != null) {
+                val cc = c ?: return@clickable
+                hap.confirm(); if (ed.playing) ed.pause()
+                if (cc.isGroup) ed.keyObj(cc.id) else ed.keyNow(cc.id)
+            }, Alignment.Center) {
+            Canvas(Modifier.size(26.dp).graphicsLayer { val q = (.74f + .26f * spin.value).coerceAtLeast(0f); scaleX = q; scaleY = q }) {
+                val u = size.width / 26f; val cx = size.width / 2f; val cy = size.height / 2f; val ap = atP.coerceIn(0f, 1f)
+                val edge = androidx.compose.ui.graphics.lerp(ink, acc, ap); val glyph = androidx.compose.ui.graphics.lerp(ink, onAcc, ap)
+                val side = 14.5f * u; val tl = Offset(cx - side / 2f, cy - side / 2f)
+                rotate(45f + 90f * spin.value, Offset(cx, cy)) {
+                    if (ap > .01f) drawRoundRect(acc.copy(alpha = ap), tl, Size(side, side), CornerRadius(3.6f * u))
+                    drawRoundRect(edge, tl, Size(side, side), CornerRadius(3.6f * u), style = Stroke(2.2f * u))
                 }
-                Box(Modifier.graphicsLayer { alpha = 1f - sstep(0f, .35f, kfm) }) { TimeText(ed, bare = true) }
-                Canvas(Modifier.size(24.dp).graphicsLayer { alpha = sstep(.4f, .9f, kfm); val q = (kfm * pop.value).coerceAtLeast(0f); scaleX = q; scaleY = q }) {
-                    val cx = size.width / 2f; val cy = size.height / 2f; val h = 6.5.dp.toPx(); val t = 2.6.dp.toPx()
-                    val ap = atP.coerceIn(-.2f, 1.2f)
-                    // + berputar 180 derajat jadi -, batang tegak menyusut (pegas ekspresif)
-                    rotate(180f * ap, Offset(cx, cy)) {
-                        drawLine(onCol, Offset(cx - h, cy), Offset(cx + h, cy), t, StrokeCap.Round)
-                        val v = h * (1f - ap).coerceIn(0f, 1.2f)
-                        if (v > .5f) drawLine(onCol, Offset(cx, cy - v), Offset(cx, cy + v), t, StrokeCap.Round)
-                    }
+                // + berputar 180 derajat jadi -, batang tegak menyusut
+                val h = 4.4f * u; val t = 2.2f * u; val a2 = atP.coerceIn(-.2f, 1.2f)
+                rotate(180f * a2, Offset(cx, cy)) {
+                    drawLine(glyph, Offset(cx - h, cy), Offset(cx + h, cy), t, StrokeCap.Round)
+                    val v = h * (1f - a2).coerceIn(0f, 1.2f)
+                    if (v > .4f) drawLine(glyph, Offset(cx, cy - v), Offset(cx, cy + v), t, StrokeCap.Round)
                 }
-            },
-            modifier = Modifier.graphicsLayer { val q = press * (if (c != null) pop.value else 1f); scaleX = q; scaleY = q }
-                .clickable(src, null, enabled = c != null) {
-                    val cc = c ?: return@clickable
-                    hap.confirm(); if (ed.playing) ed.pause()
-                    if (cc.isGroup) ed.keyObj(cc.id) else ed.keyNow(cc.id)
-                },
-        ) { ms, cons ->
-            val timer = ms[1].measure(Constraints())
-            val dia = 46.dp.roundToPx(); val k = kfm.coerceIn(0f, 1f)
-            val w = kfLerp(timer.width.toFloat(), dia.toFloat(), k).toInt(); val h = kfLerp(timer.height.toFloat(), dia.toFloat(), k).toInt()
-            val shape = ms[0].measure(Constraints.fixed(w, h)); val glyph = ms[2].measure(Constraints())
-            layout(w, h) {
-                shape.place(0, 0); timer.place((w - timer.width) / 2, (h - timer.height) / 2); glyph.place((w - glyph.width) / 2, (h - glyph.height) / 2)
             }
         }
-        // tombol kurva: membelah keluar dari belakang belah ketupat (zIndex di belakang), kecil supaya tidak jumbo
-        Box(Modifier.zIndex(-1f).width((40.dp) * cvs.coerceIn(0f, 1f)).height(34.dp), Alignment.CenterStart) {
-            val r by animateDpAsState(if (menu.value) 11.dp else 17.dp, xSpring(m, .5f, 400f), label = "cv-r")
-            Box(Modifier.requiredSize(34.dp).graphicsLayer {
-                val q = cvs.coerceIn(0f, 1.2f)
-                translationX = -(1f - q) * 30.dp.toPx() + 4.dp.toPx() * q.coerceAtMost(1f)
-                val sc = .45f + .55f * q; scaleX = sc; scaleY = sc; alpha = sstep(0f, .45f, cvs)
-            }.clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(if (menu.value) cs.primary else cs.primaryContainer)
-                .clickable(enabled = has) { hap.tick(); menu.value = !menu.value }, Alignment.Center) {
-                Ic(if (menu.value) Icons.Rounded.Close else Icons.Rounded.ShowChart, tint = if (menu.value) cs.onPrimary else cs.onPrimaryContainer, size = 20.dp)
+        // kurva: tumbuh dari sisi keyframe (lebar, skala, alpha ikut pegas)
+        Box(Modifier.width(46.dp * cvs.coerceIn(0f, 1f)).height(46.dp), Alignment.CenterStart) {
+            Box(Modifier.requiredSize(46.dp).graphicsLayer {
+                val q = cvs.coerceIn(0f, 1.2f); val sc = (.4f + .6f * q) * cPress; scaleX = sc; scaleY = sc
+                translationX = -(1f - q.coerceAtMost(1f)) * 14.dp.toPx(); alpha = sstep(0f, .5f, cvs)
+            }.clickable(cSrc, null, enabled = has) { hap.tick(); menu.value = !menu.value }, Alignment.Center) {
+                Canvas(Modifier.size(26.dp)) {
+                    val u = size.width / 26f; val o = open.coerceIn(-.2f, 1.2f); val col = androidx.compose.ui.graphics.lerp(ink, primary, o.coerceIn(0f, 1f))
+                    val sw = 2.4f * u
+                    val ca = (1f - o).coerceIn(0f, 1f)
+                    if (ca > .01f) {
+                        val dpg = drawP.value.coerceIn(0f, 1f)
+                        scale(1f - .3f * o.coerceIn(0f, 1f), Offset(size.width / 2f, size.height / 2f)) {
+                            val path = Path().apply { moveTo(4f * u, 20f * u); cubicTo(13f * u, 20f * u, 13f * u, 6f * u, 22f * u, 6f * u) }
+                            val seg = Path(); val pm = androidx.compose.ui.graphics.PathMeasure(); pm.setPath(path, false)
+                            if (dpg > .001f) { pm.getSegment(0f, pm.length * dpg, seg, true); drawPath(seg, col.copy(alpha = ca), style = Stroke(sw, cap = StrokeCap.Round)) }
+                            drawCircle(col.copy(alpha = ca), 2.4f * u, Offset(4f * u, 20f * u))
+                            drawCircle(col.copy(alpha = ca * dpg), 2.4f * u * dpg, Offset(22f * u, 6f * u))
+                        }
+                    }
+                    if (o > .01f) rotate(-90f * (1f - o), Offset(size.width / 2f, size.height / 2f)) {
+                        val a = o.coerceIn(0f, 1f); val k = (.5f + .5f * a)
+                        scale(k, Offset(size.width / 2f, size.height / 2f)) {
+                            drawLine(col.copy(alpha = a), Offset(7f * u, 7f * u), Offset(19f * u, 19f * u), sw, StrokeCap.Round)
+                            drawLine(col.copy(alpha = a), Offset(19f * u, 7f * u), Offset(7f * u, 19f * u), sw, StrokeCap.Round)
+                        }
+                    }
+                }
             }
         }
     }

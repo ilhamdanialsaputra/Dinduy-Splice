@@ -1,3 +1,18 @@
+# Timeline ala app native: playhead kapsul, ruler polos, label klip diam, baris kontrol baru, duplikat mulus
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek): kirim log `e:` bila build gagal.
+
+- **Duplikat (`EditorState.duplicate` / `revealObjects`)**: setelah menduplikat, playhead meluncur (pegas yang sama dengan lompat di ruler) ke awal salinan, kecuali playhead sudah ada di dalam salinan. Timeline juga menggulir vertikal hanya sejauh yang perlu supaya baris salinan terlihat penuh (salinan massal naik ke baris paling atas, jadi gulir ke atas). Sentuhan baru membatalkan luncuran.
+- **Label klip (`ClipLabel`)**: tidak lagi ikut playhead; diam di awal klip. Klip teks / shape: tanpa pil, cakram ikon tonal + nama langsung di badan klip. Klip media / audio / group: pil kapsul berisi cakram ikon + nama. Label bergeser ke kanan mengikuti gagang trim yang tumbuh.
+- **Ruler**: polos tanpa garis tick; hanya angka waktu (m:ss) yang samar + titik kecil di antaranya, sewarna latar. Langkah label lebih jarang (>= 110dp).
+- **Playhead**: batang tipis + KAPSUL waktu yang selalu tampil ("0:12 / 1:01"). Diam netral, scrub / play = primary, tepat di penanda = tertiary + mengembang sebentar. Bentuk cookie / kupu-kupu (`drawBeatHead`) tidak dipakai lagi. Gelembung waktu saat drag key / trim / pindah klip (`KfTip`) juga kapsul, tanpa bayangan.
+- **Penanda**: garis putus-putus yang menembus timeline dihapus. Glyph jadi bulatan kecil + ekor pendek di ruler (tanpa belah ketupat).
+- **Baris kontrol**: badge timer di kiri dihapus (waktu pindah ke kapsul playhead). Urutan kiri -> kanan: Play/Pause (kapsul <-> kotak membulat, morph pegas), Keyframe, Kurva, ..., Undo, Redo. Keyframe & Kurva = ikon saja tanpa latar (`KfControls` di `Inspector.kt`, menggantikan `KfBadge`): ketuk = mengempis lalu membal, belah ketupat berputar dan terisi saat ada key (+ jadi -); kurva menggambar dirinya saat muncul, tombolnya tumbuh dari sisi keyframe, berputar jadi x saat daftar kurva terbuka.
+
+File yang diubah: `Editor.kt`, `Inspector.kt`, `Keyframes.kt`.
+
+---
+
 # Pegangan drag di bawah preview: preview, timeline, dan sheet berubah ukuran mulus
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek): kirim log `e:` bila build gagal.

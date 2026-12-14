@@ -85,8 +85,8 @@ fun KfTip(text: String, visible: Boolean, modifier: Modifier = Modifier) {
     if (a < .01f) return
     Box(
         modifier.graphicsLayer { scaleX = .6f + .4f * a; scaleY = .6f + .4f * a; alpha = a.coerceIn(0f, 1f) }
-            .shadow(6.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(cs.tertiary)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .clip(androidx.compose.foundation.shape.CircleShape).background(cs.tertiary)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         Alignment.Center,
     ) {
         Text(
