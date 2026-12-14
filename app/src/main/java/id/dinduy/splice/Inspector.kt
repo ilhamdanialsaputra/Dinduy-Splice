@@ -351,7 +351,10 @@ internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () 
         Box(Modifier.fillMaxWidth().height(SheetDims.PLAY_H.dp).pageShared(), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
         // judul = area kosong tanpa tombol: geser horizontal di sini ikut menggeser rel di bawahnya (zona sentuh lebar untuk jempol)
         Box(Modifier.fillMaxWidth().height(SheetDims.TITLE_H.dp).railSwipeZone(), Alignment.Center) {
-            MorphPart(sch, "title", true, Modifier.pageTitle()) { Text(title, fontSize = 20.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
+            // sheet anak dari kartu wizard: judulnya TERBANG dari judul kartu (pasangan "wt"); sheet lain: judul bertukar di tempat
+            val wt = LocalWizTitle.current
+            val tt: @Composable () -> Unit = { Text(title, fontSize = 20.sp, fontWeight = FontWeight(750), letterSpacing = (-.2).sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface) }
+            MorphPart(sch, "title", true, if (wt == null) Modifier.pageTitle() else Modifier) { if (wt != null) PagePart("wt$wt") { tt() } else tt() }
         }
     }
 }
@@ -963,7 +966,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
                 WizardHub(wg) { g ->
                     ed.inspSel.remove("$id#insp#$wizBase#${g.index}")
-                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "$wizBase#${g.index}", false, g.title) })
+                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "$wizBase#${g.index}", false, g.title) }.also { it.wizIdx = g.index })
                 }
             }
             return

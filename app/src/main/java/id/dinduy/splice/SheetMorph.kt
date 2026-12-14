@@ -2,6 +2,7 @@ package id.dinduy.splice
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -66,7 +67,7 @@ private fun cfgOf(key: String): MCfg = when (key) {
     "seek" -> MCfg(.02f, .02f, .36f, .02f, .36f)
     "done" -> MCfg(.03f, .02f, .38f, .02f, .38f)
     "crow" -> MCfg(0f, .02f, .30f, .02f, .30f)
-    else -> MCfg(0f, .04f, .44f, .04f, .44f)
+    else -> if (key.startsWith("w")) MCfg(0f, 0f, .30f, 0f, .30f) else MCfg(0f, .04f, .44f, .04f, .44f)   // "wi*" / "wt*" = ikon & judul kartu wizard yang terbang ke sheet anak
 }
 
 /** Pasangan yang wujudnya SAMA di kedua sisi (kartu yang sama pindah tempat): tidak ada crossfade, satu salinan dibawa utuh dari asal ke tujuan. */
@@ -80,6 +81,9 @@ class MorphChannel {
     var region: LayoutCoordinates? = null
     /** progres kanal: 0 = keadaan A, 1 = keadaan B (boleh sedikit melewati 1 karena pegas) */
     var p: () -> Float = { 0f }
+
+    /** ada pasangan hidup di kanal ini? (halaman asal memudar lebih lambat supaya elemen yang terbang tetap terlihat) */
+    fun anyPaired(): Boolean { for (k in a.keys) if (b.containsKey(k)) return true; return false }
 
     /** kunci ini punya pasangan di kedua sisi (A dan B)? */
     fun paired(key: String): Boolean = a[key] != null && b[key] != null
@@ -369,6 +373,49 @@ fun Modifier.pageUnpaired(key: String, i: Int = 0): Modifier {
     }
 }
 
+/** Indeks tema wizard milik halaman ini (null bila bukan sheet anak dari kartu wizard): judul header sheet anak berpasangan dengan judul kartunya. */
+val LocalWizTitle = staticCompositionLocalOf<Int?> { null }
+/** Indeks tema untuk rel sheet anak: ikon alat pertama berpasangan dengan ikon kartunya. */
+val LocalWizKey = staticCompositionLocalOf<String?> { null }
+
+/**
+ * Bagian yang TERBANG antar halaman (ikon & judul kartu wizard <-> ikon rel & judul header sheet anak). Hanya bergerak bila pasangannya ada di halaman
+ * seberang; tanpa pasangan isinya diam di tempat dan induknya yang mengatur (memudar / diserap).
+ */
+@Composable
+fun PagePart(key: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val r = LocalPage.current
+    if (r == null) { Box(modifier, propagateMinConstraints = true) { content() }; return }
+    val ch = r.ch; val isB = r.isB
+    val part = remember(ch, key, isB) { ch.part(key, isB) }
+    DisposableEffect(ch, key, isB) { onDispose { ch.drop(key, isB, part) } }
+    Box(modifier.onGloballyPositioned { part.lc = it }, propagateMinConstraints = true) {
+        Box(Modifier.graphicsLayer { if (ch.paired(key)) ch.apply(this, key, isB) }, propagateMinConstraints = true) { content() }
+    }
+}
+
+/**
+ * Latar kartu wizard TANPA morph bentuk: kartu yang diketuk melepas isinya (ikon & judul terbang) lalu latarnya surut (memudar sambil isinya pergi),
+ * saat kembali latarnya muncul belakangan setelah isinya tiba. Tidak ada wadah yang berubah warna menjadi transparan, jadi tidak terbaca sebagai fade.
+ */
+@Composable
+fun Modifier.pageCardBg(key: String, color: Color, radius: Dp): Modifier {
+    val r = LocalPage.current
+    return drawBehind {
+        var al = 1f
+        if (r != null && r.ch.paired(key)) { val p = r.ch.p(); al = if (r.isB) sstep(.45f, .95f, p) else 1f - sstep(0f, .38f, p) }
+        if (al > .004f) drawRoundRect(color.copy(alpha = color.alpha * al), Offset.Zero, size, CornerRadius(radius.toPx()))
+    }
+}
+
+/** Isi rel sheet anak: tumbuh CEPAT (ikon alat pertama sudah terbang dari kartunya, sisanya menyusul tanpa menunggu wadah). */
+@Composable
+fun Modifier.pageRailIn(): Modifier { val r = LocalPage.current ?: return this; return graphicsLayer {
+    val p = r.ch.p()
+    if (r.isB) { val u = ((p - .04f) / .96f).coerceIn(0f, 1.1f); alpha = sstep(0f, .3f, u.coerceAtMost(1f)); val k = .96f + .04f * u; scaleX = k; scaleY = k }
+    else { val q = sstep(0f, .3f, p); alpha = 1f - q; val k = 1f - .04f * q; scaleX = k; scaleY = k }
+} }
+
 /** Wadah bersama antar halaman: dipakai kartu tema (induk) dan rel alatnya (anak) dengan kunci yang sama, jadi yang satu berubah bentuk jadi yang lain. */
 @Composable
 fun PageFrame(key: String, modifier: Modifier, bg: () -> Color, radius: Dp, content: @Composable () -> Unit) {
@@ -379,6 +426,6 @@ fun PageFrame(key: String, modifier: Modifier, bg: () -> Color, radius: Dp, cont
 /** Rel alat di sheet anak: wadah tak terlihat saat diam, tapi saat morph ia adalah tujuan (atau asal) kartu tema berkunci [key]. */
 @Composable
 fun PageRailFrame(key: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val c = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0f)
-    PageFrame(key, modifier, { c }, 22.dp) { Box(Modifier.pageContent()) { content() } }
+    // tidak ada wadah yang di-morph dari kartu (warnanya tidak nyambung dengan latar sheet): kartu melepas ikon & judulnya, rel tumbuh sendiri
+    CompositionLocalProvider(LocalWizKey provides key.removePrefix("card")) { Box(modifier.pageRailIn()) { content() } }
 }

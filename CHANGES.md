@@ -1,3 +1,8 @@
+# Kartu wizard -> sheet anak: tanpa morph bingkai
+
+- Kartu tema (Position & size, Rotate & skew, dst.) tidak lagi di-morph jadi bingkai rel. Warna kartu dan latar sheet memang tidak nyambung, jadi morph bentuknya terbaca seperti fade. Sekarang **ikon kartu terbang ke ikon alat pertama di rel** dan **judul kartu terbang ke judul header sheet anak** (membesar saat terbang); latar kartu melepas isinya lalu surut, kartu lain diserap. Kembali = kebalikannya, latar kartu muncul belakangan setelah ikon dan judulnya tiba.
+- Komponen baru di `SheetMorph.kt`: `PagePart` (bagian yang terbang antar halaman, diam bila tak ada pasangan), `pageCardBg`, `pageRailIn`. `PageRailFrame` kini hanya pembungkus tumbuh cepat; `PanelSpec.wizIdx` menandai sheet anak dari kartu wizard.
+
 # Animasi morph: sheet induk/anak, panel kurva, desain ulang kurva
 
 - **Mesin morph (`SheetMorph.kt`, berlaku untuk SEMUA sheet, termasuk Effect)**: crossfade pasangan memakai jendela yang sama (A = 1 - B), jadi tidak ada lubang transparan / elemen berkedip di tengah perjalanan. Elemen tanpa pasangan tidak lagi memudar polos: sisi tujuan TUMBUH keluar dari wadah bersama (skala + gerak ke arah titik asal), sisi asal DISERAP ke dalamnya. Pasangan yang wujudnya sama persis (`carries`, mis. baris kurva -> kepala sheet) dibawa utuh tanpa crossfade. `morphInAt`, `pageContent`, `pageTitle`, `pageUnpaired` ikut pegas (sedikit melewati 1 lalu mengendap), dan `pageBody()` baru dipasang di badan semua sheet yang tidak punya kartu bersama (Effects, Filter, Fx, Vec, Crop, Blend, pemilih Shape / Anim / Style) supaya perpindahan induk -> anak -> cucu tidak pernah berupa isi yang tiba-tiba muncul.

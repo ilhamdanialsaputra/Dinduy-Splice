@@ -284,7 +284,7 @@ fun AdjustPanel(ed: EditorState, id: String, group: Int? = null, groupTitle: Str
             if (group == null) MorphPart(sch, "rail", true, Modifier.fillMaxSize()) {
                 WizardHub(groups) { g ->
                     ed.inspSel.remove("$id#adj#${g.index}")
-                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { AdjustPanel(ed, id, g.index, g.title) })
+                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { AdjustPanel(ed, id, g.index, g.title) }.also { it.wizIdx = g.index })
                 }
             } else MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
                 PageRailFrame("card${group ?: -1}", Modifier.fillMaxWidth()) { PropRail(railItems, idx, 0, false, {}) { selKey = railItems[it].key; ed.inspSel[ik] = selKey } }

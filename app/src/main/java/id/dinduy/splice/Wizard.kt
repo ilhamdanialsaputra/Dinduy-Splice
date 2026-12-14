@@ -81,36 +81,42 @@ internal fun WizardHub(groups: List<WizGroup>, onOpen: (WizGroup) -> Unit) {
 private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOpen: (WizGroup) -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val changed = g.items.any { railModified(it) }
-    // dibuat di tengah perpindahan halaman (kembali dari anak)? Jangan mekar lagi: kartu sudah bermorph / tumbuh sendiri
-    val role = LocalPage.current; val key = "card${g.index}"
+    // Kartu yang diketuk TIDAK diubah jadi bingkai rel (warna kartu dan latar sheet tidak nyambung, jadinya terbaca seperti fade):
+    // ikon dan judulnya TERBANG ke ikon alat pertama di rel dan ke judul header sheet anak; latar kartu melepas isinya lalu surut. Kartu lain diserap.
+    val role = LocalPage.current; val key = "wi${g.index}"
     val skipPop = remember { role != null && role.ch.p() < .999f }
     val outer = (if (skipPop) modifier else modifier.popIn(i)).pageUnpaired(key, i).melar()
+    val iconTint = if (changed) cs.onPrimaryContainer else cs.onSurface
     // Kisi 2 kolom (4+ tema): sengaja polos, hanya ikon + judul di tengah (tanpa keterangan / panah) supaya tidak ramai
     if (!wide) {
-        PageFrame(key, outer, { cs.surfaceContainerHigh }, 22.dp) { Column(
-            Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).clickable { hap.tick(); onOpen(g) }.pageContent(),
+        Column(
+            outer.pageCardBg(key, cs.surfaceContainerHigh, 22.dp).clip(RoundedCornerShape(22.dp)).clickable { hap.tick(); onOpen(g) },
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(if (changed) cs.primaryContainer else Color.Transparent), Alignment.Center) {
-                Ic(g.icon, tint = if (changed) cs.onPrimaryContainer else cs.onSurface, size = 24.dp)
+            Box(Modifier.size(38.dp), Alignment.Center) {
+                Box(Modifier.matchParentSize().pageContent().clip(CircleShape).background(if (changed) cs.primaryContainer else Color.Transparent))
+                PagePart(key) { Ic(g.icon, tint = iconTint, size = 24.dp) }
             }
-            Text(g.title, Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp), color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } }
+            PagePart("wt${g.index}", Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp)) {
+                Text(g.title, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         return
     }
-    PageFrame(key, outer, { cs.surfaceContainerHigh }, 22.dp) { Row(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp))
-            .clickable { hap.tick(); onOpen(g) }.padding(start = 12.dp, end = 8.dp).pageContent(),
+    Row(
+        outer.pageCardBg(key, cs.surfaceContainerHigh, 22.dp).clip(RoundedCornerShape(22.dp))
+            .clickable { hap.tick(); onOpen(g) }.padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(if (changed) cs.primaryContainer else cs.surfaceContainerHighest), Alignment.Center) {
-            Ic(g.icon, tint = if (changed) cs.onPrimaryContainer else cs.onSurface, size = 22.dp)
+        Box(Modifier.size(40.dp), Alignment.Center) {
+            Box(Modifier.matchParentSize().pageContent().clip(CircleShape).background(if (changed) cs.primaryContainer else cs.surfaceContainerHighest))
+            PagePart(key) { Ic(g.icon, tint = iconTint, size = 22.dp) }
         }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(g.title, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(g.hint, color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = if (wide) 1 else 2, overflow = TextOverflow.Ellipsis)
+            PagePart("wt${g.index}") { Text(g.title, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(g.hint, Modifier.pageContent(), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (changed) Box(Modifier.size(8.dp).clip(CircleShape).background(cs.primary))
-        Ic(Icons.Rounded.ChevronRight, tint = cs.onSurfaceVariant, size = 22.dp)
-    } }
+        if (changed) Box(Modifier.pageContent().size(8.dp).clip(CircleShape).background(cs.primary))
+        Ic(Icons.Rounded.ChevronRight, Modifier.pageContent(), tint = cs.onSurfaceVariant, size = 22.dp)
+    }
 }

@@ -142,7 +142,7 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     if (group == null && wg.size >= 2) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom())) {
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxSize()) {
-                WizardHub(wg) { g -> ed.openChild(PanelSpec(.3f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { ObjectPanel(ed, section, g.index, g.title) }) }
+                WizardHub(wg) { g -> ed.openChild(PanelSpec(.3f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { ObjectPanel(ed, section, g.index, g.title) }.also { it.wizIdx = g.index }) }
             }
         }
         return

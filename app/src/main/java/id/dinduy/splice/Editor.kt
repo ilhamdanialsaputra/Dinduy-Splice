@@ -194,6 +194,8 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
     /** sheet induk (null = bukan sheet anak) + kunci preview milik induk, dipulihkan saat kembali */
     var parent: PanelSpec? = null
     var parentLock: String? = null
+    /** indeks tema wizard bila sheet ini dibuka dari kartu wizard induknya (untuk pasangan judul yang terbang) */
+    var wizIdx: Int? = null
 }
 
 /** Tombol dock yang baru dipencet (labelnya): ikon + labelnya menjadi PASANGAN morph cincin ikon + judul sheet. Dibersihkan saat sheet selesai menutup. */
@@ -3042,8 +3044,9 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                                 for (sp in listOfNotNull(prevSp, shownSp)) androidx.compose.runtime.key(sp) {
                                     val isB = sp === shownSp
                                     val role = remember(isB) { PageRole(pcCh, isB) }
-                                    CompositionLocalProvider(LocalPage provides role) {
-                                        Box(Modifier.fillMaxSize().graphicsLayer { if (!isB) alpha = 1f - sstep(0f, .26f, pc.value) }.deadTouch(!isB)) { sp.content() }
+                                    CompositionLocalProvider(LocalPage provides role, LocalWizTitle provides sp.wizIdx) {
+                                        // ada elemen yang terbang ke halaman tujuan: halaman asal memudar sedikit lebih lambat supaya elemen itu tetap terlihat selama terbang
+                                        Box(Modifier.fillMaxSize().graphicsLayer { if (!isB) alpha = 1f - (if (pcCh.anyPaired()) sstep(.14f, .42f, pc.value) else sstep(0f, .26f, pc.value)) }.deadTouch(!isB)) { sp.content() }
                                     }
                                 }
                             }

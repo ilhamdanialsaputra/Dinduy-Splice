@@ -341,6 +341,7 @@ internal fun ExpressiveSlider(sl: RailSlider, modifier: Modifier = Modifier, onA
 @Composable
 private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (Int) -> Unit) {
     val growCh = LocalSheetMorph.current
+    val wizKey = LocalWizKey.current?.let { "wi$it" }
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
     val sc = rememberScrollState()
     val n = items.size
@@ -428,7 +429,7 @@ private fun ToolDial(items: List<RailItem>, si: Int, cuts: List<Int>, onPick: (I
                         Box(Modifier.size(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
                     }
                     key(item.key) {
-                        ToolCell(item, i == si, Modifier.tapWhileScrolling(sc) { onPick(i) }.width(TOOL_W.dp).padding(top = 2.dp).graphicsLayer {
+                        ToolCell(item, i == si, pairKey = if (i == 0) wizKey else null, modifier = Modifier.tapWhileScrolling(sc) { onPick(i) }.width(TOOL_W.dp).padding(top = 2.dp).graphicsLayer {
                             // ukuran ikon TETAP saat digeser; hanya animasi tumbuh saat sheet dibuka
                             val gm = growCh?.grow("rail") ?: 1f
                             if (gm < 1f) { val q = growQ(gm, i); val k = .55f + .45f * q; scaleX = k; scaleY = k; alpha = q }
@@ -448,7 +449,7 @@ internal fun railModified(item: RailItem): Boolean {
 }
 
 @Composable
-private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, pairKey: String? = null, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val sl = item.slider
     val modified = railModified(item)
@@ -457,7 +458,7 @@ private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, onCl
     Column(modifier.melar().clickable(remember { MutableInteractionSource() }, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(TOOL_D.dp), Alignment.Center) {
             Box(Modifier.size(28.dp), Alignment.Center) {
-                Ic(item.icon, tint = fg, size = 28.dp)
+                if (pairKey != null && selected) PagePart(pairKey) { Ic(item.icon, tint = fg, size = 28.dp) } else Ic(item.icon, tint = fg, size = 28.dp)
                 // penanda nilai berubah: titik kecil, bukan angka
                 androidx.compose.animation.AnimatedVisibility(modified, Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-5).dp), enter = androidx.compose.animation.scaleIn(spring(.5f, 500f)), exit = androidx.compose.animation.scaleOut()) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(cs.primary))
