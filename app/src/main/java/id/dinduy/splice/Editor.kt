@@ -127,6 +127,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -2359,7 +2360,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
             val lw = (2.5f + 1f * b).dp.toPx()
             drawRoundRect(line, Offset(cx - lw / 2f, top + capH / 2f), Size(lw, size.height - top - capH / 2f), CornerRadius(lw / 2f))
             val sc = (1f + .10f * scrubA.coerceIn(0f, 1f)) * (1f + .35f * pop.value) * (1f + .12f * b)
-            androidx.compose.ui.graphics.drawscope.scale(sc, Offset(cx, top + capH / 2f)) {
+            scale(sc, Offset(cx, top + capH / 2f)) {
                 drawRoundRect(bg, Offset(cx - capW / 2f, top), Size(capW, capH), CornerRadius(capH / 2f))
                 drawTextSafe(tmHead, txt, Offset(cx - r.size.width / 2f, top + capH / 2f - r.size.height / 2f), headStyle.copy(color = fg))
             }
