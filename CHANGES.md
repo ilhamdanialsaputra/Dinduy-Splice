@@ -1,37 +1,11 @@
-# Morph berbasis titik ketuk + daftar kurva / template / editor tanpa bingkai
+# Animasi morph: sheet induk/anak, panel kurva, desain ulang kurva
 
-Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila build gagal.
-
-## Mesin morph (`SheetMorph.kt`)
-- `MorphChannel.origin` / `tap`: titik ketuk jadi ASAL pertumbuhan. `tapCapture` merekam sentuhan (pass Initial, tidak mengonsumsi).
-- `pageBlock` (induk <-> anak <-> cucu) dan `subMainOut` / `subPageIn` (halaman utama <-> sub-halaman): halaman baru TUMBUH dari titik ketuk (skala .8 -> 1, melewati 1 sedikit karena pegas), halaman lama MENYUSUT ke titik yang sama. Menggantikan fade biasa. Halaman yang sudah punya pasangan elemen sendiri (kartu tema, rel alat) tidak disentuh (`hasPairs`).
-- `subRadiate`: elemen tanpa pasangan didorong menjauhi titik asal seperti riak (yang dekat berangkat lebih dulu), mengecil, memudar. `suck = true` = tersedot masuk (isi wadah yang sedang berubah).
-- `LocalPageSub`: kanal sub untuk halaman bertipe `page` (kurva dari timeline), dipakai morph template <-> editor.
-- Kunci pasangan baru `cico` / `clab` / `ccur` (ikon, judul, mini kurva) dan wadah `cg`.
-
-## Editor.kt `MorphPanel`
-- `PanelSpec.openOrigin`: maju = titik ketuk, mundur = tempat anak itu dulu dibuka (anak menyusut kembali ke asalnya).
-- Isi tiap halaman dibungkus `pageBlock`; sub-halaman `subPageIn`; halaman utama `subMainOut`. Padding atas sub-halaman kurva 0 (header template dan editor sejajar persis).
-
-## Daftar kurva (`Inspector.kt` `TimelineHost`)
-- Tanpa bingkai: warna dan sudut wadah tidak lagi berubah; baris datar di atas latar halaman.
-- Timeline memadat ke jalur tipis di tepi atas; baris MEKAR dari jalur itu (menumpuk di atas lalu terurai ke posisinya, tinggi tumbuh, pegas membal tipis). Baris lain terdorong menjauhi baris yang dipilih.
-- Baris yang diketuk: ikon, judul, dan mini kurvanya terbang jadi header halaman template (pasangan morph), wadah barisnya membesar jadi halaman.
-- "Semua kurva": pil tersendiri + keterangan "N properti sekaligus"; bila kurva properti berbeda-beda tampil penanda "Beragam" (bukan satu kurva yang menyesatkan). Pemisah "Atau atur satu per satu".
-
-## Template kurva (`CurveTemplates.kt`)
-- Tanpa kartu / bingkai: tile datar (thumbnail + nama + mini kurva); terpilih = cincin tipis + nama berwarna. Gulir dipertahankan antar tingkat (`CurveSession.scroll`).
-- `CurveHeader` dipakai bersama template dan editor: bentuknya identik, jadi saat pindah tingkat header tidak bergerak.
-- Untuk "Semua": penjelasan di atas daftar (berapa properti, seragam / beragam). Template TIDAK ditandai terpilih bila kurvanya beragam.
-
-## Template -> editor
-- Thumbnail template terpilih (atau tombol Edit curve bila kurva Custom) berubah bentuk jadi kartu grafik (wadah `cg`); fotonya memudar; tile lain didorong menjauh.
-- Kurva di grafik adalah mini kurva tile yang TUMBUH: tiap titik diinterpolasi dari posisi dan ukuran mini ke grafik besar (tebal garis ikut tumbuh); zona, garis bantu, handle menyusul setelah kurva tiba. Kembali = kurva menyusut ke tile.
-
-## File yang diubah
-`SheetMorph.kt`, `Editor.kt`, `Inspector.kt`, `CurveTemplates.kt`.
-
----
+- **Mesin morph (`SheetMorph.kt`, berlaku untuk SEMUA sheet, termasuk Effect)**: crossfade pasangan memakai jendela yang sama (A = 1 - B), jadi tidak ada lubang transparan / elemen berkedip di tengah perjalanan. Elemen tanpa pasangan tidak lagi memudar polos: sisi tujuan TUMBUH keluar dari wadah bersama (skala + gerak ke arah titik asal), sisi asal DISERAP ke dalamnya. Pasangan yang wujudnya sama persis (`carries`, mis. baris kurva -> kepala sheet) dibawa utuh tanpa crossfade. `morphInAt`, `pageContent`, `pageTitle`, `pageUnpaired` ikut pegas (sedikit melewati 1 lalu mengendap), dan `pageBody()` baru dipasang di badan semua sheet yang tidak punya kartu bersama (Effects, Filter, Fx, Vec, Crop, Blend, pemilih Shape / Anim / Style) supaya perpindahan induk -> anak -> cucu tidak pernah berupa isi yang tiba-tiba muncul.
+- **Snappy**: semua pegas sheet dikencangkan (buka, tutup, induk <-> anak, tinggi sheet, preview besar, daftar kurva), redaman tetap sehingga berbobot tapi tidak goyang.
+- **Bilah bawah sheet = SATU bilah untuk seluruh rantai** (`SheetBar` di `Editor.kt`): "Batal" berubah jadi "<- Back" di tempat (latar melebur, label bertukar), "Selesai" menyusut ke tepi, slot undo / redo tumbuh. Tombol yang sama tidak dianimasikan ulang antar sheet anak, dan tidak ada lagi jeda kosong saat bilah lama hilang dan bilah baru belum muncul.
+- **Daftar kurva (dari timeline)**: wadah tanpa bingkai (warna & sudut tidak berubah). Tiap kurva = kartu bergaya sheet (`CurveCard`: kartu 22dp, lingkaran ikon, mini kurva yang menggambar dirinya saat baris tumbuh dari jalur tipis). Kapsul dock diganti bilah polos yang sama dengan bilah sheet (Back kiri, Reset tumbuh di kanan hanya bila ada yang berubah).
+- **Kurva "Semua"**: kartunya menunjukkan keadaan sebenarnya. Satu garis tegas = semua kurva seragam; beberapa garis samar = campuran (belum disamakan); angka = jumlah kurva yang dikendalikan. Di sheet kurva tidak ada template yang ditandai bila masih campuran.
+- **Sheet kurva (template + editor jadi satu halaman, `CurveSheetPage`)**: baris yang diketuk NAIK utuh jadi kepala sheet (elemen bersama), baris lain diserap. Template = ubin datar tanpa bingkai / border. Tombol "Edit": ubin template aktif MEMBESAR jadi kartu grafik (wadah benar-benar berubah bentuk), ubin lain diserap, grafik menggambar kurvanya. Kepala dan bilah bawah tidak berganti saat pindah mode. Back dari mode edit kembali ke template, Back dari template kembali ke daftar. `CurvePage` / `openCurveEditor` dihapus (diganti `CurveEditorBody` + `CurveSheetPage`).
 
 # Timeline tanpa bingkai
 

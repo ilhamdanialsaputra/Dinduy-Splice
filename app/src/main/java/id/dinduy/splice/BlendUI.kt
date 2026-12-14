@@ -144,7 +144,7 @@ fun BlendPanel(ed: EditorState, id: String) {
     Column(Modifier.fillMaxSize()) {
         SheetHeader(ed, "Blend") { StatusLine(def.name, def.code != BM_NORMAL, false) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 0.dp), Alignment.Center) {
-            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth()) {
                     BlendStrip(def.id) { pid -> if (pid != def.id) efxEdit(ed, id) { setBlend(it, pid) } }
                     Box(Modifier.fillMaxWidth().height(sdp(54f)).railSwipeZone().padding(horizontal = 18.dp), Alignment.Center) {

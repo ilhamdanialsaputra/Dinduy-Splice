@@ -108,7 +108,7 @@ private fun ColumnScope.VecBody(ed: EditorState, id: String, text: Boolean) {
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
-        MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+        MorphPart(sch, "rail", true, Modifier.pageBody().fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
             PropRail(items, idx, 1, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
         } }
     }

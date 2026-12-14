@@ -1,7 +1,5 @@
 package id.dinduy.splice
 
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -17,10 +15,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -57,20 +52,25 @@ class MorphPart {
 
 private class MCfg(val delay: Float, val inA: Float, val inB: Float, val outA: Float, val outB: Float)
 
+/**
+ * Jendela crossfade pasangan: sisi asal dan tujuan memakai jendela YANG SAMA (alpha A = 1 - alpha B), jadi di tengah perjalanan jumlah
+ * keterlihatannya selalu utuh (tidak ada lubang transparan / elemen \"berkedip\"). Jendela rapat supaya terasa snappy.
+ */
 private fun cfgOf(key: String): MCfg = when (key) {
-    "tl" -> MCfg(0f, .30f, .72f, 0f, .26f)
-    "dock" -> MCfg(.02f, .30f, .74f, 0f, .30f)
-    "rail" -> MCfg(.07f, .08f, .45f, 0f, .26f)
-    "title" -> MCfg(.03f, .20f, .72f, 0f, .30f)
-    "ico" -> MCfg(.05f, .20f, .72f, 0f, .30f)
-    "tile" -> MCfg(0f, .18f, .66f, 0f, .34f)
-    "seek" -> MCfg(.04f, .30f, .78f, 0f, .30f)
-    "done" -> MCfg(.05f, .22f, .70f, 0f, .34f)
-    "crow" -> MCfg(0f, .22f, .70f, 0f, .30f)
-    // elemen bersama baris kurva -> header halaman template: dua salinan menempuh jalur yang sama, jadi tumpang tindih tak terlihat
-    "cico", "clab", "ccur" -> MCfg(0f, 0f, .22f, .62f, .96f)
-    else -> MCfg(0f, .35f, .80f, .05f, .45f)
+    "tl" -> MCfg(0f, .02f, .36f, .02f, .36f)
+    "dock" -> MCfg(.01f, .02f, .38f, .02f, .38f)
+    "rail" -> MCfg(.05f, .06f, .42f, .06f, .42f)
+    "title" -> MCfg(.02f, .02f, .40f, .02f, .40f)
+    "ico" -> MCfg(.03f, .02f, .40f, .02f, .40f)
+    "tile" -> MCfg(0f, .02f, .34f, .02f, .34f)
+    "seek" -> MCfg(.02f, .02f, .36f, .02f, .36f)
+    "done" -> MCfg(.03f, .02f, .38f, .02f, .38f)
+    "crow" -> MCfg(0f, .02f, .30f, .02f, .30f)
+    else -> MCfg(0f, .04f, .44f, .04f, .44f)
 }
+
+/** Pasangan yang wujudnya SAMA di kedua sisi (kartu yang sama pindah tempat): tidak ada crossfade, satu salinan dibawa utuh dari asal ke tujuan. */
+private fun carries(key: String) = key == "crow"
 
 private fun mlerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
@@ -80,28 +80,6 @@ class MorphChannel {
     var region: LayoutCoordinates? = null
     /** progres kanal: 0 = keadaan A, 1 = keadaan B (boleh sedikit melewati 1 karena pegas) */
     var p: () -> Float = { 0f }
-
-    /** titik asal pertumbuhan (koordinat wilayah): tempat jari mengetuk yang membuka halaman baru. Halaman tujuan tumbuh dari sini, halaman asal tersedot / terdorong menjauhinya. */
-    var origin: Offset? = null
-    /** sentuhan terakhir di wilayah ini (belum tentu jadi origin) */
-    var tap: Offset? = null
-
-    /** ada komponen yang punya pasangan di kedua sisi? (halaman itu sudah punya morph elemen sendiri, jadi morph blok umum tidak ikut campur) */
-    fun hasPairs(): Boolean = a.keys.any { b.containsKey(it) }
-
-    /** rect sebuah layout dalam koordinat wilayah (null bila belum / tidak terpasang) */
-    fun rectOfLc(l: LayoutCoordinates?): Rect? {
-        val r = region ?: return null; if (l == null || !r.isAttached || !l.isAttached) return null
-        val rc = r.localBoundingBoxOf(l, false)
-        return if (rc.width > 1f && rc.height > 1f) rc else null
-    }
-
-    /** panjang diagonal wilayah (px), pengali jarak ternormalisasi */
-    fun regionDiag(): Float {
-        val r = region ?: return 0f; if (!r.isAttached) return 0f
-        val w = r.size.width.toFloat(); val h = r.size.height.toFloat()
-        return kotlin.math.sqrt(w * w + h * h)
-    }
 
     /** kunci ini punya pasangan di kedua sisi (A dan B)? */
     fun paired(key: String): Boolean = a[key] != null && b[key] != null
@@ -137,15 +115,20 @@ class MorphChannel {
         val ps = p()
         if (ps >= .9995f && ps <= 1.0005f) { s.alpha = if (isB) 1f else 0f; return }
         if (ra == null || rb == null) {
-            // tanpa pasangan: sisi asal menyusut halus & memudar, sisi tujuan tumbuh dari sedikit lebih kecil sambil naik
-            val qc = q.coerceIn(0f, 1.1f)
+            // tanpa pasangan: TUMBUH keluar dari wadah bersama (sisi tujuan) / DISERAP ke dalamnya (sisi asal), bukan sekadar memudar
+            val qc = q.coerceIn(0f, 1.12f); val qe = qc.coerceAtMost(1f)
+            val own = if (isB) rb else ra
+            val an = if (own != null) anchor() else null
+            val px = if (an != null && own != null) (an.x - own.center.x) * .30f else 0f
+            val py = if (an != null && own != null) (an.y - own.center.y) * .30f else 14f * s.density
             if (isB) {
-                val k = .93f + .07f * qc
-                s.alpha = sstep(.35f, .85f, qc); s.scaleX = k; s.scaleY = k
-                s.translationY = (1f - qc.coerceAtMost(1f)) * 14f * s.density
+                val k = .80f + .20f * qc
+                s.alpha = sstep(.06f, .46f, qe); s.scaleX = k; s.scaleY = k
+                s.translationX = px * (1f - qe); s.translationY = py * (1f - qe)
             } else {
-                val k = 1f - .05f * qc.coerceAtMost(1f)
-                s.alpha = 1f - sstep(0f, .5f, qc); s.scaleX = k; s.scaleY = k
+                val k = 1f - .16f * qe
+                s.alpha = 1f - sstep(0f, .36f, qe); s.scaleX = k; s.scaleY = k
+                s.translationX = px * qe; s.translationY = py * qe
             }
             return
         }
@@ -157,19 +140,33 @@ class MorphChannel {
         val vertical = kotlin.math.abs(dy) >= kotlin.math.abs(dx)
         val sx = if (vertical) 1f - amt * .55f else 1f + amt
         val sy = if (vertical) 1f + amt else 1f - amt * .55f
+        val carry = carries(key)
         if (isB) {
             val k0 = min(ra.width / rb.width, ra.height / rb.height).coerceIn(.3f, 1.8f)
             val sc = mlerp(k0, 1f, q)
             s.translationX = cx - rb.center.x; s.translationY = cy - rb.center.y
             s.scaleX = sc * sx; s.scaleY = sc * sy
-            s.alpha = sstep(cfg.inA, cfg.inB, q)
+            s.alpha = if (carry) (if (q > .0005f) 1f else 0f) else sstep(cfg.inA, cfg.inB, q)
         } else {
             val k1 = min(rb.width / ra.width, rb.height / ra.height).coerceIn(.3f, 1.8f)
             val sc = mlerp(1f, k1, q)
             s.translationX = cx - ra.center.x; s.translationY = cy - ra.center.y
             s.scaleX = sc * sx; s.scaleY = sc * sy
-            s.alpha = 1f - sstep(cfg.outA, cfg.outB, q)
+            s.alpha = if (carry) (if (q > .0005f) 0f else 1f) else 1f - sstep(cfg.outA, cfg.outB, q)
         }
+    }
+
+    /** pusat wadah bersama terbesar yang sedang bermorph (kartu timeline / wadah sheet) di koordinat wilayah; titik asal tumbuh / serapnya elemen tanpa pasangan */
+    private fun anchor(): Offset? {
+        var best: Offset? = null; var area = 0f
+        for ((k, pa) in a) {
+            if (pa.bg == null) continue
+            val rb = rectOf(b[k]) ?: continue
+            if (rectOf(pa) == null) continue
+            val ar = rb.width * rb.height
+            if (ar > area) { area = ar; best = rb.center }
+        }
+        return best
     }
 
     /** wadah untuk kunci ini sedang digambar kanal (bukan komponen itu sendiri)? */
@@ -272,24 +269,29 @@ fun MorphFrame(
     }) { content() }
 }
 
-/** Isi sisi asal yang tidak punya pasangan: memudar CEPAT di tempat (lebih dulu dari isi baru, tidak pernah tumpang tindih). */
+/** Isi sisi asal yang tidak punya pasangan: diserap (mengecil sedikit) sambil memudar CEPAT di tempat, lebih dulu dari isi baru, tidak pernah tumpang tindih. */
 fun Modifier.morphOut(ch: MorphChannel?, from: Float = 0f, to: Float = .3f): Modifier =
-    if (ch == null) this else graphicsLayer { alpha = 1f - sstep(from, to, ch.p()) }
+    if (ch == null) this else graphicsLayer {
+        val q = sstep(from, to, ch.p())
+        alpha = 1f - q; val k = 1f - .04f * q; scaleX = k; scaleY = k
+    }
 
 /**
  * Komponen idle tanpa pasangan yang MENYINGKIR memberi ruang: bergeser ke arah ([dx], [dy]) (kelipatan 22dp) sambil mengecil sedikit dan memudar,
  * jadi sheet yang tumbuh terasa mendorongnya pergi, bukan sekadar menutupinya.
  */
 fun Modifier.morphAside(ch: MorphChannel?, dx: Float, dy: Float): Modifier = if (ch == null) this else graphicsLayer {
-    val q = sstep(0f, .5f, ch.p().coerceAtLeast(0f))
+    val q = sstep(0f, .42f, ch.p().coerceAtLeast(0f))
     alpha = 1f - q; translationX = dx * q * 22f * density; translationY = dy * q * 22f * density
     val k = 1f - .08f * q; scaleX = k; scaleY = k
 }
 
-/** Isi sisi tujuan tanpa pasangan: masuk setelah isi lama hilang; [i] menggeser jeda supaya bergiliran. */
+/** Isi sisi tujuan tanpa pasangan: TUMBUH setelah isi lama menyingkir ([i] menggeser jeda supaya bergiliran). Ikut pegas kanal, jadi sedikit melewati ukuran akhir lalu mengendap. */
 fun Modifier.morphInAt(ch: MorphChannel?, i: Int = 0): Modifier = if (ch == null) this else graphicsLayer {
-    val d = .30f + i.coerceAtMost(6) * .05f; val q = sstep(d, d + .38f, ch.p())
-    alpha = q; translationY = (1f - q) * 14f * density; val k = .94f + .06f * q; scaleX = k; scaleY = k
+    val d = .16f + i.coerceAtMost(6) * .045f
+    val e = ((ch.p() - d) / (1f - d)).coerceIn(0f, 1.12f)
+    alpha = sstep(0f, .55f, e.coerceAtMost(1f)); translationY = (1f - e.coerceAtMost(1f)) * 16f * density
+    val k = .86f + .14f * e; scaleX = k; scaleY = k
 }
 
 /* =====================================================================================
@@ -307,30 +309,63 @@ val LocalPage = staticCompositionLocalOf<PageRole?> { null }
 @Composable
 fun Modifier.pageShared(): Modifier { val r = LocalPage.current; return if (r == null || r.isB) this else graphicsLayer { alpha = 0f } }
 
-/** Isi yang berbeda antar halaman: sisi asal memudar cepat, sisi tujuan muncul setelah wadahnya mulai tumbuh. */
+/**
+ * Isi yang berbeda antar halaman. Sisi tujuan TUMBUH bersama wadahnya (membesar dari .92, naik tipis, sedikit melewati 1 mengikuti pegas);
+ * sisi asal diserap (mengecil) sambil memudar lebih dulu. Jendela alpha keduanya tidak menyisakan celah kosong di tengah.
+ */
 @Composable
-fun Modifier.pageContent(): Modifier { val r = LocalPage.current ?: return this; return graphicsLayer { val p = r.ch.p(); alpha = if (r.isB) sstep(.36f, .84f, p) else 1f - sstep(0f, .26f, p) } }
+fun Modifier.pageContent(): Modifier { val r = LocalPage.current ?: return this; return graphicsLayer {
+    val p = r.ch.p()
+    if (r.isB) {
+        val u = ((p - .08f) / .92f).coerceIn(0f, 1.12f)
+        alpha = sstep(0f, .5f, u.coerceAtMost(1f)); val k = .92f + .08f * u; scaleX = k; scaleY = k
+        translationY = (1f - u.coerceAtMost(1f)) * 10f * density
+    } else {
+        val u = (p / .42f).coerceIn(0f, 1f)
+        alpha = 1f - sstep(0f, .8f, u); val k = 1f - .06f * u; scaleX = k; scaleY = k
+    }
+} }
 
-/** Judul bertukar di tempat: lama naik tipis & memudar, baru turun tipis dari atas & muncul. */
+/**
+ * Badan halaman (rel, daftar, pemilih) untuk sheet yang tidak punya kartu bersama: seluruh badan TUMBUH dari bawah wadah saat halaman datang
+ * dan diserap saat pergi. Dipakai semua sheet supaya perpindahan induk -> anak tidak pernah berupa isi yang tiba-tiba muncul.
+ */
+@Composable
+fun Modifier.pageBody(): Modifier { val r = LocalPage.current ?: return this; return graphicsLayer {
+    val p = r.ch.p()
+    if (r.isB) {
+        val u = ((p - .06f) / .94f).coerceIn(0f, 1.12f)
+        alpha = sstep(0f, .5f, u.coerceAtMost(1f)); val k = .95f + .05f * u; scaleX = k; scaleY = k
+        translationY = (1f - u.coerceAtMost(1f)) * 22f * density
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
+    } else {
+        val u = (p / .40f).coerceIn(0f, 1f)
+        alpha = 1f - sstep(0f, .75f, u); val k = 1f - .05f * u; scaleX = k; scaleY = k
+        translationY = -u * 8f * density
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
+    }
+} }
+
+/** Judul bertukar di tempat: lama naik & mengecil sambil memudar, baru naik dari bawah dan tumbuh (pegas), tanpa jeda kosong di antaranya. */
 @Composable
 fun Modifier.pageTitle(): Modifier {
     val r = LocalPage.current ?: return this
     return graphicsLayer {
         val p = r.ch.p()
-        if (r.isB) { val q = sstep(.2f, .8f, p); alpha = q; translationY = (1f - q) * 7f * density }
-        else { val q = sstep(0f, .5f, p); alpha = 1f - q; translationY = -q * 7f * density }
+        if (r.isB) { val u = ((p - .04f) / .96f).coerceIn(0f, 1.1f); alpha = sstep(0f, .6f, u.coerceAtMost(1f)); translationY = (1f - u.coerceAtMost(1f)) * 10f * density; val k = .94f + .06f * u; scaleX = k; scaleY = k }
+        else { val q = sstep(0f, .36f, p); alpha = 1f - q; translationY = -q * 9f * density; val k = 1f - .06f * q; scaleX = k; scaleY = k }
     }
 }
 
-/** Elemen yang tidak punya pasangan (kartu yang tidak diketuk): menyingkir (mengecil) saat halaman pergi, tumbuh bergiliran saat halaman datang. */
+/** Elemen yang tidak punya pasangan (kartu yang tidak diketuk): diserap (mengecil) saat halaman pergi, tumbuh bergiliran dengan pegas saat halaman datang. */
 @Composable
 fun Modifier.pageUnpaired(key: String, i: Int = 0): Modifier {
     val r = LocalPage.current ?: return this
     return graphicsLayer {
         if (r.ch.paired(key)) return@graphicsLayer
         val p = r.ch.p()
-        if (r.isB) { val q = sstep(.30f + .04f * i.coerceAtMost(6), .82f + .04f * i.coerceAtMost(6), p); alpha = q; val k = .9f + .1f * q; scaleX = k; scaleY = k }
-        else { val q = sstep(0f, .45f, p); val k = 1f - .1f * q; scaleX = k; scaleY = k }
+        if (r.isB) { val d = .10f + .035f * i.coerceAtMost(6); val u = ((p - d) / (1f - d)).coerceIn(0f, 1.12f); alpha = sstep(0f, .5f, u.coerceAtMost(1f)); val k = .86f + .14f * u; scaleX = k; scaleY = k }
+        else { val q = sstep(0f, .38f, p); alpha = 1f - q; val k = 1f - .14f * q; scaleX = k; scaleY = k }
     }
 }
 
@@ -347,97 +382,3 @@ fun PageRailFrame(key: String, modifier: Modifier = Modifier, content: @Composab
     val c = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0f)
     PageFrame(key, modifier, { c }, 22.dp) { Box(Modifier.pageContent()) { content() } }
 }
-
-
-/* =====================================================================================
- * Morph berbasis TITIK KETUK. Halaman baru tidak "muncul": ia TUMBUH dari tempat jari mengetuk, halaman lama
- * tersedot / terdorong menjauhi titik itu. Saat kembali, perannya dibalik (asal disimpan di PanelSpec.openOrigin),
- * jadi halaman anak menyusut lagi ke tempat ia dulu dibuka. Pegas kanal yang membuat gerak ini berbobot (membal tipis, lalu mengendap).
- * ===================================================================================== */
-
-/** Catat titik sentuh (pass Initial, tidak mengonsumsi apa pun) supaya morph tahu dari mana halaman harus tumbuh. */
-fun Modifier.tapCapture(key: Any?, onTap: (Offset) -> Unit): Modifier = pointerInput(key) {
-    awaitEachGesture {
-        val d = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        onTap(d.position)
-    }
-}
-
-/** Satu blok halaman: tumbuh dari titik ketuk (masuk) atau menyusut ke titik itu (keluar). Tanpa titik asal: tumbuh dari tengah. */
-private fun GraphicsLayerScope.blockMorph(ch: MorphChannel, lc: LayoutCoordinates?, p: Float, incoming: Boolean) {
-    val rc = ch.rectOfLc(lc); val o = ch.origin
-    if (rc != null && o != null) transformOrigin = TransformOrigin(
-        ((o.x - rc.left) / rc.width).coerceIn(-.4f, 1.4f), ((o.y - rc.top) / rc.height).coerceIn(-.4f, 1.4f))
-    if (incoming) {
-        val k = .8f + .2f * p.coerceIn(0f, 1.15f)   // melewati 1 sedikit saat pegas membal
-        scaleX = k; scaleY = k
-        alpha = sstep(.08f, .56f, p)
-    } else {
-        val q = sstep(0f, .72f, p.coerceIn(0f, 1f)); val k = 1f - .16f * q
-        scaleX = k; scaleY = k
-        alpha = 1f - sstep(.05f, .52f, p)
-    }
-}
-
-/** Isi halaman sheet (induk <-> anak <-> cucu). Halaman yang sudah punya pasangan elemen sendiri (kartu tema) dibiarkan. */
-@Composable
-fun Modifier.pageBlock(): Modifier {
-    val r = LocalPage.current ?: return this
-    val hold = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    return this.onGloballyPositioned { hold[0] = it }.graphicsLayer {
-        if (!r.ch.hasPairs()) blockMorph(r.ch, hold[0], r.ch.p(), r.isB)
-    }
-}
-
-/** Halaman utama saat sub-halaman (kanal sub) membuka: menyusut ke titik ketuk, bukan sekadar memudar. */
-@Composable
-fun Modifier.subMainOut(ch: MorphChannel?): Modifier {
-    if (ch == null) return this
-    val hold = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    return this.onGloballyPositioned { hold[0] = it }.graphicsLayer {
-        val p = ch.p()
-        if (ch.hasPairs()) alpha = 1f - sstep(0f, .3f, p) else blockMorph(ch, hold[0], p, false)
-    }
-}
-
-/** Sub-halaman: tumbuh dari titik ketuk. Bila ia punya pasangan elemen sendiri, pasangan itulah yang bergerak. */
-@Composable
-fun Modifier.subPageIn(ch: MorphChannel?): Modifier {
-    if (ch == null) return this
-    val hold = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    return this.onGloballyPositioned { hold[0] = it }.graphicsLayer {
-        if (!ch.hasPairs()) blockMorph(ch, hold[0], ch.p(), true)
-    }
-}
-
-/**
- * Elemen halaman asal (kanal sub) yang tidak punya pasangan: didorong menjauhi titik asal seperti riak (yang dekat berangkat lebih dulu)
- * sambil mengecil dan memudar. [suck] true = elemen milik wadah yang sedang berubah (mis. isi kartu terpilih): tersedot MASUK ke titik asal.
- */
-@Composable
-fun Modifier.subRadiate(ch: MorphChannel?, i: Int = 0, suck: Boolean = false): Modifier {
-    if (ch == null) return this
-    val hold = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    return this.onGloballyPositioned { hold[0] = it }.graphicsLayer {
-        val p = ch.p().coerceIn(0f, 1.2f)
-        val rc = ch.rectOfLc(hold[0]); val o = ch.origin
-        if (rc == null || o == null) { alpha = 1f - sstep(0f, .5f, p); return@graphicsLayer }
-        val vx = rc.center.x - o.x; val vy = rc.center.y - o.y
-        val norm = (kotlin.math.sqrt(vx * vx + vy * vy) / ch.regionDiag().coerceAtLeast(1f)).coerceIn(0f, 1f)
-        if (suck) {
-            val q = sstep(0f, .55f, p)
-            translationX = -vx * .55f * q; translationY = -vy * .55f * q
-            val k = 1f - .45f * q; scaleX = k; scaleY = k
-            alpha = 1f - sstep(0f, .5f, p)
-        } else {
-            val d = (1f - norm) * .1f + i.coerceAtMost(8) * .012f
-            val q = sstep(d, d + .62f, p)
-            translationX = vx * .24f * q; translationY = vy * .24f * q
-            val k = 1f - .16f * q; scaleX = k; scaleY = k
-            alpha = 1f - sstep(d + .06f, d + .56f, p)
-        }
-    }
-}
-
-/** Kanal sub untuk halaman bertipe `page` (kurva dari timeline): template <-> editor kurva memakai kanal ini untuk morph elemen bersama. */
-val LocalPageSub = staticCompositionLocalOf<MorphChannel?> { null }

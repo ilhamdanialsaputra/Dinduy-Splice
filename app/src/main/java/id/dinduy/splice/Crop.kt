@@ -363,7 +363,7 @@ private fun ColumnScope.CropBody(ed: EditorState, id: String, edit: Boolean) {
         LaunchedEffect(Unit) { ed.railOpen = false }
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
-            MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+            MorphPart(sch, "rail", true, Modifier.pageBody().fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
                 CropRatioPicker(presets.map { Triple(it.key, it.label, it.aspect) }, ed.cropAspectKey) { k ->
                     val p = presets.firstOrNull { it.key == k } ?: return@CropRatioPicker
                     // ketuk yang sudah aktif = langsung edit, rasionya tidak diulang
@@ -388,7 +388,7 @@ private fun ColumnScope.CropBody(ed: EditorState, id: String, edit: Boolean) {
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
-        MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+        MorphPart(sch, "rail", true, Modifier.pageBody().fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
             PropRail(items, idx, 4, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
         } }
     }

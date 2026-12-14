@@ -176,7 +176,7 @@ fun EffectsPanel(ed: EditorState, id: String) {
         InspHeader(ed, id, c.type, "Effects", Icons.Rounded.AutoAwesome)
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
             // daftar / pemilih = SATU bagian morph "rail": tumbuh dari capsule dock
-            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxSize()) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxSize()) {
                 EffectList(ed, id, c)
             }
         }
@@ -191,7 +191,7 @@ private fun PickerPage(ed: EditorState, id: String) {
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, "Add effect", Icons.Rounded.AutoAwesome)
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
-            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxSize()) { EffectPicker(ed, id, true) }
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxSize()) { EffectPicker(ed, id, true) }
         }
     }
 }
@@ -208,7 +208,7 @@ private fun EffectPage(ed: EditorState, id: String, eid: String) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
             // rel efek ikut ke halaman kurva (sub-halaman) bersama-sama, sama seperti sheet alat lain
-            MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+            MorphPart(sch, "rail", true, Modifier.pageBody().fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
                 // tinggi tetap (label + capsule rel)
                 Box(Modifier.fillMaxWidth().height((SheetDims.DIAL_H + SheetDims.STAGE_H).dp), Alignment.Center) {
                     key(e.id) {

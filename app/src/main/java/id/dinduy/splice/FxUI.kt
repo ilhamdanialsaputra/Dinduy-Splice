@@ -229,7 +229,7 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: 
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
-        MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
+        MorphPart(sch, "rail", true, Modifier.pageBody().fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
             if (picking) {
                 val types = if (mode == "mask") listOf("none" to "None", "rect" to "Rectangle", "ellipse" to "Ellipse", "poly" to "Polygon", "star" to "Star", "pen" to "Pen")
                     else listOf("off" to "None", "color" to "Color", "range" to "Hue", "chroma" to "Chroma", "luma" to "Luma")

@@ -211,7 +211,7 @@ fun FiltersPanel(ed: EditorState, id: String) {
             StatusLine(if (e != null && !e.on) "$name · hidden" else name, e != null && e.on, false)
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 0.dp), Alignment.Center) {
-            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.fillMaxWidth()) { FilterPicker(ed, id, e) }
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxWidth()) { FilterPicker(ed, id, e) }
         }
     }
 }
