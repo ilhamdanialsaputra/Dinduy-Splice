@@ -139,12 +139,12 @@ internal object SheetDims {
     const val DIAL_H = 112f     // cincin 68 + label + napas
     const val STAGE_H = 92f     // panggung slider: sengaja lega, gagang jauh dari ikon
     const val BAR_H = 72f       // Batal / Selesai (12 + 48 + 12)
-    // bentuk MENGGEPENG (EditorState.sv = 1): header jadi satu baris, label ikon hilang, panggung sedikit lebih rendah. Memanjang (sv = -1): seekbar jadi overview proyek.
+    // bentuk MENGGEPENG (EditorState.sv = 1): header jadi satu baris, label ikon hilang, panggung sedikit lebih rendah. Memanjang (sv = -1): sheet lebih tinggi.
     const val HEAD_C = 52f
     const val DIAL_C = 84f
     const val STAGE_C = 80f
     const val COMPACT_SAVE = (HEAD - HEAD_C) + (DIAL_H - DIAL_C) + (STAGE_H - STAGE_C)
-    const val EXT_HEAD = 34f
+    const val EXT_HEAD = 0f
     const val EFFECT_ROW = 60f  // ruang ekstra sheet Effects (daftar efek / pemilih jenis / editor efek, ketiganya setinggi sama)
     const val TOOL = HEAD + DIAL_H + STAGE_H + BAR_H
     const val EFFECTS = TOOL + EFFECT_ROW

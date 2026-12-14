@@ -47,7 +47,7 @@ import kotlin.math.roundToInt
  *        -1 kecil   (preview mengecil, timeline LEGA: baris tinggi)
  *         0 normal
  *        .5 besar   (timeline RAPAT: baris tipis, dock menyingkir)
- *         1 penuh   (hanya transport + overview, sama dengan mode preview penuh)
+ *         1 penuh   (hanya transport, sama dengan mode preview penuh)
  *  - DENGAN sheet: tarik = sheet memanjang (-1) / normal (0) / menggepeng (+1). Header sheet memadat jadi satu baris.
  *
  * Gerak: jari menempel 1:1 dengan pegangan (jarak dihitung dari fungsi tinggi yang SAMA dipakai layout, dibalik dengan bisection),
@@ -285,75 +285,5 @@ internal fun PreviewHandle(ed: EditorState, canDrag: () -> Boolean, modifier: Mo
             val p = Path().apply { moveTo(cx - hw, cy); lineTo(cx, cyc); lineTo(cx + hw, cy) }
             drawPath(p, col, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-    }
-}
-
-/**
- * Seekbar yang bisa berubah bentuk: garis tipis dengan gagang bulat ([g] = 0, seperti SeekBar biasa) <-> overview proyek ([g] = 1):
- * trek menebal jadi wadah, tiap baris timeline tampil sebagai balok klip (warna sama dengan klip), bagian yang sudah lewat diberi rona,
- * klip terpilih berbingkai, dan gagang bulat memanjang jadi batang playhead. Dipakai di transport preview penuh dan di header sheet yang dipanjangkan.
- * Geser / ketuk = pindahkan playhead. [resume] = lanjut memutar setelah dilepas bila tadi sedang memutar.
- */
-@Composable
-internal fun OverviewSeek(ed: EditorState, modifier: Modifier = Modifier, g: () -> Float = { 1f }, resume: Boolean = false) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val m = LocalMotion.current
-    var down by remember { mutableStateOf(false) }
-    val grow by animateFloatAsState(if (down) 1f else 0f, if (m.reduced) tween(90) else spring(.5f, 600f), label = "ov-g")
-    val track = cs.onSurface.copy(alpha = .2f); val fill = cs.onSurface.copy(alpha = .55f); val handle = cs.onSurface
-    val well = cs.onSurface.copy(alpha = .08f); val played = cs.primary
-    val cMedia = cs.primaryContainer; val cText = cs.tertiaryContainer; val cShape = cs.secondaryContainer; val cGroup = cs.outlineVariant; val sel = cs.primary
-    Canvas(modifier.pointerInput(ed) {
-        awaitEachGesture {
-            val d0 = awaitFirstDown(requireUnconsumed = false)
-            val pad = 10.dp.toPx(); val usable = (size.width - 2 * pad).coerceAtLeast(1f)
-            fun at(x: Float): Double = ((x - pad) / usable).coerceIn(0f, 1f).toDouble() * ed.dur()
-            val wasPlaying = ed.playing
-            ed.touchStart(); down = true; hap.tick()
-            ed.seekTo(at(d0.position.x)); d0.consume()
-            while (true) {
-                val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d0.id } ?: break
-                if (!ch.pressed) break
-                ed.seekTo(at(ch.position.x)); ch.consume()
-            }
-            down = false
-            if (resume && wasPlaying) ed.play()
-        }
-    }) {
-        val gg = g().coerceIn(0f, 1f); val gr = grow.coerceAtLeast(0f)
-        val pad = 10.dp.toPx(); val usable = (size.width - 2 * pad).coerceAtLeast(1f); val cy = size.height / 2f
-        val dur = ed.dur().coerceAtLeast(1e-6)
-        val frac = (ed.t / dur).toFloat().coerceIn(0f, 1f); val x = pad + usable * frac
-        // trek: garis tipis -> wadah setinggi hampir seluruh area
-        val th = 3.dp.toPx() + (size.height - 6.dp.toPx() - 3.dp.toPx()) * gg + 1.5.dp.toPx() * gr * (1f - gg)
-        val top = cy - th / 2f; val rad = CornerRadius(max(th / 2f, 1f))
-        drawRoundRect(androidx.compose.ui.graphics.lerp(track, well, gg), Offset(pad, top), Size(usable, th), rad)
-        if (gg > .02f && ed.scope.isEmpty()) {
-            val rows = ed.project.tracks; val n = rows.size.coerceAtMost(8)
-            if (n > 0) {
-                val inset = 4.dp.toPx(); val gap = 2.dp.toPx()
-                val laneH = ((th - 2 * inset - (n - 1) * gap) / n).coerceIn(2.dp.toPx(), 14.dp.toPx())
-                val used = n * laneH + (n - 1) * gap; val y0 = cy - used / 2f
-                val sid = (ed.sel as? ClipSel)?.id
-                for (ri in 0 until n) {
-                    val yy = y0 + ri * (laneH + gap)
-                    for (c in rows[ri].clips) {
-                        val bx0 = pad + (c.start / dur).toFloat() * usable; val bw = max(2.dp.toPx(), (c.dur / dur).toFloat() * usable)
-                        val col = when (c.type) { "text" -> cText; "shape" -> cShape; GROUP -> cGroup; else -> if (c.isAudioOnly) cShape else cMedia }
-                        val a = gg * (if (c.hidden) .4f else 1f)
-                        val r = CornerRadius(min(laneH / 2f, 4.dp.toPx()))
-                        drawRoundRect(col.copy(alpha = a), Offset(bx0, yy), Size(bw, laneH), r)
-                        if (c.id == sid) drawRoundRect(sel.copy(alpha = gg), Offset(bx0, yy), Size(bw, laneH), r, style = Stroke(1.5.dp.toPx()))
-                    }
-                }
-            }
-        }
-        // bagian yang sudah lewat: isian tipis (garis) <-> rona primer di atas wadah (overview)
-        if (x - pad > 1f) {
-            drawRoundRect(fill.copy(alpha = fill.alpha * (1f - gg)), Offset(pad, top), Size(x - pad, th), rad)
-            if (gg > .02f) drawRoundRect(played.copy(alpha = .16f * gg), Offset(pad, top), Size(x - pad, th), rad)
-        }
-        // gagang: lingkaran 16dp -> batang playhead setinggi wadah
-        val hwid = (16f - 12f * gg + 1.5f * gr).dp.toPx(); val hh = 16.dp.toPx() + (th + 10.dp.toPx() - 16.dp.toPx()) * gg + 2.dp.toPx() * gr
-        drawRoundRect(handle, Offset(x - hwid / 2f, cy - hh / 2f), Size(hwid, hh), CornerRadius(hwid / 2f))
     }
 }

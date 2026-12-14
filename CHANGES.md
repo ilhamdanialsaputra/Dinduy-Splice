@@ -10,13 +10,13 @@ Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek
 - **-1 kecil**: preview mengecil, timeline LEGA (klip 64dp, baris 74dp, lebih banyak baris terlihat).
 - **0 normal**: seperti sebelumnya.
 - **.5 besar**: dock + breadcrumb menyingkir, timeline RAPAT (klip 30dp berbentuk kapsul, label klip mengecil, penanda keyframe & mini-bar group memudar).
-- **1 penuh**: baris kontrol + timeline menyerahkan tempat ke transport: Play + `OverviewSeek` (balok klip tiap baris, klip terpilih berbingkai, bagian lewat berona, gagang jadi batang playhead) + waktu.
+- **1 penuh**: baris kontrol + timeline menyerahkan tempat ke transport: Play + slider polos + waktu (overview balok klip sudah dibuang).
 - Timeline TIDAK diperas dengan skala: `CH` / `RH` kini dinamis (`TlMetrics`), jadi tiap tingkat punya ukuran baris sendiri dan hit-test ikut. Gulir vertikal (`sy`) diskalakan supaya baris yang sama tetap di atas dan dijepit ke ujung.
 - `IdleStack` menyusun baris kontrol / breadcrumb / timeline / dock / transport dari `PvGeo`: tiap bagian diukur sekali pada tinggi alaminya dan hanya dipotong slot-nya.
 - `stageBig` tetap ada (= tingkat penuh) supaya tombol zoom, Back, dan kode lama jalan; Back dari tingkat mana pun kembali ke normal.
 
 ## Sheet: memanjang / menggepeng (`EditorState.sv`)
-- Pegangan yang sama menggerakkan sheet. Sheet alat: menggepeng -118dp (header jadi satu baris [play][seekbar] tanpa judul, label ikon dial hilang, panggung 80dp), memanjang +130dp (seekbar tumbuh jadi overview proyek). Sheet lain (kurva, dll.): hanya memanjang. Bottom sheet biasa: menggepeng ke 60%, memanjang sampai penuh, tarik jauh ke bawah = tutup (seperti dulu).
+- Pegangan yang sama menggerakkan sheet. Sheet alat: menggepeng -118dp (header jadi satu baris [play][seekbar] tanpa judul, label ikon dial hilang, panggung 80dp), memanjang +130dp (sheet lebih tinggi, isi lebih lega). Sheet lain (kurva, dll.): hanya memanjang. Bottom sheet biasa: menggepeng ke 60%, memanjang sampai penuh, tarik jauh ke bawah = tutup (seperti dulu).
 - `SheetHeader` kini satu `Layout` yang menginterpolasi posisi seek / play / judul; `PropRail` / `ToolDial` memotong tinggi (isi tidak diperas). `LocalSheetPv` dibaca hanya di fase layout / gambar, jadi tidak ada rekomposisi per frame.
 - Grabber internal `SheetPanel` dihapus (diganti pegangan global).
 

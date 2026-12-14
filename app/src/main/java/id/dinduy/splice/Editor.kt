@@ -3151,16 +3151,50 @@ private fun StageZoomButton(ed: EditorState, zoom: () -> Float, modifier: Modifi
     }
 }
 
-/** Transport mini di mode preview penuh: Play/Pause + overview proyek (balok klip, bisa digeser) + penunjuk waktu. Muncul dari dasar saat preview membesar (lihat IdleStack). */
+/** Transport mini di mode preview penuh: Play/Pause + slider timeline + penunjuk waktu. Muncul dari dasar saat preview membesar (lihat IdleStack). */
 @Composable
 private fun BigTransport(ed: EditorState, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     Row(modifier.fillMaxWidth().padding(start = 8.dp, end = 18.dp, top = 10.dp, bottom = 10.dp + navBottom()), verticalAlignment = Alignment.CenterVertically) {
         PlayButton(ed.playing) { hap.click(); ed.toggle() }
         Spacer(Modifier.width(6.dp))
-        OverviewSeek(ed, Modifier.weight(1f).height(52.dp), g = { 1f }, resume = true)
+        MiniSeek(ed, Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
         Text(fmtLabel(ed.t, ed.project.fps) + " / " + fmtLabel(ed.dur(), ed.project.fps), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, softWrap = false)
+    }
+}
+
+/** Slider timeline polos untuk mode preview besar: seret = geser playhead (play dijeda selama menyeret lalu dilanjutkan), trek menebal saat disentuh. */
+@Composable
+private fun MiniSeek(ed: EditorState, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    var down by remember { mutableStateOf(false) }
+    val grow by animateFloatAsState(if (down) 1f else 0f, spring(.5f, 600f), label = "ms-g")
+    val track = cs.onSurface.copy(alpha = .18f); val fill = cs.primary; val handle = cs.onSurface
+    val d = ed.dur().coerceAtLeast(.001); val frac = (ed.t / d).toFloat().coerceIn(0f, 1f)
+    Canvas(modifier.height(48.dp).pointerInput(ed) {
+        awaitEachGesture {
+            val d0 = awaitFirstDown(requireUnconsumed = false)
+            val pad = 14.dp.toPx(); val usable = (size.width - 2 * pad).coerceAtLeast(1f)
+            fun at(x: Float): Double = ((x - pad) / usable).coerceIn(0f, 1f).toDouble() * ed.dur()
+            val wasPlaying = ed.playing
+            ed.touchStart(); down = true; hap.tick()
+            ed.seekTo(at(d0.position.x)); d0.consume()
+            while (true) {
+                val ev = awaitPointerEvent(); val ch = ev.changes.first()
+                if (!ch.pressed) break
+                ed.seekTo(at(ch.position.x)); ch.consume()
+            }
+            down = false
+            if (wasPlaying) ed.play()
+        }
+    }) {
+        val pad = 14.dp.toPx(); val usable = (size.width - 2 * pad).coerceAtLeast(1f); val cy = size.height / 2
+        val th = (6.dp.toPx() + 4.dp.toPx() * grow); val x = pad + usable * frac
+        drawRoundRect(track, Offset(pad, cy - th / 2), Size(usable, th), CornerRadius(th / 2))
+        drawRoundRect(fill, Offset(pad, cy - th / 2), Size((x - pad).coerceAtLeast(th), th), CornerRadius(th / 2))
+        val hh = 22.dp.toPx() + 8.dp.toPx() * grow; val hw = 4.dp.toPx() - 1.dp.toPx() * grow
+        drawRoundRect(handle, Offset(x - hw / 2, cy - hh / 2), Size(hw, hh), CornerRadius(hw / 2))
     }
 }
 
