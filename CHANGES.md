@@ -1,4 +1,12 @@
 
+# Revisi 3: trim kepala klip belakang + magnet drag
+
+- **Trim kepala klip belakang (menempel klip depan)**: kepala benar-benar bergerak, ekor tetap.
+  - Dipanjangkan (ke kiri): klip depan + rantai di depannya terdorong ke kiri; boleh lewat 00:00 (jari menahan tepi kiri = terus terdorong). Saat dilepas seluruh baris digeser kembali ke 00:00 dengan pegas (snap halus), dalam satu langkah undo. Batas: sisa media video (yang pernah dipotong); gambar / teks / shape bebas (sebelumnya `slackHead` gambar = 0 sehingga mentok).
+  - Dipendekkan (ke kanan): kepala memendek, klip depan yang menempel ikut mundur supaya tetap menempel.
+  - Klip yang tidak menempel / klip pertama: perilaku lama.
+- **Magnet saat drag klip**: klip kini benar-benar menempel (visual ikut snap) ke playhead, ke ujung klip lain, penanda, dan 00:00 — baik dengan kepala maupun ekornya. Sebelumnya hanya garis penanda yang muncul, klipnya tetap mengikuti jari.
+
 # Revisi 2: tanpa Add, mute di baris audio, celah antar baris
 
 - **Tanpa "Add"**: dock idle langsung bilah berisi alat tambah (Media, Audio, Text, Shape, Record), bisa digeser. Menu / pil Add dihapus.

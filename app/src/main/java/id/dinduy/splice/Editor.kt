@@ -1265,7 +1265,7 @@ class EditorState(val app: AppState, first: Project) {
         val prev = dDrop
         if (prev != null && prev.slotKey() != dec.slotKey()) hap.tick()
         dZone = zone; dDrop = dec
-        drag = DragUi(c.id, ((ts - dStart0) * pps * d).toFloat(), py - dPy0 + (sy - dSy0), dec)
+        drag = DragUi(c.id, (((if (sn.second != null) tsn else ts) - dStart0) * pps * d).toFloat(), py - dPy0 + (sy - dSy0), dec)
     }
     /** dipanggil tiap frame selama drag: auto-scroll horizontal (waktu) di tepi kiri/kanan, vertikal (baris) di tepi atas/bawah, kecepatan proporsional */
     fun dragAuto() {
@@ -1356,11 +1356,19 @@ class EditorState(val app: AppState, first: Project) {
     /** auto-scroll saat trim: waktu playhead saat mulai, posisi jari terakhir, dan apakah tepi sudah mentok (-1 bawah, +1 atas, 0 bebas) */
     private var tTc0 = 0.0; private var trDx = 0f; private var trPx = 0f; private var trW = 0f; private var trD = 1f
     private var trArmed = false; private var trOver = 0
+    /** klip belakang yang menempel klip depan (trim KEPALA): kepala benar-benar bergerak, rantai di depannya ikut terdorong / tertarik */
+    private var tJoined = false
+    /** semua klip di depan klip ini (posisi awal, urut) */
+    private var tBefore: List<Clip> = emptyList()
+    /** dorongan tambahan (detik, negatif = ke kiri) saat jari menahan tepi kiri dan timeline sudah di 00:00: klip depan terus terdorong lewat 0 */
+    private var trVirt = 0.0
     fun trimInit(id: String, side: Char) {
         if (project.isLockedId(id)) { lockedToast(); tId = ""; return }
         val f = project.find(id) ?: return; trimming = id; tId = id; tSide = side; trimSide = side; tStart = f.c.start; tDur = f.c.dur; tIn = f.c.inn; tKf0 = f.c.kf; tC0 = f.c
         tTc0 = tc; trDx = 0f; trPx = 0f; trW = 0f; trArmed = false; trOver = 0
         val tr = rows[f.ti]; tPrev = tr.clips.getOrNull(f.ci - 1); tFollow = tr.clips.drop(f.ci + 1); hap.tick()
+        tBefore = tr.clips.take(f.ci); trVirt = 0.0
+        tJoined = side == 'l' && tPrev?.let { abs(it.start + it.dur - tStart) < .02 } == true
     }
     fun trimMove(dxPx: Float, d: Float, px: Float = trPx, w: Float = trW) {
         val c = clipOf(tId) ?: return
@@ -1369,7 +1377,7 @@ class EditorState(val app: AppState, first: Project) {
         // auto-scroll baru aktif setelah jari benar-benar menggeser gagang (menyentuh gagang di dekat tepi layar tidak langsung menggulung)
         if (abs(dxPx) > 8f * d) trArmed = true
         // jari diam di layar sementara timeline bergeser (auto-scroll): waktu di bawah jari = geseran jari + pergeseran playhead
-        val dt = dxPx / (pps * d) + (tc - tTc0)
+        val dt = dxPx / (pps * d) + (tc - tTc0) + trVirt
         if (tSide == 'r') {
             val sn = snapEdge(tStart + tDur + dt, c, tFollow); showSnap(sn.second); val nd = sn.first - tStart
             val c0 = tC0
@@ -1380,6 +1388,31 @@ class EditorState(val app: AppState, first: Project) {
             trOver = if (nd > hi + 1e-6) 1 else if (nd < .2 - 1e-6) -1 else 0
             modify(tId) { if (c0 != null) it.copy(dur = nd2, inn = tailInn(c0, nd2)) else it.copy(dur = nd2) }
             pushFollow(tStart + nd2)
+        } else if (tJoined) {
+            // KLIP BELAKANG yang menempel klip depan. Kepala benar-benar bergerak, ekor tetap.
+            //  - dipanjangkan (ke kiri): klip depan (dan rantai di depannya) terdorong ke kiri, boleh lewat 00:00 selama jari menahan (dirapikan saat dilepas, lihat trimEnd)
+            //  - dipendekkan (ke kanan): klip depan yang menempel ikut mundur supaya tetap menempel
+            val endF = tStart + tDur
+            val sn = snapEdge(tStart + dt, c, tBefore); showSnap(sn.second)
+            val media = c.type == "media" || c.type == GROUP
+            val h0 = tC0
+            val lo = if (media) min(tStart - (if (h0 != null) slackHead(h0) else tIn / c.speed), endF - .2) else Double.NEGATIVE_INFINITY; val hi = endF - .2
+            val want = r3(min(max(sn.first, lo), hi))
+            trOver = if (sn.first > hi + 1e-6) 1 else if (sn.first < lo - 1e-6) -1 else 0
+            modify(tId) { it.copy(start = want, dur = r3(endF - want), inn = if (media) (if (h0 != null && h0.type == "media") headInn(h0, want - tStart) else max(0.0, tIn + (want - tStart) * it.speed)) else it.inn, kf = shiftKf(tKf0, tStart - want)) }
+            // rantai di depan: tarik (attached) bila memendek, dorong (cascade) bila memanjang; dihitung dari posisi awal supaya bisa bolak-balik
+            val starts = DoubleArray(tBefore.size) { tBefore[it].start }
+            if (want >= tStart) {
+                var attached = true; var was = tStart
+                for (i in tBefore.indices.reversed()) {
+                    val o = tBefore[i]; attached = attached && abs(o.start + o.dur - was) < .02; was = o.start
+                    if (attached) starts[i] = r3(o.start + (want - tStart)) else break
+                }
+            } else {
+                var limit = want
+                for (i in tBefore.indices.reversed()) { val o = tBefore[i]; starts[i] = r3(min(o.start, limit - o.dur)); limit = starts[i] }
+            }
+            tBefore.forEachIndexed { i, o -> val cur = clipOf(o.id); if (cur != null && abs(cur.start - starts[i]) > 1e-9) modify(o.id) { it.copy(start = starts[i]) } }
         } else {
             val endF = tStart + tDur; val minS = tPrev?.let { it.start + it.dur } ?: 0.0
             // Menempel ke klip depan: awal klip TETAP di sambungan, yang berubah panjangnya (klip belakang ikut). Magnet bekerja di ujung kanan.
@@ -1414,12 +1447,24 @@ class EditorState(val app: AppState, first: Project) {
         if (trimming == null || !trArmed || trW <= 0f) return
         val edge = 48f * trD; var dir = 0f
         if (trPx < edge) dir = -(edge - trPx) / edge else if (trPx > trW - edge) dir = (trPx - (trW - edge)) / edge
+        // klip depan terdorong melewati 00:00: jari terus menahan tepi kiri meski timeline sudah di awal -> dorongan virtual; jari menjauh -> kembali pelan
+        if (tJoined && dir >= 0f && trVirt != 0.0) { trVirt = if (abs(trVirt) < 1e-3) 0.0 else trVirt * .8; trimMove(trDx, trD); return }
         if (dir == 0f || (dir > 0f && trOver > 0) || (dir < 0f && trOver < 0)) return
         val before = t
         seekTo(t + dir.coerceIn(-1.5f, 1.5f) * (420.0 / pps) / 60)
         if (t != before) trimMove(trDx, trD)
+        else if (tJoined && dir < 0f) { trVirt += dir.coerceIn(-1.5f, 1.5f) * (420.0 / pps) / 60; trimMove(trDx, trD) }
     }
-    fun trimEnd() { snapLine = null; trimming = null; tFollow = emptyList(); commit() }
+    fun trimEnd() {
+        // klip depan sempat terdorong lewat 00:00: seluruh baris digeser kembali (satu langkah undo); ClipSlot menganimasikannya dengan pegas = snap halus ke detik 0
+        if (tId.isNotEmpty()) project.find(tId)?.let { f ->
+            val row = rows.getOrNull(f.ti)
+            val minS = row?.clips?.minOfOrNull { it.start } ?: 0.0
+            if (row != null && minS < -1e-6) { val dd = r3(-minS); row.clips.forEach { o -> modify(o.id) { it.copy(start = r3(it.start + dd)) } } }
+        }
+        trVirt = 0.0; tJoined = false; tBefore = emptyList()
+        snapLine = null; trimming = null; tFollow = emptyList(); commit()
+    }
 
     /* ---------- stage ---------- */
     fun pick(px: Float, py: Float, g: StageGeo, only: String? = null): Layer? {

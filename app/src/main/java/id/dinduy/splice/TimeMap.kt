@@ -208,6 +208,7 @@ fun slackHead(c: Clip): Double {
     if (c.type == GROUP) return c.inn / c.speed
     val m = c.m
     if (c.type != "media" || m == null) return Double.POSITIVE_INFINITY
+    if (m.kind == "image") return Double.POSITIVE_INFINITY   // gambar tidak punya "awal media": kepala bebas dipanjangkan
     val t = c.tm ?: return c.inn / c.speed
     if (t.frz) return Double.POSITIVE_INFINITY
     return max(0.0, if (!t.rev) fT(c, c.inn) - fT(c, 0.0) else fT(c, m.srcDur) - fT(c, clipSrcEnd(c)))
