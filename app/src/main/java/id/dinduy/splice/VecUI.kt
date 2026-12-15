@@ -24,7 +24,8 @@ import kotlin.math.min
  *   "vec"   : titik shape. Shape preset otomatis jadi shape "Path" (aproksimasi bentuknya). Titik BISA di-keyframe: pindah playhead,
  *             geser titik / gagang = key baru (auto-keyframe) -> bentuk berubah mulus antar key (morph). Tambah / hapus titik berlaku di SEMUA waktu.
  *   "tpath" : jalur lengkung untuk teks (statis). Teks mengikuti jalur ini.
- * Stage = gestur pen; sheet = header + strip keyframe + rel titik. Mode memakai slot ed.fxId / ed.fxMode seperti Mask / Key / Warp.
+ * Stage = gestur pen (alat Move / Add / Delete + gembok, lihat PointEdit.kt); sheet = PointPanel (pendek: alat, gembok, pencacah titik) dengan halaman
+ * anak "More" (VecPanel: rel Close / Preset / Smooth all / Clear). Mode memakai slot ed.fxId / ed.fxMode seperti Mask / Key / Warp.
  * ===================================================================================== */
 
 private val vecHinted = HashSet<String>()
@@ -58,6 +59,7 @@ internal fun vecHost(ed: EditorState, id: String, text: Boolean): PenHost = obje
     }
     override fun split(seg: Int, t: Double) { ed.modify(id) { vecInsert(it, text, seg, t) } }
     override fun append(x: Double, y: Double) { ed.modify(id) { vecAppend(it, text, x, y) } }
+    override fun delete(idx: Int) { ed.modify(id) { vecDelete(it, text, idx) } }
 }
 
 /** Masuk mode titik. text = false: titik shape; text = true: jalur lengkung teks. */
@@ -73,13 +75,14 @@ fun openVec(ed: EditorState, id: String, text: Boolean) {
     }
     ed.commit()
     ed.railOpen = false; ed.inspSel.remove("$id#vec"); ed.penSel = -1; ed.fxActive = false; ed.fxSnap = 0
-    ed.openChild(PanelSpec(.40f, onClose = {
+    PointView.newSession()
+    ed.openChild(pointSpec(onClose = {
         ed.fxId = null; ed.fxMode = ""; ed.fxActive = false; ed.fxSnap = 0; ed.lockId = null; ed.penSel = -1
         ed.commit()
-    }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { VecPanel(ed, id, text) })
+    }) { PointPanel(ed, id, if (text) "tpath" else "vec") })
     ed.fxId = id; ed.fxMode = if (text) "tpath" else "vec"; ed.lockId = id
-    if (text) vecHint("tpath", "Drag points to bend the line · tap the line to add a point")
-    else vecHint("vec", "Tap to add · drag to curve · move the playhead and drag points to animate")
+    if (text) vecHint("tpath", "Drag a point to bend the line · use Add for new points")
+    else vecHint("vec", "Drag a point to move it · use Add for new points · move the playhead to animate")
 }
 
 /** Matikan jalur lengkung teks dan keluar dari mode. */
@@ -94,7 +97,7 @@ fun VecPanel(ed: EditorState, id: String, text: Boolean) {
     val exists by remember(id) { derivedStateOf { ed.clipOf(id) != null } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, if (text) "text" else "shape", if (text) "Curve" else "Points", if (text) Icons.Rounded.Timeline else Icons.Rounded.Gesture)
+        InspHeader(ed, id, if (text) "text" else "shape", if (text) "Curve options" else "Path options", if (text) Icons.Rounded.Timeline else Icons.Rounded.Gesture)
         VecBody(ed, id, text)
     }
 }
@@ -122,18 +125,9 @@ private fun vecItems(ed: EditorState, id: String, c: Clip, text: Boolean): List<
     val host = vecHost(ed, id, text)
     val nodes = host.nodes()
     val sel = ed.penSel; val has = sel in nodes.indices
-    items += RailItem("nodes", "Points", Icons.Rounded.Gesture, nodes.isNotEmpty()) {
+    // titik sendiri (pilih / geser / tambah / hapus / halus-tajam) ada di sheet utama (PointPanel); di sini hanya yang menyentuh seluruh jalur
+    items += RailItem("nodes", "Path", Icons.Rounded.Gesture, nodes.isNotEmpty()) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Chip("Fine tune", { openNudge(ed, id) }, icon = Icons.Rounded.OpenWith)
-            Chip(if (has && !penIsSmooth(nodes[sel])) "Smooth" else "Sharp", {
-                if (has && vecOk(ed, id)) {
-                    val cur = host.nodes(); val smooth = penIsSmooth(cur[sel])
-                    ed.modify(id) { vecSetSmooth(it, text, sel, !smooth, host.closed) }; ed.commit(); ed.hap.click()
-                }
-            }, icon = Icons.Rounded.Gesture)
-            Chip("Delete", {
-                if (has && vecOk(ed, id)) { ed.modify(id) { vecDelete(it, text, sel) }; ed.penSel = -1; ed.commit(); ed.hap.click() }
-            }, icon = Icons.Rounded.Delete)
             Chip("Smooth all", {
                 if (vecOk(ed, id)) { ed.modify(id) { vecSmoothAll(it, text, host.closed) }; ed.commit(); ed.hap.click() }
             }, icon = Icons.Rounded.AutoFixHigh)
@@ -182,7 +176,7 @@ internal fun DrawScope.drawVecOverlay(ed: EditorState, l: Layer, c: Clip, tf: Fx
     val nodes = vecAt(c, text, tl)
     val (bw, bh) = boxFor(ed, l, text)
     val closed = if (text) false else c.sh?.ext?.closed != false
-    drawPenOverlay(nodes, closed, ed.penSel, { fx, fy -> tf.s((fx * bw).toFloat(), (fy * bh).toFloat()) }, primary, tertiary)
+    drawPenOverlay(nodes, closed, ed.penSel, { fx, fy -> tf.s((fx * bw).toFloat(), (fy * bh).toFloat()) }, primary, tertiary, PointView.tool == PtTool.Move && PointView.locked)
 }
 
 internal suspend fun AwaitPointerEventScope.vecGesture(ed: EditorState, down: PointerInputChange, g: StageGeo, dn: Float, lay: Layer, id: String) {

@@ -202,6 +202,12 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
     var parentLock: String? = null
     /** indeks tema wizard bila sheet ini dibuka dari kartu wizard induknya (untuk pasangan judul yang terbang) */
     var wizIdx: Int? = null
+    /** sheet titik (PointEdit.kt): header SELALU satu baris (seperti sheet menggepeng), tinggi tetap, pegangan sv diabaikan */
+    var compact = false
+    /** rantai undo: sheet dengan [undoKey] sama berbagi satu "awal sesi" (undo muncul bila ada perubahan sejak sheet pertama rantai itu dibuka). Anak mewarisi dari induk. null = sheet sendiri. */
+    var undoKey: Any? = null
+    /** true = undo / redo tampil juga di sheet induk (bukan hanya sheet anak) */
+    var undoAlways = false
 }
 
 /** Tombol dock yang baru dipencet (labelnya): ikon + labelnya menjadi PASANGAN morph cincin ikon + judul sheet. Dibersihkan saat sheet selesai menutup. */
@@ -955,7 +961,10 @@ class EditorState(val app: AppState, first: Project) {
         val p = panel ?: return openPanel(spec)
         while (subs.isNotEmpty()) panelBack()
         stageBig = false; if (playing) pause(); menu = false; panelDragDp = null
-        spec.parent = p; spec.parentLock = lockId; panel = spec
+        spec.parent = p; spec.parentLock = lockId
+        if (spec.undoKey == null) spec.undoKey = p.undoKey
+        if (p.undoAlways) spec.undoAlways = true
+        panel = spec
     }
     private fun popChild() { val c = panel ?: return; val p = c.parent ?: return; if (playing) pause(); panel = p; panelDragDp = null; c.onClose(); lockId = c.parentLock }
     fun panelSub(onClose: () -> Unit = {}, frac: Float? = null, content: @Composable () -> Unit) { subs.add(SubSpec(onClose, panelBig, frac, content)); panelBig = frac == null; panelDragDp = null }
@@ -1474,7 +1483,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     LaunchedEffect(ed) {
         launch { snapshotFlow { ed.renderProject }.distinctUntilChanged().collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
-        launch { snapshotFlow { ed.fxId to ed.fxMode }.collect { PointView.reset() } }
+        launch { snapshotFlow { ed.fxId to ed.fxMode }.collect { PointView.newSession() } }
         launch { snapshotFlow { ed.cropId }.collect { ed.engine.setCropEdit(it) } }
         launch { snapshotFlow { Triple(ed.fxId, ed.fxMode, ed.fxChecker) }.collect { ed.engine.setFxEdit(it.first, it.second, it.third) } }
         launch {
@@ -3095,8 +3104,10 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             val mainBase = if (!settled || spec == null) mainDpT else mainA.value
             // pegangan: sheet alat (spec.dp) bisa menggepeng (header memadat, lihat SheetDims.COMPACT_SAVE) dan memanjang; sheet lain hanya memanjang
             val fullLim = H.value - topH.value - 88f
-            val saveDp = if (spec?.dp != null) SheetDims.COMPACT_SAVE else 0f
-            val extDp = if (spec == null) 0f else if (spec.dp != null) min(130f, fullLim - mainBase).coerceAtLeast(0f) else (fullLim - mainBase).coerceIn(0f, 200f)
+            // sheet titik (spec.compact) sudah dibuat pendek dan tetap: pegangan sv tidak mengubah tingginya
+            val cmpct = spec?.compact == true
+            val saveDp = if (spec?.dp != null && !cmpct) SheetDims.COMPACT_SAVE else 0f
+            val extDp = if (spec == null || cmpct) 0f else if (spec.dp != null) min(130f, fullLim - mainBase).coerceAtLeast(0f) else (fullLim - mainBase).coerceIn(0f, 200f)
             val mainDp: () -> Float = { val v = ed.sv.coerceIn(-1.2f, 1.2f); mainBase + if (v >= 0f) -saveDp * v else -extDp * v }
             val subHold = remember { FloatArray(1) { .62f } }
             if (subFrac != null) subHold[0] = subFrac
@@ -3229,7 +3240,8 @@ private fun SheetRegion(
 private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, mainDp: () -> Float, subDp: Float) {
     val cs = MaterialTheme.colorScheme
     val sch = LocalSheetMorph.current; val mo = LocalMotion.current
-    val pvLocal = remember(ed) { { ed.sv } }
+    // sheet titik: header / rel / panggung selalu dalam bentuk padat (pv = 1), tidak ikut pegangan sv
+    val pvLocal: () -> Float = remember(ed, spec.compact) { if (spec.compact) ({ 1f }) else ({ ed.sv }) }
     val subCh = remember { MorphChannel().also { it.p = { sub.value } } }
     val holder = remember { arrayOfNulls<SubSpec>(1) }
     val cur = ed.subs.lastOrNull(); if (cur != null) holder[0] = cur
@@ -3275,7 +3287,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             // SATU bilah bawah untuk seluruh rantai sheet: Batal -> Back, Selesai menyusut, undo / redo tumbuh (tidak diganti, tidak diulang animasinya)
                             if (!spec.page) {
                                 val cur = shownSp
-                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur)
+                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways)
                             }
                         }
                     }
@@ -3401,15 +3413,16 @@ private fun MiniSeek(ed: EditorState, modifier: Modifier = Modifier) {
  * Pasangan morph \"dock\" (wadah kiri <-> kapsul dock) dan \"done\" (tombol kanan <-> tombol centang dock) tetap, jadi saat sheet menutup bilah ini mengecil kembali ke dock.
  */
 @Composable
-private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any) {
+private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val mo = LocalMotion.current
     // s: 0 = sheet induk, 1 = sheet anak (pegas cepat, hampir kritis: berbobot tapi tidak goyang)
     val s by animateFloatAsState(if (solo) 1f else 0f, if (mo.reduced) tween(120) else spring(.86f, 620f), label = "bar-solo")
-    // undo muncul hanya setelah ada perubahan di sheet ini; redo hanya setelah undo dipakai di sheet ini
+    // undo muncul hanya setelah ada perubahan di sheet ini (atau rantai sheet ini); redo hanya setelah undo dipakai di sini
     val base = remember(key) { ed.histNet }
     var undone by remember(key) { mutableStateOf(false) }
-    val showUndo = solo && ed.histNet > base && ed.canUndo
-    val showRedo = solo && undone && ed.canRedo
+    // histAlways (sheet titik): juga di sheet induk, dan [key] = awal rantai sheet, jadi pindah halaman (Points -> More -> kembali) tidak menyembunyikan undo
+    val showUndo = (solo || histAlways) && ed.histNet > base && ed.canUndo
+    val showRedo = (solo || histAlways) && undone && ed.canRedo
     val sc = s.coerceIn(0f, 1f)
     Row(Modifier.fillMaxWidth().padding(start = (16f - 6f * sc).dp, end = (16f - 4f * sc).dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

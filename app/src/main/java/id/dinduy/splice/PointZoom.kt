@@ -23,14 +23,25 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 
-/* Kontrol jari untuk SEMUA editor titik: zoom + geser tampilan stage, kaca pembesar, dan pad geser halus.
- * Editor titik baru: panggil pointZoom() saat jari kedua turun, isi PointView.loupe saat menyeret, tambah cabang di pointNudge(). */
+/* Kontrol jari untuk SEMUA editor titik: zoom + geser tampilan stage, kaca pembesar, alat (Move / Add / Delete) dan gembok.
+ * Aturan gestur & hit-test ada di PointEdit.kt. Editor titik baru: panggil pointZoom() saat jari kedua turun (awaitIntent -> Zoom),
+ * isi PointView.loupe saat menyeret, dan daftarkan di pointOps(). */
 object PointView {
     var zoom by mutableFloatStateOf(1f)
     var pan by mutableStateOf(Offset.Zero)
     var loupe by mutableStateOf(Offset.Unspecified)
     var vw = 0f; var vh = 0f
+    /** alat aktif + gembok titik terpilih (lihat PointEdit.kt); hanya hidup selama satu sesi edit titik */
+    var tool by mutableStateOf(PtTool.Move)
+    var locked by mutableStateOf(false)
     fun reset() { zoom = 1f; pan = Offset.Zero; loupe = Offset.Unspecified }
+    /** sesi edit titik baru / berakhir: tampilan, alat, dan gembok kembali ke awal */
+    fun newSession() { reset(); tool = PtTool.Move; locked = false }
+    /** geser tampilan sebesar [d] px (hanya bermakna saat zoom > 1) */
+    fun panBy(d: Offset) {
+        val mx = vw / 2 * (zoom - 1f); val my = vh / 2 * (zoom - 1f)
+        pan = Offset((pan.x + d.x).coerceIn(-mx, mx), (pan.y + d.y).coerceIn(-my, my))
+    }
     /** hanya tampilan yang berubah, proyek tidak disentuh */
     fun geo(g: StageGeo, w: Float, h: Float): StageGeo {
         vw = w; vh = h
@@ -74,64 +85,4 @@ internal fun Modifier.pointLoupe(y: Float = 66f, at: () -> Offset): Modifier = c
         },
         zoom = 2.2f, size = DpSize(112.dp, 112.dp), cornerRadius = 56.dp,
     )
-}
-
-private class PointNudge(val count: Int, val sel: Int, val select: (Int) -> Unit, val move: (Double, Double) -> Unit)
-
-private fun pointNudge(ed: EditorState, id: String): PointNudge? {
-    val c = ed.clipOf(id) ?: return null
-    fun pen(nodes: List<PenNode>, write: (List<PenNode>) -> Unit) = PointNudge(nodes.size, ed.penSel, { ed.penSel = it }) { dx, dy ->
-        val i = ed.penSel
-        if (i in nodes.indices) write(nodes.toMutableList().also { it[i] = it[i].copy(x = (it[i].x + dx).coerceIn(-.75, .75), y = (it[i].y + dy).coerceIn(-.75, .75)) })
-    }
-    return when (ed.fxMode) {
-        "vec", "tpath" -> vecHost(ed, id, ed.fxMode == "tpath").let { h -> pen(h.nodes()) { h.set(it) } }
-        "mask" -> pen(c.fx?.mk?.pen ?: emptyList()) { penWrite(ed, id, it) }
-        "warp" -> c.fx?.wp?.let { wp ->
-            PointNudge(wp.c * wp.c, ed.warpSel, { ed.warpSel = it }) { dx, dy ->
-                val i = ed.warpSel
-                if (i >= 0 && i < wp.c * wp.c) {
-                    val tl = (ed.tc - c.start).coerceIn(0.0, c.dur)
-                    ed.setProps(id, listOf(
-                        WKEYS[i * 2] to (evalProp(c, WKEYS[i * 2], tl) + dx).coerceIn(-.95, .95),
-                        WKEYS[i * 2 + 1] to (evalProp(c, WKEYS[i * 2 + 1], tl) + dy).coerceIn(-.95, .95),
-                    ))
-                }
-            }
-        }
-        else -> null
-    }
-}
-
-/** Sheet anak "Fine tune": pilih titik + pad lega (gerak 1/4 kecepatan jari), jari tidak menutupi titik. */
-internal fun openNudge(ed: EditorState, id: String) {
-    if (ed.project.isLockedId(id)) { ed.lockedToast(); return }
-    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { NudgePanel(ed, id) })
-}
-
-@Composable
-private fun NudgePanel(ed: EditorState, id: String) {
-    val cs = MaterialTheme.colorScheme
-    val n = pointNudge(ed, id)
-    if (n == null) { LaunchedEffect(Unit) { ed.back() }; return }
-    fun step(d: Int) {
-        if (n.count > 0) { n.select(if (n.sel < 0) 0 else (n.sel + d + n.count) % n.count); ed.hap.tick() }
-    }
-    Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, "shape", "Fine tune")
-        Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IBtn(Icons.Rounded.ChevronLeft, { step(-1) }, tonal = true)
-                Text(if (n.sel in 0 until n.count) "Point ${n.sel + 1} of ${n.count}" else "Pick a point", Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                IBtn(Icons.Rounded.ChevronRight, { step(1) }, tonal = true)
-            }
-            Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).pointerInput(id) {
-                detectDragGestures(onDragEnd = { ed.commit() }, onDragCancel = { ed.commit() }) { ch, d ->
-                    ch.consume()
-                    val s = .25 / size.width.coerceAtLeast(1) / PointView.zoom
-                    pointNudge(ed, id)?.move?.invoke(d.x * s, d.y * s)
-                }
-            }, Alignment.Center) { Text("Slide anywhere to move the point", color = cs.onSurfaceVariant) }
-        }
-    }
 }

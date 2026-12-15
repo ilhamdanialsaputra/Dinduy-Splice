@@ -188,15 +188,19 @@ fun openFx(ed: EditorState, id: String, mode: String) {
     ed.inspSel.remove("$id#$mode")
     ed.penSel = -1; ed.warpSel = -1; ed.pickMode = false; ed.fxActive = false; ed.fxSnap = 0
     if (mode == "warp") ed.modify(id) { initWarp(it) }
-    ed.openPanel(PanelSpec(.40f, onClose = {
+    PointView.newSession()
+    val close = {
         ed.fxId = null; ed.fxMode = ""; ed.fxActive = false; ed.fxSnap = 0; ed.pickMode = false; ed.lockId = null
         if (mode == "warp") ed.modify(id) { cleanWarp(it) }
         ed.commit()
-    }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode) })
+    }
+    // warp = sheet titik yang pendek (alat, gembok, pencacah) + halaman anak "More" (kisi, preset, ...); mask / key tetap rel biasa
+    if (mode == "warp") ed.openPanel(pointSpec(onClose = close) { PointPanel(ed, id, "warp") })
+    else ed.openPanel(PanelSpec(.40f, onClose = close, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode) })
     ed.fxId = id; ed.fxMode = mode; ed.lockId = id
     when (mode) {
         "mask" -> hint("mask", "Pick a shape · drag to move · pinch to resize and rotate")
-        "warp" -> hint("warp", "Drag a point to bend the image")
+        "warp" -> hint("warp", "Drag a point to bend the image · pinch to zoom · lock a point for fine control")
         "key" -> hint("key", "Choose a method, then tap a color on the image")
     }
 }
@@ -221,7 +225,7 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: 
     val off = if (mode == "mask") "none" else "off"
     val kind = if (mode == "mask") c.fx?.mk?.kind ?: "none" else c.fx?.ky?.mode ?: "off"
     val picking = mode != "warp" && !edit
-    if (edit && kind == off) { LaunchedEffect(Unit) { ed.back() }; return }
+    if (edit && mode != "warp" && kind == off) { LaunchedEffect(Unit) { ed.back() }; return }
     if (picking) LaunchedEffect(Unit) { ed.pickMode = false; ed.penSel = -1; ed.railOpen = false }
     val items = when (mode) { "mask" -> maskItems(ed, id, c).drop(1); "key" -> keyItems(ed, id, c).drop(1); else -> warpItems(ed, id, c) }
     val ik = "$id#$mode"
@@ -237,10 +241,14 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: 
                     // ketuk yang sudah aktif = langsung edit, nilainya tidak diulang
                     if (k != kind) { if (mode == "mask") setMaskKind(ed, id, k) else setKeyMode(ed, id, k) }
                     val now = ed.clipOf(id)?.fx.let { if (mode == "mask") it?.mk?.kind else it?.ky?.mode }
-                    if (k != off && now == k) ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode, true) })
+                    if (k != off && now == k) {
+                        // mask pen: titiknya diedit di sheet titik yang pendek (rel sisanya = halaman "More"); selain itu rel biasa
+                        if (mode == "mask" && k == "pen") { PointView.newSession(); ed.openChild(pointSpec { PointPanel(ed, id, "mask") }) }
+                        else ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode, true) })
+                    }
                 }
             }
-            else PropRail(items, idx, if (mode == "warp") 1 else 0, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
+            else PropRail(items, idx, 0, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
         } }
     }
 }
@@ -283,20 +291,9 @@ private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
             listOf("none", "rect", "ellipse", "poly", "star", "pen").forEach { k -> ShapeGlyph(k, mk.kind == k) { setMaskKind(ed, id, k) } }
         }
     }
-    if (mk.kind == "pen") items += RailItem("nodes", "Points", Icons.Rounded.Gesture, mk.pen.isNotEmpty()) {
-        val sel = ed.penSel; val has = sel in mk.pen.indices
+    // titik pen (pilih / geser / tambah / hapus / halus-tajam) ada di sheet titik (PointPanel); di sini hanya yang menyentuh seluruh jalur
+    if (mk.kind == "pen") items += RailItem("nodes", "Path", Icons.Rounded.Gesture, mk.pen.isNotEmpty()) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Chip("Fine tune", { openNudge(ed, id) }, icon = Icons.Rounded.OpenWith)
-            Chip(if (has && !penIsSmooth(mk.pen[sel])) "Smooth" else "Sharp", {
-                if (has && fxOk(ed, id)) {
-                    val cur = ed.clipOf(id)?.fx?.mk?.pen ?: return@Chip
-                    val smooth = penIsSmooth(cur[sel])
-                    penWrite(ed, id, cur.toMutableList().also { it[sel] = if (smooth) penSharpAt(cur, sel) else penSmoothAt(cur, sel) }); ed.commit(); ed.hap.click()
-                }
-            }, icon = Icons.Rounded.Gesture)
-            Chip("Delete", {
-                if (has && fxOk(ed, id)) { val cur = ed.clipOf(id)?.fx?.mk?.pen ?: return@Chip; penWrite(ed, id, cur.filterIndexed { i, _ -> i != sel }); ed.penSel = -1; ed.commit(); ed.hap.click() }
-            }, icon = Icons.Rounded.Delete)
             Chip("Smooth all", {
                 if (fxOk(ed, id)) { val cur = ed.clipOf(id)?.fx?.mk?.pen ?: return@Chip; penWrite(ed, id, cur.indices.map { penSmoothAt(cur, it) }); ed.commit(); ed.hap.click() }
             }, icon = Icons.Rounded.AutoFixHigh)
@@ -369,9 +366,6 @@ private fun warpItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     val wp = c.fx?.wp ?: WarpSpec()
     val moved = wp.p.any { abs(it) > 1e-6 } || c.kf.keys.any { isWarpKey(it) }
     val items = mutableListOf<RailItem>()
-    items += RailItem("fine", "Fine tune", Icons.Rounded.OpenWith, false) {
-        RailNote("Move one point precisely"); Chip("Open pad", { openNudge(ed, id) })
-    }
     items += RailItem("grid", "Grid", Icons.Rounded.GridOn, false) {
         RailSeg(listOf(3 to "3×3", 4 to "4×4", 5 to "5×5"), wp.c, { setWarpDensity(ed, id, it) }, Modifier.weight(1f))
     }
@@ -456,7 +450,7 @@ internal fun DrawScope.drawFxOverlay(ed: EditorState, l: Layer, bw: Float, bh: F
                 fun lxF(fx: Float, fy: Float) = cx + fx * bw * s * cs - fy * bh * s * sn
                 fun lyF(fx: Float, fy: Float) = cy + fx * bw * s * sn + fy * bh * s * cs
                 fun scr(fx: Double, fy: Double) = tf.s(lxF(fx.toFloat(), fy.toFloat()), lyF(fx.toFloat(), fy.toFloat()))
-                drawPenOverlay(mn.pen, true, ed.penSel, { fx, fy -> scr(fx, fy) }, primary, tertiary)
+                drawPenOverlay(mn.pen, true, ed.penSel, { fx, fy -> scr(fx, fy) }, primary, tertiary, PointView.tool == PtTool.Move && PointView.locked)
             } else {
                 val pts = maskOutline(mn, bw, bh)
                 if (pts.size >= 6) {
@@ -488,10 +482,14 @@ internal fun DrawScope.drawFxOverlay(ed: EditorState, l: Layer, bw: Float, bh: F
             for (j in 0 until wc) { val p0 = pos(0f, j.toFloat()); net.moveTo(p0.x, p0.y); for (s in 1..(wc - 1) * sub) { val p = pos(s.toFloat() / sub, j.toFloat()); net.lineTo(p.x, p.y) } }
             for (i in 0 until wc) { val p0 = pos(i.toFloat(), 0f); net.moveTo(p0.x, p0.y); for (s in 1..(wc - 1) * sub) { val p = pos(i.toFloat(), s.toFloat() / sub); net.lineTo(p.x, p.y) } }
             drawPath(net, dark, style = Stroke(3.dp.toPx())); drawPath(net, Color.White.copy(alpha = .9f), style = Stroke(1.2.dp.toPx()))
+            val lk = PointView.locked && ed.warpSel in 0 until wc * wc
             for (j in 0 until wc) for (i in 0 until wc) {
                 val p = pos(i.toFloat(), j.toFloat()); val sel = ed.warpSel == j * wc + i
-                if (sel) { drawCircle(primary, 10.dp.toPx(), p); drawCircle(Color.White, 10.dp.toPx(), p, style = Stroke(2.dp.toPx())) }
-                else { drawCircle(Color.White, 5.5.dp.toPx(), p); drawCircle(primary, 5.5.dp.toPx(), p, style = Stroke(2.dp.toPx())) }
+                if (sel) {
+                    if (lk) drawCircle(primary.copy(alpha = .35f), 18.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+                    drawCircle(primary, 10.dp.toPx(), p); drawCircle(Color.White, 10.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+                }
+                else { val al = if (lk) .3f else 1f; drawCircle(Color.White.copy(alpha = al), 5.5.dp.toPx(), p); drawCircle(primary.copy(alpha = al), 5.5.dp.toPx(), p, style = Stroke(2.dp.toPx())) }
             }
         }
         "vec", "tpath" -> drawVecOverlay(ed, l, c, tf, tl, primary, tertiary)
@@ -625,23 +623,28 @@ private suspend fun AwaitPointerEventScope.shapeGesture(
     }
 }
 
-/** Mask pen = editor pen bersama (PenEdit.kt); nilai ditulis ke jalur pen mask (statis). */
+/** Host pen untuk mask pen: nilai ditulis ke jalur pen mask (statis). Dipakai gestur stage dan sheet titik. */
+internal fun maskPenHost(ed: EditorState, id: String): PenHost = object : PenHost {
+    override val closed = true
+    override fun nodes(): List<PenNode> = ed.clipOf(id)?.fx?.mk?.pen ?: emptyList()
+    override fun set(nodes: List<PenNode>) = penWrite(ed, id, nodes)
+    override fun split(seg: Int, t: Double) = penWrite(ed, id, penSplit(nodes(), seg, t))
+    override fun append(x: Double, y: Double) = penWrite(ed, id, nodes() + PenNode(x, y))
+    override fun delete(idx: Int) = penWrite(ed, id, nodes().filterIndexed { i, _ -> i != idx })
+}
+
+/** Mask pen = editor pen bersama (PenEdit.kt). */
 private suspend fun AwaitPointerEventScope.penGesture(
     ed: EditorState, down: PointerInputChange, g: StageGeo, dn: Float, lay: Layer, id: String, bw: Float, bh: Float, mn: MaskNow,
-) {
-    val host = object : PenHost {
-        override val closed = true
-        override fun nodes(): List<PenNode> = ed.clipOf(id)?.fx?.mk?.pen ?: emptyList()
-        override fun set(nodes: List<PenNode>) = penWrite(ed, id, nodes)
-        override fun split(seg: Int, t: Double) = penWrite(ed, id, penSplit(nodes(), seg, t))
-        override fun append(x: Double, y: Double) = penWrite(ed, id, nodes() + PenNode(x, y))
-    }
-    penGestureCore(ed, down, g, dn, lay, bw, bh, mn.w, mn.x * bw, mn.y * bh, mn.r, host)
-}
+) = penGestureCore(ed, down, g, dn, lay, bw, bh, mn.w, mn.x * bw, mn.y * bh, mn.r, maskPenHost(ed, id))
 
 private var lastWarpTapMs = 0L
 private var lastWarpTapIdx = -1
 
+/**
+ * Warp = alat Move saja (tidak ada titik untuk ditambah / dihapus). Sentuhan dipilih dalam radius 30dp (di luar itu = tidak memegang apa pun, bukan "titik terdekat"),
+ * tidak ada yang ditulis sebelum niat jelas, cubit tidak pernah menggeser titik. Bergembok: geser di mana pun = geser relatif titik terpilih (diperhalus menurut kecepatan).
+ */
 private suspend fun AwaitPointerEventScope.warpGesture(
     ed: EditorState, down: PointerInputChange, g: StageGeo, dn: Float, lay: Layer, id: String, bw: Float, bh: Float,
 ) {
@@ -656,29 +659,57 @@ private suspend fun AwaitPointerEventScope.warpGesture(
         return tf.s((u + off0[i * 2].toFloat() - .5f) * bw, (v + off0[i * 2 + 1].toFloat() - .5f) * bh)
     }
     val px0 = down.position.x; val py0 = down.position.y
-    var idx = 0; var bd = Float.MAX_VALUE
-    for (i in 0 until n) { val o = scr(i); val d = hypot(o.x - px0, o.y - py0); if (d < bd) { bd = d; idx = i } }
     val orig = ed.project; val sel0 = ed.warpSel
-    ed.warpSel = idx; ed.hap.tick()
+    val locked = PointView.locked && sel0 in 0 until n
+    var idx = -1
+    if (locked) idx = sel0
+    else {
+        var bd = 30f * dn
+        for (i in 0 until n) { val o = scr(i); val d = hypot(o.x - px0, o.y - py0); if (d < bd) { bd = d; idx = i } }
+    }
+    val slop = 8f * dn
+    val r = awaitIntent(down, slop)
+    when (r.intent) {
+        Intent.Gone -> return
+        Intent.Zoom -> { pointZoom(); return }
+        Intent.Tap -> {
+            if (locked) return
+            if (idx < 0) { if (sel0 >= 0) { ed.warpSel = -1; ed.hap.tick() }; return }
+            ed.warpSel = idx; ed.hap.tick()
+            // ketuk dua kali pada titik = kembalikan titik itu ke posisi asal
+            val now = System.currentTimeMillis()
+            if (lastWarpTapIdx == idx && now - lastWarpTapMs < 320) {
+                ed.setProps(id, listOf(WKEYS[idx * 2] to 0.0, WKEYS[idx * 2 + 1] to 0.0)); ed.commit(); ed.hap.click(); lastWarpTapIdx = -1
+            } else { lastWarpTapIdx = idx; lastWarpTapMs = now }
+            return
+        }
+        Intent.Drag -> {}
+    }
+    val first = r.ch ?: return
+    lastWarpTapIdx = -1
+    if (idx < 0) { if (panOrIgnore(ed, down, first, slop, orig)) pointZoom(); return }
+    ed.warpSel = idx
+    if (!locked) ed.hap.tick()
     val anchor = scr(idx)
-    PointView.loupe = anchor
-    val lx0 = tf.lx(px0, py0); val ly0 = tf.ly(px0, py0)
-    val slop = 4f * dn
-    var moved = false
+    val lx0 = tf.lx(first.position.x, first.position.y); val ly0 = tf.ly(first.position.x, first.position.y)
+    var ax = 0.0; var ay = 0.0; var vs = 0f
     ed.fxActive = true
+    PointView.loupe = anchor
+    var zoomed = false
     try {
-        while (true) {
-            val ev = awaitPointerEvent(); val pressed = ev.changes.filter { it.pressed }
-            if (pressed.size >= 2) {
-                if (!moved || pressed[0].uptimeMillis - down.uptimeMillis < 220) { ed.live(orig); ed.warpSel = sel0; moved = true; pointZoom(); break }
-                ev.changes.forEach { it.consume() }; continue
+        zoomed = dragUntilUp(ed, down, first, slop, orig) { ch, prev ->
+            val dfx: Double; val dfy: Double
+            if (locked) {
+                // relatif: delta layar -> delta lokal lewat transformasi layer (ikut putar / skala / zoom), diperhalus menurut kecepatan jari
+                val dx = ch.position.x - prev.x; val dy = ch.position.y - prev.y
+                val dt = (ch.uptimeMillis - ch.previousUptimeMillis).coerceAtLeast(1L) / 1000f
+                val v = hypot(dx, dy) / dn / dt; vs = if (vs == 0f) v else vs * .6f + v * .4f
+                val gn = nudgeGain(vs)
+                ax += (tf.lx(dx * gn, dy * gn) - tf.lx(0f, 0f)) / bw.toDouble(); ay += (tf.ly(dx * gn, dy * gn) - tf.ly(0f, 0f)) / bh.toDouble()
+                dfx = ax; dfy = ay
+            } else {
+                dfx = ((tf.lx(ch.position.x, ch.position.y) - lx0) / bw).toDouble(); dfy = ((tf.ly(ch.position.x, ch.position.y) - ly0) / bh).toDouble()
             }
-            val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
-            if (!ch.pressed) break
-            if (!moved && hypot(ch.position.x - px0, ch.position.y - py0) < slop) continue
-            moved = true
-            PointView.loupe = anchor + (ch.position - down.position)
-            val dfx = (tf.lx(ch.position.x, ch.position.y) - lx0) / bw; val dfy = (tf.ly(ch.position.x, ch.position.y) - ly0) / bh
             val ci = idx % wc; val cj = idx / wc
             val kv = ArrayList<Pair<String, Double>>(n * 2)
             for (j in 0 until n) {
@@ -689,18 +720,15 @@ private suspend fun AwaitPointerEventScope.warpGesture(
                 kv.add(WKEYS[j * 2 + 1] to (off0[j * 2 + 1] + dfy * w).coerceIn(-.95, .95))
             }
             ed.setProps(id, kv)
-            ch.consume()
+            PointView.loupe = if (locked) {
+                val u = (idx % wc).toFloat() / (wc - 1); val v = (idx / wc).toFloat() / (wc - 1)
+                tf.s((u + (off0[idx * 2] + dfx).toFloat() - .5f) * bw, (v + (off0[idx * 2 + 1] + dfy).toFloat() - .5f) * bh)
+            } else anchor + (ch.position - first.position)
         }
     } finally {
         ed.fxActive = false
         PointView.loupe = Offset.Unspecified
-        if (moved) { ed.commit(); lastWarpTapIdx = -1 }
-        else {
-            // ketuk dua kali pada titik = kembalikan titik itu ke posisi asal
-            val now = System.currentTimeMillis()
-            if (lastWarpTapIdx == idx && now - lastWarpTapMs < 320) {
-                ed.setProps(id, listOf(WKEYS[idx * 2] to 0.0, WKEYS[idx * 2 + 1] to 0.0)); ed.commit(); ed.hap.click(); lastWarpTapIdx = -1
-            } else { lastWarpTapIdx = idx; lastWarpTapMs = now }
-        }
+        ed.commit()
     }
+    if (zoomed) { ed.warpSel = sel0; pointZoom() }
 }

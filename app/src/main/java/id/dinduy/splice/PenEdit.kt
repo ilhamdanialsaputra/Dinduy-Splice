@@ -1,6 +1,8 @@
 package id.dinduy.splice
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
@@ -13,8 +15,13 @@ import kotlin.math.*
 
 /* =====================================================================================
  * PenEdit.kt — editor jalur pen yang DIPAKAI BERSAMA: mask pen (FxUI.kt), titik vektor shape, dan jalur teks lengkung (VecUI.kt).
- * Gestur & gambar overlay sama persis: ketuk = titik, tarik = kurva, ketuk jalur = sisipkan titik tanpa mengubah bentuk,
- * seret titik / gagang. Yang berbeda hanya ke mana nilai ditulis -> [PenHost].
+ * Gestur & gambar overlay sama persis; yang berbeda hanya ke mana nilai ditulis -> [PenHost].
+ * Gestur mengikuti alat aktif (PointView.tool, lihat PointEdit.kt) supaya satu sentuhan hanya berarti satu hal:
+ *   Move   : ketuk titik = pilih, tarik titik / gagang = geser, ketuk kosong = lepas pilihan (TIDAK PERNAH menambah titik).
+ *            Bergembok: hanya titik terpilih; geser di mana pun = geser relatif titik itu (pelan = halus).
+ *   Add    : ketuk = titik baru, ketuk jalur = sisipkan titik tanpa mengubah bentuk, tarik = bentuk gagang titik baru. Titik lama tidak tergeser.
+ *   Delete : ketuk titik = hapus.
+ * Tidak ada yang ditulis sebelum niat jari jelas (ketuk / geser / zoom); cubit tidak pernah menggeser titik.
  * ===================================================================================== */
 
 internal interface PenHost {
@@ -28,12 +35,21 @@ internal interface PenHost {
     fun split(seg: Int, t: Double)
     /** tambah titik di ujung jalur */
     fun append(x: Double, y: Double)
+    /** hapus titik idx (berlaku di semua waktu) */
+    fun delete(idx: Int)
 }
 
 private fun bezPt(a: Double, b: Double, c: Double, d: Double, t: Double): Double { val u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d }
 
-/** Gambar jalur + titik + gagang titik terpilih. [scr] memetakan koordinat titik (pecahan) ke layar. */
-internal fun DrawScope.drawPenOverlay(nodes: List<PenNode>, closed: Boolean, sel: Int, scr: (Double, Double) -> Offset, primary: Color, tertiary: Color) {
+private fun DrawScope.drawLockBadge(c: Offset, primary: Color) {
+    val r = 9.dp.toPx(); val w = 7.dp.toPx(); val h = 5.dp.toPx()
+    drawCircle(primary, r, c); drawCircle(Color.White, r, c, style = Stroke(1.5.dp.toPx()))
+    drawRoundRect(Color.White, Offset(c.x - w / 2, c.y - h / 2 + 1.5.dp.toPx()), Size(w, h), CornerRadius(1.2.dp.toPx()))
+    drawArc(Color.White, 180f, 180f, false, Offset(c.x - 2.2.dp.toPx(), c.y - h / 2 - 2.dp.toPx()), Size(4.4.dp.toPx(), 5.dp.toPx()), style = Stroke(1.2.dp.toPx()))
+}
+
+/** Gambar jalur + titik + gagang titik terpilih. [scr] memetakan koordinat titik (pecahan) ke layar. [locked]: titik lain diredupkan, titik terpilih diberi cincin + gembok. */
+internal fun DrawScope.drawPenOverlay(nodes: List<PenNode>, closed: Boolean, sel: Int, scr: (Double, Double) -> Offset, primary: Color, tertiary: Color, locked: Boolean = false) {
     val dark = Color.Black.copy(alpha = .38f)
     if (nodes.size >= 2) {
         val path = Path(); val n = nodes.size; val last = if (closed && n >= 3) n else n - 1
@@ -45,6 +61,7 @@ internal fun DrawScope.drawPenOverlay(nodes: List<PenNode>, closed: Boolean, sel
         }
         drawPath(path, dark, style = Stroke(3.6.dp.toPx(), join = StrokeJoin.Round)); drawPath(path, primary, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
     }
+    val lk = locked && sel in nodes.indices
     if (sel in nodes.indices) {
         val n = nodes[sel]; val p = scr(n.x, n.y)
         if (penIsSmooth(n)) {
@@ -52,13 +69,40 @@ internal fun DrawScope.drawPenOverlay(nodes: List<PenNode>, closed: Boolean, sel
             drawLine(primary, hi, ho, 1.5.dp.toPx())
             for (h in listOf(ho, hi)) { drawCircle(Color.White, 5.5.dp.toPx(), h); drawCircle(primary, 5.5.dp.toPx(), h, style = Stroke(1.8.dp.toPx())) }
         }
+        if (lk) drawCircle(primary.copy(alpha = .35f), 17.dp.toPx(), p, style = Stroke(2.dp.toPx()))
         drawCircle(primary, 9.dp.toPx(), p); drawCircle(Color.White, 9.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+        if (lk) drawLockBadge(Offset(p.x + 17.dp.toPx(), p.y - 17.dp.toPx()), primary)
     }
+    val a = if (lk) .3f else 1f; val r = if (lk) 5.dp else 6.5.dp
     nodes.forEachIndexed { i, n ->
         if (i == sel) return@forEachIndexed
         val p = scr(n.x, n.y)
-        drawCircle(Color.White, 6.5.dp.toPx(), p); drawCircle(if (i == 0) tertiary else primary, 6.5.dp.toPx(), p, style = Stroke(2.2.dp.toPx()))
+        drawCircle(Color.White.copy(alpha = a), r.toPx(), p); drawCircle((if (i == 0) tertiary else primary).copy(alpha = a), r.toPx(), p, style = Stroke(2.2.dp.toPx()))
     }
+}
+
+/** Segmen jalur terdekat dari (px, py) dalam radius [r] px layar: (indeks segmen, parameter t), atau null. */
+private fun pathHit(nodes: List<PenNode>, closed: Boolean, px: Float, py: Float, r: Float, scr: (Double, Double) -> Offset): Pair<Int, Double>? {
+    if (nodes.size < 2) return null
+    var bd = r; var bs = -1; var bt = 0.0
+    val n = nodes.size; val segs = if (closed && n >= 3) n else n - 1
+    for (i in 0 until segs) {
+        val a = nodes[i]; val b = nodes[(i + 1) % n]
+        var prev: Offset? = null
+        for (k in 0..16) {
+            val t = k / 16.0
+            val o = scr(bezPt(a.x, a.x + a.ox, b.x + b.ix, b.x, t), bezPt(a.y, a.y + a.oy, b.y + b.iy, b.y, t))
+            val pv = prev
+            if (pv != null) {
+                val ex = o.x - pv.x; val ey = o.y - pv.y; val l2 = ex * ex + ey * ey
+                val u = if (l2 > 1e-6f) (((px - pv.x) * ex + (py - pv.y) * ey) / l2).coerceIn(0f, 1f) else 0f
+                val d = hypot(pv.x + ex * u - px, pv.y + ey * u - py)
+                if (d < bd) { bd = d; bs = i; bt = (k - 1 + u) / 16.0 }
+            }
+            prev = o
+        }
+    }
+    return if (bs >= 0) bs to bt.coerceIn(.02, .98) else null
 }
 
 /**
@@ -78,95 +122,109 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
     fun fracX(px: Float, py: Float): Double = ((cs * (tf.lx(px, py) - cx) + sn * (tf.ly(px, py) - cy)) / (bw * s)).toDouble()
     fun fracY(px: Float, py: Float): Double = ((-sn * (tf.lx(px, py) - cx) + cs * (tf.ly(px, py) - cy)) / (bh * s)).toDouble()
 
+    val tool = PointView.tool
     val orig = ed.project; val sel0 = ed.penSel
-    var nodes = host.nodes()
+    val nodes = host.nodes()
     val px0 = down.position.x; val py0 = down.position.y
-    val hit = 28f * dn
-    var mode = 0; var idx = -1      // 1 geser titik, 2 gagang keluar, 3 gagang masuk, 4 titik baru (tarik = bentuk gagang)
-    val sel = ed.penSel
-    if (sel in nodes.indices && penIsSmooth(nodes[sel])) {
-        val n = nodes[sel]
+    val slop = 8f * dn
+    val locked = tool == PtTool.Move && PointView.locked && sel0 in nodes.indices
+
+    // ---- 1. hit-test (belum menulis apa pun) ----
+    val xs = FloatArray(nodes.size); val ys = FloatArray(nodes.size)
+    nodes.forEachIndexed { i, n -> val o = scr(n.x, n.y); xs[i] = o.x; ys[i] = o.y }
+    var hox = Float.NaN; var hoy = Float.NaN; var hix = Float.NaN; var hiy = Float.NaN
+    // gagang hanya ada (dan hanya bisa dipegang) di alat Move
+    if (tool == PtTool.Move && sel0 in nodes.indices && penIsSmooth(nodes[sel0])) {
+        val n = nodes[sel0]
         val ho = scr(n.x + n.ox, n.y + n.oy); val hi = scr(n.x + n.ix, n.y + n.iy)
-        if (hypot(ho.x - px0, ho.y - py0) < hit) { mode = 2; idx = sel } else if (hypot(hi.x - px0, hi.y - py0) < hit) { mode = 3; idx = sel }
+        hox = ho.x; hoy = ho.y; hix = hi.x; hiy = hi.y
     }
-    if (mode == 0) {
-        var bd = hit
-        nodes.forEachIndexed { i, n -> val o = scr(n.x, n.y); val d = hypot(o.x - px0, o.y - py0); if (d < bd) { bd = d; idx = i; mode = 1 } }
-        if (mode == 1) { ed.penSel = idx; ed.hap.tick() }
-    }
-    if (mode == 0 && nodes.size >= 2) {
-        // ketuk di jalur -> sisipkan titik tanpa mengubah bentuk
-        var bd = 22f * dn; var bs = -1; var bt = 0.0
-        val n = nodes.size; val segs = if (host.closed && n >= 3) n else n - 1
-        for (i in 0 until segs) {
-            val a = nodes[i]; val b = nodes[(i + 1) % n]
-            var prev: Offset? = null
-            for (k in 0..16) {
-                val t = k / 16.0
-                val o = scr(bezPt(a.x, a.x + a.ox, b.x + b.ix, b.x, t), bezPt(a.y, a.y + a.oy, b.y + b.iy, b.y, t))
-                val pv = prev
-                if (pv != null) {
-                    val ex = o.x - pv.x; val ey = o.y - pv.y; val l2 = ex * ex + ey * ey
-                    val u = if (l2 > 1e-6f) (((px0 - pv.x) * ex + (py0 - pv.y) * ey) / l2).coerceIn(0f, 1f) else 0f
-                    val d = hypot(pv.x + ex * u - px0, pv.y + ey * u - py0)
-                    if (d < bd) { bd = d; bs = i; bt = (k - 1 + u) / 16.0 }
+    val hit = pickPoint(px0, py0, xs, ys, if (tool == PtTool.Move) sel0 else -1, hox, hoy, hix, hiy, 24f * dn, 18f * dn, locked)
+
+    // ---- 2. niat jari ----
+    val r = awaitIntent(down, slop)
+    when (r.intent) {
+        Intent.Gone -> return
+        Intent.Zoom -> { pointZoom(); return }
+        Intent.Tap -> {
+            when (tool) {
+                PtTool.Move -> {
+                    if (hit.kind == 1) { ed.penSel = hit.idx; ed.hap.tick() }
+                    else if (hit.kind == 0 && !locked && sel0 >= 0) { ed.penSel = -1; ed.hap.tick() }   // ketuk kosong = lepas pilihan, TIDAK menambah titik
                 }
-                prev = o
+                PtTool.Add -> {
+                    if (hit.kind == 1) { ed.penSel = hit.idx; ed.hap.tick() }
+                    else {
+                        val ph = pathHit(nodes, host.closed, px0, py0, 22f * dn, ::scr)
+                        if (ph != null) { host.split(ph.first, ph.second); ed.penSel = ph.first + 1 }
+                        else { host.append(fracX(px0, py0).coerceIn(-.7, .7), fracY(px0, py0).coerceIn(-.7, .7)); ed.penSel = host.nodes().size - 1 }
+                        ed.hap.click(); ed.commit()
+                    }
+                }
+                PtTool.Delete -> if (hit.kind == 1) { host.delete(hit.idx); ed.penSel = -1; ed.hap.click(); ed.commit() }
             }
+            return
         }
-        if (bs >= 0) {
-            host.split(bs, bt.coerceIn(.02, .98)); nodes = host.nodes(); idx = bs + 1; mode = 1
-            ed.penSel = idx; ed.hap.click()
-        }
+        Intent.Drag -> {}
     }
-    if (mode == 0) {
-        host.append(fracX(px0, py0).coerceIn(-.7, .7), fracY(px0, py0).coerceIn(-.7, .7))
-        nodes = host.nodes(); idx = nodes.size - 1; mode = 4
+    val first = r.ch ?: return
+
+    // ---- 3. geser ----
+    fun finish(zoomed: Boolean) { if (zoomed) { ed.penSel = sel0 } }
+    // tidak ada yang dipegang (atau alat Delete / titik lama di alat Add): geser tampilan bila di-zoom, selain itu diabaikan
+    val blank = when (tool) { PtTool.Move -> hit.kind == 0 && !locked; PtTool.Add -> hit.kind == 1; PtTool.Delete -> true }
+    if (blank) { if (panOrIgnore(ed, down, first, slop, orig)) pointZoom(); return }
+
+    var mode = 1          // 1 geser titik, 2 gagang keluar, 3 gagang masuk, 4 titik baru (tarik = bentuk gagang), 5 geser relatif (gembok)
+    var idx = -1
+    if (tool == PtTool.Add) {
+        val ph = pathHit(nodes, host.closed, px0, py0, 22f * dn, ::scr)
+        if (ph != null) { host.split(ph.first, ph.second); idx = ph.first + 1; mode = 1 }
+        else { host.append(fracX(px0, py0).coerceIn(-.7, .7), fracY(px0, py0).coerceIn(-.7, .7)); idx = host.nodes().size - 1; mode = 4 }
         ed.penSel = idx; ed.hap.click()
-    }
-    if (idx !in nodes.indices) { ed.commit(); return }
-    val n0 = nodes[idx]
-    val fx0 = fracX(px0, py0); val fy0 = fracY(px0, py0)
-    val slop = 4f * dn
-    var moved = false
+    } else if (hit.kind == 0 || (locked && hit.kind == 1)) { idx = sel0; mode = 5 }   // gembok: geser di mana pun = geser relatif (jari tidak menutupi titik)
+    else { idx = hit.idx; mode = hit.kind; if (hit.kind == 1) { ed.penSel = idx; ed.hap.tick() } }
+    val base = host.nodes()
+    if (idx !in base.indices) { ed.commit(); return }
+    val n0 = base[idx]
+    val fx0 = fracX(first.position.x, first.position.y); val fy0 = fracY(first.position.x, first.position.y)
+    val anchor = if (mode == 1 || mode == 5) scr(n0.x, n0.y) else first.position
+    var ax = 0.0; var ay = 0.0; var vs = 0f
     ed.fxActive = true
-    val anchor = if (mode == 1) scr(n0.x, n0.y) else down.position
     PointView.loupe = anchor
+    var zoomed = false
     try {
-        while (true) {
-            val ev = awaitPointerEvent(); val pressed = ev.changes.filter { it.pressed }
-            if (pressed.size >= 2) {
-                // jari kedua di awal sentuhan = zoom: batalkan titik yang baru dibuat / digeser
-                if (!moved || pressed[0].uptimeMillis - down.uptimeMillis < 220) { ed.live(orig); ed.penSel = sel0; pointZoom(); break }
-                ev.changes.forEach { it.consume() }; continue
-            }
-            val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
-            if (!ch.pressed) break
-            if (!moved && hypot(ch.position.x - px0, ch.position.y - py0) < slop) continue
-            moved = true
-            val fx = fracX(ch.position.x, ch.position.y); val fy = fracY(ch.position.x, ch.position.y)
-            val list = nodes.toMutableList()
+        zoomed = dragUntilUp(ed, down, first, slop, orig) { ch, prev ->
+            val list = base.toMutableList()
             when (mode) {
-                1 -> list[idx] = n0.copy(x = (n0.x + fx - fx0).coerceIn(-.75, .75), y = (n0.y + fy - fy0).coerceIn(-.75, .75))
-                4 -> list[idx] = n0.copy(ox = fx - n0.x, oy = fy - n0.y, ix = -(fx - n0.x), iy = -(fy - n0.y))
-                2 -> {
-                    val ox = fx - n0.x; val oy = fy - n0.y
+                1 -> { val fx = fracX(ch.position.x, ch.position.y); val fy = fracY(ch.position.x, ch.position.y)
+                    list[idx] = n0.copy(x = (n0.x + fx - fx0).coerceIn(-.75, .75), y = (n0.y + fy - fy0).coerceIn(-.75, .75)) }
+                4 -> { val fx = fracX(ch.position.x, ch.position.y); val fy = fracY(ch.position.x, ch.position.y)
+                    list[idx] = n0.copy(ox = fx - n0.x, oy = fy - n0.y, ix = -(fx - n0.x), iy = -(fy - n0.y)) }
+                2, 3 -> {
+                    val fx = fracX(ch.position.x, ch.position.y); val fy = fracY(ch.position.x, ch.position.y)
                     val collinear = abs(n0.ix * n0.oy - n0.iy * n0.ox) < 1e-5
-                    list[idx] = if (collinear) n0.copy(ox = ox, oy = oy, ix = -ox, iy = -oy) else n0.copy(ox = ox, oy = oy)
+                    if (mode == 2) { val ox = n0.ox + fx - fx0; val oy = n0.oy + fy - fy0; list[idx] = if (collinear) n0.copy(ox = ox, oy = oy, ix = -ox, iy = -oy) else n0.copy(ox = ox, oy = oy) }
+                    else { val ix = n0.ix + fx - fx0; val iy = n0.iy + fy - fy0; list[idx] = if (collinear) n0.copy(ix = ix, iy = iy, ox = -ix, oy = -iy) else n0.copy(ix = ix, iy = iy) }
                 }
-                3 -> {
-                    val ix = fx - n0.x; val iy = fy - n0.y
-                    val collinear = abs(n0.ix * n0.oy - n0.iy * n0.ox) < 1e-5
-                    list[idx] = if (collinear) n0.copy(ix = ix, iy = iy, ox = -ix, oy = -iy) else n0.copy(ix = ix, iy = iy)
+                5 -> {
+                    // geser relatif: delta layar -> delta titik LEWAT transformasi layer (ikut putar / skala / zoom), diperhalus menurut kecepatan jari
+                    val dx = ch.position.x - prev.x; val dy = ch.position.y - prev.y
+                    val dt = (ch.uptimeMillis - ch.previousUptimeMillis).coerceAtLeast(1L) / 1000f
+                    val v = hypot(dx, dy) / dn / dt; vs = if (vs == 0f) v else vs * .6f + v * .4f
+                    val gn = nudgeGain(vs)
+                    ax += fracX(dx * gn, dy * gn) - fracX(0f, 0f); ay += fracY(dx * gn, dy * gn) - fracY(0f, 0f)
+                    list[idx] = n0.copy(x = (n0.x + ax).coerceIn(-.75, .75), y = (n0.y + ay).coerceIn(-.75, .75))
                 }
             }
             host.set(list)
-            PointView.loupe = anchor + (ch.position - down.position)
-            ch.consume()
+            PointView.loupe = if (mode == 5) list[idx].let { scr(it.x, it.y) } else anchor + (ch.position - first.position)
         }
     } finally {
         ed.fxActive = false
         PointView.loupe = Offset.Unspecified
         ed.commit()
     }
+    finish(zoomed)
+    if (zoomed) pointZoom()
 }

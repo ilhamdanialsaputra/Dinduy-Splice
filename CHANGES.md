@@ -1,3 +1,53 @@
+# Editor titik: alat saling meniadakan, gembok titik, sheet pendek, undo yang kerasa
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks, import, dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `PointEdit.kt` (baru), `PenEdit.kt`, `PointZoom.kt`, `VecUI.kt`, `FxUI.kt`, `Editor.kt`, `Rail.kt`, `PointEditTest.kt` (baru).
+
+## Penyebab keluhan
+- **Cubit menggeser titik / gagang**: gestur menulis ke proyek begitu jari turun (pilih titik, bahkan menambah titik) lalu menebak "ini cubit" dengan jendela waktu 220 ms. Cubit yang lebih lambat, atau jari pertama sudah bergerak, tetap menggeser titik. Warp malah selalu memegang titik terdekat di seluruh layar, jadi jari pertama cubit apa pun menggeser sesuatu.
+- **Titik induk yang keambil gagangnya**: gagang titik terpilih dites DULU dengan radius 28dp. Gagang pendek (dempet) menelan seluruh area titiknya.
+- **Lepas jari dari gagang = titik baru**: ketuk di area kosong selalu "tambah titik".
+- **Pad berat**: gain tetap 1/4 dan sumbunya sumbu titik, bukan sumbu layar (tidak ikut rotasi / skala layer), tinggi pad dibatasi sheet.
+- **Undo tidak ada**: undo / redo di bilah bawah hanya tampil di sheet ANAK dan dihitung sejak halaman itu dibuka. Warp & Mask pen berada di sheet INDUK (tidak pernah tampil); Points / Fine tune saling mereset awalnya, jadi undo hilang tiap pindah halaman.
+
+## Alat yang saling meniadakan (`PtTool`)
+- **Move**: ketuk titik = pilih, tarik titik / gagang = geser, ketuk kosong = lepas pilihan. Tidak pernah menambah titik. Tarik di kosong = geser tampilan (bila di-zoom).
+- **Add**: ketuk = titik baru, ketuk jalur = sisip titik tanpa ubah bentuk, tarik = bentuk gagang titik baru. Titik lama tidak tergeser (ketuk titik lama = pilih saja).
+- **Delete**: ketuk titik = hapus. Tidak ada yang lain.
+- Satu aksi = satu langkah undo.
+
+## Gestur
+- Jari turun = belum menulis apa pun. `awaitIntent`: lepas sebelum 8dp = ketuk; lewat 8dp = geser; jari kedua sebelum itu = zoom. Cubit tidak pernah menggeser titik. Bila jari kedua turun di awal geseran (< 260 ms dan < 24dp) proyek dikembalikan lalu zoom; sesudahnya jari kedua diabaikan.
+- Hit-test (`pickPoint`, murni + diuji): titik menang atas gagang di wilayah abu-abu; gagang yang jaraknya < 18dp dari titiknya (dempet) tidak bisa dipegang, zoom dulu. Warp: radius 30dp, di luar itu tidak memegang apa pun.
+- Geser pakai garis dasar posisi saat geseran mulai: tidak ada lompatan sebesar slop.
+
+## Gembok (ikon gembok di sheet)
+- Pilih titik lalu gembok: hanya titik itu yang hidup, yang lain diredupkan, titik terpilih diberi cincin + lencana gembok.
+- Geser di MANA PUN di stage = geser RELATIF titik itu (jari tidak menutupi titik, kaca pembesar mengikuti titik). Gain mengikuti kecepatan jari: pelan = 0.3x (halus), cepat = 1x. Delta layar dipetakan lewat transformasi layer, jadi searah layar walau layer diputar / diskala / di-zoom. Menggantikan pad.
+- Panah ‹ › memindahkan gembok ke titik berikut. Ketuk kosong tidak melepas gembok (disengaja: tidak ada yang kepencet).
+
+## Sheet pendek
+- Sheet titik (shape, garis teks, mask pen, warp) = `PointPanel`: header satu baris + dua baris kontrol ([Move | Add | Delete] + gembok; pencacah ‹ 3 / 7 › + Smooth/Sharp + More) + bilah bawah. Tinggi `SheetDims.POINT` = 252dp (dulu 406dp). Baris kedua kontekstual (Add / Delete = petunjuk satu baris).
+- Sisanya (Close, Preset, Smooth all, Clear, kisi / preset warp, slider mask) pindah ke halaman anak "More" yang dipadatkan (`SheetDims.POINT_MORE` = 288dp).
+- `PanelSpec.compact`: header / rel / panggung selalu padat, pegangan sv tidak mengubah tinggi.
+- Pad "Fine tune" dan `openNudge` dihapus (diganti gembok).
+
+## Undo / redo
+- `PanelSpec.undoKey` / `undoAlways`: satu rantai sheet berbagi satu awal sesi dan undo / redo tampil juga di sheet induk (Warp, Mask pen). Pindah Points -> More -> kembali tidak menghilangkan undo. Sheet lain tidak berubah.
+- Pilihan titik yang basah (habis undo / hapus) dirapikan otomatis.
+
+## Titik ekstensi
+- Editor titik baru: tambah cabang di `pointOps()` (PointEdit.kt), pakai `awaitIntent` / `dragUntilUp` / `pickPoint` di gestur, panggil `PointView.newSession()` saat masuk mode.
+- Belum: editor Motion curve; pad belum relevan lagi (gembok memakai transformasi layer penuh).
+
+## Cek di perangkat
+- Cubit lambat dengan jari pertama di atas titik: titik tidak boleh bergerak. Cubit dengan jari pertama sudah bergeser > 8dp sebelum jari kedua: titik bergeser sedikit (disengaja, itu sudah geseran).
+- Gembok di layer yang diputar 90 / 180 derajat: arah geser = arah jari. Rasakan gain (konstanta di `nudgeGain`: 40..600 dp/s, 0.3x..1x).
+- Gagang pendek: perlu zoom untuk menariknya (ambang 18dp di `penGestureCore`).
+- Transisi tinggi 252dp (Points) <-> 288dp (More): cek tidak ada kedip header; ikon `Lock`, `LockOpen`, `OpenWith`, `Tune` ada di material-icons-extended proyek.
+- Undo di Warp (sheet induk): slot undo tumbuh di sebelah Selesai, cek bilah tidak sesak di layar 360dp.
+
+---
+
 # Kontrol jari untuk editor titik
 
 Belum dikompilasi (tidak ada toolchain Android di sini): kirim log `e:` bila build gagal.
