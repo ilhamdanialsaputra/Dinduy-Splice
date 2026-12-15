@@ -2793,7 +2793,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val g01 = grow.coerceIn(0f, 1f); val bl = blob.coerceIn(0f, 1.12f)
     // daftar kurva: kapsul MELEBUR jadi bilah polos (warna permukaan), bahasa yang sama dengan bilah bawah sheet
     val cvK by animateFloatAsState(if (curve != null) 1f else 0f, spring(.9f, 520f), label = "dkcv")
-    val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(cs.primaryContainer, cs.surfaceContainerHigh, g01), cs.surface, cvK.coerceIn(0f, 1f))
+    val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(cs.primaryContainer, dockToolBg(cs), g01), cs.surface, cvK.coerceIn(0f, 1f))
     val fg = androidx.compose.ui.graphics.lerp(cs.onPrimaryContainer, cs.onSurface, g01)
     val nSel = (ed.sel as? MultiSel)?.ids?.size ?: 0
     Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(DOCK_H) + bp + 10.dp), Alignment.BottomCenter) {
@@ -2928,6 +2928,12 @@ private fun DockItem(on: Boolean, i: Int, icon: androidx.compose.ui.graphics.vec
     }
 }
 
+/** Warna bilah / kapsul alat dock: dicampur 60% ke arah latar halaman edit (cs.surface) supaya nyaru, tetapi tetap opak. Tepi pudar ToolRow memakai warna yang sama. */
+private fun dockToolBg(cs: androidx.compose.material3.ColorScheme): Color = androidx.compose.ui.graphics.lerp(cs.surfaceContainerHigh, cs.surface, .6f)
+
+/** Jarak kiri-kanan bilah alat penuh (Transform tidak menempel tepi layar). */
+private val DOCK_SIDE = 14.dp
+
 /** Lebar satu alat di bilah: bilah penuh = lebar layar / 4 supaya 4 alat tampil dengan jarak sama. */
 private val LocalDockToolW = androidx.compose.runtime.compositionLocalOf { 62.dp }
 
@@ -2972,10 +2978,10 @@ private fun ToolRow(even: Boolean = true, tools: @Composable RowScope.() -> Unit
     val fadeR by animateFloatAsState(if (sc.canScrollForward) 1f else 0f, tween(160), label = "fr")
     Box(Modifier.fillMaxSize()) {
         // even = bilah penuh: tanpa padding / jarak tambahan, tiap alat selebar layar / 4, isi di atas inset navigasi
-        CompositionLocalProvider(LocalDockToolW provides (if (even) LocalConfiguration.current.screenWidthDp.dp / 4 else 62.dp)) {
-            Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = if (even) 0.dp else 6.dp).padding(bottom = if (even) navBottom() else 0.dp), Arrangement.spacedBy(if (even) 0.dp else 2.dp), Alignment.CenterVertically, content = tools)
+        CompositionLocalProvider(LocalDockToolW provides (if (even) (LocalConfiguration.current.screenWidthDp.dp - DOCK_SIDE * 2) / 4 else 62.dp)) {
+            Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = if (even) DOCK_SIDE else 6.dp).padding(bottom = if (even) navBottom() else 0.dp), Arrangement.spacedBy(if (even) 0.dp else 2.dp), Alignment.CenterVertically, content = tools)
         }
-        val bgc = cs.surfaceContainerHigh
+        val bgc = dockToolBg(cs)
         Box(Modifier.align(Alignment.CenterStart).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeL }.background(Brush.horizontalGradient(listOf(bgc, Color.Transparent))))
         Box(Modifier.align(Alignment.CenterEnd).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeR }.background(Brush.horizontalGradient(listOf(Color.Transparent, bgc))))
     }

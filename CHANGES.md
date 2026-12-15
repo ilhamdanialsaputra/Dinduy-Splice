@@ -1,3 +1,10 @@
+# Dock: warna nyaru lagi, jarak kiri-kanan
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`.
+
+- Warna bilah dock dicampur lagi 60% ke arah latar halaman edit (`dockToolBg`), tetap opak.
+- Bilah alat punya jarak 14dp di kiri dan kanan; 4 alat dibagi rata di sisa lebar, jadi Transform tidak menempel tepi layar dan jarak antar tombol tetap sama.
+
 # Dock jadi bilah penuh (morph dari kapsul Add), Delete tanpa merah
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`, `MainActivity.kt`.
