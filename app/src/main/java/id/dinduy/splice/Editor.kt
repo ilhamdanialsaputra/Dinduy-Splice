@@ -1474,11 +1474,12 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     LaunchedEffect(ed) {
         launch { snapshotFlow { ed.renderProject }.distinctUntilChanged().collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
+        launch { snapshotFlow { ed.fxId to ed.fxMode }.collect { PointView.reset() } }
         launch { snapshotFlow { ed.cropId }.collect { ed.engine.setCropEdit(it) } }
         launch { snapshotFlow { Triple(ed.fxId, ed.fxMode, ed.fxChecker) }.collect { ed.engine.setFxEdit(it.first, it.second, it.third) } }
         launch {
-            snapshotFlow { StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah) }.collect { kk ->
-                val gg = stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), stagePad(dn), kk.aw, kk.ah)
+            snapshotFlow { Triple(StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah), PointView.zoom, PointView.pan) }.collect { (kk, _, _) ->
+                val gg = PointView.geo(stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), stagePad(dn), kk.aw, kk.ah), kk.w.toFloat(), kk.h.toFloat())
                 ed.engine.setStage(gg.k, gg.cx, gg.cy, kk.aw, kk.ah)
             }
         }
@@ -1499,9 +1500,9 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     Box(modifier.clipToBounds().onSizeChanged {
         box = it; if (it.height > fullH.intValue) fullH.intValue = it.height
         // sinkron dengan layout frame ini: GL & overlay memakai geometri yang sama persis, tidak tertinggal 1 frame
-        val gg = stageGeo(ed.project, it.width.toFloat(), it.height.toFloat(), stagePad(dn), aw, ah); ed.engine.setStage(gg.k, gg.cx, gg.cy, aw, ah)
+        val gg = PointView.geo(stageGeo(ed.project, it.width.toFloat(), it.height.toFloat(), stagePad(dn), aw, ah), it.width.toFloat(), it.height.toFloat()); ed.engine.setStage(gg.k, gg.cx, gg.cy, aw, ah)
     }) {
-        Box(Modifier.fillMaxWidth().layout { mea, cc ->
+        Box(Modifier.fillMaxWidth().pointLoupe { PointView.loupe }.layout { mea, cc ->
             val h = max(cc.maxHeight, fullH.intValue)
             val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed(cc.maxWidth, h))
             layout(cc.maxWidth, cc.maxHeight) { pl.place(0, 0) }
@@ -1520,7 +1521,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val needScene = ed.glFailed || ed.selIds.isNotEmpty() || ed.scope.isNotEmpty() || ed.cropId != null || ed.fxId != null
             val t = if (needScene) ed.t else 0.0
             val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
-            val g = stageGeo(p, vw0, vh0, stagePad(density), aw, ah); val k = g.k
+            val g = PointView.geo(stageGeo(p, vw0, vh0, stagePad(density), aw, ah), vw0, vh0); val k = g.k
             val layers: List<Layer> = if (needScene) renderFrame(p, t) else emptyList()
             val cropLayer = ed.cropId?.let { cid -> layers.firstOrNull { it.c.id == cid } }
             val cropCp = cropLayer?.cp
@@ -1599,6 +1600,12 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             }
         }
         }
+        if (ed.fxId != null && PointView.zoom > 1.01f) {
+            Box(Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
+                .pointerInput(ed) { detectTapGestures { PointView.reset(); ed.hap.click() } }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text("${(PointView.zoom * 10).roundToInt() / 10f}x · Fit", fontSize = 13.sp, fontWeight = FontWeight(750), color = c.onSurface)
+            }
+        }
         val isoA by animateFloatAsState(if (ed.scope.isNotEmpty()) 1f else 0f, LocalMotion.current.bounce(2), label = "isoA")
         if (isoA > .01f) {
             val on = ed.isolate
@@ -1636,7 +1643,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
     var lastTapId: String? = null; var lastTapMs = 0L
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val dn = density; val vs = vis().let { if (it.width > 0 && it.height > 0) it else size }; val g = stageGeo(ed.project, vs.width.toFloat(), vs.height.toFloat(), stagePad(dn)); val k = g.k
+        val dn = density; val vs = vis().let { if (it.width > 0 && it.height > 0) it else size }; val g = PointView.geo(stageGeo(ed.project, vs.width.toFloat(), vs.height.toFloat(), stagePad(dn)), vs.width.toFloat(), vs.height.toFloat()); val k = g.k
         if (ed.cropId != null) { cropGesture(ed, down, g, dn); return@awaitEachGesture }
         if (ed.fxId != null) { fxGesture(ed, down, g, dn); return@awaitEachGesture }   // mode Mask / Key / Warp   // mode crop: semua gestur stage = bingkai
         val x0 = down.position.x; val y0 = down.position.y; val slop = 4f * dn

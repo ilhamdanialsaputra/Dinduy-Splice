@@ -97,7 +97,7 @@ internal fun maskReset(ed: EditorState, id: String) {
     ed.penSel = -1; ed.hap.click(); ed.commit()
 }
 
-private fun penWrite(ed: EditorState, id: String, nodes: List<PenNode>) {
+internal fun penWrite(ed: EditorState, id: String, nodes: List<PenNode>) {
     ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = s.mk.copy(kind = "pen", pen = nodes)) } }
 }
 
@@ -286,6 +286,7 @@ private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     if (mk.kind == "pen") items += RailItem("nodes", "Points", Icons.Rounded.Gesture, mk.pen.isNotEmpty()) {
         val sel = ed.penSel; val has = sel in mk.pen.indices
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Chip("Fine tune", { openNudge(ed, id) }, icon = Icons.Rounded.OpenWith)
             Chip(if (has && !penIsSmooth(mk.pen[sel])) "Smooth" else "Sharp", {
                 if (has && fxOk(ed, id)) {
                     val cur = ed.clipOf(id)?.fx?.mk?.pen ?: return@Chip
@@ -368,6 +369,9 @@ private fun warpItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     val wp = c.fx?.wp ?: WarpSpec()
     val moved = wp.p.any { abs(it) > 1e-6 } || c.kf.keys.any { isWarpKey(it) }
     val items = mutableListOf<RailItem>()
+    items += RailItem("fine", "Fine tune", Icons.Rounded.OpenWith, false) {
+        RailNote("Move one point precisely"); Chip("Open pad", { openNudge(ed, id) })
+    }
     items += RailItem("grid", "Grid", Icons.Rounded.GridOn, false) {
         RailSeg(listOf(3 to "3×3", 4 to "4×4", 5 to "5×5"), wp.c, { setWarpDensity(ed, id, it) }, Modifier.weight(1f))
     }
@@ -654,7 +658,10 @@ private suspend fun AwaitPointerEventScope.warpGesture(
     val px0 = down.position.x; val py0 = down.position.y
     var idx = 0; var bd = Float.MAX_VALUE
     for (i in 0 until n) { val o = scr(i); val d = hypot(o.x - px0, o.y - py0); if (d < bd) { bd = d; idx = i } }
+    val orig = ed.project; val sel0 = ed.warpSel
     ed.warpSel = idx; ed.hap.tick()
+    val anchor = scr(idx)
+    PointView.loupe = anchor
     val lx0 = tf.lx(px0, py0); val ly0 = tf.ly(px0, py0)
     val slop = 4f * dn
     var moved = false
@@ -662,11 +669,15 @@ private suspend fun AwaitPointerEventScope.warpGesture(
     try {
         while (true) {
             val ev = awaitPointerEvent(); val pressed = ev.changes.filter { it.pressed }
-            if (pressed.size >= 2) { ev.changes.forEach { it.consume() }; continue }
+            if (pressed.size >= 2) {
+                if (!moved || pressed[0].uptimeMillis - down.uptimeMillis < 220) { ed.live(orig); ed.warpSel = sel0; moved = true; pointZoom(); break }
+                ev.changes.forEach { it.consume() }; continue
+            }
             val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
             if (!ch.pressed) break
             if (!moved && hypot(ch.position.x - px0, ch.position.y - py0) < slop) continue
             moved = true
+            PointView.loupe = anchor + (ch.position - down.position)
             val dfx = (tf.lx(ch.position.x, ch.position.y) - lx0) / bw; val dfy = (tf.ly(ch.position.x, ch.position.y) - ly0) / bh
             val ci = idx % wc; val cj = idx / wc
             val kv = ArrayList<Pair<String, Double>>(n * 2)
@@ -682,6 +693,7 @@ private suspend fun AwaitPointerEventScope.warpGesture(
         }
     } finally {
         ed.fxActive = false
+        PointView.loupe = Offset.Unspecified
         if (moved) { ed.commit(); lastWarpTapIdx = -1 }
         else {
             // ketuk dua kali pada titik = kembalikan titik itu ke posisi asal

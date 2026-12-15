@@ -102,6 +102,7 @@ internal fun SpeedCurvePanel(ed: EditorState, id: String) {
     val c0 = ed.clipOf(id)
     if (c0 == null || c0.type != "media" || c0.isFrozen) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     var sel by remember(id) { mutableIntStateOf(-1) }
+    var loupe by remember(id) { androidx.compose.runtime.mutableStateOf(Offset.Unspecified) }
     val pts = c0.tm?.ramp ?: emptyList()
     val a = c0.inn; val b = max(clipSrcEnd(c0), a + .05)
     val status = if (c0.hasRamp) "Length " + fmtKfTime(c0.dur) else "No curve"
@@ -122,7 +123,7 @@ internal fun SpeedCurvePanel(ed: EditorState, id: String) {
                     }
                 }
                 Canvas(
-                    Modifier.fillMaxWidth().weight(1f).pointerInput(id) {
+                    Modifier.fillMaxWidth().weight(1f).pointLoupe(-56f) { loupe }.pointerInput(id) {
                         awaitEachGesture {
                             val dn = awaitFirstDown(requireUnconsumed = false)
                             val w = size.width.toFloat(); val h = size.height.toFloat(); val dnsty = density
@@ -169,8 +170,10 @@ internal fun SpeedCurvePanel(ed: EditorState, id: String) {
                                 val nv = (total / spd).coerceIn(RAMP_MIN, RAMP_MAX)
                                 val np = l2.toMutableList(); np[hit] = RampPt(nx, nv)
                                 ed.setRamp(id, np)
+                                loupe = Offset(px(nx), py(total))
                                 chg.consume()
                             }
+                            loupe = Offset.Unspecified
                             ed.commit()
                         }
                     },

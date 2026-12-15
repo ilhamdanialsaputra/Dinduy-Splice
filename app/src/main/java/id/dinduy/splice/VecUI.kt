@@ -32,7 +32,7 @@ private fun vecHint(k: String, text: String) { if (vecHinted.add(k)) Toasts.show
 
 private fun vecOk(ed: EditorState, id: String): Boolean { if (ed.project.isLockedId(id)) { ed.lockedToast(); return false }; return true }
 
-private fun vecHost(ed: EditorState, id: String, text: Boolean): PenHost = object : PenHost {
+internal fun vecHost(ed: EditorState, id: String, text: Boolean): PenHost = object : PenHost {
     override val closed: Boolean get() = if (text) false else ed.clipOf(id)?.sh?.ext?.closed != false
     override fun nodes(): List<PenNode> { val c = ed.clipOf(id) ?: return emptyList(); return vecAt(c, text, (ed.tc - c.start).coerceIn(0.0, c.dur)) }
     override fun set(nodes: List<PenNode>) {
@@ -124,6 +124,7 @@ private fun vecItems(ed: EditorState, id: String, c: Clip, text: Boolean): List<
     val sel = ed.penSel; val has = sel in nodes.indices
     items += RailItem("nodes", "Points", Icons.Rounded.Gesture, nodes.isNotEmpty()) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Chip("Fine tune", { openNudge(ed, id) }, icon = Icons.Rounded.OpenWith)
             Chip(if (has && !penIsSmooth(nodes[sel])) "Smooth" else "Sharp", {
                 if (has && vecOk(ed, id)) {
                     val cur = host.nodes(); val smooth = penIsSmooth(cur[sel])

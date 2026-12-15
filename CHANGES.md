@@ -1,3 +1,15 @@
+# Kontrol jari untuk editor titik
+
+Belum dikompilasi (tidak ada toolchain Android di sini): kirim log `e:` bila build gagal.
+
+- Zoom + geser dua jari (1x-8x) di Points, garis teks, Mask pen, dan Warp; pil "Fit" untuk kembali.
+- Kaca pembesar saat titik diseret (stage, Color Curves, Speed curve).
+- Sheet anak "Fine tune": pindah antar titik + pad geser halus. Pad mengikuti sumbu layer (belum memperhitungkan rotasi).
+- Logika bersama ada di `PointZoom.kt`.
+- Belum: editor Motion curve.
+
+---
+
 # Tombol keyframe responsif, undo / redo baru, tombol baris kontrol lebih besar, kapsul playhead abu-abu
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks, import, dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Components.kt`, `Inspector.kt`, `Editor.kt`. Video referensi 201315.mp4 tidak ikut terlampir, jadi acuannya hanya teks dan gambar undo / redo.

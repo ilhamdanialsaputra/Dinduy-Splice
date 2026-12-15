@@ -78,6 +78,7 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
     fun fracX(px: Float, py: Float): Double = ((cs * (tf.lx(px, py) - cx) + sn * (tf.ly(px, py) - cy)) / (bw * s)).toDouble()
     fun fracY(px: Float, py: Float): Double = ((-sn * (tf.lx(px, py) - cx) + cs * (tf.ly(px, py) - cy)) / (bh * s)).toDouble()
 
+    val orig = ed.project; val sel0 = ed.penSel
     var nodes = host.nodes()
     val px0 = down.position.x; val py0 = down.position.y
     val hit = 28f * dn
@@ -129,10 +130,16 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
     val slop = 4f * dn
     var moved = false
     ed.fxActive = true
+    val anchor = if (mode == 1) scr(n0.x, n0.y) else down.position
+    PointView.loupe = anchor
     try {
         while (true) {
             val ev = awaitPointerEvent(); val pressed = ev.changes.filter { it.pressed }
-            if (pressed.size >= 2) { ev.changes.forEach { it.consume() }; continue }
+            if (pressed.size >= 2) {
+                // jari kedua di awal sentuhan = zoom: batalkan titik yang baru dibuat / digeser
+                if (!moved || pressed[0].uptimeMillis - down.uptimeMillis < 220) { ed.live(orig); ed.penSel = sel0; pointZoom(); break }
+                ev.changes.forEach { it.consume() }; continue
+            }
             val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
             if (!ch.pressed) break
             if (!moved && hypot(ch.position.x - px0, ch.position.y - py0) < slop) continue
@@ -154,10 +161,12 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
                 }
             }
             host.set(list)
+            PointView.loupe = anchor + (ch.position - down.position)
             ch.consume()
         }
     } finally {
         ed.fxActive = false
+        PointView.loupe = Offset.Unspecified
         ed.commit()
     }
 }

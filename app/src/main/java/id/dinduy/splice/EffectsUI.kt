@@ -411,6 +411,7 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
     var ch by remember { mutableStateOf(ed.inspSel["$id#crv#${e.id}"] ?: "m") }
     var active by remember { mutableIntStateOf(-1) }       // titik yang terakhir dipegang (diberi halo)
     var dragging by remember { mutableStateOf(false) }
+    var loupe by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified) }
     val tl = (ed.tc - c.start).coerceIn(0.0, c.dur)
     fun tintOf(k: String) = when (k) { "r" -> Color(0xFFE5484D); "g" -> Color(0xFF30A46C); "b" -> Color(0xFF3E8BFF); else -> cs.primary }
     val keys = curveKeys(e.id, ch)
@@ -450,7 +451,7 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
             IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, size = 36.dp)
         }
         Canvas(
-            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh)
+            Modifier.weight(1f).fillMaxWidth().pointLoupe(-56f) { loupe }.clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh)
                 .pointerInput(id, e.id, ch) {
                     val padX = 14.dp.toPx(); val padT = 14.dp.toPx(); val padB = 22.dp.toPx()
                     var idx = -1
@@ -465,18 +466,19 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
                             val w = size.width - 2 * padX; val h = size.height - padT - padB
                             val spots = List(CURVE_PTS) { Offset(padX + v[CURVE_PTS + it] * w, padT + (1f - v[it]) * h) }
                             idx = spots.indices.minByOrNull { (spots[it] - o).getDistanceSquared() } ?: -1
-                            if (idx >= 0) { grab = spots[idx] - o; active = idx; dragging = true; ed.hap.tick() }
+                            if (idx >= 0) { grab = spots[idx] - o; active = idx; dragging = true; loupe = spots[idx]; ed.hap.tick() }
                         },
                         onDrag = { change, _ ->
                             change.consume()
                             if (idx >= 0) {
                                 val p = change.position + grab
+                                loupe = p
                                 val x = ((p.x - padX) / (size.width - 2 * padX)).toDouble()
                                 val y = 1.0 - (p.y - padT) / (size.height - padT - padB)
                                 ed.editCurve(id, e.id, ch) { cl, t -> moveCurvePoint(cl, e.id, ch, idx, x, y, t) }
                             }
                         },
-                        onDragEnd = { dragging = false; ed.commit() }, onDragCancel = { dragging = false; ed.commit() },
+                        onDragEnd = { dragging = false; loupe = Offset.Unspecified; ed.commit() }, onDragCancel = { dragging = false; loupe = Offset.Unspecified; ed.commit() },
                     )
                 },
         ) {
