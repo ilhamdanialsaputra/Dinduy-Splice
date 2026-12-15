@@ -2759,6 +2759,9 @@ private fun Crumb(label: String, active: Boolean, onLong: (() -> Unit)?, onClick
 /** Aksi dock saat daftar kurva aktif: capsule berubah jadi tombol Back + Reset (kurva segmen ini kembali ke bawaan). */
 class DockCurve(val onBack: () -> Unit, val onReset: () -> Unit, val canReset: Boolean)
 
+/** Tinggi isi bilah alat (di luar inset navigasi) dan kapsul Add. */
+private val DOCK_H = 64.dp
+
 @Composable
 fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: () -> Unit, curve: DockCurve? = null) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
@@ -2766,11 +2769,18 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val selIsGroup = (ed.sel as? ClipSel)?.let { ed.clipOf(it.id)?.isGroup == true } == true
     val s = if (ed.rec != null) 6 else if (curve != null) 7 else if (ed.menu) 1 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
     val tool = s >= 2
-    // lebar bilah alat = 4 tombol (62dp per tombol + jarak 2dp + padding 6dp kiri-kanan; klip biasa +12dp spacer awal); sisanya digeser
-    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2 -> minOf(sw - 24.dp, 278.dp); 4, 5 -> minOf(sw - 24.dp, 266.dp); 6 -> minOf(sw - 24.dp, 480.dp); 7 -> sw; 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
-    val th = if (s == 1) 262.dp else 64.dp
-    val rad = if (s == 1) 30.dp else 32.dp
+    // Alat klip / grup / multi = BILAH penuh selebar layar yang menempel ke dasar layar (sampai ke bawah inset navigasi), tanpa sudut;
+    // pil Add tetap kapsul dan melebar / merata jadi bilah ini (morph). 4 alat terlihat dengan jarak sama, sisanya digeser.
+    val bar = s == 2 || s == 4 || s == 5
+    val nav = navBottom()
+    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2, 4, 5 -> sw; 6 -> minOf(sw - 24.dp, 480.dp); 7 -> sw; 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
+    val th = if (s == 1) 262.dp else if (bar) DOCK_H + nav else DOCK_H
+    val radT = if (bar) 0.dp else if (s == 1) 30.dp else 32.dp
+    val bpT = if (bar) 0.dp else 14.dp + nav
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
+    // pegas boleh sedikit melewati target: sudut dan padding tidak boleh negatif
+    val radA by animateDpAsState(radT, m.spatial(2), label = "rad"); val bpA by animateDpAsState(bpT, m.spatial(2), label = "bp")
+    val rad = radA.coerceAtLeast(0.dp); val bp = bpA.coerceAtLeast(0.dp)
     SideEffect { if (s >= 2) ed.dockW = tw.value }
     // SATU permukaan yang benar-benar tumbuh: pil "Add" melebar jadi capsule alat (warna ikut berganti), lalu tombol centang
     // TUMBUH keluar dari ujung kanan capsule (capsule menyusut memberi ruang). Tidak ada slide / ganti wadah.
@@ -2783,11 +2793,11 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val g01 = grow.coerceIn(0f, 1f); val bl = blob.coerceIn(0f, 1.12f)
     // daftar kurva: kapsul MELEBUR jadi bilah polos (warna permukaan), bahasa yang sama dengan bilah bawah sheet
     val cvK by animateFloatAsState(if (curve != null) 1f else 0f, spring(.9f, 520f), label = "dkcv")
-    val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(cs.primaryContainer, dockToolBg(cs), g01), cs.surface, cvK.coerceIn(0f, 1f))
+    val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(cs.primaryContainer, cs.surfaceContainerHigh, g01), cs.surface, cvK.coerceIn(0f, 1f))
     val fg = androidx.compose.ui.graphics.lerp(cs.onPrimaryContainer, cs.onSurface, g01)
     val nSel = (ed.sel as? MultiSel)?.ids?.size ?: 0
-    Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(64.dp) + 24.dp + navBottom()), Alignment.BottomCenter) {
-        Row(Modifier.padding(bottom = 14.dp + navBottom()).size(w, h).onGloballyPositioned { MorphHub.nm?.dock = it.boundsInRoot() }, verticalAlignment = Alignment.Bottom) {
+    Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(DOCK_H) + bp + 10.dp), Alignment.BottomCenter) {
+        Row(Modifier.padding(bottom = bp).size(w, h).onGloballyPositioned { MorphHub.nm?.dock = it.boundsInRoot() }, verticalAlignment = Alignment.Bottom) {
             val sch = LocalSheetMorph.current
             MorphPart(sch, "dock", false, Modifier.weight(1f).fillMaxHeight(), bg = { capBg }, radius = rad) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(rad)).morphBg({ capBg }, rad, MorphRole(sch, "dock", false)), Alignment.BottomCenter) {
@@ -2807,7 +2817,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                             }
                             DockItem(on, 4, AIcons.Mic, "Record voice", Modifier.fillMaxWidth(), 22.dp, accent = true) { ed.menu = false; onRecord() }
                             val rot by animateFloatAsState(if (on) 135f else 0f, m.bounce(2), label = "rot")
-                            MorphSurface({ ed.menu = !ed.menu; hap.tick() }, Modifier.fillMaxWidth().height(64.dp), rest = 0.dp, pressed = 0.dp, scale = 1f) {
+                            MorphSurface({ ed.menu = !ed.menu; hap.tick() }, Modifier.fillMaxWidth().height(DOCK_H), rest = 0.dp, pressed = 0.dp, scale = 1f) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Ic(Icons.Rounded.Add, Modifier.graphicsLayer { rotationZ = rot }, size = 28.dp); Text("Add", fontWeight = FontWeight(750), fontSize = 17.sp)
                                 }
@@ -2830,7 +2840,6 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
                                     // "Edit" dipecah per urusan: tiap tombol membuka satu sheet kecil yang fokus (urutan = alur kerja ngedit)
                                     val isTxt = sc?.type == "text"; val isShp = sc?.type == "shape"
-                                    Spacer(Modifier.width(10.dp))
                                     // urutan terawal: Transform, Split, Copy, Delete. Freeze dan Reverse paling akhir.
                                     if (!isAud) DockTool(Icons.Rounded.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
                                     DockTool(Icons.Rounded.ContentCut, "Split", enabled = ed.canSplit) { ed.split() }
@@ -2891,7 +2900,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Icons.Rounded.ContentCopy, "Copy", enabled = nSel > 0) { ed.duplicate() }
                                     DockTool(Icons.Rounded.Delete, "Delete", danger = true, enabled = nSel > 0) { ed.deleteSel() }
                                 }
-                                else -> ToolRow {
+                                else -> ToolRow(even = false) {
                                     DockTool(Icons.Rounded.Animation, "Transition") { ed.sel?.id?.let { openTransition(ed, it) } }
                                     DockTool(Icons.Rounded.Block, "Remove") { ed.removeTransition() }
                                 }
@@ -2919,19 +2928,22 @@ private fun DockItem(on: Boolean, i: Int, icon: androidx.compose.ui.graphics.vec
     }
 }
 
+/** Lebar satu alat di bilah: bilah penuh = lebar layar / 4 supaya 4 alat tampil dengan jarak sama. */
+private val LocalDockToolW = androidx.compose.runtime.compositionLocalOf { 62.dp }
+
 /** Satu alat di dalam capsule: pil tonal yang memuai (morph) saat ditekan. */
 @Composable
 private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
     val me = DockPress.key == label
-    MorphSurface({ DockPress.key = label; onClick(); if (!DockPress.panelOpen()) DockPress.key = null }, Modifier.size(62.dp, 54.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }, rest = 27.dp, pressed = 14.dp, scale = .9f, enabled = enabled,
-        color = if (danger && enabled) cs.errorContainer.copy(alpha = .45f) else Color.Transparent) {
+    MorphSurface({ DockPress.key = label; onClick(); if (!DockPress.panelOpen()) DockPress.key = null }, Modifier.size(LocalDockToolW.current, 54.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }, rest = 27.dp, pressed = 14.dp, scale = .9f, enabled = enabled,
+        color = Color.Transparent) {   // `danger` tidak lagi mengubah tampilan: Delete tampil seperti alat lain (tanpa latar / warna merah)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
             // yang dipencet: ikon -> cincin ikon terpilih, label -> judul sheet (pasangan morph)
-            if (me) MorphPart(sch, "ico", false) { Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp) }
-            else Ic(icon, tint = if (danger) cs.error else cs.onSurface, size = 24.dp)
-            if (me) MorphPart(sch, "title", false) { Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = if (danger) cs.error else cs.onSurfaceVariant, maxLines = 1) }
-            else Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = if (danger) cs.error else cs.onSurfaceVariant, maxLines = 1)
+            if (me) MorphPart(sch, "ico", false) { Ic(icon, tint = cs.onSurface, size = 24.dp) }
+            else Ic(icon, tint = cs.onSurface, size = 24.dp)
+            if (me) MorphPart(sch, "title", false) { Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1) }
+            else Text(label, fontSize = 11.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1)
         }
     }
 }
@@ -2951,19 +2963,19 @@ private fun CurveDockBar(cv: DockCurve) {
     }
 }
 
-/** Warna kapsul alat dock: dicampur ke arah latar halaman edit (cs.surface) supaya menyatu, tetapi tidak sampai hilang (bukan transparan). Tepi pudar ToolRow memakai warna yang sama. */
-private fun dockToolBg(cs: androidx.compose.material3.ColorScheme): Color = androidx.compose.ui.graphics.lerp(cs.surfaceContainerHigh, cs.surface, .6f)
-
 /** Baris alat di dalam capsule: bisa digeser kanan-kiri; tepi memudar bila masih ada isi di luar layar. */
 @Composable
-private fun ToolRow(tools: @Composable RowScope.() -> Unit) {
+private fun ToolRow(even: Boolean = true, tools: @Composable RowScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     val sc = rememberScrollState()
     val fadeL by animateFloatAsState(if (sc.canScrollBackward) 1f else 0f, tween(160), label = "fl")
     val fadeR by animateFloatAsState(if (sc.canScrollForward) 1f else 0f, tween(160), label = "fr")
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = 6.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically, content = tools)
-        val bgc = dockToolBg(cs)
+        // even = bilah penuh: tanpa padding / jarak tambahan, tiap alat selebar layar / 4, isi di atas inset navigasi
+        CompositionLocalProvider(LocalDockToolW provides (if (even) LocalConfiguration.current.screenWidthDp.dp / 4 else 62.dp)) {
+            Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = if (even) 0.dp else 6.dp).padding(bottom = if (even) navBottom() else 0.dp), Arrangement.spacedBy(if (even) 0.dp else 2.dp), Alignment.CenterVertically, content = tools)
+        }
+        val bgc = cs.surfaceContainerHigh
         Box(Modifier.align(Alignment.CenterStart).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeL }.background(Brush.horizontalGradient(listOf(bgc, Color.Transparent))))
         Box(Modifier.align(Alignment.CenterEnd).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeR }.background(Brush.horizontalGradient(listOf(Color.Transparent, bgc))))
     }

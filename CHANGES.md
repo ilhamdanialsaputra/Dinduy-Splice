@@ -1,3 +1,21 @@
+# Dock jadi bilah penuh (morph dari kapsul Add), Delete tanpa merah
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`, `MainActivity.kt`.
+
+- **Dock alat = bilah penuh** selebar layar, menempel ke dasar layar (sampai bawah inset navigasi), tanpa sudut, seperti referensi. Berlaku untuk klip, grup, dan multi-pilih. Pil **Add tetap kapsul** dan melebar / merata jadi bilah (lebar, tinggi, sudut, jarak dasar dianimasikan bersama).
+- **Jarak sama**: tiap alat selebar layar / 4 (4 alat terlihat rata, tanpa spacer / padding awal), sisanya digeser. Transisi antar-klip (JoinSel) tetap kapsul kecil.
+- **Delete** tetap tanpa latar / warna merah.
+- **Dibatalkan**: kapsul lebih gendut (76dp -> kembali 64dp) dan `isNavigationBarContrastEnforced = false` di `MainActivity`. Warna bilah = `surfaceContainerHigh` seperti semula.
+
+# Dock lebih gendut, warna kapsul kembali, Delete normal, belakang dock transparan
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`, `MainActivity.kt`.
+
+- **Warna kapsul dock dikembalikan** ke semula (`surfaceContainerHigh`); `dockToolBg` dihapus. Entri "nyaru" di bawah sudah tidak berlaku.
+- **Delete normal**: tanpa latar merah dan tanpa ikon / label merah, sama seperti alat lain (di dock klip, grup, dan multi-pilih).
+- **Kapsul lebih gendut**: tinggi dock dan pil Add 64dp -> 76dp (`DOCK_H`), sudut ikut jadi setengah tinggi; tombol alat 62x54 -> 62x62. Menu Add ikut menyesuaikan tingginya.
+- **Belakang kapsul benar-benar transparan**: di kode tidak ada kotak yang digambar di belakang dock, penyebab paling mungkin adalah scrim kontras bilah navigasi sistem (kotak translucent di mode 3 tombol, default `enableEdgeToEdge`). Sekarang `isNavigationBarContrastEnforced = false` (API 29+).
+
 # Dock lebih pendek dan menyatu, urutan alat baru, tutup Rename mulus, gagang tidak bentrok tombol zoom
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks, import, dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`.
