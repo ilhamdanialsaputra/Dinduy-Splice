@@ -1463,9 +1463,6 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val ah by animateFloatAsState(cv.h.toFloat(), mo.bounce(3), label = "ah")
     val primary = c.primary; val tertiary = c.tertiary; val onPrimary = c.onPrimary
     val stageFrames = app.stageFrames
-    // siluet bagian komponen yang keluar dari kanvas saat digeser / dicubit: abu-abu semi-transparan (bukan shadow), hanya selama gestur
-    val silA by animateFloatAsState(if (ed.stageGest != 0) 1f else 0f, LocalMotion.current.bounce(2), label = "sil")
-    val silBase = MaterialTheme.colorScheme.onSurface
     TextEditOverlay(ed)
     val dn = LocalDensity.current.density
     var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
@@ -1538,8 +1535,6 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 if (ed.guideV) drawRect(tertiary, Offset(g.cx - gw / 2, g.cy - H * k / 2), Size(gw, H * k))
                 if (ed.guideH) drawRect(tertiary, Offset(g.cx - W * k / 2, g.cy - gw / 2), Size(W * k, gw))
             }
-            val silC = silBase.copy(alpha = (.4f * silA).coerceIn(0f, 1f))
-            val kL = g.cx - aw * k / 2f; val kT = g.cy - ah * k / 2f; val kR = g.cx + aw * k / 2f; val kB = g.cy + ah * k / 2f
             val l = if (sid != null) layers.firstOrNull { it.c.id == sid } else null
             val fxLayer = ed.fxId?.let { fid -> layers.firstOrNull { it.c.id == fid } }
             if (fxLayer != null) {
@@ -1555,9 +1550,6 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val nm = androidx.compose.ui.graphics.Matrix().apply { values[0] = (lm[0] / n1).toFloat(); values[1] = (lm[1] / n1).toFloat(); values[4] = (lm[2] / n2).toFloat(); values[5] = (lm[3] / n2).toFloat() }
                 val skx = n1.toFloat() * k; val sky = n2.toFloat() * k
                 val fx0 = ed.fr5[0] * skx; val fy0 = ed.fr5[1] * sky; val fx1 = ed.fr5[2] * skx; val fy1 = ed.fr5[3] * sky; val ww = fx1 - fx0; val hh = fy1 - fy0
-                if (silA > .01f) withTransform({ clipRect(kL, kT, kR, kB, ClipOp.Difference); translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); transform(nm) }) {
-                    drawRect(silC, Offset(fx0, fy0), Size(ww, hh))
-                }
                 withTransform({ translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); transform(nm) }) {
                     drawRect(primary, Offset(fx0, fy0), Size(ww, hh), style = Stroke(2.5.dp.toPx()))
                 }
@@ -1590,7 +1582,6 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                     val b = ed.boundsOf(listOf(id)) ?: continue
                     val col = if (ssel is MultiSel) tertiary else primary
                     val x0 = g.cx + b[0] * k - pad; val y0 = g.cy + b[1] * k - pad; val x1 = g.cx + b[2] * k + pad; val y1 = g.cy + b[3] * k + pad
-                    if (silA > .01f) clipRect(kL, kT, kR, kB, ClipOp.Difference) { drawRect(silC, Offset(x0 + pad, y0 + pad), Size(x1 - x0 - 2 * pad, y1 - y0 - 2 * pad)) }
                     drawRect(col, Offset(x0, y0), Size(x1 - x0, y1 - y0), style = Stroke(sw2, pathEffect = if (ed.clipOf(id)?.isGroup == true) dash else null))
                     if (ed.project.isLockedId(id)) drawCircle(col, 9.dp.toPx(), Offset(x1, y0))
                     if (selIsGroup) {
@@ -2994,6 +2985,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         // rasio vertikal: preview nembus ke atas, header melayang. Progresnya pegas yang sama dengan perubahan ukuran kanvas (tanpa loncat)
         val bleeds by remember { derivedStateOf { ratioBleeds(ed.project.canvas.w, ed.project.canvas.h) } }
         val bleedT by animateFloatAsState(if (bleeds) 1f else 0f, m.bounce(3), label = "bleed")
+        var stageB by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }   // kotak stage di koordinat root (untuk siluet gestur)
         val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
         val stTop = statusTop()
         Column(Modifier.fillMaxSize()) {
@@ -3007,7 +2999,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             })
             Box(Modifier.weight(1f).heightIn(min = 72.dp).fillMaxWidth()) {
                 StageView(ed, Modifier.fillMaxSize().graphicsLayer { alpha = MorphHub.stageBoxAlpha() }.onGloballyPositioned { lc ->
-                    val b = lc.boundsInRoot(); val pr = ed.project; val g = stageGeo(pr, b.width, b.height, stagePad(dnS))
+                    val b = lc.boundsInRoot(); stageB = b; val pr = ed.project; val g = stageGeo(pr, b.width, b.height, stagePad(dnS))
                     val cw = pr.canvas.w * g.k; val chh = pr.canvas.h * g.k
                     val cvr = androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2)
                     onStage(cvr)
@@ -3111,7 +3103,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                         val kfId = (ed.sel as? ClipSel)?.id?.takeIf { ed.clipOf(it) != null }
                         val tlBgA by animateColorAsState(cs.surface, tween(380), label = "tlbg2")   // timeline tanpa bingkai: warna latar halaman
                         IdleStack(ed, tl0Dp, tlCDp, tlExtraDp,
-                            gest = { gA.value }, rdDp = 128f, readout = { if (showRd) GestureReadout(ed) },
+                            gest = { gA.value }, readout = { if (showRd) GestureReadout(ed) },
                             controls = {
                                 // kiri -> kanan: Play/Pause (morph), Keyframe, Kurva (muncul bila ada yang berubah antar keyframe) ... Undo, Redo
                                 Row(Modifier.fillMaxWidth().deadTouch(gOn).graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e) * (1f - .6f * gA.value.coerceIn(0f, 1f)); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 0.dp),
@@ -3154,6 +3146,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             }
             }
         }
+        GestureSilhouette(ed) { stageB }
         EditorTop(ed, { bleedT.coerceIn(0f, 1f) }, zoom, { MorphHub.barsIn() }, onBack)
         PreparingPill(ed, Modifier.align(Alignment.TopCenter).padding(top = statusTop() + 62.dp))
         OptimizingOverlay(ed)
@@ -3585,8 +3578,57 @@ private fun RenameDialog(ed: EditorState, show: Boolean, from: androidx.compose.
 }
 
 /**
- * Panel bacaan langsung selama geser / cubit di preview: menggantikan timeline & dock di slot yang sama (lihat [IdleStack]).
- * Geser = Position X | Position Y dengan tanda + di tengah; cubit / gagang = Scale | Rotation dengan tanda "/" di tengah.
+ * Siluet bagian komponen yang keluar dari kanvas saat digeser / dicubit: abu-abu semi-transparan (BUKAN shadow). Digambar sebagai lapisan
+ * seukuran layar di atas kolom editor, jadi siluet terlihat sampai ke bawah (menimpa area timeline), tidak terpotong kotak stage.
+ * Geometri memakai kotak stage ([stage], koordinat root) + [stageGeo] yang sama dengan StageView; bagian di dalam kanvas tidak digambar (ClipOp.Difference).
+ * Satu klip = kuadran mengikuti matriks layer (sama dengan kotak seleksi); group / pilihan banyak = kotak batas dunia per item.
+ */
+@Composable
+private fun GestureSilhouette(ed: EditorState, stage: () -> androidx.compose.ui.geometry.Rect) {
+    val silA by animateFloatAsState(if (ed.stageGest != 0) 1f else 0f, LocalMotion.current.bounce(2), label = "sil")
+    val base = MaterialTheme.colorScheme.onSurface
+    var org by remember { mutableStateOf(Offset.Zero) }
+    if (silA <= .01f) return
+    Canvas(Modifier.fillMaxSize().onGloballyPositioned { org = it.boundsInRoot().topLeft }) {
+        val sb = stage()
+        if (sb.width <= 0f || sb.height <= 0f) return@Canvas
+        val sil = base.copy(alpha = (.4f * silA).coerceIn(0f, 1f))
+        val p = ed.project; val W = p.canvas.w.toFloat(); val H = p.canvas.h.toFloat()
+        val g = stageGeo(p, sb.width, sb.height, stagePad(density)); val k = g.k
+        val kL = g.cx - W * k / 2f; val kT = g.cy - H * k / 2f; val kR = g.cx + W * k / 2f; val kB = g.cy + H * k / 2f
+        val ssel = ed.sel
+        val isGroupSel = ssel is ClipSel && ed.clipOf(ssel.id)?.isGroup == true
+        translate(sb.left - org.x, sb.top - org.y) {
+            if (ssel is MultiSel || isGroupSel) {
+                val items: List<String> = if (ssel is MultiSel) ssel.ids else listOf((ssel as ClipSel).id)
+                for (id in items) {
+                    val b = ed.boundsOf(listOf(id)) ?: continue
+                    val x0 = g.cx + b[0] * k; val y0 = g.cy + b[1] * k; val x1 = g.cx + b[2] * k; val y1 = g.cy + b[3] * k
+                    clipRect(kL, kT, kR, kB, ClipOp.Difference) { drawRect(sil, Offset(x0, y0), Size(x1 - x0, y1 - y0)) }
+                }
+            } else if (ssel is ClipSel) {
+                val l = renderFrame(p, ed.t).firstOrNull { it.c.id == ssel.id }
+                if (l != null) {
+                    ed.painter.frameOf(l, W, H, ed.fr5); val lm = l.lin()
+                    val n1 = hypot(lm[0], lm[1]).coerceAtLeast(1e-6); val n2 = hypot(lm[2], lm[3]).coerceAtLeast(1e-6)
+                    val nm = androidx.compose.ui.graphics.Matrix().apply { values[0] = (lm[0] / n1).toFloat(); values[1] = (lm[1] / n1).toFloat(); values[4] = (lm[2] / n2).toFloat(); values[5] = (lm[3] / n2).toFloat() }
+                    val skx = n1.toFloat() * k; val sky = n2.toFloat() * k
+                    val fx0 = ed.fr5[0] * skx; val fy0 = ed.fr5[1] * sky; val fx1 = ed.fr5[2] * skx; val fy1 = ed.fr5[3] * sky
+                    withTransform({ clipRect(kL, kT, kR, kB, ClipOp.Difference); translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); transform(nm) }) {
+                        drawRect(sil, Offset(fx0, fy0), Size(fx1 - fx0, fy1 - fy0))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Panel bacaan langsung selama geser / cubit di preview: menggantikan timeline & dock di slot yang sama (lihat [IdleStack]); tinggi slot
+ * timeline tidak berubah (mengikuti level preview saat ini).
+ * Geser = Position X | Position Y dengan tanda +; cubit / gagang = Scale | Rotation dengan tanda "/". Tandanya penanda visual yang hidup:
+ *  - "+": batang horizontal menyala (primary) selama X berubah, batang vertikal menyala selama Y berubah (padam setelah jari diam sebentar).
+ *  - "/": berputar mengikuti nilai rotasi (0 = miring seperti "/").
  * Nilai diambil dari sumber yang sama dengan Inspector ([propDef] + objVal, rata-rata untuk pilihan banyak), tanpa menghitung ulang.
  * Angka memakai tabular figures supaya lebarnya tidak goyang. X / Y tepat di tengah kanvas tampil "Center".
  */
@@ -3598,25 +3640,36 @@ private fun GestureReadout(ed: EditorState) {
     val pa by animateFloatAsState(if (kind == 2) 1f else 0f, spring(.8f, 520f), label = "rdk")
     val ids = ed.selIds.distinct()
     fun avg(k: String): Double = if (ids.isEmpty()) 0.0 else ids.map { ed.objVal(it, k) }.average()
-    fun pos(k: String): String { val v = avg(k); return if (v.roundToInt() == 0) "Center" else propDef(k)!!.f(v) }
-    val px = pos("x"); val py = pos("y"); val sc = propDef("s")!!.f(avg("s")); val rt = propDef("r")!!.f(avg("r"))
+    val vx = avg("x"); val vy = avg("y"); val vr = avg("r")
+    fun pos(v: Double, k: String): String = if (v.roundToInt() == 0) "Center" else propDef(k)!!.f(v)
+    val sc = propDef("s")!!.f(avg("s")); val rt = propDef("r")!!.f(vr)
+    // sumbu yang sedang berubah menyala; padam 170ms setelah berhenti berubah
+    val ax = remember { Animatable(0f) }; val ay = remember { Animatable(0f) }
+    val ix = vx.roundToInt(); val iy = vy.roundToInt(); val seen = remember { intArrayOf(ix, iy) }
+    LaunchedEffect(ix) { if (seen[0] != ix) { seen[0] = ix; ax.animateTo(1f, tween(70)); delay(170); ax.animateTo(0f, spring(1f, 300f)) } }
+    LaunchedEffect(iy) { if (seen[1] != iy) { seen[1] = iy; ay.animateTo(1f, tween(70)); delay(170); ay.animateTo(0f, spring(1f, 300f)) } }
     Box(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        ReadPair("Position X", px, "Position Y", py, true, Modifier.graphicsLayer { val a = 1f - pa; alpha = a; val z = .94f + .06f * a; scaleX = z; scaleY = z })
-        ReadPair("Scale", sc, "Rotation", rt, false, Modifier.graphicsLayer { alpha = pa; val z = .94f + .06f * pa; scaleX = z; scaleY = z })
+        ReadPair("Position X", pos(vx, "x"), "Position Y", pos(vy, "y"), true, { ax.value }, { ay.value }, 0f,
+            Modifier.graphicsLayer { val a = 1f - pa; alpha = a; val z = .94f + .06f * a; scaleX = z; scaleY = z })
+        ReadPair("Scale", sc, "Rotation", rt, false, { 0f }, { 0f }, vr.toFloat(),
+            Modifier.graphicsLayer { alpha = pa; val z = .94f + .06f * pa; scaleX = z; scaleY = z })
     }
 }
 
 @Composable
-private fun ReadPair(la: String, va: String, lb: String, vb: String, plus: Boolean, modifier: Modifier) {
+private fun ReadPair(la: String, va: String, lb: String, vb: String, plus: Boolean, hotX: () -> Float, hotY: () -> Float, rotDeg: Float, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     Row(modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         ReadCell(la, va, Modifier.weight(1f))
         Canvas(Modifier.size(56.dp)) {
             val w = size.width; val h = size.height; val sw = 5.dp.toPx()
             if (plus) {
-                drawRect(cs.tertiary, Offset(w / 2f - sw / 2f, 0f), Size(sw, h))
-                drawRect(cs.onSurface, Offset(0f, h / 2f - sw / 2f), Size(w, sw))
-            } else drawLine(cs.onSurface, Offset(w * .72f, 0f), Offset(w * .28f, h), sw, StrokeCap.Butt)
+                // batang vertikal = sumbu Y, horizontal = sumbu X
+                drawRect(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, hotY()), Offset(w / 2f - sw / 2f, 0f), Size(sw, h))
+                drawRect(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, hotX()), Offset(0f, h / 2f - sw / 2f), Size(w, sw))
+            } else rotate(rotDeg - 25f, Offset(w / 2f, h / 2f)) {
+                drawLine(cs.onSurface, Offset(w / 2f, 0f), Offset(w / 2f, h), sw, StrokeCap.Butt)
+            }
         }
         ReadCell(lb, vb, Modifier.weight(1f))
     }
