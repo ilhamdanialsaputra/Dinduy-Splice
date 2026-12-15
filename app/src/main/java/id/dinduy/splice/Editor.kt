@@ -231,6 +231,8 @@ class EditorState(val app: AppState, first: Project) {
     var pvDrag by mutableStateOf(false)
     /** gestur preview yang sedang berlangsung SETELAH melewati touch slop (diisi dari stageInput): 0 = tidak ada, 1 = geser, 2 = cubit / gagang (skala + rotasi) */
     var stageGest by mutableIntStateOf(0)
+    /** ada jari yang sedang menyentuh stage (sejak sentuh pertama, sebelum touch slop): timeline mengabaikan sentuhan baru selama ini */
+    var stageDown = false
     var pvTick by mutableIntStateOf(0)
     var pvVel = 0f
     val pvGeo = PvGeo()
@@ -1721,6 +1723,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 cid = rs.id; tgt = listOf(rs.id); mode = "mv"; capture()
             }
         }
+        ed.stageDown = true
         try {
         while (true) {
             val ev = awaitPointerEvent(); val pressed = ev.changes.filter { it.pressed }
@@ -1829,7 +1832,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 "bg" -> if (hypot(dx, dy) > 6f * dn) moved = true
             }
         }
-        } finally { ed.stageGest = 0 }
+        } finally { ed.stageGest = 0; ed.stageDown = false }
     }
 }
 
@@ -2583,6 +2586,9 @@ internal const val KF_HOLD_MS = 420L
 fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        // geser / cubit / putar komponen di preview sedang berlangsung: timeline sama sekali tidak boleh ikut tergeser (deadTouch saja tidak cukup:
+        // gestur ini tidak membaca status "consumed"), jadi sentuhan yang jatuh di timeline selama itu diabaikan sampai jari diangkat
+        if (ed.stageGest != 0 || ed.stageDown) { down.consume(); return@awaitEachGesture }
         val dn = density; val w = size.width.toFloat()
         val x0 = down.position.x; val y0 = down.position.y; val hit = ed.hit(x0, y0, w, dn); val slop = 8f * dn
         // PAD ketuk: saat play, menyentuh ruler / kepala playhead menjatuhkan penanda di waktu sentuhan (tanpa menunggu lepas) dan play TIDAK putus
@@ -2605,6 +2611,12 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
         var lastX = x0; var lastMs = down.uptimeMillis; var vel = 0f; var pinchD0 = 1f; var pps0 = ed.pps
         try {
             while (true) {
+                // gestur preview mulai di tengah sentuhan timeline: batalkan sentuhan ini (bersihkan drag / trim / penanda yang sedang berjalan)
+                if (ed.stageGest != 0) {
+                    if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd()
+                    if (mode == "pad") live?.let { ed.markLiveUndo(it) }
+                    break
+                }
                 val rem = (if (mode == "nav") NAV_LONG_MS else holdMs) - (SystemClock.uptimeMillis() - down.uptimeMillis)
                 val waiting = ((mode == "down" || mode == "edge") && canLong) || (mode == "nav" && navFar && !navLong)
                 val ev = if (waiting) { if (rem <= 0L) null else withTimeoutOrNull(rem) { awaitPointerEvent() } } else awaitPointerEvent()
@@ -3009,10 +3021,10 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 })
                 // mode besar = hanya menonton: sentuhan di stage tidak mengubah seleksi / objek
                 if (ed.stageBig) Box(Modifier.matchParentSize().deadTouch(true))
-                if (ed.panel == null) StageZoomButton(ed, zoom, Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).graphicsLayer { alpha = MorphHub.stageBoxAlpha() * (1f - sstep(0f, .6f, reveal.value)) * (1f - sstep(0f, .5f, -ed.pv)) })
+                if (ed.panel == null) StageZoomButton(ed, zoom, Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).graphicsLayer { alpha = MorphHub.stageBoxAlpha() * (1f - sstep(0f, .6f, reveal.value)) * (1f - sstep(0f, .5f, -ed.pv)) * (1f - sstep(0f, .5f, gA.value)) })
             }
             // pegangan kecil di batas preview / kontrol bawah: tarik = ubah ukuran preview, atau (bila sheet terbuka) panjang sheet
-            PreviewHandle(ed, { reveal.value <= .01f || reveal.value >= .98f }, Modifier.graphicsLayer { alpha = MorphHub.stageBoxAlpha() })
+            PreviewHandle(ed, { (reveal.value <= .01f || reveal.value >= .98f) && !gOn }, Modifier.graphicsLayer { alpha = MorphHub.stageBoxAlpha() * (1f - sstep(0f, .5f, gA.value)) })
             // progres pindah halaman di dalam sheet morph (inspektur -> Motion curve): 0 = halaman utama, 1 = sub-halaman
             val sub = remember { Animatable(0f).apply { updateBounds(0f, 1.2f) } }
             val sheetCh = remember { MorphChannel().also { it.p = { reveal.value } } }
@@ -3106,7 +3118,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                             gest = { gA.value }, readout = { if (showRd) GestureReadout(ed) },
                             controls = {
                                 // kiri -> kanan: Play/Pause (morph), Keyframe, Kurva (muncul bila ada yang berubah antar keyframe) ... Undo, Redo
-                                Row(Modifier.fillMaxWidth().deadTouch(gOn).graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e) * (1f - .6f * gA.value.coerceIn(0f, 1f)); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 0.dp),
+                                Row(Modifier.fillMaxWidth().deadTouch(gOn).graphicsLayer { val e = MorphHub.barsIn(); alpha = sstep(.1f, .7f, e) * (1f - sstep(0f, .5f, gA.value)); translationY = (1f - e) * 140.dp.toPx() }.padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 0.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     MorphPart(sheetCh, "tile", false) { PlayButton(ed.playing, compact = true) { hap.click(); ed.toggle() } }
                                     KfControls(ed, kfId, curveOpen, sheetCh, Modifier)

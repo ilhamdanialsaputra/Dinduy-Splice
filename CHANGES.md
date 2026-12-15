@@ -5,7 +5,8 @@ Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek
 ## 1. Panel bacaan gestur: tinggi tetap mengikuti timeline
 - Penyebab "masih memendek": slot timeline memang sudah tidak menyusut, tetapi slot breadcrumb + dock ikut menyusut ke nol sehingga preview meluas dan seluruh blok bawah jadi lebih pendek selama geser / cubit.
 - **`GEST_EXPAND`** (`PreviewHandle.kt`, bawaan `false`): breadcrumb + dock TIDAK lagi menyusut, jadi tinggi blok bawah tidak berubah dan preview tidak ikut membesar di bawah jari. Panel bacaan tetap di slot timeline yang tingginya mengikuti level preview (4 level, `PvGeo.tlH`) secara dinamis.
-- Breadcrumb + dock hanya diredupkan (alpha turun ~62%) dan `deadTouch` selama gestur (sama seperti baris kontrol dan timeline).
+- **Selama geser / cubit / putar, HANYA panel bacaan yang tampak**: baris kontrol (play / pause, keyframe, undo, redo), breadcrumb, dock, timeline, tombol zoom stage, dan pegangan preview memudar ke alpha 0 (bukan diredupkan) dan tidak ditempatkan lagi di layout, jadi tidak bisa tersentuh.
+- **Timeline tidak boleh ikut bergeser**: `deadTouch` ternyata tidak menghentikan `timelineInput` (ia memakai `awaitFirstDown(requireUnconsumed = false)` dan mengabaikan status consumed). Kini `timelineInput` membaca `EditorState.stageGest` / `stageDown` (baru, aktif sejak sentuh pertama di stage): sentuhan baru di timeline selama gestur preview diabaikan sampai jari diangkat, dan sentuhan timeline yang sudah berjalan dibatalkan (drag / trim / penanda dibersihkan) begitu gestur preview mulai.
 - Mau perilaku lama (preview meluas ke bawah)? Ubah `GEST_EXPAND` jadi `true`.
 
 ## 2. Transisi preview besar -> preview penuh: play, slider, waktu menyatu
@@ -18,7 +19,7 @@ Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek
 - Header sheet (`Inspector.kt`) dikembalikan seperti semula.
 
 ## Cek di perangkat
-- Geser / cubit komponen di tiap 4 level preview: blok bawah tidak memendek, panel bacaan setinggi slot timeline.
+- Geser / cubit / putar komponen di tiap 4 level preview: blok bawah tidak memendek, hanya panel bacaan yang tampak, dan menggeser jari lain di area timeline tidak menggulung timeline.
 - Tarik pegangan pelan-pelan dari preview besar ke penuh dan sebaliknya: play, slider, dan waktu meluncur dari tempat asalnya dan menyatu; tidak ada komponen yang muncul tiba-tiba dari bawah.
 
 ---
