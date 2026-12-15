@@ -1,3 +1,28 @@
+# Panel bacaan tidak memendekkan blok bawah + transisi preview besar -> penuh yang menyatu
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek): kirim log `e:` bila build gagal. File: `PreviewHandle.kt`, `Editor.kt`.
+
+## 1. Panel bacaan gestur: tinggi tetap mengikuti timeline
+- Penyebab "masih memendek": slot timeline memang sudah tidak menyusut, tetapi slot breadcrumb + dock ikut menyusut ke nol sehingga preview meluas dan seluruh blok bawah jadi lebih pendek selama geser / cubit.
+- **`GEST_EXPAND`** (`PreviewHandle.kt`, bawaan `false`): breadcrumb + dock TIDAK lagi menyusut, jadi tinggi blok bawah tidak berubah dan preview tidak ikut membesar di bawah jari. Panel bacaan tetap di slot timeline yang tingginya mengikuti level preview (4 level, `PvGeo.tlH`) secara dinamis.
+- Breadcrumb + dock hanya diredupkan (alpha turun ~62%) dan `deadTouch` selama gestur (sama seperti baris kontrol dan timeline).
+- Mau perilaku lama (preview meluas ke bawah)? Ubah `GEST_EXPAND` jadi `true`.
+
+## 2. Transisi preview besar -> preview penuh: play, slider, waktu menyatu
+- Sebelumnya transport (play + slider + waktu) hanya memudar dan di-wipe naik dari bawah sementara baris kontrol dan timeline menyusut dan memudar sendiri, jadi komponennya terasa tidak nyambung.
+- Kini (`PreviewHandle.kt` `IdleStack`, `Editor.kt` `BigTransport`): baris kontrol diam di atas dan memudar cepat (tidak lagi dipotong / diangkat), transport duduk di atas tanpa wipe, dan tiap bagiannya meluncur dari asalnya dengan SATU progres (`pv` .5 -> 1, menempel ke pegangan):
+  - **Play**: dari posisi + ukuran tombol play baris kontrol (geser kecil, skala .8 -> 1) lalu menjadi tombol besar.
+  - **Slider**: naik dari jalur ruler timeline ke baris transport sambil memanjang.
+  - **Waktu**: dari kapsul waktu playhead di tengah layar, menyusuri slider ke ujung kanan.
+- Baris kontrol tidak ditempatkan lagi setelah memudar (tidak ada sentuhan tersasar), transport tidak menerima sentuhan sampai `pv > .7`.
+- Header sheet (`Inspector.kt`) dikembalikan seperti semula.
+
+## Cek di perangkat
+- Geser / cubit komponen di tiap 4 level preview: blok bawah tidak memendek, panel bacaan setinggi slot timeline.
+- Tarik pegangan pelan-pelan dari preview besar ke penuh dan sebaliknya: play, slider, dan waktu meluncur dari tempat asalnya dan menyatu; tidak ada komponen yang muncul tiba-tiba dari bawah.
+
+---
+
 # Panel bacaan gestur preview, siluet di luar kanvas, header satu tombol titik tiga + preview nembus ke atas
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek): kirim log `e:` bila build gagal.

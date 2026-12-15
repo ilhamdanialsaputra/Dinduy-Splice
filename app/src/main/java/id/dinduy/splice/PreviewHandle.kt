@@ -56,6 +56,14 @@ import kotlin.math.roundToInt
 
 internal val PV_HANDLE_H = 26.dp
 
+/**
+ * Saat panel bacaan gestur aktif (geser / cubit komponen di preview):
+ *  false = ukuran blok bawah TETAP (breadcrumb + dock tidak menyusut, preview tidak ikut meluas); panel bacaan duduk di slot timeline yang
+ *          tingginya terus mengikuti level preview (4 level, [PvGeo.tlH]); breadcrumb + dock hanya diredupkan.
+ *  true  = perilaku lama: breadcrumb + dock menyusut ke nol dan preview meluas ke bawah (blok bawah memendek).
+ */
+internal const val GEST_EXPAND = false
+
 /** Tingkat berhenti (nilai pv) dan indeks tingkatnya, untuk konteks tanpa sheet. */
 internal val PV_STOPS = floatArrayOf(-1f, 0f, .5f, 1f)
 internal val PV_LVLS = intArrayOf(-1, 0, 1, 2)
@@ -143,7 +151,9 @@ private class BandShape(val top: Float, val bottom: Float) : Shape {
  * Tiap bagian diukur SEKALI pada tinggi alaminya dan hanya dipotong slot-nya (bukan diperas), timeline diukur pada tingginya sendiri
  * (ia menata ulang isinya dengan ukuran baris yang berbeda, lihat [TlMetrics]).
  *
- * Panel bacaan gestur ([readout], bagian ke-6): [gest] (0..1, pegas) menyusutkan slot breadcrumb & dock ke nol (preview meluas ke bawah sebesar itu).
+ * Panel bacaan gestur ([readout], bagian ke-6): [gest] (0..1, pegas). Dengan [GEST_EXPAND] = false (bawaan) tidak ada slot yang berubah tinggi:
+ * breadcrumb + dock tetap di tempat (diredupkan), preview tidak meluas, blok bawah setinggi sebelum gestur. Dengan true, slot breadcrumb & dock
+ * menyusut ke nol (preview meluas ke bawah sebesar itu).
  * Slot timeline TIDAK menyusut: ia tetap setinggi level preview saat ini (4 level, [PvGeo.tlH]); timeline memudar dan panel bacaan memudar masuk
  * di slot yang sama pada tinggi yang sama.
  */
@@ -172,19 +182,22 @@ internal fun IdleStack(
         geo.mini = min(pTr.height.toFloat(), geo.ctrl + geo.tlC)
         val pv = ed.pv.coerceIn(-1.15f, 1f)
         val gq = gest().coerceIn(0f, 1.1f); val gc = gq.coerceAtMost(1f)
-        val hCtrl = geo.ctrlH(pv).roundToInt(); val hCrumb = (geo.crumbH(pv) * (1f - gc)).roundToInt(); val hDock = (geo.dockH(pv) * (1f - gc)).roundToInt()
+        val gx = if (GEST_EXPAND) gc else 0f   // seberapa jauh breadcrumb + dock menyusut selama gestur (0 = tetap)
+        val hCtrl = geo.ctrlH(pv).roundToInt(); val hCrumb = (geo.crumbH(pv) * (1f - gx)).roundToInt(); val hDock = (geo.dockH(pv) * (1f - gx)).roundToInt()
         val hTlN = geo.tlH(pv).roundToInt().coerceAtLeast(0); val hTr = geo.trH(pv).roundToInt()
         val hTl = hTlN
         val pTl = ms[2].measure(Constraints(w, w, hTlN, hTlN))
         val pRd = ms[5].measure(Constraints(w, w, hTlN, hTlN))
         val s0 = geo.s0(pv); val s1 = geo.s1(pv)
-        val aCtrl = 1f - sstep(0f, .7f, s1); val aCrumb = (1f - sstep(0f, .6f, s0)) * (1f - sstep(0f, .5f, gc)); val aDock = (1f - sstep(0f, .6f, s0)) * (1f - sstep(0f, .5f, gc))
-        val aTl = (1f - sstep(.35f, .95f, s1)) * (1f - sstep(0f, .45f, gc)); val aTr = sstep(.15f, 1f, s1)
+        val gDim = if (GEST_EXPAND) 1f - sstep(0f, .5f, gc) else 1f - .62f * gc   // tetap di tempat: hanya diredupkan
+        val aCtrl = 1f - sstep(0f, .4f, s1); val aCrumb = (1f - sstep(0f, .6f, s0)) * gDim; val aDock = (1f - sstep(0f, .6f, s0)) * gDim
+        val aTl = (1f - sstep(0f, .6f, s1)) * (1f - sstep(0f, .45f, gc)); val aTr = 1f   // transport: tiap bagiannya punya alpha sendiri (lihat BigTransport)
         val aRd = sstep(.25f, .8f, gc)
         layout(w, hCtrl + hCrumb + hTl + hDock + hTr) {
             var y = 0
             // slot bawah-menempel: isi tertahan di dasar slot, yang menyusut memakannya dari atas
-            if (hCtrl > 0) pCtrl.placeWithLayer(0, y + hCtrl - pCtrl.height) { alpha = aCtrl; if (hCtrl < pCtrl.height) { clip = true; shape = BandShape((pCtrl.height - hCtrl).toFloat(), pCtrl.height.toFloat()) } }
+            // baris kontrol DIAM di atas (tidak dipotong / diangkat) dan memudar: tombol play-nya jadi titik awal morph ke transport (lihat BigTransport)
+            if (aCtrl > .001f) pCtrl.placeWithLayer(0, 0) { alpha = aCtrl }
             y += hCtrl
             if (hCrumb > 0) pCrumb.placeWithLayer(0, y + hCrumb - pCrumb.height) { alpha = aCrumb; if (hCrumb < pCrumb.height) { clip = true; shape = BandShape((pCrumb.height - hCrumb).toFloat(), pCrumb.height.toFloat()) } }
             y += hCrumb
@@ -194,7 +207,11 @@ internal fun IdleStack(
             // dock: menempel di atas slot, bagian bawahnya yang terpotong lebih dulu
             if (hDock > 0) pDock.placeWithLayer(0, y) { alpha = aDock; if (hDock < pDock.height) { clip = true; shape = BandShape(0f, hDock.toFloat()) } }
             y += hDock
-            if (hTr > 0) pTr.placeWithLayer(0, y + hTr - pTr.height) { alpha = aTr; if (hTr < pTr.height) { clip = true; shape = BandShape((pTr.height - hTr).toFloat(), pTr.height.toFloat()) } }
+            // transport duduk di atas (tanpa wipe dari bawah); play / seekbar / waktu masing-masing meluncur dari posisi komponen asalnya (BigTransport)
+            if (hTr > 0) {
+                val totH = hCtrl + hTl + hTr; val yTr = min(0, totH - pTr.height)
+                pTr.placeWithLayer(0, yTr) { alpha = aTr; if (yTr < 0) { clip = true; shape = BandShape((-yTr).toFloat(), pTr.height.toFloat()) } }
+            }
         }
     }
 }

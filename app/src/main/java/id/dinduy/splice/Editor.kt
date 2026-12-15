@@ -3117,7 +3117,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                                     }
                                 }
                             },
-                            crumb = { Box(Modifier.morphAside(sheetCh, 0f, -1f)) { Breadcrumb(ed) } },
+                            crumb = { Box(Modifier.deadTouch(gOn).morphAside(sheetCh, 0f, -1f)) { Breadcrumb(ed) } },
                             timeline = {
                                 // timeline = WADAH yang berubah bentuk jadi wadah sheet (MorphFrame "tl"), atau jadi daftar kurva.
                                 // Tingginya dari IdleStack; saat preview besar (pv > .55) tidak menerima sentuhan lagi.
@@ -3127,7 +3127,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                                 }
                             },
                             dock = {
-                                Box(Modifier.graphicsLayer { alpha = MorphHub.dockAlpha() }) {
+                                Box(Modifier.deadTouch(gOn).graphicsLayer { alpha = MorphHub.dockAlpha() }) {
                                     // daftar kurva aktif: dock berubah jadi Back + Reset curves
                                     val dockCurve = if (curveOpen.value && kfId != null) {
                                         DockCurve({ curveOpen.value = false }, { hap.confirm(); resetCurves(ed, kfId) }, !ed.playing && !curvesAreDefault(ed, kfId))
@@ -3288,16 +3288,39 @@ private fun StageZoomButton(ed: EditorState, zoom: () -> Float, modifier: Modifi
     }
 }
 
-/** Transport mini di mode preview penuh: Play/Pause + slider timeline + penunjuk waktu. Muncul dari dasar saat preview membesar (lihat IdleStack). */
+/**
+ * Transport mini di mode preview penuh: Play/Pause + slider timeline + penunjuk waktu. Transisi dari preview besar (pv .5 -> 1) = TIGA komponen
+ * yang meluncur dari asalnya, bukan muncul dari bawah: play dari tombol play baris kontrol (posisi + ukuran), slider dari jalur ruler timeline,
+ * waktu dari kapsul waktu playhead (menyusuri slider ke kanan). Semuanya satu progres (pv) yang sama, jadi menempel ke pegangan.
+ */
 @Composable
 private fun BigTransport(ed: EditorState, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    Row(modifier.fillMaxWidth().padding(start = 8.dp, end = 18.dp, top = 10.dp, bottom = 10.dp + navBottom()), verticalAlignment = Alignment.CenterVertically) {
-        PlayButton(ed.playing) { hap.click(); ed.toggle() }
+    val live by remember { derivedStateOf { ed.pv > .7f } }
+    val screenW = LocalConfiguration.current.screenWidthDp
+    Row(modifier.fillMaxWidth().deadTouch(!live).padding(start = 8.dp, end = 18.dp, top = 10.dp, bottom = 10.dp + navBottom()), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.graphicsLayer {
+            val k = (ed.pv * 2f - 1f).coerceIn(0f, 1f); val e = 1f - k
+            val ctrlCy = 6.dp.toPx() + (ed.pvGeo.ctrl - 6.dp.toPx()) / 2f   // pusat play di baris kontrol
+            translationX = -12.dp.toPx() * e; translationY = (ctrlCy - 40.dp.toPx()) * e
+            val sc = .8f + .2f * k; scaleX = sc; scaleY = sc
+            alpha = sstep(0f, .4f, k)
+        }) { PlayButton(ed.playing) { hap.click(); ed.toggle() } }
         Spacer(Modifier.width(6.dp))
-        MiniSeek(ed, Modifier.weight(1f))
+        MiniSeek(ed, Modifier.weight(1f).graphicsLayer {
+            val k = (ed.pv * 2f - 1f).coerceIn(0f, 1f); val e = 1f - k
+            translationY = (ed.pvGeo.ctrl + 23.dp.toPx() - 40.dp.toPx()) * e   // dari jalur ruler timeline
+            val sx = .55f + .45f * k; scaleX = sx
+            alpha = sstep(0f, .5f, k)
+        })
         Spacer(Modifier.width(12.dp))
-        Text(fmtLabel(ed.t, ed.project.fps) + " / " + fmtLabel(ed.dur(), ed.project.fps), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, softWrap = false)
+        Text(fmtLabel(ed.t, ed.project.fps) + " / " + fmtLabel(ed.dur(), ed.project.fps), Modifier.graphicsLayer {
+            val k = (ed.pv * 2f - 1f).coerceIn(0f, 1f); val e = 1f - k
+            // dari kapsul waktu playhead (tengah layar) menyusuri slider ke ujung kanan
+            translationX = -(screenW.dp.toPx() / 2f - 18.dp.toPx() - size.width / 2f) * e
+            translationY = (ed.pvGeo.ctrl + 23.dp.toPx() - 40.dp.toPx()) * e
+            alpha = sstep(0f, .5f, k)
+        }, color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, softWrap = false)
     }
 }
 
@@ -3624,8 +3647,8 @@ private fun GestureSilhouette(ed: EditorState, stage: () -> androidx.compose.ui.
 }
 
 /**
- * Panel bacaan langsung selama geser / cubit di preview: menggantikan timeline & dock di slot yang sama (lihat [IdleStack]); tinggi slot
- * timeline tidak berubah (mengikuti level preview saat ini).
+ * Panel bacaan langsung selama geser / cubit di preview: menggantikan timeline di slotnya (lihat [IdleStack]); tinggi slot
+ * timeline tidak berubah (mengikuti level preview saat ini) dan blok bawah tidak memendek (lihat [GEST_EXPAND]).
  * Geser = Position X | Position Y dengan tanda +; cubit / gagang = Scale | Rotation dengan tanda "/". Tandanya penanda visual yang hidup:
  *  - "+": batang horizontal menyala (primary) selama X berubah, batang vertikal menyala selama Y berubah (padam setelah jari diam sebentar).
  *  - "/": berputar mengikuti nilai rotasi (0 = miring seperti "/").
