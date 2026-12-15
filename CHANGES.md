@@ -1,3 +1,29 @@
+# Panel bacaan gestur preview, siluet di luar kanvas, header satu tombol titik tiga + preview nembus ke atas
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek): kirim log `e:` bila build gagal.
+
+## 1. Panel bacaan saat komponen di preview digeser / dicubit
+- **State**: `EditorState.stageGest` (0 = tidak ada, 1 = geser, 2 = cubit / gagang skala-putar), diisi dari `stageInput` HANYA setelah jari melewati touch slop (4dp). Ketukan / seleksi biasa tidak pernah menyalakannya, jadi panel tidak berkedip. Di-reset di `finally` supaya tidak nyangkut kalau gestur dibatalkan.
+- **Layout (`IdleStack`, parameter baru `gest`, `rdDp`, `readout`)**: satu progres pegas (`gA` di `EditorScreen`) menyusutkan slot breadcrumb + dock ke nol dan slot timeline ke 128dp; preview (weight 1f) otomatis meluas ke bawah. Timeline tetap diukur pada tinggi alaminya (tidak menata ulang isi), hanya dipotong slot-nya dan memudar; panel bacaan memudar masuk di slot yang sama. Tidak aktif saat sheet terbuka atau preview besar (`pv >= .05`).
+- **Panel (`GestureReadout`)**: geser = "Position X" | "Position Y" dengan tanda + di tengah; cubit / gagang = "Scale" | "Rotation" dengan tanda "/". Nilai dari sumber yang sama dengan Inspector (`propDef(..).f` + `objVal`, rata-rata untuk pilihan banyak), angka tabular figures, X / Y tepat 0 tampil "Center". Dua pasangan sel saling cross-fade bila gestur berganti dari geser ke cubit.
+- **Baris kontrol** (play, keyframe, undo, redo) tetap ada: diredupkan dan `deadTouch` selama gestur. Timeline juga `deadTouch` selama gestur.
+- **Stage meluas di tengah gestur**: `stageInput` kini memakai geometri stage TERKINI tiap event (posisi jari dalam satuan kanvas, pivot gagang dihitung ulang), jadi komponen tetap menempel di bawah jari dan tidak ada selisih gain saat preview membesar. Tanpa perubahan ukuran, hasilnya identik dengan perilaku lama. Keyframe tetap ditulis lewat `setProp` seperti biasa.
+- **Siluet (`StageView`)**: bagian komponen yang keluar dari kanvas digambar abu-abu semi-transparan (`onSurface` alpha .4, BUKAN shadow) lewat `clipRect(..., ClipOp.Difference)`, hanya selama gestur (fade pegas `silA`). Satu klip = kuadrannya mengikuti matriks (sama dengan kotak seleksi); group / multi = kotak batas dunia.
+- **Haptik**: tick saat gestur mulai (lewat slop), tick saat tepi komponen menyentuh tepi kanvas (haptik saja), saat skala melewati 100% dan rotasi melewati kelipatan 45 (cubit dan gagang; haptik saja untuk cubit), `confirm` saat lepas. Tick tengah kanvas memakai tick lama. Semua magnet baru hanya berbunyi bila Snap aktif dan hanya pada transisi (tidak per frame).
+
+## 3. Header: satu tombol titik tiga, preview nembus ke atas
+- **`EditorTop`** ditulis ulang sebagai lapisan di atas kolom editor: tombol kembali (ikon saja) di kiri atas dan titik tiga vertikal di kanan atas, tanpa latar saat normal. Tombol rasio, split button Export, dan nama project dihapus dari header (`HeaderAction`, `SplitHalf`, `ProjectName` dihapus; `HeaderSlot` tidak terpakai lagi tetapi dibiarkan).
+- **Menu**: titik tiga memuai jadi kartu (clip + background di luar `layout`, isi diukur sekali pada ukuran akhir); ikon berputar jadi tanda tutup lalu kembali. Isi: "Aspect ratio" (dengan label rasio saat ini), "Export", "Rename", muncul bertahap. Ketuk di luar / Back = tutup. Jalur lama dipertahankan: `openCanvasPanel`, `openExportPanel`.
+- **Rename (`RenameDialog`)**: dialog kecil di tengah (bukan bottom sheet) yang tumbuh dari kotak item "Rename" dan menutup dengan gerak balik; field + Cancel / Save. Tanpa `imePadding`, kartu duduk sedikit di atas tengah supaya layout tidak melompat saat keyboard muncul. Aturan lama: maks 40 karakter, nama kosong / tidak berubah = nama lama.
+- **Nembus**: `ratioBleeds(w, h) = w < h` (satu-satunya tempat ambangnya). Rasio vertikal: ruang header di kolom menyusut ke celah status bar dengan pegas `bounce(3)` (sama dengan animasi ukuran kanvas), tombol diberi lingkaran tonal semi-solid (`surfaceContainerHighest` alpha .74 x progres; tanpa blur / gradient / shadow). 1:1 dan horizontal: header normal. Pindah rasio = ruang header dan lingkaran ikut berubah dengan pegas, tanpa loncat.
+- Zoom preview (`pv`) tetap menyembunyikan header seperti dulu (alpha + geser ke atas).
+
+Catatan: video referensi `201315.mp4` tidak ikut terlampir; perilaku mengikuti teks tugas + dua screenshot. Bagian "2" tidak ada di dokumen tugas. Label panel memakai bahasa Inggris sesuai aturan proyek.
+
+File yang diubah: `Editor.kt`, `PreviewHandle.kt`.
+
+---
+
 # Fase 3: Reverse, Freeze frame, Speed ramp (time remap)
 
 - **Satu fungsi waktu untuk semua (`TimeMap.kt`)**: `clipSrcAt(clip, tl)` = waktu lokal klip -> waktu sumber. Preview (`PvChain`), export, `renderFrame`, mixer audio, filmstrip, gelombang audio, split, trim, dan jendela group memakainya, jadi tidak ada jalur yang hasilnya berbeda. Field baru `Clip.tm` (`TimeSpec`: `rev`, `frz`, `ramp`); `tm == null` = klip lama, rumusnya persis seperti dulu (`inn + tl * speed`), proyek lama tidak berubah.

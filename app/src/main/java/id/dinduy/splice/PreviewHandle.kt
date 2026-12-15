@@ -142,12 +142,17 @@ private class BandShape(val top: Float, val bottom: Float) : Shape {
  * dihitung [PvGeo] dari ukuran preview: preview besar = dock & breadcrumb menyingkir, timeline merapat lalu menyerahkan tempatnya ke transport.
  * Tiap bagian diukur SEKALI pada tinggi alaminya dan hanya dipotong slot-nya (bukan diperas), timeline diukur pada tingginya sendiri
  * (ia menata ulang isinya dengan ukuran baris yang berbeda, lihat [TlMetrics]).
+ *
+ * Panel bacaan gestur ([readout], bagian ke-6): [gest] (0..1, pegas) menyusutkan slot breadcrumb & dock ke nol dan slot timeline ke [rdDp],
+ * sehingga preview (yang mengisi sisa ruang) meluas ke bawah. Timeline tetap diukur pada tinggi alaminya (tidak menata ulang isinya),
+ * hanya dipotong slot-nya; panel bacaan menggantikannya lewat cross-morph di slot yang sama.
  */
 @Composable
 internal fun IdleStack(
     ed: EditorState, tl0Dp: Float, tlCDp: Float, extraDp: Float,
     controls: @Composable () -> Unit, crumb: @Composable () -> Unit, timeline: @Composable () -> Unit,
     dock: @Composable () -> Unit, transport: @Composable () -> Unit,
+    gest: () -> Float = { 0f }, rdDp: Float = 0f, readout: @Composable () -> Unit = {},
 ) {
     val geo = ed.pvGeo
     Layout(content = {
@@ -156,6 +161,7 @@ internal fun IdleStack(
         Box { timeline() }
         Box { dock() }
         Box { transport() }
+        Box { readout() }
     }) { ms, c ->
         val w = c.maxWidth
         val lc = Constraints(w, w, 0, c.maxHeight)
@@ -165,12 +171,17 @@ internal fun IdleStack(
         geo.tl0 = tl0Dp * dn; geo.tlC = min(tlCDp * dn, geo.tl0); geo.extra = extraDp * dn
         geo.mini = min(pTr.height.toFloat(), geo.ctrl + geo.tlC)
         val pv = ed.pv.coerceIn(-1.15f, 1f)
-        val hCtrl = geo.ctrlH(pv).roundToInt(); val hCrumb = geo.crumbH(pv).roundToInt(); val hDock = geo.dockH(pv).roundToInt()
-        val hTl = geo.tlH(pv).roundToInt().coerceAtLeast(0); val hTr = geo.trH(pv).roundToInt()
-        val pTl = ms[2].measure(Constraints(w, w, hTl, hTl))
+        val gq = gest().coerceIn(0f, 1.1f); val gc = gq.coerceAtMost(1f)
+        val rdPx = (rdDp * dn).roundToInt().coerceAtLeast(0)
+        val hCtrl = geo.ctrlH(pv).roundToInt(); val hCrumb = (geo.crumbH(pv) * (1f - gc)).roundToInt(); val hDock = (geo.dockH(pv) * (1f - gc)).roundToInt()
+        val hTlN = geo.tlH(pv).roundToInt().coerceAtLeast(0); val hTr = geo.trH(pv).roundToInt()
+        val hTl = (hTlN + (rdPx - hTlN) * gq).roundToInt().coerceAtLeast(0)
+        val pTl = ms[2].measure(Constraints(w, w, hTlN, hTlN))
+        val pRd = ms[5].measure(Constraints(w, w, rdPx, rdPx))
         val s0 = geo.s0(pv); val s1 = geo.s1(pv)
-        val aCtrl = 1f - sstep(0f, .7f, s1); val aCrumb = 1f - sstep(0f, .6f, s0); val aDock = 1f - sstep(0f, .6f, s0)
-        val aTl = 1f - sstep(.35f, .95f, s1); val aTr = sstep(.15f, 1f, s1)
+        val aCtrl = 1f - sstep(0f, .7f, s1); val aCrumb = (1f - sstep(0f, .6f, s0)) * (1f - sstep(0f, .5f, gc)); val aDock = (1f - sstep(0f, .6f, s0)) * (1f - sstep(0f, .5f, gc))
+        val aTl = (1f - sstep(.35f, .95f, s1)) * (1f - sstep(0f, .45f, gc)); val aTr = sstep(.15f, 1f, s1)
+        val aRd = sstep(.25f, .8f, gc)
         layout(w, hCtrl + hCrumb + hTl + hDock + hTr) {
             var y = 0
             // slot bawah-menempel: isi tertahan di dasar slot, yang menyusut memakannya dari atas
@@ -178,7 +189,8 @@ internal fun IdleStack(
             y += hCtrl
             if (hCrumb > 0) pCrumb.placeWithLayer(0, y + hCrumb - pCrumb.height) { alpha = aCrumb; if (hCrumb < pCrumb.height) { clip = true; shape = BandShape((pCrumb.height - hCrumb).toFloat(), pCrumb.height.toFloat()) } }
             y += hCrumb
-            pTl.placeWithLayer(0, y) { alpha = aTl }
+            pTl.placeWithLayer(0, y) { alpha = aTl; if (hTl < pTl.height) { clip = true; shape = BandShape(0f, hTl.toFloat()) } }
+            if (gc > .002f && rdPx > 0) pRd.placeWithLayer(0, y) { alpha = aRd; if (hTl < pRd.height) { clip = true; shape = BandShape(0f, hTl.toFloat()) } }
             y += hTl
             // dock: menempel di atas slot, bagian bawahnya yang terpotong lebih dulu
             if (hDock > 0) pDock.placeWithLayer(0, y) { alpha = aDock; if (hDock < pDock.height) { clip = true; shape = BandShape(0f, hDock.toFloat()) } }
