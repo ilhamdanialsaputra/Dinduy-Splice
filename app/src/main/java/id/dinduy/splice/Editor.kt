@@ -45,6 +45,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -2399,7 +2400,7 @@ private fun GutterRow(ed: EditorState, ti: Int, tr: Track) {
         verticalAlignment = Alignment.CenterVertically) {
         // gagang: geser vertikal = pindah baris
         Box(Modifier.padding(start = 8.dp).size(48.dp).pointerInput(Unit) {
-            androidx.compose.foundation.gestures.detectDragGestures(
+            detectDragGestures(
                 onDragStart = { ed.rowDrag = EditorState.RowDrag(tiNow, tiNow, 0f); hap.tick() },
                 onDrag = { ch, d ->
                     ch.consume()
