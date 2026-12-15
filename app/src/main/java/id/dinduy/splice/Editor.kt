@@ -1457,8 +1457,14 @@ fun stageGeo(p: Project, w: Float, h: Float, pad: Float, aw: Float = p.canvas.w.
 }
 
 /** gagang skala/putar tidak boleh terpotong tepi layar: titiknya ditahan m px di dalam stage (dipakai sama oleh gambar dan sentuhan) */
-private fun clampHandle(x: Float, y: Float, w: Float, h: Float, m: Float): Offset =
-    Offset(x.coerceIn(m, (w - m).coerceAtLeast(m)), y.coerceIn(m, (h - m).coerceAtLeast(m)))
+private fun clampHandle(x: Float, y: Float, w: Float, h: Float, m: Float): Offset {
+    val px = x.coerceIn(m, (w - m).coerceAtLeast(m)); var py = y.coerceIn(m, (h - m).coerceAtLeast(m))
+    // m = 20dp dalam px -> satuan dp. Tombol perbesar preview (StageZoomButton) = kotak sentuh 48dp, jarak 6dp dari pojok kanan bawah stage.
+    // Bila gagang (jari-jari 17dp) mengenai kotak itu, gagang DINAIKKAN tepat di atasnya (tetap di tepi kanan objek, tidak ikut bentrok).
+    val d = m / 20f; val zone = 54f * d + 19f * d
+    if (px > w - zone && py > h - zone) py = (h - zone).coerceAtLeast(m)
+    return Offset(px, py)
+}
 
 /* ================= stage ================= */
 
@@ -2760,7 +2766,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val selIsGroup = (ed.sel as? ClipSel)?.let { ed.clipOf(it.id)?.isGroup == true } == true
     val s = if (ed.rec != null) 6 else if (curve != null) 7 else if (ed.menu) 1 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
     val tool = s >= 2
-    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2, 4, 5, 6 -> minOf(sw - 24.dp, 480.dp); 7 -> sw; 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
+    // lebar bilah alat = 4 tombol (62dp per tombol + jarak 2dp + padding 6dp kiri-kanan; klip biasa +12dp spacer awal); sisanya digeser
+    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2 -> minOf(sw - 24.dp, 278.dp); 4, 5 -> minOf(sw - 24.dp, 266.dp); 6 -> minOf(sw - 24.dp, 480.dp); 7 -> sw; 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
     val th = if (s == 1) 262.dp else 64.dp
     val rad = if (s == 1) 30.dp else 32.dp
     val w by animateDpAsState(tw, m.spatial(2), label = "w"); val h by animateDpAsState(th, m.spatial(2), label = "h")
@@ -2776,7 +2783,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val g01 = grow.coerceIn(0f, 1f); val bl = blob.coerceIn(0f, 1.12f)
     // daftar kurva: kapsul MELEBUR jadi bilah polos (warna permukaan), bahasa yang sama dengan bilah bawah sheet
     val cvK by animateFloatAsState(if (curve != null) 1f else 0f, spring(.9f, 520f), label = "dkcv")
-    val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(cs.primaryContainer, cs.surfaceContainerHigh, g01), cs.surface, cvK.coerceIn(0f, 1f))
+    val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(cs.primaryContainer, dockToolBg(cs), g01), cs.surface, cvK.coerceIn(0f, 1f))
     val fg = androidx.compose.ui.graphics.lerp(cs.onPrimaryContainer, cs.onSurface, g01)
     val nSel = (ed.sel as? MultiSel)?.ids?.size ?: 0
     Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(64.dp) + 24.dp + navBottom()), Alignment.BottomCenter) {
@@ -2824,10 +2831,11 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     // "Edit" dipecah per urusan: tiap tombol membuka satu sheet kecil yang fokus (urutan = alur kerja ngedit)
                                     val isTxt = sc?.type == "text"; val isShp = sc?.type == "shape"
                                     Spacer(Modifier.width(10.dp))
+                                    // urutan terawal: Transform, Split, Copy, Delete. Freeze dan Reverse paling akhir.
                                     if (!isAud) DockTool(Icons.Rounded.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
                                     DockTool(Icons.Rounded.ContentCut, "Split", enabled = ed.canSplit) { ed.split() }
-                                    if (isVid) DockTool(Icons.Rounded.AcUnit, "Freeze", enabled = ed.canFreeze) { ed.freeze() }
-                                    if (isVid || isAud) DockTool(Icons.Rounded.FastRewind, if (sc?.isReversed == true) "Forward" else "Reverse") { ed.selClip?.let { ed.toggleReverse(it.id) } }
+                                    DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
+                                    DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
                                     if (isTxt) {
                                         DockTool(Icons.Rounded.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
                                         DockTool(Icons.Rounded.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
@@ -2856,9 +2864,9 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                         DockTool(Icons.Rounded.GridOn, "Warp", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "warp") } }
                                     }
                                     if (isVid) DockTool(AIcons.Wave, "Extract") { ed.extractSelAudio() }
-                                    DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
                                     DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
-                                    DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
+                                    if (isVid) DockTool(Icons.Rounded.AcUnit, "Freeze", enabled = ed.canFreeze) { ed.freeze() }
+                                    if (isVid || isAud) DockTool(Icons.Rounded.FastRewind, if (sc?.isReversed == true) "Forward" else "Reverse") { ed.selClip?.let { ed.toggleReverse(it.id) } }
                                 }
                                 6 -> RecBar(ed)
                                 4 -> ToolRow {
@@ -2943,6 +2951,9 @@ private fun CurveDockBar(cv: DockCurve) {
     }
 }
 
+/** Warna kapsul alat dock: dicampur ke arah latar halaman edit (cs.surface) supaya menyatu, tetapi tidak sampai hilang (bukan transparan). Tepi pudar ToolRow memakai warna yang sama. */
+private fun dockToolBg(cs: androidx.compose.material3.ColorScheme): Color = androidx.compose.ui.graphics.lerp(cs.surfaceContainerHigh, cs.surface, .6f)
+
 /** Baris alat di dalam capsule: bisa digeser kanan-kiri; tepi memudar bila masih ada isi di luar layar. */
 @Composable
 private fun ToolRow(tools: @Composable RowScope.() -> Unit) {
@@ -2952,7 +2963,7 @@ private fun ToolRow(tools: @Composable RowScope.() -> Unit) {
     val fadeR by animateFloatAsState(if (sc.canScrollForward) 1f else 0f, tween(160), label = "fr")
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = 6.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically, content = tools)
-        val bgc = cs.surfaceContainerHigh
+        val bgc = dockToolBg(cs)
         Box(Modifier.align(Alignment.CenterStart).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeL }.background(Brush.horizontalGradient(listOf(bgc, Color.Transparent))))
         Box(Modifier.align(Alignment.CenterEnd).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeR }.background(Brush.horizontalGradient(listOf(Color.Transparent, bgc))))
     }
@@ -3322,8 +3333,9 @@ private fun StageZoomButton(ed: EditorState, zoom: () -> Float, modifier: Modifi
     }, { hap.click(); ed.stageBig = !ed.stageBig }), Alignment.Center) {
         Canvas(Modifier.size(24.dp).graphicsLayer { scaleX = sc.value; scaleY = sc.value }) {
             val u = size.width / 24f; val q = zoom().coerceIn(0f, 1f); val s = 1f - 2f * q   // s: +1 panah keluar, -1 panah masuk
-            val sw = 2.4f * u; val leg = 5.5f * u * s
-            val tip = (5.5f + 5f * q) * u; val far = (11f - 6.5f * q) * u
+            // jarak antar panah dilonggarkan: ujung batang (keluar) / kepala panah (masuk) tidak lagi saling menempel di tengah
+            val sw = 2.3f * u; val leg = 5f * u * s
+            val tip = (5.5f + 3.6f * q) * u; val far = (9.2f - 5.7f * q) * u
             fun arrow(tx: Float, ty: Float, fx: Float, fy: Float, d: Float) {
                 drawLine(ink, Offset(tx, ty), Offset(fx, fy), sw, StrokeCap.Round)
                 drawLine(ink, Offset(tx, ty), Offset(tx + d * leg, ty), sw, StrokeCap.Round)
@@ -3579,6 +3591,9 @@ private fun HeaderMenuItem(
 private fun RenameDialog(ed: EditorState, show: Boolean, from: androidx.compose.ui.geometry.Rect?, org: Offset, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val m = LocalMotion.current; val focus = LocalFocusManager.current
     val rp = remember { Animatable(0f) }
+    // progres keluar: kartu TETAP di tempatnya (rp tetap 1), hanya memudar + mengecil sedikit dari tengahnya sendiri.
+    // Menciut ke kotak item menu tidak dipakai karena item itu sudah menutup duluan, jadi kartu terlihat menyusut lalu mendadak hilang.
+    val out = remember { Animatable(1f) }
     var live by remember { mutableStateOf(false) }
     var tf by remember { mutableStateOf(TextFieldValue("")) }
     val fr = remember { FocusRequester() }
@@ -3586,9 +3601,11 @@ private fun RenameDialog(ed: EditorState, show: Boolean, from: androidx.compose.
     LaunchedEffect(show) {
         if (show) {
             val n = ed.project.name; tf = TextFieldValue(n, TextRange(0, n.length)); live = true
+            out.snapTo(1f); rp.snapTo(0f)
             rp.animateTo(1f, if (m.reduced) tween<Float>(160) else spring<Float>(.8f, 380f, .0005f))
         } else if (live) {
-            rp.animateTo(0f, if (m.reduced) tween<Float>(140) else spring<Float>(.92f, 520f, .002f)); live = false
+            out.animateTo(0f, tween<Float>(if (m.reduced) 120 else 200, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            live = false; rp.snapTo(0f)
         }
     }
     LaunchedEffect(show) { if (show) { delay(150); runCatching { fr.requestFocus() } } }
@@ -3605,11 +3622,12 @@ private fun RenameDialog(ed: EditorState, show: Boolean, from: androidx.compose.
         val fw = min(W - 48f * d, 328f * d); val fh = 184f * d
         val tl = (W - fw) / 2f; val tt = Hh * .38f - fh / 2f
         val s = from?.translate(-org.x, -org.y) ?: androidx.compose.ui.geometry.Rect(W / 2f - 40f * d, tt, W / 2f + 40f * d, tt + 40f * d)
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = rp.value.coerceIn(0f, 1f) }.background(Color.Black.copy(alpha = .52f))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = rp.value.coerceIn(0f, 1f) * out.value }.background(Color.Black.copy(alpha = .52f))
             .pointerInput(show) { detectTapGestures { close(false) } })
         val q = rp.value; val qc = q.coerceIn(0f, 1f)
         Box(Modifier
             .offset { IntOffset(lerpF(s.left, tl, q).roundToInt(), lerpF(s.top, tt, q).roundToInt()) }
+            .graphicsLayer { val o = out.value; alpha = o; val k = .94f + .06f * o; scaleX = k; scaleY = k }
             .clip(RoundedCornerShape((18f + 10f * qc).dp))
             .background(cs.surfaceContainerHighest)
             .layout { meas, _ ->

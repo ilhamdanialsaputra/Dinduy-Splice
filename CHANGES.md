@@ -1,3 +1,14 @@
+# Dock lebih pendek dan menyatu, urutan alat baru, tutup Rename mulus, gagang tidak bentrok tombol zoom
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks, import, dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`.
+
+- **Dock utama lebih pendek**: bilah alat klip sekarang selebar 4 tombol (sebelumnya ~5, mengikuti lebar layar). Sisa alat digeser; tepi pudar tetap muncul. Bilah grup dan multi-pilih ikut 4 tombol. Bilah rekam tidak berubah.
+- **Warna kapsul dock lebih nyaru**: dicampur 60% ke arah latar halaman edit (`dockToolBg` = `surfaceContainerHigh` -> `surface`), tetap opak dan masih kelihatan batasnya. Tepi pudar ToolRow memakai warna yang sama.
+- **Urutan dock klip**: Transform, Split, Copy, Delete di awal. Freeze dan Reverse paling akhir (Multi tepat sebelum keduanya).
+- **Animasi tutup Rename**: sebelumnya kartu menciut ke kotak item menu yang sudah menutup duluan, jadi tampak mengecil lalu mendadak hilang. Sekarang kartu diam di tempat, memudar dan mengecil sedikit (6%) dari tengahnya, 200 ms. Animasi buka tidak berubah.
+- **Gagang skala / putar vs tombol zoom preview**: bila gagang jatuh di area tombol (pojok kanan bawah stage), gagang dinaikkan tepat di atas tombol. Gambar dan sentuhan memakai `clampHandle` yang sama, jadi keduanya konsisten.
+- **Ikon tombol zoom preview**: jarak antar panah dilonggarkan (batang keluar tidak lagi menempel di tengah, kepala panah masuk tidak lagi saling mepet) dan kaki panah sedikit dipendekkan.
+
 # Editor titik: alat saling meniadakan, gembok titik, sheet pendek, undo yang kerasa
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks, import, dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `PointEdit.kt` (baru), `PenEdit.kt`, `PointZoom.kt`, `VecUI.kt`, `FxUI.kt`, `Editor.kt`, `Rail.kt`, `PointEditTest.kt` (baru).
