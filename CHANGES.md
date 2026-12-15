@@ -1,3 +1,45 @@
+# Tombol keyframe responsif, undo / redo baru, tombol baris kontrol lebih besar, kapsul playhead abu-abu
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks, import, dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Components.kt`, `Inspector.kt`, `Editor.kt`. Video referensi 201315.mp4 tidak ikut terlampir, jadi acuannya hanya teks dan gambar undo / redo.
+
+## 1. Responsif tombol keyframe (dan Kurva, Play, Undo, Redo)
+- **Penyebab (bukan `commit()` / `persist()`)**: `persist()` sudah debounce 350ms dan meng-encode di `Dispatchers.Default`; `commit()` di main thread hanya `sortNorm` + perbandingan project (ringan). Yang membuat terasa lambat:
+  - Aksi dan haptik jalan di `clickable` = SETELAH jari diangkat; haptik ganda (`confirm` di tombol + `click` di `keyNow` / `keyObj`).
+  - Umpan balik visual lewat rantai state: `collectIsPressedAsState` -> recomposition -> `animateFloatAsState`; ikon "+" -> "-" baru bergerak setelah `ed.tc` / project berubah -> recomposition -> `LaunchedEffect(at)` (putaran baru mulai 1-2 frame kemudian).
+  - Ketukan beruntun hilang: `graphicsLayer` skala diletakkan SEBELUM `clickable`, jadi area sentuh ikut mengecil ke ~76% saat dikempiskan (dan saat tombol kurva baru tumbuh). Jari di tepi tombol jatuh di luar area -> ketukan batal. Play juga sama (area sentuh = bentuk yang mengecil, pause hanya 48x46dp).
+  - `at` (playhead di key) dihitung ulang tiap recomposition (`allKf` per frame saat scrub / play).
+- **Perbaikan**:
+  - `tapDown` (`Components.kt`): aksi jalan pada sentuhan pertama (down), tidak menunggu animasi sebelumnya; area sentuh = kotak layout tetap (tidak ikut diskalakan), sentuhan yang sudah dikonsumsi (`deadTouch`) tetap diabaikan.
+  - `KfControls`: pengempisan, putaran, dan "+" <-> "-" digerakkan langsung dari handler sentuh lewat `Animatable` (optimistis: ikon berubah di frame sentuhan yang sama, dikoreksi bila aksi ditolak, mis. klip terkunci). Animasi lama dibatalkan dan dimulai ulang tiap ketukan, tidak pernah memblokir input. Perubahan dari luar (scrub, undo, ketuk timeline) tetap dianimasikan lewat `LaunchedEffect(atNow)`. `at` kini `derivedStateOf` (merekomposisi hanya saat nilainya berganti).
+  - `EditorState.keyNow` / `keyObj`: parameter baru `quiet` (bawaan `false`) supaya tombol tidak memicu haptik ganda; pemanggil lain tidak berubah.
+  - Tombol Kurva, Play, Undo, Redo, dan tombol preview besar memakai `tapDown` yang sama.
+- Area sentuh >= 54dp, tidak ada elemen lain yang menutupinya (baris kontrol ditempatkan di atas timeline, `morphOut` hanya `graphicsLayer`, `timelineInput` ada di bawahnya).
+- **Tombol keyframe hanya muncul bila ada klip terpilih** (tetap tampil saat Play). Tumbuh / menyusut dengan pegas dan tidak bisa disentuh saat tersembunyi. Menekannya saat Play = jeda dulu, lalu key diberi di posisi playhead.
+
+## 4. Undo / Redo
+- Komponen baru `HistBtn` (`Components.kt`): tanpa latar, ikon digambar di Canvas (panah melengkung bulat, ujung membulat; redo = cerminnya, mengikuti gambar contoh).
+- Ditekan: ikon mengempis lalu membal, panah berputar ~26 derajat searah arahnya (undo ke kiri, redo ke kanan) lalu kembali dengan pegas.
+- Aktif <-> nonaktif: ikon menyusut / mengembang dengan pegas dan warna berpindah halus (`onSurface` <-> `onSurfaceVariant` alpha .38), bukan hanya alpha.
+- Ketukan beruntun selalu terdaftar (lihat bagian 1).
+- Tombol preview penuh (`StageZoomButton`): tanpa latar; dua panah diagonal digambar sendiri dan kepalanya bergeser ke tengah sambil berbalik arah mengikuti progres zoom; area sentuh 48dp (posisi ikon tetap).
+
+## 5. Ukuran tombol baris kontrol
+- Play: kapsul 72x52dp, pause 56x52dp, wadah 88x62dp, ikon 30dp (ukuran saat ditekan dan radius ikut diskalakan; logika animasi tidak diubah). Wadah kini juga area sentuh tetap.
+- Keyframe dan Kurva: area sentuh 54dp, ikon 30dp. Undo dan Redo: area sentuh 54dp, ikon 28dp.
+- Lebar baris di 360dp: 8 + 88 + 54 + 54 (kiri) dan 54 + 54 + 12 (kanan) = 324dp, masih muat. Tinggi baris kontrol naik dari 60dp ke 68dp (+8dp; `IdleStack` dan `BigTransport` mengukurnya dari tinggi nyata, tidak ada angka yang di-hardcode).
+
+## 6. Warna kapsul waktu playhead
+- Normal (diam, scrub, dan play): latar `surfaceContainerHighest` alpha .75, teks `onSurfaceVariant`, batang `onSurfaceVariant` alpha .7. Tidak lagi memakai primary / tertiary untuk scrub / play.
+- Kena marker (tepat di marker, atau lewat marker saat play): latar dan batang menjadi `primary` (teks `onPrimary`), warna mengikuti pegas `rememberBeat`; efek mengembang sebentar dipertahankan.
+
+## Cek di perangkat
+- Ketuk keyframe cepat 6-8 kali (termasuk di tepi tombol): tiap ketukan menambah / menghapus key, ikon berganti seketika, haptik satu kali per ketukan.
+- Pilih klip -> tombol keyframe tumbuh (tetap ada saat Play); lepas pilihan -> hilang. Tekan saat Play -> jeda + key.
+- Undo / redo: ketuk beruntun cepat sampai riwayat habis, ikon menyusut + abu-abu dengan halus.
+- Baris kontrol di layar 360dp tidak terpotong; kapsul playhead abu-abu saat scrub / play, primary di marker.
+
+---
+
 # Panel bacaan tidak memendekkan blok bawah + transisi preview besar -> penuh yang menyatu
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks yang dicek): kirim log `e:` bila build gagal. File: `PreviewHandle.kt`, `Editor.kt`.

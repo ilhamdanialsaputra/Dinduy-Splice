@@ -3,8 +3,10 @@
 package id.dinduy.splice
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
@@ -33,6 +35,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -49,6 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlin.math.*
 
 @Composable fun Ic(v: ImageVector, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current, size: Dp = 24.dp) =
@@ -97,6 +102,70 @@ fun IBtn(icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, 
     val fg = tint ?: if (!enabled) c.outline else if (sel) c.onPrimary else c.onSurface
     CompositionLocalProvider(LocalContentColor provides fg) {
         MorphSurface(onClick, modifier.size(size), rest = if (sel) 16.dp else (size / 2), pressed = 14.dp, scale = .9f, color = back, enabled = enabled) { Ic(icon) }
+    }
+}
+
+/**
+ * Ketukan INSTAN: [onDown] dipanggil pada sentuhan pertama (jari menyentuh), TIDAK menunggu jari diangkat, jadi haptik dan aksi tanpa jeda.
+ * [onPress] (true saat menyentuh, false saat lepas / dibatalkan) untuk umpan balik visual; keduanya dibaca dari nilai TERBARU tiap sentuhan.
+ * Area sentuh = kotak layout modifier ini (tidak ikut mengecil bila isinya diskalakan lewat graphicsLayer), jadi ketukan beruntun cepat
+ * tidak meleset ke tepi saat ikon sedang mengempis. Sentuhan yang sudah dikonsumsi (mis. deadTouch) diabaikan.
+ */
+@Composable
+internal fun Modifier.tapDown(enabled: Boolean = true, onPress: (Boolean) -> Unit = {}, onDown: () -> Unit): Modifier {
+    val down = rememberUpdatedState(onDown); val press = rememberUpdatedState(onPress)
+    return pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+            val d = awaitFirstDown()
+            d.consume()
+            press.value(true)
+            try {
+                down.value()
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
+                    if (!ch.pressed) break
+                }
+            } finally { press.value(false) }
+        }
+    }
+}
+
+/**
+ * Undo / redo di baris kontrol: hanya ikon (tanpa latar), digambar sendiri: panah melengkung bulat, ujung membulat (redo = cerminnya).
+ * Ditekan: ikon mengempis lalu membal, panah berputar sedikit searah arahnya (undo ke kiri, redo ke kanan) dan kembali dengan pegas.
+ * Aktif <-> nonaktif: ikon menyusut / mengembang dengan pegas dan warnanya berpindah halus (bukan hanya alpha).
+ * Aksi jalan saat jari menyentuh; haptik ada di [onTap] (EditorState.undo / redo sudah memberi tick). Area sentuh 54dp.
+ */
+@Composable
+internal fun HistBtn(redo: Boolean, enabled: Boolean, onTap: () -> Unit, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme; val m = LocalMotion.current
+    val scope = rememberCoroutineScope()
+    val press = remember { Animatable(1f) }; val kick = remember { Animatable(0f) }
+    val en by animateFloatAsState(if (enabled) 1f else 0f, if (m.reduced) tween(110) else spring<Float>(.5f, 420f), label = "hist-en")
+    val on = c.onSurface; val off = c.onSurfaceVariant.copy(alpha = .38f)
+    val dir = if (redo) 1f else -1f
+    Box(modifier.size(54.dp).tapDown(enabled, { p ->
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { press.animateTo(if (p) .72f else 1f, if (p) spring<Float>(.6f, 1100f) else spring<Float>(.3f, 480f)) }
+        if (!m.reduced) scope.launch(start = CoroutineStart.UNDISPATCHED) { kick.animateTo(if (p) 1f else 0f, if (p) spring<Float>(.7f, 900f) else spring<Float>(.3f, 420f)) }
+    }, { onTap() }), Alignment.Center) {
+        Canvas(Modifier.size(28.dp).graphicsLayer {
+            val k = press.value * (.84f + .16f * en); scaleX = k; scaleY = k; rotationZ = dir * 26f * kick.value
+        }) {
+            val u = size.width / 24f; val col = androidx.compose.ui.graphics.lerp(off, on, en.coerceIn(0f, 1f))
+            fun px(v: Float) = (if (redo) 24f - v else v) * u
+            fun py(v: Float) = v * u
+            val sw = 2.4f * u
+            val head = Path().apply { moveTo(px(9.5f), py(4.5f)); lineTo(px(4.5f), py(9.5f)); lineTo(px(9.5f), py(14.5f)) }
+            val body = Path().apply {
+                moveTo(px(4.5f), py(9.5f)); lineTo(px(15.5f), py(9.5f))
+                arcTo(androidx.compose.ui.geometry.Rect(min(px(11f), px(20f)), py(9.5f), max(px(11f), px(20f)), py(18.5f)), -90f, if (redo) -180f else 180f, false)
+                lineTo(px(8f), py(18.5f))
+            }
+            val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawPath(head, col, style = st); drawPath(body, col, style = st)
+        }
     }
 }
 

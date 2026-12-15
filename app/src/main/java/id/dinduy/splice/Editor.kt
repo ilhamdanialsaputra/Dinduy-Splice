@@ -729,7 +729,7 @@ class EditorState(val app: AppState, first: Project) {
             project = setObjProp(project, id, k, nv, tc)
         }
     }
-    fun keyObj(id: String) { if (project.isLockedId(id)) { lockedToast(); return }; project = keyObject(project, id, tc); hap.click(); commit() }
+    fun keyObj(id: String, quiet: Boolean = false) { if (project.isLockedId(id)) { lockedToast(); return }; project = keyObject(project, id, tc); if (!quiet) hap.click(); commit() }
     fun allKfObj(id: String): List<Double> = objKfTimes(project, id).sorted()
     fun modify(id: String, f: (Clip) -> Clip) { project = project.mapClip(id, f) }
     /** Tulis banyak properti keyable sekaligus (satu mutasi): klip armed -> auto-keyframe di playhead, sama seperti setProp. Dipakai gestur mask / warp. */
@@ -745,7 +745,7 @@ class EditorState(val app: AppState, first: Project) {
         if (tl2 < -.001 || tl2 > c.dur + .001) { Toasts.show("Move the playhead inside this clip"); return }
         project = project.mapClip(id) { toggleKeyProp(it, k, tl2) }; hap.click(); commit()
     }
-    fun keyNow(id: String) { project = project.mapClip(id) { keyHere(it, tc) }; hap.click(); commit() }
+    fun keyNow(id: String, quiet: Boolean = false) { project = project.mapClip(id) { keyHere(it, tc) }; if (!quiet) hap.click(); commit() }
     fun allKf(c: Clip): List<Double> = kfTimesVisible(c).map { r3(c.start + it) }.sorted()
 
     /* ---------- actions ---------- */
@@ -1858,11 +1858,11 @@ fun TimeText(ed: EditorState, modifier: Modifier = Modifier, bare: Boolean = fal
 @Composable
 fun PlayButton(on: Boolean, compact: Boolean = false, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    // compact (baris kontrol, paling kiri): play = kapsul, pause = kotak membulat; ditekan = melebar pendek. Bentuknya morph dengan pegas membal.
-    val w by animateDpAsState(if (compact) (if (pr) (if (on) 56.dp else 72.dp) else if (on) 48.dp else 62.dp) else if (pr) (if (on) 78.dp else 98.dp) else if (on) 62.dp else 86.dp, androidx.compose.animation.core.spring(.4f, 360f), label = "w")
-    val h by animateDpAsState(if (compact) (if (pr) 40.dp else 46.dp) else if (pr) 48.dp else if (on) 58.dp else 56.dp, androidx.compose.animation.core.spring(.45f, 420f), label = "h")
-    val r by animateDpAsState(if (compact) (if (pr) 12.dp else if (on) 15.dp else 23.dp) else if (pr) 14.dp else if (on) 22.dp else 30.dp, androidx.compose.animation.core.spring(.38f, 340f), label = "r")
+    var pr by remember { mutableStateOf(false) }   // diisi langsung dari sentuhan (tapDown), tanpa lewat aliran interaksi
+    // compact (baris kontrol, paling kiri): play = kapsul 72x52, pause = kotak membulat 56x52; ditekan = melebar pendek. Bentuknya morph dengan pegas membal.
+    val w by animateDpAsState(if (compact) (if (pr) (if (on) 64.dp else 82.dp) else if (on) 56.dp else 72.dp) else if (pr) (if (on) 78.dp else 98.dp) else if (on) 62.dp else 86.dp, androidx.compose.animation.core.spring(.4f, 360f), label = "w")
+    val h by animateDpAsState(if (compact) (if (pr) 46.dp else 52.dp) else if (pr) 48.dp else if (on) 58.dp else 56.dp, androidx.compose.animation.core.spring(.45f, 420f), label = "h")
+    val r by animateDpAsState(if (compact) (if (pr) 14.dp else if (on) 17.dp else 26.dp) else if (pr) 14.dp else if (on) 22.dp else 30.dp, androidx.compose.animation.core.spring(.38f, 340f), label = "r")
     val bg by animateColorAsState(if (on) c.tertiary else c.primary, tween(320), label = "bg")
     val fg = if (on) c.surface else c.onPrimary
     val mp = remember { Animatable(if (on) 1f else 0f) }
@@ -1874,9 +1874,10 @@ fun PlayButton(on: Boolean, compact: Boolean = false, onClick: () -> Unit) {
     val pl = remember { arrayOf(arrayOf(floatArrayOf(8f, 5f), floatArrayOf(12.5f, 7.7f), floatArrayOf(12.5f, 16.3f), floatArrayOf(8f, 19f)), arrayOf(floatArrayOf(12.5f, 7.7f), floatArrayOf(19f, 12f), floatArrayOf(19f, 12f), floatArrayOf(12.5f, 16.3f))) }
     val pa = remember { arrayOf(arrayOf(floatArrayOf(7f, 5f), floatArrayOf(10.5f, 5f), floatArrayOf(10.5f, 19f), floatArrayOf(7f, 19f)), arrayOf(floatArrayOf(13.5f, 5f), floatArrayOf(17f, 5f), floatArrayOf(17f, 19f), floatArrayOf(13.5f, 19f))) }
     // wadah tetap supaya baris di sekitarnya tidak ikut bergeser saat tombol memantul
-    Box(if (compact) Modifier.size(76.dp, 54.dp) else Modifier.size(100.dp, 60.dp), Alignment.Center) {
-        Box(Modifier.size(w, h).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(src, null) { onClick() }, Alignment.Center) {
-            Canvas(Modifier.size(if (compact) 26.dp else 30.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value; rotationZ = (1f - pop.value) * -25f }) {
+    // wadah = area sentuh TETAP (bentuk di dalamnya mengempis / membal tanpa mengecilkan area sentuh); aksi jalan saat jari menyentuh
+    Box((if (compact) Modifier.size(88.dp, 62.dp) else Modifier.size(100.dp, 60.dp)).tapDown(true, { pr = it }, { onClick() }), Alignment.Center) {
+        Box(Modifier.size(w, h).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg), Alignment.Center) {
+            Canvas(Modifier.size(30.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value; rotationZ = (1f - pop.value) * -25f }) {
                 val k = size.width / 24f; val mm = mp.value.coerceIn(-.2f, 1.2f)
                 for (i in 0..1) {
                     val path = Path()
@@ -2429,17 +2430,17 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         Ruler(ed, Modifier.fillMaxWidth().height(30.dp).background(tlBg))
         val navData = remember(ed.project, ed.scope) { ed.navData() }
         NavPad(ed, navData, tlBg)
-        // playhead: batang tipis + kapsul waktu yang SELALU tampil ("0:12 / 1:01"). Diam = netral; scrub / play = primary; tepat di penanda = tertiary + mengembang sebentar.
+        // playhead: batang tipis + kapsul waktu yang SELALU tampil ("0:12 / 1:01"). Normal (diam, scrub, play) = abu-abu samar; tepat di penanda / melewati penanda = primary + mengembang sebentar.
         val beat = rememberBeat(ed)
         val tmHead = rememberTextMeasurer()
         val headStyle = remember { TextStyle(fontSize = 12.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
-        val cBase = cs.surfaceContainerHighest; val cOnBase = cs.onSurface
+        val cBase = cs.surfaceContainerHighest.copy(alpha = .75f); val cOnBase = cs.onSurfaceVariant
         Canvas(Modifier.align(Alignment.TopCenter).width(200.dp).fillMaxHeight()) {
-            val act = max(scrubA, playScale).coerceIn(0f, 1f); val b = beat().coerceIn(0f, 1f)
+            val b = beat().coerceIn(0f, 1f)   // pegas: 1 saat tepat di penanda / tepat melewatinya, lalu mengendap ke 0
             fun mix(x: Color, y: Color, f: Float) = androidx.compose.ui.graphics.lerp(x, y, f)
-            val bg = mix(mix(cBase, primary, act), tertiary, b)
-            val fg = mix(mix(cOnBase, cs.onPrimary, act), cs.onTertiary, b)
-            val line = mix(mix(cOnBase, primary, act), tertiary, b)
+            val bg = mix(cBase, primary, b)
+            val fg = mix(cOnBase, cs.onPrimary, b)
+            val line = mix(cOnBase.copy(alpha = .7f), primary, b)
             val fps = ed.project.fps
             val cur = fmtClock(ed.tc, fps, ed.pps >= 150f)
             val txt = if (ed.scope.isEmpty()) cur + " / " + fmtClock(ed.dur(), fps, false) else cur
@@ -3021,7 +3022,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 })
                 // mode besar = hanya menonton: sentuhan di stage tidak mengubah seleksi / objek
                 if (ed.stageBig) Box(Modifier.matchParentSize().deadTouch(true))
-                if (ed.panel == null) StageZoomButton(ed, zoom, Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).graphicsLayer { alpha = MorphHub.stageBoxAlpha() * (1f - sstep(0f, .6f, reveal.value)) * (1f - sstep(0f, .5f, -ed.pv)) * (1f - sstep(0f, .5f, gA.value)) })
+                if (ed.panel == null) StageZoomButton(ed, zoom, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).graphicsLayer { alpha = MorphHub.stageBoxAlpha() * (1f - sstep(0f, .6f, reveal.value)) * (1f - sstep(0f, .5f, -ed.pv)) * (1f - sstep(0f, .5f, gA.value)) })
             }
             // pegangan kecil di batas preview / kontrol bawah: tarik = ubah ukuran preview, atau (bila sheet terbuka) panjang sheet
             PreviewHandle(ed, { (reveal.value <= .01f || reveal.value >= .98f) && !gOn }, Modifier.graphicsLayer { alpha = MorphHub.stageBoxAlpha() * (1f - sstep(0f, .5f, gA.value)) })
@@ -3124,8 +3125,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                                     KfControls(ed, kfId, curveOpen, sheetCh, Modifier)
                                     Spacer(Modifier.weight(1f))
                                     Row(Modifier.morphAside(sheetCh, 1f, 0f)) {
-                                        IBtn(Icons.AutoMirrored.Rounded.Undo, { ed.undo() }, enabled = ed.canUndo)
-                                        IBtn(Icons.AutoMirrored.Rounded.Redo, { ed.redo() }, enabled = ed.canRedo)
+                                        HistBtn(false, ed.canUndo, { ed.undo() })
+                                        HistBtn(true, ed.canRedo, { ed.redo() })
                                     }
                                 }
                             },
@@ -3287,16 +3288,31 @@ private fun Modifier.fixedH(dp: () -> Float): Modifier = this.layout { m, c ->
 
 /* ================= preview besar ================= */
 
-/** Tombol perbesar / perkecil preview: lingkaran kecil tonal di pojok kanan bawah stage. Dua ikon panah saling bertukar (memutar & membesar-mengecil) mengikuti progres [zoom]. */
+/**
+ * Tombol perbesar / perkecil preview: hanya ikon (tanpa latar). Dua panah diagonal digambar sendiri; menurut progres [zoom] kepalanya bergeser ke tengah
+ * dan berbalik arah (panah keluar -> panah masuk). Ditekan: mengempis lalu membal; aksi jalan saat jari menyentuh. Area sentuh 48dp.
+ */
 @Composable
 private fun StageZoomButton(ed: EditorState, zoom: () -> Float, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pr) .84f else 1f, spring(.45f, 520f), label = "zb")
-    Box(modifier.size(40.dp).graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHighest.copy(alpha = .78f))
-        .clickable(src, null) { hap.click(); ed.stageBig = !ed.stageBig }, Alignment.Center) {
-        Box(Modifier.graphicsLayer { val q = zoom().coerceIn(0f, 1f); alpha = 1f - sstep(0f, .5f, q); rotationZ = q * 90f; val k = 1f - .25f * sstep(0f, .5f, q); scaleX = k; scaleY = k }) { Ic(Icons.Rounded.Fullscreen, tint = cs.onSurface, size = 22.dp) }
-        Box(Modifier.graphicsLayer { val q = zoom().coerceIn(0f, 1f); alpha = sstep(.5f, 1f, q); rotationZ = (q - 1f) * 90f; val k = .75f + .25f * sstep(.5f, 1f, q); scaleX = k; scaleY = k }) { Ic(Icons.Rounded.FullscreenExit, tint = cs.onSurface, size = 22.dp) }
+    val scope = rememberCoroutineScope()
+    val sc = remember { Animatable(1f) }
+    val ink = cs.onSurface
+    Box(modifier.size(48.dp).tapDown(true, { p ->
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { sc.animateTo(if (p) .78f else 1f, if (p) spring<Float>(.6f, 1000f) else spring<Float>(.34f, 520f)) }
+    }, { hap.click(); ed.stageBig = !ed.stageBig }), Alignment.Center) {
+        Canvas(Modifier.size(24.dp).graphicsLayer { scaleX = sc.value; scaleY = sc.value }) {
+            val u = size.width / 24f; val q = zoom().coerceIn(0f, 1f); val s = 1f - 2f * q   // s: +1 panah keluar, -1 panah masuk
+            val sw = 2.4f * u; val leg = 5.5f * u * s
+            val tip = (5.5f + 5f * q) * u; val far = (11f - 6.5f * q) * u
+            fun arrow(tx: Float, ty: Float, fx: Float, fy: Float, d: Float) {
+                drawLine(ink, Offset(tx, ty), Offset(fx, fy), sw, StrokeCap.Round)
+                drawLine(ink, Offset(tx, ty), Offset(tx + d * leg, ty), sw, StrokeCap.Round)
+                drawLine(ink, Offset(tx, ty), Offset(tx, ty + d * leg), sw, StrokeCap.Round)
+            }
+            arrow(tip, tip, far, far, 1f)
+            arrow(size.width - tip, size.height - tip, size.width - far, size.height - far, -1f)
+        }
     }
 }
 

@@ -152,6 +152,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.*
@@ -485,16 +486,28 @@ private fun <T> xSpring(m: Motion, z: Float, k: Float): androidx.compose.animati
  * Tombol keyframe + kurva di sebelah kanan Play (tanpa latar, hanya ikon). Keyframe: belah ketupat + "+" (tambah di playhead) yang saat playhead
  * tepat di sebuah key berputar jadi belah ketupat terisi + "-" (hapus). Tiap ketukan: ikon mengempis lalu membal, belah ketupat berputar.
  * Tombol kurva (hanya bila ada variabel yang berubah dari keyframe A ke B) tumbuh dari sisi keyframe dengan pegas; kurvanya menggambar dirinya
- * sendiri, dan saat daftar kurva terbuka ia berputar jadi "x". Tanpa klip terpilih keyframe meredup. Klip grup memakai keyframe objek (keyObj).
+ * sendiri, dan saat daftar kurva terbuka ia berputar jadi "x". Keyframe hanya tampil bila ada klip terpilih (tetap tampil saat Play; menekannya menjeda lalu memberi key; tumbuh / menyusut
+ * dengan pegas). Klip grup memakai keyframe objek (keyObj).
+ *
+ * Responsif: aksi + haptik jalan saat jari MENYENTUH ([tapDown]), bukan saat diangkat; pengempisan, putaran, dan perubahan + <-> - dijalankan LANGSUNG
+ * dari handler sentuh (Animatable) tanpa menunggu recomposition dari project; area sentuh tetap 54dp (tidak ikut mengecil bersama ikon).
  */
 @Composable
 internal fun KfControls(ed: EditorState, id: String?, menu: MutableState<Boolean>, sch: MorphChannel?, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val m = LocalMotion.current
+    val scope = rememberCoroutineScope()
     val c = id?.let { ed.clipOf(it) }
-    val times = if (c == null) emptyList() else if (c.isGroup) ed.allKfObj(c.id) else ed.allKf(c)
-    val at = !ed.playing && times.any { abs(it - ed.tc) < KfTol.eps }
-    val atP by animateFloatAsState(if (at) 1f else 0f, xSpring(m, .42f, 420f), label = "kfat")
-    val en by animateFloatAsState(if (c != null) 1f else 0f, xSpring(m, .7f, 380f), label = "kfen")
+    // playhead tepat di sebuah key: diturunkan (derivedStateOf) supaya merekomposisi hanya saat nilainya berganti, bukan tiap frame scrub / play
+    val atNow by remember(ed, id) {
+        derivedStateOf {
+            val cl = id?.let { ed.clipOf(it) }
+            if (cl == null || ed.playing) false
+            else (if (cl.isGroup) ed.allKfObj(cl.id) else ed.allKf(cl)).any { abs(it - ed.tc) < KfTol.eps }
+        }
+    }
+    // tombol keyframe tampil hanya bila ada klip terpilih (saat Play pun tetap tampil)
+    val kfOn by remember(ed, id) { derivedStateOf { id != null && ed.clipOf(id) != null } }
+    val en by animateFloatAsState(if (kfOn) 1f else 0f, xSpring(m, .62f, 420f), label = "kfen")
     val has = c != null && id != null && changedCurves(ed, id).isNotEmpty()
     // daftar kurva tidak boleh menutup sendiri selama Play (playhead menyentuh ujung segmen sesaat): hanya saat berhenti
     LaunchedEffect(has, ed.playing) { if (!has && !ed.playing) menu.value = false }
@@ -502,53 +515,71 @@ internal fun KfControls(ed: EditorState, id: String?, menu: MutableState<Boolean
     val open by animateFloatAsState(if (menu.value) 1f else 0f, xSpring(m, .55f, 420f), label = "cvo")
 
     // ---- keyframe ----
-    val kSrc = remember { MutableInteractionSource() }; val kDown by kSrc.collectIsPressedAsState()
-    val kPress by animateFloatAsState(if (kDown) .76f else 1f, xSpring(m, .35f, 600f), label = "kfp")
-    val spin = remember { Animatable(1f) }; val seen = remember { booleanArrayOf(false) }
-    LaunchedEffect(at) {
-        if (!seen[0]) { seen[0] = true; return@LaunchedEffect }
-        if (c != null && !m.reduced) { spin.snapTo(0f); spin.animateTo(1f, spring(.46f, 240f)) }
+    val kPress = remember { Animatable(1f) }
+    val atP = remember { Animatable(if (atNow) 1f else 0f) }   // 0 = "+", 1 = terisi + "-"; digerakkan langsung saat sentuh (optimistis)
+    val spin = remember { Animatable(1f) }
+    val vis = remember { booleanArrayOf(atNow) }               // keadaan yang SEDANG ditampilkan / dituju ikon
+    // perubahan dari luar (scrub, undo / redo, ketuk di timeline): ikut dianimasikan. Perubahan dari ketukan sendiri sudah dianimasikan saat sentuh.
+    LaunchedEffect(atNow) {
+        if (vis[0] == atNow) return@LaunchedEffect
+        vis[0] = atNow
+        if (!m.reduced) launch { spin.snapTo(0f); spin.animateTo(1f, spring(.46f, 240f)) }
+        atP.animateTo(if (atNow) 1f else 0f, xSpring<Float>(m, .42f, 420f))
+    }
+    fun tapKf() {
+        val cc = id?.let { ed.clipOf(it) } ?: return
+        hap.confirm(); if (ed.playing) ed.pause()   // saat Play: jeda dulu supaya key jatuh tepat di posisi playhead
+        val want = !vis[0]; vis[0] = want
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { atP.animateTo(if (want) 1f else 0f, xSpring<Float>(m, .42f, 420f)) }
+        if (!m.reduced) scope.launch(start = CoroutineStart.UNDISPATCHED) { spin.snapTo(0f); spin.animateTo(1f, spring(.46f, 240f)) }
+        if (cc.isGroup) ed.keyObj(cc.id, true) else ed.keyNow(cc.id, true)
+        val real = atNow
+        // aksi ditolak (mis. klip terkunci) atau hasilnya lain dari dugaan: kembalikan ikon ke keadaan sebenarnya
+        if (real != want) { vis[0] = real; scope.launch(start = CoroutineStart.UNDISPATCHED) { atP.animateTo(if (real) 1f else 0f, xSpring<Float>(m, .42f, 420f)) } }
     }
     val ink = cs.onSurface; val acc = cs.tertiary; val onAcc = cs.onTertiary
 
     // ---- kurva ----
-    val cSrc = remember { MutableInteractionSource() }; val cDown by cSrc.collectIsPressedAsState()
-    val cPress by animateFloatAsState(if (cDown) .76f else 1f, xSpring(m, .35f, 600f), label = "cvp")
+    val cPress = remember { Animatable(1f) }
     val drawP = remember { Animatable(1f) }
     LaunchedEffect(has, menu.value) { if (has && !menu.value && !m.reduced) { drawP.snapTo(0f); drawP.animateTo(1f, spring(.75f, 120f)) } else drawP.snapTo(1f) }
     val primary = cs.primary
+    fun pressAnim(a: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, p: Boolean) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { a.animateTo(if (p) .74f else 1f, if (p) xSpring<Float>(m, .55f, 1000f) else xSpring<Float>(m, .32f, 520f)) }
+    }
 
     Row(modifier.morphOut(sch), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(46.dp).graphicsLayer { scaleX = kPress; scaleY = kPress; alpha = .38f + .62f * en }
-            .clickable(kSrc, null, enabled = c != null) {
-                val cc = c ?: return@clickable
-                hap.confirm(); if (ed.playing) ed.pause()
-                if (cc.isGroup) ed.keyObj(cc.id) else ed.keyNow(cc.id)
+        // keyframe: kotak sentuh 54dp TETAP (lebar tumbuh bersama pegas tampil), ikon 30dp diskalakan di dalamnya
+        Box(Modifier.width(54.dp * en.coerceIn(0f, 1f)).height(54.dp).tapDown(kfOn && en > .5f, { pressAnim(kPress, it) }, { tapKf() }), Alignment.CenterStart) {
+            Box(Modifier.requiredSize(54.dp).graphicsLayer {
+                val q = en.coerceIn(0f, 1.2f); val sc = (.4f + .6f * q) * kPress.value; scaleX = sc; scaleY = sc
+                translationX = -(1f - q.coerceAtMost(1f)) * 14.dp.toPx(); alpha = sstep(0f, .5f, en)
             }, Alignment.Center) {
-            Canvas(Modifier.size(26.dp).graphicsLayer { val q = (.74f + .26f * spin.value).coerceAtLeast(0f); scaleX = q; scaleY = q }) {
-                val u = size.width / 26f; val cx = size.width / 2f; val cy = size.height / 2f; val ap = atP.coerceIn(0f, 1f)
-                val edge = androidx.compose.ui.graphics.lerp(ink, acc, ap); val glyph = androidx.compose.ui.graphics.lerp(ink, onAcc, ap)
-                val side = 14.5f * u; val tl = Offset(cx - side / 2f, cy - side / 2f)
-                rotate(45f + 90f * spin.value, Offset(cx, cy)) {
-                    if (ap > .01f) drawRoundRect(acc.copy(alpha = ap), tl, Size(side, side), CornerRadius(3.6f * u))
-                    drawRoundRect(edge, tl, Size(side, side), CornerRadius(3.6f * u), style = Stroke(2.2f * u))
-                }
-                // + berputar 180 derajat jadi -, batang tegak menyusut
-                val h = 4.4f * u; val t = 2.2f * u; val a2 = atP.coerceIn(-.2f, 1.2f)
-                rotate(180f * a2, Offset(cx, cy)) {
-                    drawLine(glyph, Offset(cx - h, cy), Offset(cx + h, cy), t, StrokeCap.Round)
-                    val v = h * (1f - a2).coerceIn(0f, 1.2f)
-                    if (v > .4f) drawLine(glyph, Offset(cx, cy - v), Offset(cx, cy + v), t, StrokeCap.Round)
+                Canvas(Modifier.size(30.dp).graphicsLayer { val q = (.74f + .26f * spin.value).coerceAtLeast(0f); scaleX = q; scaleY = q }) {
+                    val u = size.width / 26f; val cx = size.width / 2f; val cy = size.height / 2f; val ap = atP.value.coerceIn(0f, 1f)
+                    val edge = androidx.compose.ui.graphics.lerp(ink, acc, ap); val glyph = androidx.compose.ui.graphics.lerp(ink, onAcc, ap)
+                    val side = 14.5f * u; val tl = Offset(cx - side / 2f, cy - side / 2f)
+                    rotate(45f + 90f * spin.value, Offset(cx, cy)) {
+                        if (ap > .01f) drawRoundRect(acc.copy(alpha = ap), tl, Size(side, side), CornerRadius(3.6f * u))
+                        drawRoundRect(edge, tl, Size(side, side), CornerRadius(3.6f * u), style = Stroke(2.2f * u))
+                    }
+                    // + berputar 180 derajat jadi -, batang tegak menyusut
+                    val h = 4.4f * u; val t = 2.2f * u; val a2 = atP.value.coerceIn(-.2f, 1.2f)
+                    rotate(180f * a2, Offset(cx, cy)) {
+                        drawLine(glyph, Offset(cx - h, cy), Offset(cx + h, cy), t, StrokeCap.Round)
+                        val v = h * (1f - a2).coerceIn(0f, 1.2f)
+                        if (v > .4f) drawLine(glyph, Offset(cx, cy - v), Offset(cx, cy + v), t, StrokeCap.Round)
+                    }
                 }
             }
         }
-        // kurva: tumbuh dari sisi keyframe (lebar, skala, alpha ikut pegas)
-        Box(Modifier.width(46.dp * cvs.coerceIn(0f, 1f)).height(46.dp), Alignment.CenterStart) {
-            Box(Modifier.requiredSize(46.dp).graphicsLayer {
-                val q = cvs.coerceIn(0f, 1.2f); val sc = (.4f + .6f * q) * cPress; scaleX = sc; scaleY = sc
+        // kurva: tumbuh dari sisi keyframe (lebar, skala, alpha ikut pegas); kotak sentuh 54dp tetap, hanya isinya yang diskalakan
+        Box(Modifier.width(54.dp * cvs.coerceIn(0f, 1f)).height(54.dp).tapDown(has && cvs > .5f, { pressAnim(cPress, it) }, { hap.tick(); menu.value = !menu.value }), Alignment.CenterStart) {
+            Box(Modifier.requiredSize(54.dp).graphicsLayer {
+                val q = cvs.coerceIn(0f, 1.2f); val sc = (.4f + .6f * q) * cPress.value; scaleX = sc; scaleY = sc
                 translationX = -(1f - q.coerceAtMost(1f)) * 14.dp.toPx(); alpha = sstep(0f, .5f, cvs)
-            }.clickable(cSrc, null, enabled = has) { hap.tick(); menu.value = !menu.value }, Alignment.Center) {
-                Canvas(Modifier.size(26.dp)) {
+            }, Alignment.Center) {
+                Canvas(Modifier.size(30.dp)) {
                     val u = size.width / 26f; val o = open.coerceIn(-.2f, 1.2f); val col = androidx.compose.ui.graphics.lerp(ink, primary, o.coerceIn(0f, 1f))
                     val sw = 2.4f * u
                     val ca = (1f - o).coerceIn(0f, 1f)
