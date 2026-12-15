@@ -1523,10 +1523,10 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
                         Row(Modifier.horizontalScroll(sc).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items.forEach { (v, l) ->
                                 key(v) {
-                                    val pick = {
+                                    val pick: () -> Unit = {
                                         hap.click()
                                         if (v == "none") ed.modify(id) { it.copy(trans = null) } else ed.modify(id) { it.copy(trans = Trans(v, it.trans?.dur ?: min(.8, maxD))) }
-                                        restart++
+                                        restart++; Unit
                                     }
                                     TransTile(TRANS_ICONS[v] ?: Icons.Rounded.Block, l, v == cur, Modifier.tapWhileScrolling(sc) { pick() }, pick)
                                 }
