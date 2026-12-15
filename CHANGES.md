@@ -1,3 +1,10 @@
+
+# Dock, kepala baris timeline, preview halus
+
+- **Dock**: tinggi slot dock sekarang TETAP setinggi kapsul Add. Saat kapsul berubah jadi bilah alat, preview tidak lagi membesar / bergetar (sebelumnya slot memendek 14dp + inset nav, dan pegas h / padding menggoyang tinggi slot tiap frame). Menu Add yang terbuka tetap menambah tinggi seperti biasa.
+- **Warna**: bilah dock = warna latar halaman (`cs.surface`). Wilayah klip di bawah ruler sedikit lebih kontras (`surfaceContainer`); ruler tetap warna latar.
+- **Kepala baris** (kiri timeline, `RowGutter` di `Editor.kt`): hamburger dua garis = geser naik / turun untuk memindahkan baris (jalur tujuan menyala, `EditorState.moveRow`), mata = sembunyikan / tampilkan semua klip baris (`toggleRowHidden`). Kolom menempel di layar, klip lewat di bawahnya.
+- **Preview halus saat pegangan di-drag**: `stageGeo` tidak lagi membulatkan lebar / posisi kanvas ke piksel utuh selama ukuran preview bergerak (`StageSnap.probe`); pembulatan itu yang membuat tepi melompat 1px tidak seragam. Setelah diam, kembali dibulatkan agar tajam.
 # Dock: warna nyaru lagi, jarak kiri-kanan
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya sintaks dan keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`.

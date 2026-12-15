@@ -90,6 +90,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Tune
@@ -235,6 +237,9 @@ class EditorState(val app: AppState, first: Project) {
     var svLvl by mutableIntStateOf(0)
     var sv by mutableFloatStateOf(0f)
     var pvDrag by mutableStateOf(false)
+    /** geser baris lewat gagang hamburger: from = baris asal, to = baris tujuan saat ini, dy = jarak geser jari (px) */
+    class RowDrag(val from: Int, val to: Int, val dy: Float)
+    var rowDrag by mutableStateOf<RowDrag?>(null)
     /** gestur preview yang sedang berlangsung SETELAH melewati touch slop (diisi dari stageInput): 0 = tidak ada, 1 = geser, 2 = cubit / gagang (skala + rotasi) */
     var stageGest by mutableIntStateOf(0)
     /** ada jari yang sedang menyentuh stage (sejak sentuh pertama, sebelum touch slop): timeline mengabaikan sentuhan baru selama ini */
@@ -939,6 +944,17 @@ class EditorState(val app: AppState, first: Project) {
         if (project.rowsAt(scope).map { r -> r.clips.map { it.id } } == before.map { r -> r.clips.map { it.id } }) { Toasts.show(if (mode == "front" || mode == "forward") "Already in front" else "Already at the back"); hap.tick(); return }
         commit(); hap.confirm()
     }
+    /** mata di kepala baris: sembunyikan semua klip baris itu (bila masih ada yang tampil), atau tampilkan semuanya */
+    fun toggleRowHidden(ti: Int) {
+        val r = rows.getOrNull(ti) ?: return; val ids = r.clips.map { it.id }; if (ids.isEmpty()) return
+        project = setHidden(project, ids, r.clips.any { !it.hidden }); commit(); hap.click()
+    }
+    /** pindahkan satu baris ke posisi lain (atas = depan) */
+    fun moveRow(from: Int, to: Int) {
+        val rs = rows; if (from == to || from !in rs.indices || to !in rs.indices) return
+        val l = rs.toMutableList(); l.add(to, l.removeAt(from))
+        project = sortNorm(project.withRowsAt(scope, l)); commit(); hap.confirm()
+    }
     fun setHiddenSel(ids: List<String>, v: Boolean) { project = setHidden(project, ids, v); commit(); hap.click() }
     fun setLockedSel(ids: List<String>, v: Boolean) { project = setLocked(project, ids, v); commit(); hap.click(); }
     fun setAnchorOf(id: String, ax: Double, ay: Double) { if (project.isLockedId(id)) { lockedToast(); return }; project = project.mapClip(id) { setAnchor(it, ax, ay, (tc - it.start).coerceIn(0.0, it.dur)) } }
@@ -1448,13 +1464,19 @@ fun stagePad(dn: Float) = 6f * dn
 fun stageGeo(p: Project, w: Float, h: Float, pad: Float, aw: Float = p.canvas.w.toFloat(), ah: Float = p.canvas.h.toFloat()): StageGeo {
     val a = aw.coerceAtLeast(1f); val b = ah.coerceAtLeast(1f)
     val k0 = min(w / a, (h - pad * 2) / b).coerceAtLeast(1e-4f)
-    val cwPx = (a * k0).roundToInt().coerceAtLeast(1)
+    // selama ukuran preview sedang bergerak (drag pegangan / pegas / sheet) JANGAN dibulatkan ke piksel utuh: pembulatan membuat tepi & pusat kanvas
+    // melompat 1 px tidak seragam tiap frame (terlihat sebagai getar). Setelah diam, kembali dibulatkan supaya tepi tajam.
+    val snap = !StageSnap.probe()
+    val cwPx = if (snap) (a * k0).roundToInt().coerceAtLeast(1).toFloat() else (a * k0).coerceAtLeast(1f)
     val k = cwPx / a
     val chPx = b * k
-    val left = ((w - cwPx) / 2f).roundToInt()
-    val top = ((h - chPx) / 2f).roundToInt()
+    val left = if (snap) ((w - cwPx) / 2f).roundToInt().toFloat() else (w - cwPx) / 2f
+    val top = if (snap) ((h - chPx) / 2f).roundToInt().toFloat() else (h - chPx) / 2f
     return StageGeo(k, left + cwPx / 2f, top + chPx / 2f)
 }
+
+/** true selama stage sedang berubah ukuran. Diisi EditorScreen dengan lambda yang membaca state hidup (jadi pembaca di fase layout / gambar ikut ter-invalidate). */
+object StageSnap { @Volatile var probe: () -> Boolean = { false } }
 
 /** gagang skala/putar tidak boleh terpotong tepi layar: titiknya ditahan m px di dalam stage (dipakai sama oleh gambar dan sentuhan) */
 private fun clampHandle(x: Float, y: Float, w: Float, h: Float, m: Float): Offset {
@@ -1493,7 +1515,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         launch { snapshotFlow { ed.cropId }.collect { ed.engine.setCropEdit(it) } }
         launch { snapshotFlow { Triple(ed.fxId, ed.fxMode, ed.fxChecker) }.collect { ed.engine.setFxEdit(it.first, it.second, it.third) } }
         launch {
-            snapshotFlow { Triple(StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah), PointView.zoom, PointView.pan) }.collect { (kk, _, _) ->
+            snapshotFlow { Triple(StageKey(box.width, box.height, ed.project.canvas.w, ed.project.canvas.h, aw, ah), PointView.zoom to PointView.pan, StageSnap.probe()) }.collect { (kk, _, _) ->
                 val gg = PointView.geo(stageGeo(ed.project, kk.w.toFloat(), kk.h.toFloat(), stagePad(dn), kk.aw, kk.ah), kk.w.toFloat(), kk.h.toFloat())
                 ed.engine.setStage(gg.k, gg.cx, gg.cy, kk.aw, kk.ah)
             }
@@ -2342,6 +2364,64 @@ private fun DropPreview(ed: EditorState, dg: DragUi, slot: Drop, c: Clip, tertia
     }
 }
 
+private val RULER_H = 30.dp
+/** lebar kolom kepala baris (hamburger + mata) di kiri timeline */
+internal val GUT_W = 104.dp
+/** warna wilayah klip: latar halaman digeser sedikit ke permukaan yang lebih terang / gelap */
+private fun clipAreaBg(cs: androidx.compose.material3.ColorScheme): Color = cs.surfaceContainer
+
+/**
+ * Kepala baris di kiri wilayah klip: gagang hamburger (dua garis; geser naik / turun = pindahkan baris) dan mata (sembunyikan / tampilkan baris).
+ * Kolom ini menempel di layar (tidak ikut gulir waktu), klip lewat DI BAWAHNYA. Posisi baris dibaca di fase layout (sy, RH, CH), jadi mengikuti gulir & ukuran preview.
+ */
+@Composable
+private fun RowGutter(ed: EditorState, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val rows = ed.rows
+    if (rows.isEmpty()) return
+    Box(modifier.clipToBounds().background(clipAreaBg(cs))) {
+        rows.forEachIndexed { ti, tr -> key(tr.id) { GutterRow(ed, ti, tr) } }
+    }
+}
+
+@Composable
+private fun GutterRow(ed: EditorState, ti: Int, tr: Track) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    val tiNow by rememberUpdatedState(ti)
+    val allHidden = tr.clips.isNotEmpty() && tr.clips.all { it.hidden }
+    val dragging = ed.rowDrag?.from == ti
+    val ink = cs.onSurfaceVariant
+    Row(Modifier.zIndex(if (dragging) 2f else 0f).layout { mea, c ->
+        val h = CH.roundToPx(); val p = mea.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, h))
+        val y = ((RT.value - RULER_H.value + ti * RH.value) * density - ed.sy + (if (dragging) (ed.rowDrag?.dy ?: 0f) else 0f)).roundToInt()
+        layout(c.maxWidth, h) { p.place(0, y) }
+    }.graphicsLayer { if (dragging) { scaleX = 1.03f; scaleY = 1.03f; shadowElevation = 12.dp.toPx(); shape = RoundedCornerShape(14.dp); clip = false } },
+        verticalAlignment = Alignment.CenterVertically) {
+        // gagang: geser vertikal = pindah baris
+        Box(Modifier.padding(start = 8.dp).size(48.dp).pointerInput(Unit) {
+            androidx.compose.foundation.gestures.detectDragGestures(
+                onDragStart = { ed.rowDrag = EditorState.RowDrag(tiNow, tiNow, 0f); hap.tick() },
+                onDrag = { ch, d ->
+                    ch.consume()
+                    val cur = ed.rowDrag
+                    if (cur != null) {
+                        val dy = cur.dy + d.y; val rh = RH.toPx()
+                        val to = (cur.from + (dy / rh).roundToInt()).coerceIn(0, (ed.rows.size - 1).coerceAtLeast(0))
+                        if (to != cur.to) hap.tick()
+                        ed.rowDrag = EditorState.RowDrag(cur.from, to, dy)
+                    }
+                },
+                onDragEnd = { val r = ed.rowDrag; ed.rowDrag = null; if (r != null) ed.moveRow(r.from, r.to) },
+                onDragCancel = { ed.rowDrag = null },
+            )
+        }, Alignment.Center) { Ic(Icons.Rounded.DragHandle, tint = if (dragging) cs.onSurface else ink.copy(alpha = .75f), size = 24.dp) }
+        // mata
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { ed.toggleRowHidden(tiNow) }, Alignment.Center) {
+            Ic(if (allHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, tint = if (allHidden) ink.copy(alpha = .45f) else ink.copy(alpha = .75f), size = 24.dp)
+        }
+    }
+}
+
 /** Waktu di dalam kepala playhead: hanya komposisi ini yang berulang tiap frame saat scrub. */
 private class TipHold { var text = ""; var abs = 0.0; var row = 0 }
 
@@ -2359,7 +2439,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
     val scrubA by animateFloatAsState(if (ed.scrubbing) 1f else 0f, m.bounce(2), label = "scrub")
     val pop = remember { Animatable(0f) }
     LaunchedEffect(ed.markTick) { if (ed.markTick > 0) { pop.snapTo(1f); pop.animateTo(0f, spring<Float>(.45f, 300f)) } }
-    val hotTi by remember { derivedStateOf { when (val sl = ed.drag?.slot) { is Free -> sl.ti; is Swap -> sl.ti; else -> -1 } } }
+    val hotTi by remember { derivedStateOf { ed.rowDrag?.to ?: when (val sl = ed.drag?.slot) { is Free -> sl.ti; is Swap -> sl.ti; else -> -1 } } }
     val gapOpen by remember { derivedStateOf { ed.drag?.slot is NewRow } }
     val secondary = cs.secondary
     val hold = remember { TipHold() }
@@ -2412,6 +2492,8 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         }) {
         // jalur (lane) tiap baris: struktur terbaca jelas, dan jalur tujuan menyala saat klip diseret ke atasnya
         val wDp = (ed.tlWpx / d).dp
+        // wilayah klip (di bawah ruler) sedikit lebih kontras dari latar halaman; ruler tetap warna latar
+        Box(Modifier.padding(top = RULER_H).fillMaxSize().background(clipAreaBg(cs)))
         Lanes(ed, hotTi, wDp, gapOpen)
         // di dalam group: jendela group (inn..inn+dur) bertepi tegas; area di luarnya berpola garis (tanpa fade)
         val scopeG = if (ed.scope.isNotEmpty()) ed.project.groupAt(ed.scope) else null
@@ -2449,7 +2531,8 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         }
         // keluar group: isi group menyusut ke dalam kapsulnya (kapsul = wadah yang sama, mengecil), level induk kembali di bawahnya
         if (sa != null && !sa.enter) ScopeGhost(ed, sa, prog, above = true)
-        Ruler(ed, Modifier.fillMaxWidth().height(30.dp).background(tlBg))
+        RowGutter(ed, Modifier.padding(top = RULER_H).width(GUT_W).fillMaxHeight())
+        Ruler(ed, Modifier.fillMaxWidth().height(RULER_H).background(tlBg))
         val navData = remember(ed.project, ed.scope) { ed.navData() }
         NavPad(ed, navData, tlBg)
         // playhead: batang tipis + kapsul waktu yang SELALU tampil ("0:12 / 1:01"). Normal (diam, scrub, play) = abu-abu samar; tepat di penanda / melewati penanda = primary + mengembang sebentar.
@@ -2613,6 +2696,8 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
         // gestur ini tidak membaca status "consumed"), jadi sentuhan yang jatuh di timeline selama itu diabaikan sampai jari diangkat
         if (ed.stageGest != 0 || ed.stageDown) { down.consume(); return@awaitEachGesture }
         val dn = density; val w = size.width.toFloat()
+        // kolom kepala baris (hamburger / mata) mengurus sentuhannya sendiri: bukan scrub / seleksi klip
+        if (ed.rows.isNotEmpty() && down.position.x < GUT_W.toPx() && down.position.y > RULER_H.toPx()) return@awaitEachGesture
         val x0 = down.position.x; val y0 = down.position.y; val hit = ed.hit(x0, y0, w, dn); val slop = 8f * dn
         // PAD ketuk: saat play, menyentuh ruler / kepala playhead menjatuhkan penanda di waktu sentuhan (tanpa menunggu lepas) dan play TIDAK putus
         // (cocok menandai ketukan lagu). Digeser melebihi slop = ternyata mau scrub: penanda tadi dibatalkan, play dijeda.
@@ -2796,7 +2881,11 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(cs.primaryContainer, dockToolBg(cs), g01), cs.surface, cvK.coerceIn(0f, 1f))
     val fg = androidx.compose.ui.graphics.lerp(cs.onPrimaryContainer, cs.onSurface, g01)
     val nSel = (ed.sel as? MultiSel)?.ids?.size ?: 0
-    Box(Modifier.fillMaxWidth().height(h.coerceAtLeast(DOCK_H) + bp + 10.dp), Alignment.BottomCenter) {
+    // Tinggi slot dock TETAP setinggi kapsul Add (+ tambahan hanya saat menu Add terbuka). Bilah alat tidak lagi memendekkan slot,
+    // jadi preview tidak ikut membesar / bergetar saat kapsul berubah jadi bilah.
+    val menuExtra by animateDpAsState(if (s == 1) th - DOCK_H else 0.dp, m.spatial(2), label = "mx")
+    val slotH = DOCK_H + 14.dp + nav + 10.dp + menuExtra.coerceAtLeast(0.dp)
+    Box(Modifier.fillMaxWidth().height(slotH), Alignment.BottomCenter) {
         Row(Modifier.padding(bottom = bp).size(w, h).onGloballyPositioned { MorphHub.nm?.dock = it.boundsInRoot() }, verticalAlignment = Alignment.Bottom) {
             val sch = LocalSheetMorph.current
             MorphPart(sch, "dock", false, Modifier.weight(1f).fillMaxHeight(), bg = { capBg }, radius = rad) {
@@ -2928,8 +3017,8 @@ private fun DockItem(on: Boolean, i: Int, icon: androidx.compose.ui.graphics.vec
     }
 }
 
-/** Warna bilah / kapsul alat dock: dicampur 60% ke arah latar halaman edit (cs.surface) supaya nyaru, tetapi tetap opak. Tepi pudar ToolRow memakai warna yang sama. */
-private fun dockToolBg(cs: androidx.compose.material3.ColorScheme): Color = androidx.compose.ui.graphics.lerp(cs.surfaceContainerHigh, cs.surface, .6f)
+/** Warna bilah / kapsul alat dock: SAMA dengan latar halaman edit (cs.surface). Tepi pudar ToolRow memakai warna yang sama. */
+private fun dockToolBg(cs: androidx.compose.material3.ColorScheme): Color = cs.surface
 
 /** Jarak kiri-kanan bilah alat penuh (Transform tidak menempel tepi layar). */
 private val DOCK_SIDE = 14.dp
@@ -3045,6 +3134,12 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         val bleedT by animateFloatAsState(if (bleeds) 1f else 0f, m.bounce(3), label = "bleed")
         var stageB by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }   // kotak stage di koordinat root (untuk siluet gestur)
         val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
+        SideEffect {
+            StageSnap.probe = {
+                fun off(v: Float, stops: FloatArray) = stops.none { abs(v - it) < .003f }
+                ed.pvDrag || off(ed.pv, PV_STOPS) || off(ed.sv, floatArrayOf(-1f, 0f, 1f)) || reveal.value > .002f && reveal.value < .998f
+            }
+        }
         val stTop = statusTop()
         Column(Modifier.fillMaxSize()) {
             // transisi dari New project: top bar turun, wadah stage menunggu wadah morph tiba
