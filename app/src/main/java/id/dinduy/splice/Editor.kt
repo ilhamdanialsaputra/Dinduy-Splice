@@ -950,6 +950,13 @@ class EditorState(val app: AppState, first: Project) {
         val r = rows.getOrNull(ti) ?: return; val ids = r.clips.map { it.id }; if (ids.isEmpty()) return
         project = setHidden(project, ids, r.clips.any { !it.hidden }); commit(); hap.click()
     }
+    /** speaker di kepala baris audio: bisukan semua klip baris itu (bila masih ada yang bersuara), atau bunyikan semuanya */
+    fun toggleRowMute(ti: Int) {
+        val r = rows.getOrNull(ti) ?: return; val ids = r.clips.filter { it.isAudioOnly }.map { it.id }; if (ids.isEmpty()) return
+        val mute = r.clips.any { it.isAudioOnly && !it.au.mute }
+        for (id in ids) project = project.mapClip(id) { it.copy(au = it.au.copy(mute = mute)) }
+        commit(); hap.click()
+    }
     /** pindahkan satu baris ke posisi lain (atas = depan) */
     fun moveRow(from: Int, to: Int) {
         val rs = rows; if (from == to || from !in rs.indices || to !in rs.indices) return
@@ -2067,8 +2074,8 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
     val gripH by animateDpAsState(if (trimmingMe) 26.dp else 16.dp, m.bounce(1), label = "gh")
     val gripW by animateDpAsState(if (trimmingMe) 5.dp else 3.dp, m.bounce(1), label = "gw")
     val kdS by animateDpAsState(if (selected) 7.5.dp else 5.5.dp, m.bounce(1), label = "kd")
-    // radius ikut "morph": diam 16, terpilih 12 (lebih tegas), diangkat 24 (membulat seperti kapsul)
-    val rad by animateDpAsState(if (dragging) 24.dp else if (selected) 12.dp else 16.dp, m.bounce(1), label = "rad")
+    // radius ikut "morph": diam 12, terpilih 9 (lebih tegas), diangkat 20 (membulat)
+    val rad by animateDpAsState(if (dragging) 20.dp else if (selected) 9.dp else 12.dp, m.bounce(1), label = "rad")
     val lift by animateFloatAsState(if (dragging) 1f else 0f, m.bounce(2), label = "lift")
     val kLift by animateFloatAsState(if (kdMine) 1f else 0f, m.bounce(2), label = "klift")
     val tInA by animateFloatAsState(inD.toFloat() / 2f, m.bounce(1), label = "tin")
@@ -2317,7 +2324,7 @@ private fun Lane(ed: EditorState, ti: Int, hot: Boolean, wDp: Dp, f: Float) {
     val a by animateFloatAsState(if (hot) 1f else 0f, m.bounce(1), label = "lane")
     val col = androidx.compose.ui.graphics.lerp(cs.tertiaryContainer.copy(alpha = 0f), cs.tertiaryContainer.copy(alpha = .75f), a.coerceIn(0f, 1f))   // jalur tak terlihat kecuali jadi tujuan drop
     Box(Modifier.offset { IntOffset(8.dp.roundToPx(), ((RT.value + ti * RH.value) * density - ed.sy).roundToInt()) }
-        .size((wDp - 16.dp).coerceAtLeast(0.dp), CH).graphicsLayer { scaleY = f.coerceIn(0f, 1f) }.clip(RoundedCornerShape(18.dp)).background(col))
+        .size((wDp - 16.dp).coerceAtLeast(0.dp), CH).graphicsLayer { scaleY = f.coerceIn(0f, 1f) }.clip(RoundedCornerShape(14.dp)).background(col))
 }
 
 /**
@@ -2346,8 +2353,8 @@ private fun DropSlot(ed: EditorState, row: Float, start: Double, dur: Double, ba
         .drawBehind {
             if (bar) drawRoundRect(color, cornerRadius = CornerRadius(3.dp.toPx()))
             else {
-                drawRoundRect(color.copy(alpha = .16f), cornerRadius = CornerRadius(18.dp.toPx()))
-                drawRoundRect(color, cornerRadius = CornerRadius(18.dp.toPx()), style = Stroke(2.dp.toPx()))
+                drawRoundRect(color.copy(alpha = .16f), cornerRadius = CornerRadius(14.dp.toPx()))
+                drawRoundRect(color, cornerRadius = CornerRadius(14.dp.toPx()), style = Stroke(2.dp.toPx()))
             }
         })
 }
@@ -2366,21 +2373,20 @@ private fun DropPreview(ed: EditorState, dg: DragUi, slot: Drop, c: Clip, tertia
 }
 
 private val RULER_H = 30.dp
-/** lebar kolom kepala baris (hamburger + mata) di kiri timeline */
+/** lebar kepala baris (hamburger + mata) di ujung kiri timeline */
 internal val GUT_W = 104.dp
 /** warna wilayah klip: latar halaman digeser sedikit ke permukaan yang lebih terang / gelap */
 private fun clipAreaBg(cs: androidx.compose.material3.ColorScheme): Color = cs.surfaceContainer
 
 /**
- * Kepala baris di kiri wilayah klip: gagang hamburger (dua garis; geser naik / turun = pindahkan baris) dan mata (sembunyikan / tampilkan baris).
- * Kolom ini menempel di layar (tidak ikut gulir waktu), klip lewat DI BAWAHNYA. Posisi baris dibaca di fase layout (sy, RH, CH), jadi mengikuti gulir & ukuran preview.
+ * Kepala baris di ujung kiri wilayah klip: gagang hamburger (dua garis; geser naik / turun = pindahkan baris) dan mata (sembunyikan / tampilkan baris).
+ * Duduk di ruang kosong sebelum waktu 0, jadi ikut tergulir bersama timeline (tidak menempel / tidak menutupi klip).
  */
 @Composable
-private fun RowGutter(ed: EditorState, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
+private fun RowGutter(ed: EditorState) {
     val rows = ed.rows
     if (rows.isEmpty()) return
-    Box(modifier.clipToBounds().background(clipAreaBg(cs))) {
+    Box(Modifier.offset { IntOffset((-(ed.tc * ed.pps * density)).roundToInt(), 0) }.padding(top = RULER_H).width(GUT_W).fillMaxHeight()) {
         rows.forEachIndexed { ti, tr -> key(tr.id) { GutterRow(ed, ti, tr) } }
     }
 }
@@ -2389,14 +2395,15 @@ private fun RowGutter(ed: EditorState, modifier: Modifier) {
 private fun GutterRow(ed: EditorState, ti: Int, tr: Track) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val tiNow by rememberUpdatedState(ti)
-    val allHidden = tr.clips.isNotEmpty() && tr.clips.all { it.hidden }
+    val isAudio = tr.clips.isNotEmpty() && tr.clips.all { it.isAudioOnly }
+    val allHidden = if (isAudio) tr.clips.all { it.au.mute } else tr.clips.isNotEmpty() && tr.clips.all { it.hidden }
     val dragging = ed.rowDrag?.from == ti
     val ink = cs.onSurfaceVariant
-    Row(Modifier.zIndex(if (dragging) 2f else 0f).layout { mea, c ->
-        val h = CH.roundToPx(); val p = mea.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, h))
-        val y = ((RT.value - RULER_H.value + ti * RH.value) * density - ed.sy + (if (dragging) (ed.rowDrag?.dy ?: 0f) else 0f)).roundToInt()
-        layout(c.maxWidth, h) { p.place(0, y) }
-    }.graphicsLayer { if (dragging) { scaleX = 1.03f; scaleY = 1.03f; shadowElevation = 12.dp.toPx(); shape = RoundedCornerShape(14.dp); clip = false } },
+    // offset DULU (menggeser node-nya sendiri, supaya area sentuh ikut pindah), baru layout yang mengatur tinggi baris
+    Row(Modifier.zIndex(if (dragging) 2f else 0f)
+        .offset { IntOffset(0, ((RT.value - RULER_H.value + ti * RH.value) * density - ed.sy + (if (dragging) (ed.rowDrag?.dy ?: 0f) else 0f)).roundToInt()) }
+        .layout { mea, c -> val h = CH.roundToPx(); val p = mea.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, h)); layout(c.maxWidth, h) { p.place(0, 0) } }
+        .graphicsLayer { if (dragging) { scaleX = 1.06f; scaleY = 1.06f } },
         verticalAlignment = Alignment.CenterVertically) {
         // gagang: geser vertikal = pindah baris
         Box(Modifier.padding(start = 8.dp).size(48.dp).pointerInput(Unit) {
@@ -2417,8 +2424,8 @@ private fun GutterRow(ed: EditorState, ti: Int, tr: Track) {
             )
         }, Alignment.Center) { Ic(Icons.Rounded.DragHandle, tint = if (dragging) cs.onSurface else ink.copy(alpha = .75f), size = 24.dp) }
         // mata
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { ed.toggleRowHidden(tiNow) }, Alignment.Center) {
-            Ic(if (allHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, tint = if (allHidden) ink.copy(alpha = .45f) else ink.copy(alpha = .75f), size = 24.dp)
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { if (isAudio) ed.toggleRowMute(tiNow) else ed.toggleRowHidden(tiNow) }, Alignment.Center) {
+            Ic(if (isAudio) (if (allHidden) AIcons.VolOff else AIcons.VolUp) else if (allHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, tint = if (allHidden) ink.copy(alpha = .45f) else ink.copy(alpha = .75f), size = 24.dp)
         }
     }
 }
@@ -2494,7 +2501,16 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         // jalur (lane) tiap baris: struktur terbaca jelas, dan jalur tujuan menyala saat klip diseret ke atasnya
         val wDp = (ed.tlWpx / d).dp
         // wilayah klip (di bawah ruler) sedikit lebih kontras dari latar halaman; ruler tetap warna latar
-        Box(Modifier.padding(top = RULER_H).fillMaxSize().background(clipAreaBg(cs)))
+        val gapC = cs.surface; val areaC = clipAreaBg(cs)
+        Canvas(Modifier.padding(top = RULER_H).fillMaxSize()) {
+            drawRect(areaC)
+            // celah tipis warna latar di antara baris (tepat di tengah jarak antar klip), ikut gulir & ukuran baris
+            val rh = RH.toPx(); val chp = CH.toPx(); val gh = 2.dp.toPx(); val y0 = RT.toPx() - RULER_H.toPx()
+            for (i in 0 until ed.rows.size) {
+                val y = y0 + i * rh + chp + (rh - chp) / 2f - ed.sy - gh / 2f
+                drawRect(gapC, Offset(0f, y), Size(size.width, gh))
+            }
+        }
         Lanes(ed, hotTi, wDp, gapOpen)
         // di dalam group: jendela group (inn..inn+dur) bertepi tegas; area di luarnya berpola garis (tanpa fade)
         val scopeG = if (ed.scope.isNotEmpty()) ed.project.groupAt(ed.scope) else null
@@ -2532,7 +2548,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         }
         // keluar group: isi group menyusut ke dalam kapsulnya (kapsul = wadah yang sama, mengecil), level induk kembali di bawahnya
         if (sa != null && !sa.enter) ScopeGhost(ed, sa, prog, above = true)
-        RowGutter(ed, Modifier.padding(top = RULER_H).width(GUT_W).fillMaxHeight())
+        RowGutter(ed)
         Ruler(ed, Modifier.fillMaxWidth().height(RULER_H).background(tlBg))
         val navData = remember(ed.project, ed.scope) { ed.navData() }
         NavPad(ed, navData, tlBg)
@@ -2698,7 +2714,8 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
         if (ed.stageGest != 0 || ed.stageDown) { down.consume(); return@awaitEachGesture }
         val dn = density; val w = size.width.toFloat()
         // kolom kepala baris (hamburger / mata) mengurus sentuhannya sendiri: bukan scrub / seleksi klip
-        if (ed.rows.isNotEmpty() && down.position.x < GUT_W.toPx() && down.position.y > RULER_H.toPx()) return@awaitEachGesture
+        val gx0 = (-(ed.tc * ed.pps * dn)).toFloat()
+        if (ed.rows.isNotEmpty() && down.position.x >= gx0 && down.position.x < gx0 + GUT_W.toPx() && down.position.y > RULER_H.toPx()) return@awaitEachGesture
         val x0 = down.position.x; val y0 = down.position.y; val hit = ed.hit(x0, y0, w, dn); val slop = 8f * dn
         // PAD ketuk: saat play, menyentuh ruler / kepala playhead menjatuhkan penanda di waktu sentuhan (tanpa menunggu lepas) dan play TIDAK putus
         // (cocok menandai ketukan lagu). Digeser melebihi slop = ternyata mau scrub: penanda tadi dibatalkan, play dijeda.
@@ -2853,13 +2870,13 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val sw = LocalConfiguration.current.screenWidthDp.dp
     val selIsGroup = (ed.sel as? ClipSel)?.let { ed.clipOf(it.id)?.isGroup == true } == true
-    val s = if (ed.rec != null) 6 else if (curve != null) 7 else if (ed.menu) 1 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
-    val tool = s >= 2
+    val s = if (ed.rec != null) 6 else if (curve != null) 7 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
+    val tool = true   // tidak ada lagi pil / menu Add: bilah selalu berisi alat (idle = alat tambah: Media, Audio, Text, Shape, Record)
     // Alat klip / grup / multi = BILAH penuh selebar layar yang menempel ke dasar layar (sampai ke bawah inset navigasi), tanpa sudut;
     // pil Add tetap kapsul dan melebar / merata jadi bilah ini (morph). 4 alat terlihat dengan jarak sama, sisanya digeser.
-    val bar = s == 2 || s == 4 || s == 5
+    val bar = s == 0 || s == 2 || s == 4 || s == 5
     val nav = navBottom()
-    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 2, 4, 5 -> sw; 6 -> minOf(sw - 24.dp, 480.dp); 7 -> sw; 3 -> minOf(sw - 32.dp, 300.dp); else -> 150.dp }
+    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 0, 2, 4, 5 -> sw; 6 -> minOf(sw - 24.dp, 480.dp); 7 -> sw; 3 -> minOf(sw - 32.dp, 300.dp); else -> sw }
     val th = if (s == 1) 262.dp else if (bar) DOCK_H + nav else DOCK_H
     val radT = if (bar) 0.dp else if (s == 1) 30.dp else 32.dp
     val bpT = if (bar) 0.dp else 14.dp + nav
@@ -2879,8 +2896,12 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val g01 = grow.coerceIn(0f, 1f); val bl = blob.coerceIn(0f, 1.12f)
     // daftar kurva: kapsul MELEBUR jadi bilah polos (warna permukaan), bahasa yang sama dengan bilah bawah sheet
     val cvK by animateFloatAsState(if (curve != null) 1f else 0f, spring(.9f, 520f), label = "dkcv")
-    val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(cs.primaryContainer, dockToolBg(cs), g01), cs.surface, cvK.coerceIn(0f, 1f))
-    val fg = androidx.compose.ui.graphics.lerp(cs.onPrimaryContainer, cs.onSurface, g01)
+    // bilah (idle & alat) = warna latar halaman; hanya kartu menu Add yang berwarna (primaryContainer). Kartu <-> bilah = morph (lebar, tinggi, sudut, warna)
+    val cardK by animateFloatAsState(if (s == 1) 1f else 0f, spring(.9f, 520f), label = "dkc")
+    val capBg = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(dockToolBg(cs), cs.primaryContainer, cardK.coerceIn(0f, 1f)), cs.surface, cvK.coerceIn(0f, 1f))
+    val fg = cs.onSurface
+    // isi bilah idle duduk di atas inset navigasi; di kartu menu inset itu sudah ada di bawah kartu (bp)
+    val idleNav by animateDpAsState(if (s == 0) nav else 0.dp, m.spatial(2), label = "inav")
     val nSel = (ed.sel as? MultiSel)?.ids?.size ?: 0
     // Tinggi slot dock TETAP setinggi kapsul Add (+ tambahan hanya saat menu Add terbuka). Bilah alat tidak lagi memendekkan slot,
     // jadi preview tidak ikut membesar / bergetar saat kapsul berubah jadi bilah.
@@ -2892,28 +2913,6 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
             MorphPart(sch, "dock", false, Modifier.weight(1f).fillMaxHeight(), bg = { capBg }, radius = rad) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(rad)).morphBg({ capBg }, rad, MorphRole(sch, "dock", false)), Alignment.BottomCenter) {
                 CompositionLocalProvider(LocalContentColor provides fg) {
-                    // isi 1: menu / pil Add (memudar saat capsule melebar)
-                    if (g01 < .6f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(0f, .4f, grow.coerceIn(0f, 1f)) }, Alignment.BottomCenter) {
-                        Column(Modifier.fillMaxWidth()) {
-                            val on = ed.menu
-                            // 2 kolom: isi menu bertambah (Audio, Record voice) tanpa menambah tinggi pil. Tinggi tetap 3 baris + tombol Add.
-                            Row(Modifier.fillMaxWidth()) {
-                                DockItem(on, 0, Icons.Rounded.Movie, "Media", Modifier.weight(1f), 18.dp) { ed.menu = false; onMedia() }
-                                DockItem(on, 1, AIcons.Library, "Audio", Modifier.weight(1f), 18.dp) { ed.menu = false; onAudio() }
-                            }
-                            Row(Modifier.fillMaxWidth()) {
-                                DockItem(on, 2, Icons.Rounded.Title, "Text", Modifier.weight(1f), 18.dp) { ed.menu = false; ed.addText() }
-                                DockItem(on, 3, Icons.Rounded.Category, "Shape", Modifier.weight(1f), 18.dp) { ed.menu = false; ed.addShape() }
-                            }
-                            DockItem(on, 4, AIcons.Mic, "Record voice", Modifier.fillMaxWidth(), 22.dp, accent = true) { ed.menu = false; onRecord() }
-                            val rot by animateFloatAsState(if (on) 135f else 0f, m.bounce(2), label = "rot")
-                            MorphSurface({ ed.menu = !ed.menu; hap.tick() }, Modifier.fillMaxWidth().height(DOCK_H), rest = 0.dp, pressed = 0.dp, scale = 1f) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Ic(Icons.Rounded.Add, Modifier.graphicsLayer { rotationZ = rot }, size = 28.dp); Text("Add", fontWeight = FontWeight(750), fontSize = 17.sp)
-                                }
-                            }
-                        }
-                    }
                     // isi 2: alat klip (muncul saat capsule sudah hampir selesai melebar)
                     if (g01 > .05f) Box(Modifier.fillMaxSize().graphicsLayer {
                         val q = sstep(.3f, .85f, grow.coerceIn(0f, 1f)); alpha = q; scaleX = .9f + .1f * q; scaleY = .9f + .1f * q
@@ -2966,6 +2965,13 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
                                     if (isVid) DockTool(Icons.Rounded.AcUnit, "Freeze", enabled = ed.canFreeze) { ed.freeze() }
                                     if (isVid || isAud) DockTool(Icons.Rounded.FastRewind, if (sc?.isReversed == true) "Forward" else "Reverse") { ed.selClip?.let { ed.toggleReverse(it.id) } }
+                                }
+                                0 -> ToolRow {
+                                    DockTool(Icons.Rounded.Movie, "Media") { ed.menu = false; onMedia() }
+                                    DockTool(AIcons.Library, "Audio") { ed.menu = false; onAudio() }
+                                    DockTool(Icons.Rounded.Title, "Text") { ed.menu = false; ed.addText() }
+                                    DockTool(Icons.Rounded.Category, "Shape") { ed.menu = false; ed.addShape() }
+                                    DockTool(AIcons.Mic, "Record") { ed.menu = false; onRecord() }
                                 }
                                 6 -> RecBar(ed)
                                 4 -> ToolRow {

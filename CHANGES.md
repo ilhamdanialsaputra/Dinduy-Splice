@@ -1,4 +1,16 @@
 
+# Revisi 2: tanpa Add, mute di baris audio, celah antar baris
+
+- **Tanpa "Add"**: dock idle langsung bilah berisi alat tambah (Media, Audio, Text, Shape, Record), bisa digeser. Menu / pil Add dihapus.
+- **Baris audio**: tombol mata diganti speaker (mute / unmute semua klip audio di baris itu).
+- **Celah antar baris**: garis tipis 2dp warna latar di antara baris pada wilayah klip.
+
+# Revisi: kepala baris, Add jadi bilah, sudut klip
+
+- **Kepala baris** (hamburger + mata) tidak lagi fixed: duduk di ruang kosong sebelum waktu 0 dan ikut tergulir bersama timeline. Bug "hamburger tidak bisa digeser" = area sentuhnya tidak ikut pindah (posisi diatur lewat `layout`, bukan `offset`); sekarang memakai `offset`.
+- **Add** sekarang bilah penuh selebar layar (warna latar), sama seperti bilah alat. Ketuk Add = bilah morph jadi kartu menu; tutup / pilih klip = morph kembali ke bilah (lebar, tinggi, sudut, warna).
+- **Sudut klip** sedikit lebih tajam: normal 16 -> 12dp, terpilih 12 -> 9dp, diangkat 24 -> 20dp. Jalur drop 18 -> 14dp.
+
 # Dock, kepala baris timeline, preview halus
 
 - **Dock**: tinggi slot dock sekarang TETAP setinggi kapsul Add. Saat kapsul berubah jadi bilah alat, preview tidak lagi membesar / bergetar (sebelumnya slot memendek 14dp + inset nav, dan pegas h / padding menggoyang tinggi slot tiap frame). Menu Add yang terbuka tetap menambah tinggi seperti biasa.
