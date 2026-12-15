@@ -719,7 +719,7 @@ private suspend fun AwaitPointerEventScope.warpGesture(
                 kv.add(WKEYS[j * 2] to (off0[j * 2] + dfx * w).coerceIn(-.95, .95))
                 kv.add(WKEYS[j * 2 + 1] to (off0[j * 2 + 1] + dfy * w).coerceIn(-.95, .95))
             }
-            ed.setProps(id, kv)
+            ed.setProps(id, kv); ed.pushRender()
             PointView.loupe = if (locked) {
                 val u = (idx % wc).toFloat() / (wc - 1); val v = (idx / wc).toFloat() / (wc - 1)
                 tf.s((u + (off0[idx * 2] + dfx).toFloat() - .5f) * bw, (v + (off0[idx * 2 + 1] + dfy).toFloat() - .5f) * bh)

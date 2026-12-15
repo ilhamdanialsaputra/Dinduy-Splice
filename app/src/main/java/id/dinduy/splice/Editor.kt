@@ -484,6 +484,8 @@ class EditorState(val app: AppState, first: Project) {
     fun undo() { hist.undo()?.let { histNet--; restored(it); hap.tick() } }
     fun redo() { hist.redo()?.let { histNet++; restored(it); hap.tick() } }
     fun live(p: Project) { project = p }
+    /** Dorong proyek ke mesin GL SEKARANG (dari thread gestur): shape / mask mengikuti titik di frame yang sama dengan overlay, bukan 1+ frame kemudian lewat snapshotFlow. */
+    fun pushRender() { engine.setProject(renderProject) }
 
     /* ---------- time / playback ---------- */
     fun seekTo(v: Double) { t = v.coerceIn(0.0, dur()) }
@@ -987,7 +989,7 @@ class EditorState(val app: AppState, first: Project) {
         while (subs.isNotEmpty()) panelBack()
         stageBig = false; if (playing) pause(); menu = false; panelDragDp = null
         spec.parent = p; spec.parentLock = lockId
-        if (spec.undoKey == null) spec.undoKey = p.undoKey
+        if (spec.undoKey == null) spec.undoKey = p.undoKey ?: p   // induk + semua anaknya = satu rantai undo (pindah halaman tidak menyembunyikan / mengulang)
         if (p.undoAlways) spec.undoAlways = true
         panel = spec
     }
@@ -1575,6 +1577,24 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             }
         }
     }
+    // zoom / geser editor titik: geometri GL didorong LANGSUNG dari gestur (lihat PointView.onView), bukan lewat snapshotFlow yang baru jalan 1+ frame kemudian
+    val stagePush = rememberUpdatedState<() -> Unit>({
+        val bw = box.width.toFloat(); val bh = box.height.toFloat()
+        if (bw > 0f && bh > 0f) {
+            val gg = PointView.geo(stageGeo(ed.project, bw, bh, stagePad(dn), aw, ah), bw, bh)
+            ed.engine.setStage(gg.k, gg.cx, gg.cy, aw, ah)
+        }
+    })
+    DisposableEffect(ed) { PointView.onView = { stagePush.value() }; onDispose { PointView.onView = null } }
+    // overlay titik muncul dengan fade (bukan tiba-tiba) saat masuk mode edit titik / mask / warp
+    val fxIn = remember { Animatable(0f) }
+    val fxOn = ed.fxId != null
+    LaunchedEffect(fxOn) { if (fxOn) fxIn.animateTo(1f, tween(300, easing = CubicBezierEasing(.2f, 0f, 0f, 1f))) else fxIn.snapTo(0f) }
+    // label zoom hanya berubah tiap 0,1x: StageView tidak direkomposisi tiap frame cubitan
+    val zoomedIn by remember { derivedStateOf { PointView.zoom > 1.01f } }
+    val zoomTxt by remember { derivedStateOf { "${(PointView.zoom * 10).roundToInt() / 10f}x · Fit" } }
+    // cache layer hasil renderFrame: selama proyek + waktu sama (zoom / geser / animasi tinggi sheet) tidak dihitung ulang tiap frame gambar
+    val layerCache = remember { arrayOfNulls<Any>(3) }
     val hostCtx = androidx.compose.ui.platform.LocalContext.current
     DisposableEffect(ed) {
         val lc = findComponentActivity(hostCtx)?.lifecycle
@@ -1613,7 +1633,9 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val t = if (needScene) ed.t else 0.0
             val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
             val g = PointView.geo(stageGeo(p, vw0, vh0, stagePad(density), aw, ah), vw0, vh0); val k = g.k
-            val layers: List<Layer> = if (needScene) renderFrame(p, t) else emptyList()
+            val layers: List<Layer> = if (!needScene) emptyList()
+            else if (!ed.glFailed && ed.cropId == null && layerCache[0] === p && layerCache[1] == t) (layerCache[2] as List<Layer>)
+            else renderFrame(p, t).also { layerCache[0] = p; layerCache[1] = t; layerCache[2] = it }
             val cropLayer = ed.cropId?.let { cid -> layers.firstOrNull { it.c.id == cid } }
             val cropCp = cropLayer?.cp
             // mode crop: media yang di-crop digambar UTUH (fallback CPU); overlay menggelapkan bagian di luar bingkai
@@ -1633,7 +1655,10 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val fxLayer = ed.fxId?.let { fid -> layers.firstOrNull { it.c.id == fid } }
             if (fxLayer != null) {
                 val (fbw, fbh) = painter.boxOf(fxLayer, W, H)
+                val fa = fxIn.value.coerceIn(0f, 1f)
+                if (fa < .995f) drawIntoCanvas { it.saveLayer(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height), androidx.compose.ui.graphics.Paint().apply { alpha = fa }) }
                 drawFxOverlay(ed, fxLayer, fbw, fbh, g, primary, tertiary)
+                if (fa < .995f) drawIntoCanvas { it.restore() }
             } else if (cropLayer != null) {
                 val (cbw, cbh) = painter.boxOf(cropLayer, W, H)
                 drawCropOverlay(cropLayer, cbw, cbh, g, cropCp, ed.cropActive, ed.cropSnap, primary, tertiary)
@@ -1691,10 +1716,10 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             }
         }
         }
-        if (ed.fxId != null && PointView.zoom > 1.01f) {
+        if (ed.fxId != null && zoomedIn) {
             Box(Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
                 .pointerInput(ed) { detectTapGestures { PointView.reset(); ed.hap.click() } }.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text("${(PointView.zoom * 10).roundToInt() / 10f}x · Fit", fontSize = 13.sp, fontWeight = FontWeight(750), color = c.onSurface)
+                Text(zoomTxt, fontSize = 13.sp, fontWeight = FontWeight(750), color = c.onSurface)
             }
         }
         val isoA by animateFloatAsState(if (ed.scope.isNotEmpty()) 1f else 0f, LocalMotion.current.bounce(2), label = "isoA")
@@ -3118,6 +3143,10 @@ private fun dockToolBg(cs: androidx.compose.material3.ColorScheme): Color = cs.s
 /** Jarak kiri-kanan bilah alat penuh (Transform tidak menempel tepi layar). */
 private val DOCK_SIDE = 14.dp
 
+/** Tinggi tombol alat di dock dan jarak atasnya. Tombol dirapatkan ke ATAS bilah (bukan di tengah), jadi ikon + label naik ~5dp; tinggi bilah (DOCK_H) tidak berubah. */
+private val DOCK_TOOL_H = 50.dp
+private val DOCK_TOOL_TOP = 2.dp
+
 /** Lebar satu alat di bilah: bilah penuh = lebar layar / 4 supaya 4 alat tampil dengan jarak sama. */
 private val LocalDockToolW = androidx.compose.runtime.compositionLocalOf { 62.dp }
 
@@ -3133,7 +3162,7 @@ private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
     val ctr = LocalDockIdx.current; val idx = remember { ctr?.let { val i = it[0]; it[0] = i + 1; i } ?: 0 }
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(30L + minOf(idx, 9) * 32L); enter.animateTo(1f, spring(.52f, 360f)) }
-    MorphSurface({ DockPress.key = label; onClick(); if (!DockPress.panelOpen()) DockPress.key = null }, Modifier.size(LocalDockToolW.current, 54.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }
+    MorphSurface({ DockPress.key = label; onClick(); if (!DockPress.panelOpen()) DockPress.key = null }, Modifier.size(LocalDockToolW.current, DOCK_TOOL_H).graphicsLayer { alpha = if (enabled) 1f else .38f }
         .graphicsLayer { val e = enter.value; translationY = (1f - e) * 26.dp.toPx(); val k = .5f + .5f * e; scaleX = k; scaleY = k; alpha = (e * 3f).coerceIn(0f, 1f) }, rest = 27.dp, pressed = 14.dp, scale = .9f, enabled = enabled,
         color = Color.Transparent) {   // `danger` tidak lagi mengubah tampilan: Delete tampil seperti alat lain (tanpa latar / warna merah)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -3172,7 +3201,7 @@ private fun ToolRow(even: Boolean = true, tools: @Composable RowScope.() -> Unit
         // even = bilah penuh: tanpa padding / jarak tambahan, tiap alat selebar layar / 4, isi di atas inset navigasi
         val idxCtr = remember { IntArray(1) }
         CompositionLocalProvider(LocalDockToolW provides (if (even) (LocalConfiguration.current.screenWidthDp.dp - DOCK_SIDE * 2) / 4 else 62.dp), LocalDockIdx provides idxCtr) {
-            Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = if (even) DOCK_SIDE else 6.dp).padding(bottom = if (even) navBottom() else 0.dp), Arrangement.spacedBy(if (even) 0.dp else 2.dp), Alignment.CenterVertically, content = tools)
+            Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = if (even) DOCK_SIDE else 6.dp).padding(top = if (even) DOCK_TOOL_TOP else 0.dp, bottom = if (even) navBottom() else 0.dp), Arrangement.spacedBy(if (even) 0.dp else 2.dp), if (even) Alignment.Top else Alignment.CenterVertically, content = tools)
         }
         val bgc = dockToolBg(cs)
         Box(Modifier.align(Alignment.CenterStart).width(22.dp).fillMaxHeight().graphicsLayer { alpha = fadeL }.background(Brush.horizontalGradient(listOf(bgc, Color.Transparent))))
@@ -3331,7 +3360,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             // induk <-> anak yang tingginya beda: tinggi sheet MELUNCUR dengan pegas (bukan loncat). Selama sheet masih membuka / menutup nilainya langsung dipasang.
             val settled by remember { derivedStateOf { reveal.value >= .98f } }
             val mainA = remember { Animatable(mainDpT) }
-            LaunchedEffect(mainDpT, settled) { if (settled && ed.panel != null && mainDpT > 0f) mainA.animateTo(mainDpT, if (spec?.compact == true) spring<Float>(.92f, 360f, .005f) else spring<Float>(.9f, 460f, .01f)) else mainA.snapTo(mainDpT) }
+            LaunchedEffect(mainDpT, settled) { if (settled && ed.panel != null && mainDpT > 0f) mainA.animateTo(mainDpT, if (spec?.compact == true) spring<Float>(1f, 380f, .005f) else spring<Float>(.9f, 460f, .01f)) else mainA.snapTo(mainDpT) }
             val mainBase = if (!settled || spec == null) mainDpT else mainA.value
             // pegangan: sheet alat (spec.dp) bisa menggepeng (header memadat, lihat SheetDims.COMPACT_SAVE) dan memanjang; sheet lain hanya memanjang
             val fullLim = H.value - topH.value - 88f
@@ -3499,7 +3528,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             prevSp = shownSp; shownSp = spec; pc.snapTo(0f)
                             // halaman tujuan langsung bisa disentuh begitu morph hampir sampai (97%); ekor pegas jalan sendiri tanpa menahan apa pun
                             kotlinx.coroutines.coroutineScope {
-                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else if (soft) spring<Float>(.92f, 360f, .005f) else spring<Float>(.88f, 430f, .01f)) }
+                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else if (soft) spring<Float>(1f, 380f, .005f) else spring<Float>(.88f, 430f, .01f)) }
                                 snapshotFlow { pc.value }.first { it >= .97f }
                                 prevSp = null
                             }
@@ -3655,8 +3684,9 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
     val base = remember(key) { ed.histNet }
     var undone by remember(key) { mutableStateOf(false) }
     // histAlways (sheet titik): juga di sheet induk, dan [key] = awal rantai sheet, jadi pindah halaman (Points -> More -> kembali) tidak menyembunyikan undo
-    val showUndo = (solo || histAlways) && ed.histNet > base && ed.canUndo
-    val showRedo = (solo || histAlways) && undone && ed.canRedo
+    // undo / redo kini ada di SEMUA sheet (induk maupun anak): sebelumnya sheet induk (Transform, Shape, Mask, ...) menyembunyikannya
+    val showUndo = ed.histNet > base && ed.canUndo
+    val showRedo = undone && ed.canRedo
     val sc = s.coerceIn(0f, 1f)
     Row(Modifier.fillMaxWidth().padding(start = (16f - 6f * sc).dp, end = (16f - 4f * sc).dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -3669,10 +3699,10 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.zIndex(2f), verticalAlignment = Alignment.CenterVertically) {
             UndoSlot(showUndo, Icons.AutoMirrored.Rounded.Undo) { undone = true; ed.undo() }
             UndoSlot(showRedo, Icons.AutoMirrored.Rounded.Redo) { ed.redo() }
-            MorphPart(sch, "done", true, Modifier.melar().shrinkW { 1f - s }) {
+            MorphPart(sch, "done", true, (if (solo) Modifier else Modifier.melar()).shrinkW { 1f - s }) {
                 Box(Modifier.graphicsLayer { val q = s.coerceIn(0f, 1f); alpha = 1f - sstep(0f, .6f, q); val k = 1f - .2f * q; scaleX = k; scaleY = k }
                     .height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(remember { MutableInteractionSource() }, null, enabled = !solo) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
                     Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
@@ -3697,7 +3727,14 @@ internal fun UndoSlot(show: Boolean, icon: androidx.compose.ui.graphics.vector.I
     val k by animateFloatAsState(if (show) 1f else 0f, spring(.65f, 520f), label = "undo-slot")
     Box(Modifier.width(42.dp * k.coerceAtLeast(0f)).height(42.dp), Alignment.Center) {
         Box(Modifier.requiredSize(42.dp).graphicsLayer { scaleX = k; scaleY = k; alpha = k.coerceIn(0f, 1f) }, Alignment.Center) {
-            if (k > .02f) GhostBtn(icon, show, onClick)
+            if (k > .02f) {
+                val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+                var pr by remember { mutableStateOf(false) }
+                Box(Modifier.size(sdp(42f)).clip(CircleShape).background(if (pr) cs.surfaceContainerHighest else Color.Transparent)
+                    .tapDown(show, { pr = it }) { hap.tick(); onClick() }, Alignment.Center) {
+                    Ic(icon, tint = if (show) cs.onSurface else cs.outline.copy(alpha = .6f), size = sicon(22f))
+                }
+            }
         }
     }
 }

@@ -1,3 +1,20 @@
+# Tombol undo / redo bilah sheet: sentuhan dipastikan masuk
+
+Belum dikompilasi: kirim log `e:` bila build gagal. File: `Editor.kt`.
+
+- Tombol undo / redo di bilah bawah sheet (`UndoSlot`) kini memakai `tapDown` (aksi jalan saat jari turun, area sentuh tetap), bukan `clickable` (butuh jari turun + angkat di area yang sama).
+- Sisi kanan bilah diberi `zIndex(2f)`, dan tombol Selesai yang lebarnya 0 di sheet anak tidak lagi memasang `melar()` (node lebar 0 dengan pointerInput bisa mendapat area sentuh minimum 48dp yang menimpa tombol di sebelahnya).
+- Penyebab pasti belum terbukti dari membaca kode; ini penguatan. Bila masih tidak bisa dipencet, cek apakah ada efek tekan (lingkaran abu) saat dipencet.
+
+# Dock naik, undo / redo di semua sheet, zoom edit titik sinkron, transisi ke sheet titik
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`, `PointZoom.kt`, `PenEdit.kt`, `FxUI.kt`.
+
+- **Dock**: ikon + label tiap alat naik ~5dp (tombol kini menempel ke atas bilah, tinggi 50dp, jarak atas 2dp). Tinggi bilah dock (`DOCK_H`) tidak berubah. Konstanta: `DOCK_TOOL_H`, `DOCK_TOOL_TOP`.
+- **Undo / redo**: sebelumnya hanya tampil di sheet anak / sheet titik, jadi di Transform, Shape, Mask, dll. tombolnya tidak ada. Sekarang tampil di SEMUA sheet (setelah ada perubahan; redo setelah undo). Induk + semua anaknya satu rantai undo (`openChild` mewariskan `undoKey` induk).
+- **Zoom / geser edit titik**: penyebab lag = overlay titik / garis membaca `PointView.zoom/pan` langsung saat menggambar, sedangkan geometri GL baru dikirim lewat `snapshotFlow` (1+ frame kemudian). Sekarang `PointView.onView` mendorong `setStage` ke mesin SAAT gestur. Saat menyeret titik, `ed.pushRender()` mendorong proyek ke mesin saat itu juga. `renderFrame()` di-cache selama proyek + waktu sama (sebelumnya dihitung ulang tiap frame gambar selama mode titik aktif, termasuk saat sheet beranimasi). Label zoom tidak lagi merekomposisi `StageView` tiap frame.
+- **Transisi induk -> sheet titik**: overlay titik / garis muncul dengan fade 300 ms (sebelumnya langsung muncul), pegas tinggi sheet + halaman titik dibuat kritis (damping 1.0, tanpa ekor goyang), dan `renderFrame()` yang di-cache mengurangi kerja per frame selama sheet bergerak.
+
 
 # Revisi 3: trim kepala klip belakang + magnet drag
 

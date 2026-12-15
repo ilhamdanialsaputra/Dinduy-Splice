@@ -217,7 +217,7 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
                     list[idx] = n0.copy(x = (n0.x + ax).coerceIn(-.75, .75), y = (n0.y + ay).coerceIn(-.75, .75))
                 }
             }
-            host.set(list)
+            host.set(list); ed.pushRender()
             PointView.loupe = if (mode == 5) list[idx].let { scr(it.x, it.y) } else anchor + (ch.position - first.position)
         }
     } finally {

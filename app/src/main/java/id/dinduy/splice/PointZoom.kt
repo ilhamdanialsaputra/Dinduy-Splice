@@ -31,16 +31,20 @@ object PointView {
     var pan by mutableStateOf(Offset.Zero)
     var loupe by mutableStateOf(Offset.Unspecified)
     var vw = 0f; var vh = 0f
+    /** Dipanggil SEKARANG (di thread gestur) tiap zoom / geser berubah: StageView mendorong geometri baru ke mesin GL saat itu juga,
+     *  jadi kanvas GL dan overlay titik / garis (yang membaca zoom + pan langsung saat menggambar) berganti di frame yang sama, tidak tertinggal. */
+    var onView: (() -> Unit)? = null
     /** alat aktif + gembok titik terpilih (lihat PointEdit.kt); hanya hidup selama satu sesi edit titik */
     var tool by mutableStateOf(PtTool.Move)
     var locked by mutableStateOf(false)
-    fun reset() { zoom = 1f; pan = Offset.Zero; loupe = Offset.Unspecified }
+    fun reset() { zoom = 1f; pan = Offset.Zero; loupe = Offset.Unspecified; onView?.invoke() }
     /** sesi edit titik baru / berakhir: tampilan, alat, dan gembok kembali ke awal */
     fun newSession() { reset(); tool = PtTool.Move; locked = false }
     /** geser tampilan sebesar [d] px (hanya bermakna saat zoom > 1) */
     fun panBy(d: Offset) {
         val mx = vw / 2 * (zoom - 1f); val my = vh / 2 * (zoom - 1f)
         pan = Offset((pan.x + d.x).coerceIn(-mx, mx), (pan.y + d.y).coerceIn(-my, my))
+        onView?.invoke()
     }
     /** hanya tampilan yang berubah, proyek tidak disentuh */
     fun geo(g: StageGeo, w: Float, h: Float): StageGeo {
@@ -67,6 +71,7 @@ internal suspend fun AwaitPointerEventScope.pointZoom() {
             val n = mid - c - (prevMid - c - PointView.pan) * (z / z0)
             val mx = c.x * (z - 1f); val my = c.y * (z - 1f)
             PointView.zoom = z; PointView.pan = Offset(n.x.coerceIn(-mx, mx), n.y.coerceIn(-my, my))
+            PointView.onView?.invoke()
         }
         prevMid = mid; prevD = d
     }
