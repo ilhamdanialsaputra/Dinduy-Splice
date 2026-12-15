@@ -350,6 +350,24 @@ fun Modifier.pageBody(): Modifier { val r = LocalPage.current ?: return this; re
     }
 } }
 
+/** Baris ke-[i] dari badan halaman: tumbuh BERGILIRAN dari bawah saat halaman datang (pegas, sedikit melewati 1), diserap ke atas saat pergi. */
+@Composable
+fun Modifier.pageStagger(i: Int = 0): Modifier {
+    val r = LocalPage.current ?: return this
+    return graphicsLayer {
+        val p = r.ch.p()
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
+        if (r.isB) {
+            val d = .04f + .09f * i.coerceAtMost(5); val u = ((p - d) / (1f - d)).coerceIn(0f, 1.12f)
+            alpha = sstep(0f, .45f, u.coerceAtMost(1f)); translationY = (1f - u.coerceAtMost(1f)) * 24f * density
+            val k = .9f + .1f * u; scaleX = k; scaleY = k
+        } else {
+            val q = sstep(0f, .38f, p); alpha = 1f - q; translationY = -q * 8f * density
+            val k = 1f - .06f * q; scaleX = k; scaleY = k
+        }
+    }
+}
+
 /** Judul bertukar di tempat: lama naik & mengecil sambil memudar, baru naik dari bawah dan tumbuh (pegas), tanpa jeda kosong di antaranya. */
 @Composable
 fun Modifier.pageTitle(): Modifier {

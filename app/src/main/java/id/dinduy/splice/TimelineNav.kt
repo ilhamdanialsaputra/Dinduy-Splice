@@ -107,21 +107,19 @@ object TimelineNav {
 
 /**
  * Panel tombol: dua kapsul kecil di ujung kiri dan kanan ruler. Hanya menggambar; sentuhannya ditangani timelineInput
- * (HitKind.Nav), supaya satu pipeline gestur dan geser dari area ini tetap jadi scrub. Meredup saat scrub / play
- * supaya angka waktu dan penanda di ruler tetap terbaca.
+ * (HitKind.Nav), supaya satu pipeline gestur dan geser dari area ini tetap jadi scrub. Selalu pekat (tidak meredup saat scrub / play).
  */
 @Composable
 internal fun NavPad(ed: EditorState, nd: NavData, bg: Color) {
     val cs = MaterialTheme.colorScheme
     val selNav by remember(nd) { derivedStateOf { ed.navSel(nd) } }
     val mask by remember(nd) { derivedStateOf { TimelineNav.mask(nd, selNav, ed.tc) } }
-    val calm by animateFloatAsState(if (ed.scrubbing || ed.playing) .4f else 1f, tween(160), label = "navA")
     val on = cs.onSurface; val hot = cs.primary
     Canvas(Modifier.fillMaxWidth().height(30.dp)) {
         val w = size.width
         if (w < NAV_MIN_W_DP.dp.toPx()) return@Canvas
         val edge = NAV_EDGE_DP.dp.toPx(); val seg = NAV_SEG_DP.dp.toPx(); val r = NAV_DISC_DP.dp.toPx() / 2f
-        val m = mask; val press = ed.navPress; val a = calm
+        val m = mask; val press = ed.navPress; val a = 1f   // selalu pekat: tidak meredup saat play / scrub
         for (si in 0..1) {
             val idx = if (si == 0) 1 else 2
             val cx = if (si == 0) edge + seg / 2f else w - edge - seg / 2f; val cy = size.height / 2f
@@ -129,7 +127,7 @@ internal fun NavPad(ed: EditorState, nd: NavData, bg: Color) {
             val pr = press == idx && en
             // lingkaran pekat (menutup ruler di bawahnya) + isi tonal; ditekan = sedikit membesar + tint primary
             val rr = if (pr) r * 1.08f else r
-            drawCircle(bg.copy(alpha = .96f * a), rr, Offset(cx, cy))
+            drawCircle(bg, rr, Offset(cx, cy))
             drawCircle((if (pr) hot else on).copy(alpha = (if (pr) .30f else .12f) * a), rr, Offset(cx, cy))
             navSkip(cx, cy, if (si == 0) -1f else 1f, (if (pr) hot else on).copy(alpha = (if (en) .92f else .26f) * a))
         }

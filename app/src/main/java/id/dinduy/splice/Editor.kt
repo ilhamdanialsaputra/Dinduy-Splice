@@ -140,6 +140,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1228,7 +1229,7 @@ class EditorState(val app: AppState, first: Project) {
             }
             HitKind.Kd -> { if (!multiActive) sel = ClipSel(h.clip!!.id); animC(h.clip!!.start + h.kfT) }
             HitKind.Open -> enter(h.clip!!.id)
-            HitKind.Join -> { sel = JoinSel(h.clip!!.id); hap.click() }
+            HitKind.Join -> { hap.click(); openTransition(this, h.clip!!.id) }   // langsung sheet transisi (tanpa kapsul dock)
             HitKind.Clip, HitKind.Handle -> {
                 if (multiActive) toggleSel(itemFor(h.clip!!.id)) else {
                     val hc = h.clip!!; val now = SystemClock.uptimeMillis()
@@ -2332,15 +2333,19 @@ private fun Modifier.rowH(): Modifier = this.layout { m, c ->
     layout(p.width, h) { p.place(0, 0) }
 }
 
-/** Satu klip di timeline: posisi (waktu & baris) beranimasi pegas, kecuali saat di-trim / baru dilepas dari drag. */
+internal fun rowDragShift(from: Int, to: Int, ti: Int): Float = if (from < to && ti > from && ti <= to) -1f else if (from > to && ti >= to && ti < from) 1f else 0f
+
 @Composable
 private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boolean, member: Boolean) {
     val c = r.c; val ti = r.ti
     // celah pratinjau NewRow: baris di bawah titik sisip bergeser satu baris (pegas); klip yang sedang diseret tidak ikut bergeser
     val shift by remember(c.id, ti) { derivedStateOf { if (ed.drag?.id == c.id) 0f else ed.rowShift(ti) } }
-    val rowT = ti + shift
+    // drag baris lewat gagang: baris yang dipegang mengikuti jari (tanpa pegas), baris lain bergeser satu slot dengan pegas
+    val rd = ed.rowDrag; val rhPx = with(LocalDensity.current) { RH.toPx() }
+    val myRow = rd != null && rd.from == ti
+    val rowT = ti + shift + (if (rd == null) 0f else if (myRow) rd.dy / rhPx else rowDragShift(rd.from, rd.to, ti))
     val xs = remember { Animatable(c.start.toFloat()) }; val rs = remember { Animatable(rowT) }
-    val snapNow = ed.trimming != null || ed.settle?.id == c.id
+    val snapNow = ed.trimming != null || ed.settle?.id == c.id || myRow
     LaunchedEffect(c.start, rowT) {
         if (snapNow) { xs.snapTo(c.start.toFloat()); rs.snapTo(rowT) }
         else {
@@ -2348,12 +2353,14 @@ private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boole
             rs.animateTo(rowT, spring<Float>(.82f, 420f))
         }
     }
-    val raised by remember(c.id) { derivedStateOf { ed.drag?.id == c.id || ed.settle?.id == c.id } }
+    val raisedD by remember(c.id) { derivedStateOf { ed.drag?.id == c.id || ed.settle?.id == c.id } }; val raised = raisedD || myRow
     val prev = r.tr.clips.getOrNull(r.ci - 1); val next = r.tr.clips.getOrNull(r.ci + 1)
     val ct = c.trans; val nt = next?.trans
     val inD = if (prev != null && ct != null && ct.type != "none" && adj(prev, c)) ct.dur else 0.0
     val outD = if (next != null && nt != null && nt.type != "none" && adj(c, next)) nt.dur else 0.0
-    Box(Modifier.zIndex(if (raised) 1f else 0f).offset { IntOffset((xs.value * ed.pps * density).roundToInt(), ((RT.value + rs.value * RH.value) * density - ed.sy).roundToInt()) }) {
+    val rowLift by animateFloatAsState(if (myRow) 1f else 0f, spring(.55f, 520f), label = "rlift")
+    Box(Modifier.zIndex(if (raised || rowLift > .02f) 1f else 0f).offset { IntOffset((xs.value * ed.pps * density).roundToInt(), ((RT.value + rs.value * RH.value) * density - ed.sy).roundToInt()) }
+        .graphicsLayer { scaleY = 1f + .12f * rowLift }) {
         ClipView(ed, c, selected, c.id in ed.missing, inD, outD, member)
     }
     if (prev != null && adj(prev, c)) JoinChip(ed, c, selJoin, { xs.value }, { rs.value })
@@ -2442,36 +2449,70 @@ private fun GutterRow(ed: EditorState, ti: Int, tr: Track) {
     val tiNow by rememberUpdatedState(ti)
     val isAudio = tr.clips.isNotEmpty() && tr.clips.all { it.isAudioOnly }
     val allHidden = if (isAudio) tr.clips.all { it.au.mute } else tr.clips.isNotEmpty() && tr.clips.all { it.hidden }
-    val dragging = ed.rowDrag?.from == ti
+    val rd = ed.rowDrag; val rhPx = with(LocalDensity.current) { RH.toPx() }
+    val dragging = rd != null && rd.from == ti
+    val rowT = ti + (if (rd == null) 0f else if (dragging) rd.dy / rhPx else rowDragShift(rd.from, rd.to, ti))
+    // baris yang dipegang menempel ke jari; baris lain & baris yang baru dilepas meluncur dengan pegas
+    val rs = remember { Animatable(rowT) }
+    LaunchedEffect(rowT, dragging) { if (dragging) rs.snapTo(rowT) else rs.animateTo(rowT, spring<Float>(.82f, 420f)) }
+    val lift by animateFloatAsState(if (dragging) 1f else 0f, spring(.55f, 520f), label = "glift")
     val ink = cs.onSurfaceVariant
-    // offset DULU (menggeser node-nya sendiri, supaya area sentuh ikut pindah), baru layout yang mengatur tinggi baris
-    Row(Modifier.zIndex(if (dragging) 2f else 0f)
-        .offset { IntOffset(0, ((RT.value - RULER_H.value + ti * RH.value) * density - ed.sy + (if (dragging) (ed.rowDrag?.dy ?: 0f) else 0f)).roundToInt()) }
+    Row(Modifier.zIndex(if (dragging || lift > .02f) 2f else 0f)
+        .offset { IntOffset(0, ((RT.value - RULER_H.value + rs.value * RH.value) * density - ed.sy).roundToInt()) }
         .layout { mea, c -> val h = CH.roundToPx(); val p = mea.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, h)); layout(c.maxWidth, h) { p.place(0, 0) } }
-        .graphicsLayer { if (dragging) { scaleX = 1.06f; scaleY = 1.06f } },
+        .graphicsLayer { val k = 1f + .12f * lift; scaleY = k },   // sama dengan pelat baris (RowLift): satu kesatuan
         verticalAlignment = Alignment.CenterVertically) {
-        // gagang: geser vertikal = pindah baris
-        Box(Modifier.padding(start = 8.dp).size(48.dp).pointerInput(Unit) {
-            detectDragGestures(
-                onDragStart = { ed.rowDrag = EditorState.RowDrag(tiNow, tiNow, 0f); hap.tick() },
-                onDrag = { ch, d ->
-                    ch.consume()
-                    val cur = ed.rowDrag
-                    if (cur != null) {
-                        val dy = cur.dy + d.y; val rh = RH.toPx()
-                        val to = (cur.from + (dy / rh).roundToInt()).coerceIn(0, (ed.rows.size - 1).coerceAtLeast(0))
-                        if (to != cur.to) hap.tick()
-                        ed.rowDrag = EditorState.RowDrag(cur.from, to, dy)
+        // gagang: sentuh = baris langsung terangkat, geser vertikal = pindahkan baris (tanpa ambang geser, jadi terasa langsung)
+        Box(Modifier.padding(start = 4.dp).width(56.dp).fillMaxHeight().pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false); down.consume()
+                val from = tiNow; val n = ed.rows.size; val rh = RH.toPx()
+                ed.rowDrag = EditorState.RowDrag(from, from, 0f); hap.tick()
+                var dy = 0f
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) { ch.consume(); break }
+                    val d = ch.positionChange().y; ch.consume()
+                    if (d != 0f) {
+                        dy = (dy + d).coerceIn(-from * rh, (n - 1 - from).coerceAtLeast(0) * rh)
+                        val to = (from + (dy / rh).roundToInt()).coerceIn(0, (n - 1).coerceAtLeast(0))
+                        if (to != (ed.rowDrag?.to ?: from)) hap.tick()
+                        ed.rowDrag = EditorState.RowDrag(from, to, dy)
                     }
-                },
-                onDragEnd = { val r = ed.rowDrag; ed.rowDrag = null; if (r != null) ed.moveRow(r.from, r.to) },
-                onDragCancel = { ed.rowDrag = null },
-            )
-        }, Alignment.Center) { Ic(Icons.Rounded.DragHandle, tint = if (dragging) cs.onSurface else ink.copy(alpha = .75f), size = 24.dp) }
-        // mata
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { if (isAudio) ed.toggleRowMute(tiNow) else ed.toggleRowHidden(tiNow) }, Alignment.Center) {
-            Ic(if (isAudio) (if (allHidden) AIcons.VolOff else AIcons.VolUp) else if (allHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, tint = if (allHidden) ink.copy(alpha = .45f) else ink.copy(alpha = .75f), size = 24.dp)
+                }
+                val r = ed.rowDrag; ed.rowDrag = null; if (r != null) ed.moveRow(r.from, r.to)
+            }
+        }, Alignment.Center) { Ic(Icons.Rounded.DragHandle, tint = androidx.compose.ui.graphics.lerp(ink.copy(alpha = .75f), cs.onSurface, lift.coerceIn(0f, 1f)), size = 24.dp) }
+        // mata: menekan = menciut pegas, ganti ikon = mekar pegas
+        val eyeSrc = remember { MutableInteractionSource() }; val eyePr by eyeSrc.collectIsPressedAsState()
+        val es by animateFloatAsState(if (eyePr) .78f else 1f, spring(.5f, 700f), label = "eye")
+        Box(Modifier.size(48.dp).graphicsLayer { scaleX = es; scaleY = es }.clip(RoundedCornerShape(24.dp)).clickable(eyeSrc, null) { hap.click(); if (isAudio) ed.toggleRowMute(tiNow) else ed.toggleRowHidden(tiNow) }, Alignment.Center) {
+            AnimatedContent(allHidden, transitionSpec = {
+                androidx.compose.animation.scaleIn(spring(.5f, 520f), .3f) togetherWith androidx.compose.animation.scaleOut(tween(100), .3f)
+            }, label = "eyeIc") { hid ->
+                Ic(if (isAudio) (if (hid) AIcons.VolOff else AIcons.VolUp) else if (hid) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, tint = if (hid) ink.copy(alpha = .45f) else ink.copy(alpha = .75f), size = 24.dp)
+            }
         }
+    }
+}
+
+/** Pelat baris yang terangkat saat gagang diseret: satu kesatuan dengan klip & kepala baris (latar baris ikut naik, sedikit lebih tinggi, berelevasi). */
+@Composable
+private fun RowLift(ed: EditorState, wDp: Dp) {
+    val cs = MaterialTheme.colorScheme
+    val rd = ed.rowDrag; val rhPx = with(LocalDensity.current) { RH.toPx() }
+    val lift = remember { Animatable(0f) }; val pos = remember { Animatable(0f) }; val lastTo = remember { IntArray(1) }
+    if (rd != null) lastTo[0] = rd.to
+    LaunchedEffect(rd != null) { lift.animateTo(if (rd != null) 1f else 0f, spring(.55f, 520f)) }
+    LaunchedEffect(rd?.from, rd?.dy) { if (rd != null) pos.snapTo(rd.from + rd.dy / rhPx) else pos.animateTo(lastTo[0].toFloat(), spring(.82f, 420f)) }
+    val lv = lift.value
+    if (lv > .005f || rd != null) {
+        val plate = androidx.compose.ui.graphics.lerp(clipAreaBg(cs), cs.surfaceContainerHighest, lv.coerceIn(0f, 1f))
+        Box(Modifier.offset { IntOffset(0, ((RT.value + pos.value * RH.value) * density - ed.sy).roundToInt()) }
+            .size(wDp, CH)
+            .graphicsLayer { val k = lv.coerceIn(0f, 1.25f); scaleY = 1f + .12f * k; shadowElevation = 10.dp.toPx() * k; shape = RoundedCornerShape(14.dp); clip = false }
+            .background(plate, RoundedCornerShape(14.dp)))
     }
 }
 
@@ -2557,6 +2598,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
             }
         }
         Lanes(ed, hotTi, wDp, gapOpen)
+        RowLift(ed, wDp)
         // di dalam group: jendela group (inn..inn+dur) bertepi tegas; area di luarnya berpola garis (tanpa fade)
         val scopeG = if (ed.scope.isNotEmpty()) ed.project.groupAt(ed.scope) else null
         if (scopeG != null) {
@@ -2601,7 +2643,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         val beat = rememberBeat(ed)
         val tmHead = rememberTextMeasurer()
         val headStyle = remember { TextStyle(fontSize = 12.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
-        val cBase = cs.surfaceContainerHighest.copy(alpha = .75f); val cOnBase = cs.onSurfaceVariant
+        val cBase = androidx.compose.ui.graphics.lerp(cs.surface, cs.surfaceContainerHigh, .6f); val cOnBase = cs.onSurfaceVariant   // pekat 100%, warna mendekati latar (agak nyaru)
         Canvas(Modifier.align(Alignment.TopCenter).width(200.dp).fillMaxHeight()) {
             val b = beat().coerceIn(0f, 1f)   // pegas: 1 saat tepat di penanda / tepat melewatinya, lalu mengendap ke 0
             fun mix(x: Color, y: Color, f: Float) = androidx.compose.ui.graphics.lerp(x, y, f)
@@ -2966,7 +3008,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                         AnimatedContent(gs, transitionSpec = {
                             // ke / dari mode kurva: isi lama menciut & memudar, isi baru mekar dari tengah (capsule ikut menyempit / melebar)
                             if (initialState == 7 || targetState == 7) (fadeIn(tween(240, 90)) + androidx.compose.animation.scaleIn(tween(300, 90), .86f)) togetherWith (fadeOut(tween(110)) + androidx.compose.animation.scaleOut(tween(180), .9f))
-                            else fadeIn(tween(180, 60)) togetherWith fadeOut(tween(110))
+                            // bilah lama jatuh ke bawah & menciut cepat; alat bilah baru TUMBUH satu per satu dari bawah (lihat DockTool: pegas bertingkat)
+                            else androidx.compose.animation.EnterTransition.None togetherWith (slideOutVertically(tween(180, easing = CubicBezierEasing(.4f, 0f, 1f, 1f))) { it / 2 } + androidx.compose.animation.scaleOut(tween(180), .94f) + fadeOut(tween(120)))
                         }, label = "dk") { k ->
                             when (k) {
                                 7 -> lastCurve[0]?.let { CurveDockBar(it) }
@@ -3078,12 +3121,20 @@ private val DOCK_SIDE = 14.dp
 /** Lebar satu alat di bilah: bilah penuh = lebar layar / 4 supaya 4 alat tampil dengan jarak sama. */
 private val LocalDockToolW = androidx.compose.runtime.compositionLocalOf { 62.dp }
 
+/** penghitung urutan alat dalam satu bilah (untuk animasi masuk bertingkat); dibuat baru tiap ToolRow */
+private val LocalDockIdx = androidx.compose.runtime.compositionLocalOf<IntArray?> { null }
+
 /** Satu alat di dalam capsule: pil tonal yang memuai (morph) saat ditekan. */
 @Composable
 private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
     val me = DockPress.key == label
-    MorphSurface({ DockPress.key = label; onClick(); if (!DockPress.panelOpen()) DockPress.key = null }, Modifier.size(LocalDockToolW.current, 54.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }, rest = 27.dp, pressed = 14.dp, scale = .9f, enabled = enabled,
+    // masuk: tiap alat TUMBUH dari bawah (naik + membesar, pegas yang sedikit melewati target), bertingkat dari kiri ke kanan
+    val ctr = LocalDockIdx.current; val idx = remember { ctr?.let { val i = it[0]; it[0] = i + 1; i } ?: 0 }
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(30L + minOf(idx, 9) * 32L); enter.animateTo(1f, spring(.52f, 360f)) }
+    MorphSurface({ DockPress.key = label; onClick(); if (!DockPress.panelOpen()) DockPress.key = null }, Modifier.size(LocalDockToolW.current, 54.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }
+        .graphicsLayer { val e = enter.value; translationY = (1f - e) * 26.dp.toPx(); val k = .5f + .5f * e; scaleX = k; scaleY = k; alpha = (e * 3f).coerceIn(0f, 1f) }, rest = 27.dp, pressed = 14.dp, scale = .9f, enabled = enabled,
         color = Color.Transparent) {   // `danger` tidak lagi mengubah tampilan: Delete tampil seperti alat lain (tanpa latar / warna merah)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
             // yang dipencet: ikon -> cincin ikon terpilih, label -> judul sheet (pasangan morph)
@@ -3119,7 +3170,8 @@ private fun ToolRow(even: Boolean = true, tools: @Composable RowScope.() -> Unit
     val fadeR by animateFloatAsState(if (sc.canScrollForward) 1f else 0f, tween(160), label = "fr")
     Box(Modifier.fillMaxSize()) {
         // even = bilah penuh: tanpa padding / jarak tambahan, tiap alat selebar layar / 4, isi di atas inset navigasi
-        CompositionLocalProvider(LocalDockToolW provides (if (even) (LocalConfiguration.current.screenWidthDp.dp - DOCK_SIDE * 2) / 4 else 62.dp)) {
+        val idxCtr = remember { IntArray(1) }
+        CompositionLocalProvider(LocalDockToolW provides (if (even) (LocalConfiguration.current.screenWidthDp.dp - DOCK_SIDE * 2) / 4 else 62.dp), LocalDockIdx provides idxCtr) {
             Row(Modifier.fillMaxSize().horizontalScroll(sc).padding(horizontal = if (even) DOCK_SIDE else 6.dp).padding(bottom = if (even) navBottom() else 0.dp), Arrangement.spacedBy(if (even) 0.dp else 2.dp), Alignment.CenterVertically, content = tools)
         }
         val bgc = dockToolBg(cs)
@@ -3184,6 +3236,9 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         // rasio vertikal: preview nembus ke atas, header melayang. Progresnya pegas yang sama dengan perubahan ukuran kanvas (tanpa loncat)
         val bleeds by remember { derivedStateOf { ratioBleeds(ed.project.canvas.w, ed.project.canvas.h) } }
         val bleedT by animateFloatAsState(if (bleeds) 1f else 0f, m.bounce(3), label = "bleed")
+        // rasio 1:1: slot preview diusahakan setinggi lebarnya (timeline menyusut mulus, min 150dp) supaya kanvas penuh selebar layar tanpa celah kiri-kanan
+        val isSquare by remember { derivedStateOf { ed.project.canvas.w == ed.project.canvas.h } }
+        val sqT by animateFloatAsState(if (isSquare) 1f else 0f, m.bounce(3), label = "square")
         var stageB by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }   // kotak stage di koordinat root (untuk siluet gestur)
         val reveal = remember { Animatable(0f).apply { updateBounds(0f, 1.4f) } }
         SideEffect {
@@ -3276,7 +3331,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             // induk <-> anak yang tingginya beda: tinggi sheet MELUNCUR dengan pegas (bukan loncat). Selama sheet masih membuka / menutup nilainya langsung dipasang.
             val settled by remember { derivedStateOf { reveal.value >= .98f } }
             val mainA = remember { Animatable(mainDpT) }
-            LaunchedEffect(mainDpT, settled) { if (settled && ed.panel != null && mainDpT > 0f) mainA.animateTo(mainDpT, spring<Float>(.9f, 460f, .01f)) else mainA.snapTo(mainDpT) }
+            LaunchedEffect(mainDpT, settled) { if (settled && ed.panel != null && mainDpT > 0f) mainA.animateTo(mainDpT, if (spec?.compact == true) spring<Float>(.92f, 360f, .005f) else spring<Float>(.9f, 460f, .01f)) else mainA.snapTo(mainDpT) }
             val mainBase = if (!settled || spec == null) mainDpT else mainA.value
             // pegangan: sheet alat (spec.dp) bisa menggepeng (header memadat, lihat SheetDims.COMPACT_SAVE) dan memanjang; sheet lain hanya memanjang
             val fullLim = H.value - topH.value - 88f
@@ -3309,7 +3364,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                         val curveOpen = remember { mutableStateOf(false) }
                         val kfId = (ed.sel as? ClipSel)?.id?.takeIf { ed.clipOf(it) != null }
                         val tlBgA by animateColorAsState(cs.surface, tween(380), label = "tlbg2")   // timeline tanpa bingkai: warna latar halaman
-                        IdleStack(ed, tl0Dp, tlCDp, tlExtraDp,
+                        IdleStack(ed, tl0Dp, tlCDp, tlExtraDp, square = { sqT.coerceIn(0f, 1f) },
                             gest = { gA.value }, readout = { if (showRd) GestureReadout(ed) },
                             controls = {
                                 // kiri -> kanan: Play/Pause (morph), Keyframe, Kurva (muncul bila ada yang berubah antar keyframe) ... Undo, Redo
@@ -3439,10 +3494,12 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                     var prevSp by remember { mutableStateOf<PanelSpec?>(null) }
                     LaunchedEffect(spec) {
                         if (spec !== shownSp) {
+                            // sheet titik (compact): pegas lebih lembut & selaras dengan tinggi sheet (lihat mainA) supaya induk <-> anak mulus
+                            val soft = spec.compact || shownSp.compact
                             prevSp = shownSp; shownSp = spec; pc.snapTo(0f)
                             // halaman tujuan langsung bisa disentuh begitu morph hampir sampai (97%); ekor pegas jalan sendiri tanpa menahan apa pun
                             kotlinx.coroutines.coroutineScope {
-                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else spring<Float>(.88f, 430f, .01f)) }
+                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else if (soft) spring<Float>(.92f, 360f, .005f) else spring<Float>(.88f, 430f, .01f)) }
                                 snapshotFlow { pc.value }.first { it >= .97f }
                                 prevSp = null
                             }
@@ -3658,7 +3715,7 @@ private fun SheetPanel(ed: EditorState, spec: PanelSpec, normal: Float, full: Fl
 }
 
 /** Keputusan "preview nembus ke atas atau tidak" ada di SATU tempat ini: rasio vertikal (lebar < tinggi) = nembus, header melayang di atasnya. */
-internal fun ratioBleeds(w: Int, h: Int): Boolean = w < h
+internal fun ratioBleeds(w: Int, h: Int): Boolean = w <= h   // 1:1 ikut menembus ke atas: kanvas persegi butuh tinggi sebanyak mungkin
 
 /**
  * Header editor: hanya dua tombol ikon. Kiri = kembali, kanan = titik tiga (menu Aspect ratio / Export / Rename).

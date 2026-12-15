@@ -1,6 +1,10 @@
 package id.dinduy.splice
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.MaterialTheme
@@ -207,27 +211,45 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
         PointView.locked = !PointView.locked; ed.hap.click()
         if (PointView.locked) ptHint("lock", "Locked · drag anywhere to move it · slow = fine")
     }
-    Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val rowH = 50.dp
+    // gaya sama dengan sheet alat lain: padding 12dp, baris 50dp, kartu tonal bersudut penuh; tiap baris TUMBUH bergiliran saat halaman datang (pageStagger)
+    Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+        Row(Modifier.fillMaxWidth().height(rowH).pageStagger(0), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ops.tools.size > 1) Seg(
                 ops.tools.map { SegOpt(it, when (it) { PtTool.Move -> "Move"; PtTool.Add -> "Add"; PtTool.Delete -> "Delete" }, when (it) { PtTool.Move -> Icons.Rounded.OpenWith; PtTool.Add -> Icons.Rounded.Add; PtTool.Delete -> Icons.Rounded.Delete }) },
-                tool, { PointView.tool = it }, Modifier.weight(1f), height = 48.dp,
-            ) else Text("Drag a point to bend the image", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
-            IBtn(if (lockOn) Icons.Rounded.Lock else Icons.Rounded.LockOpen, { toggleLock() }, tonal = true, sel = lockOn, enabled = tool == PtTool.Move)
-        }
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            when (tool) {
-                PtTool.Move -> {
-                    IBtn(Icons.Rounded.ChevronLeft, { step(-1) }, tonal = true, size = 44.dp)
-                    Text(if (has) "${ops.sel + 1} / ${ops.count}" else "${ops.count} pts", Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 15.sp, fontWeight = FontWeight(700), maxLines = 1)
-                    IBtn(Icons.Rounded.ChevronRight, { step(1) }, tonal = true, size = 44.dp)
-                    val sm = ops.smooth
-                    if (sm != null && has) Chip(if (sm(ops.sel)) "Sharp" else "Smooth", { ops.setSmooth(ops.sel, !sm(ops.sel)) }, icon = Icons.Rounded.Gesture, height = 44.dp)
-                }
-                PtTool.Add -> Text(ops.addHint, Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
-                PtTool.Delete -> Text("Tap a point to remove it", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
+                tool, { PointView.tool = it }, Modifier.weight(1f), height = rowH,
+            ) else Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainer), Alignment.Center) {
+                Text("Drag a point to bend the image", fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
             }
-            if (ops.more != null) IBtn(Icons.Rounded.Tune, { ed.hap.click(); ops.more?.invoke() }, tonal = true, size = 44.dp)
+            IBtn(if (lockOn) Icons.Rounded.Lock else Icons.Rounded.LockOpen, { toggleLock() }, tonal = true, sel = lockOn, enabled = tool == PtTool.Move, size = rowH)
+        }
+        Row(Modifier.fillMaxWidth().height(rowH).pageStagger(1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // kartu navigasi titik / petunjuk alat: satu wadah tonal, isinya bergantian dengan pegas (bukan fade)
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainer)) {
+                androidx.compose.animation.AnimatedContent(tool, transitionSpec = {
+                    (androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(.7f, 520f)) { it / 2 } + androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(.7f, 520f), .9f)) togetherWith
+                        (androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(140)) { -it / 2 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100)))
+                }, label = "ptTool") { t ->
+                    Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        when (t) {
+                            PtTool.Move -> {
+                                IBtn(Icons.Rounded.ChevronLeft, { step(-1) }, size = 42.dp)
+                                Text(if (has) "${ops.sel + 1} / ${ops.count}" else "${ops.count} pts", Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
+                                IBtn(Icons.Rounded.ChevronRight, { step(1) }, size = 42.dp)
+                            }
+                            PtTool.Add -> Text(ops.addHint, Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
+                            PtTool.Delete -> Text("Tap a point to remove it", Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            val sm = ops.smooth
+            androidx.compose.animation.AnimatedVisibility(sm != null && has && tool == PtTool.Move,
+                enter = androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.spring(.8f, 480f)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(.7f, 520f), .6f),
+                exit = androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.spring(.9f, 560f)) + androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(120), .6f)) {
+                if (sm != null && ops.sel in 0 until ops.count) Chip(if (sm(ops.sel)) "Sharp" else "Smooth", { ops.setSmooth(ops.sel, !sm(ops.sel)) }, icon = Icons.Rounded.Gesture, height = rowH)
+            }
+            if (ops.more != null) IBtn(Icons.Rounded.Tune, { ed.hap.click(); ops.more?.invoke() }, tonal = true, size = rowH)
         }
     }
 }

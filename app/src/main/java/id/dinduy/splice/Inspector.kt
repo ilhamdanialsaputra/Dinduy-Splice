@@ -1466,12 +1466,29 @@ fun openTransition(ed: EditorState, id: String) {
     if (ed.playing) ed.pause(); val t0 = ed.t
     val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
     if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
-    ed.openPanel(PanelSpec(.5f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0) }, fromDock = true) { TransitionPanel(ed, id, prev.name, maxD) })
+    // langsung sheet (gaya sheet alat: header + rel ubin + slider), tanpa kapsul dock di antaranya
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0) }, fromDock = false, dp = SHEET_TOOL_DP, flat = true, morph = true) { TransitionPanel(ed, id, prev.name, maxD) })
+}
+
+/** Satu ubin transisi: ikon dalam bentuk yang membulat penuh bila terpilih (sama dengan ubin Filters). */
+@Composable
+private fun TransTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, mod: Modifier = Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+    val round = sdp(35f)
+    val r by animateDpAsState(if (pr && !selected) 12.dp else if (selected) round else 18.dp, spring(.7f, 520f), label = "tt-r")
+    val bg by animateColorAsState(if (selected) cs.primary else cs.surfaceContainerHigh, tween(220), label = "tt-b")
+    val fg = if (selected) cs.onPrimary else cs.onSurface
+    Column(mod.width(sdp(78f)).melar().clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(sdp(70f)).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg), Alignment.Center) { Ic(icon, tint = fg, size = sicon(28f)) }
+        Text(label, Modifier.padding(top = 6.dp).fillMaxWidth(), fontSize = ssp(12f), fontWeight = FontWeight(if (selected) 800 else 600),
+            color = if (selected) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
 }
 
 @Composable
 fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double) {
-    val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
+    val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val cur = c.trans?.type ?: "none"
     var restart by remember { mutableIntStateOf(0) }
     LaunchedEffect(restart) {
@@ -1483,36 +1500,54 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
             ed.seekC(min(s1, s0 + ph % len))
         }
     }
+    val items = remember { listOf("none" to "None") + TRANS }
+    val dur = c.trans?.dur ?: .8
     Column(Modifier.fillMaxSize()) {
-        PanelPageHead(ed, "Transition", "$prevName → ${c.name}")
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 24.dp + navBottom())) {
-            val items = listOf("none" to "None") + TRANS
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val cell = (maxWidth - 8.dp * 3) / 4
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items.chunked(4).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { (v, l) ->
-                                val on = cur == v
-                                val r by animateDpAsState(if (on) cell / 2 else 24.dp, m.bounce(1), label = "tr")
-                                val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainer, tween(250), label = "tb")
-                                val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(250), label = "tf")
-                                Column(Modifier.size(cell).clip(RoundedCornerShape(r)).background(bg).clickable {
-                                    hap.click()
-                                    if (v == "none") ed.modify(id) { it.copy(trans = null) } else ed.modify(id) { it.copy(trans = Trans(v, it.trans?.dur ?: min(.8, maxD))) }
-                                    restart++
-                                }, Arrangement.Center, Alignment.CenterHorizontally) {
-                                    Ic(TRANS_ICONS[v] ?: Icons.Rounded.Block, tint = fg, size = 28.dp); Spacer(Modifier.height(4.dp)); Text(l, color = fg, fontSize = 12.sp, fontWeight = FontWeight(700))
+        SheetHeader(ed, "Transition") {
+            val nm = TRANS.firstOrNull { it.first == cur }?.second
+            StatusLine(if (nm == null) "$prevName → ${c.name}" else "$nm · ${String.format(java.util.Locale.US, "%.2f", dur)}s", nm != null, false)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
+                    val sc = rememberScrollState(); val first = remember { BooleanArray(1) { true } }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val dn = LocalDensity.current.density; val vw = constraints.maxWidth.toFloat()
+                        val cellW = 78f * LocalSheetScale.current * dn; val gap = 6f * dn; val lead = 12f * dn
+                        val idx = items.indexOfFirst { it.first == cur }.coerceAtLeast(0)
+                        RegisterRailSwipe(sc)
+                        LaunchedEffect(idx, vw) {
+                            val t = (lead + idx * (cellW + gap) + cellW / 2f - vw / 2f).roundToInt().coerceAtLeast(0)
+                            if (first[0]) { first[0] = false; sc.scrollTo(t) } else sc.animateScrollTo(t, spring(1f, 320f))
+                        }
+                        Row(Modifier.horizontalScroll(sc).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items.forEach { (v, l) ->
+                                key(v) {
+                                    val pick = {
+                                        hap.click()
+                                        if (v == "none") ed.modify(id) { it.copy(trans = null) } else ed.modify(id) { it.copy(trans = Trans(v, it.trans?.dur ?: min(.8, maxD))) }
+                                        restart++
+                                    }
+                                    TransTile(TRANS_ICONS[v] ?: Icons.Rounded.Block, l, v == cur, Modifier.tapWhileScrolling(sc) { pick() }, pick)
                                 }
                             }
                         }
                     }
+                    // durasi: slider ekspresif selebar sheet (sama dengan slider kekuatan di Filters)
+                    Box(Modifier.fillMaxWidth().height(sdp(54f)), Alignment.Center) {
+                        val sl = RailSlider({ ed.clipOf(id)?.trans?.dur ?: .8 }, .2, max(.25, maxD), .05, min(.8, maxD),
+                            { v -> if (ed.clipOf(id)?.trans != null) ed.modify(id) { it.copy(trans = it.trans!!.copy(dur = v)) } },
+                            { restart++; ed.commit() }, { String.format(java.util.Locale.US, "%.2fs", ed.clipOf(id)?.trans?.dur ?: .8) })
+                        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (cur == "none") .38f else 1f }) {
+                            ExpressiveSlider(sl, Modifier.fillMaxSize(), inset = 44.dp)
+                            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Ic(Icons.Rounded.Timer, tint = cs.onSurfaceVariant, size = sicon(22f))
+                                Text(sl.text(), Modifier.widthIn(min = sdp(44f)), fontSize = ssp(15f), fontWeight = FontWeight(800), maxLines = 1, textAlign = TextAlign.End)
+                            }
+                            if (cur == "none") Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {})
+                        }
+                    }
                 }
-            }
-            val dur = c.trans?.dur ?: .8
-            Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(start = 18.dp, end = 8.dp, top = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Text("Duration", Modifier.weight(1f), fontWeight = FontWeight(650), fontSize = 15.sp); Text(String.format("%.2fs", dur), fontWeight = FontWeight(750), fontSize = 15.sp, modifier = Modifier.padding(end = 10.dp)) }
-                DSlider(dur, .2, max(.25, maxD), { v -> if (c.trans != null) ed.modify(id) { it.copy(trans = it.trans!!.copy(dur = v)) } }, step = .05, enabled = c.trans != null, onEnd = { restart++ })
             }
         }
     }

@@ -162,7 +162,7 @@ internal fun IdleStack(
     ed: EditorState, tl0Dp: Float, tlCDp: Float, extraDp: Float,
     controls: @Composable () -> Unit, crumb: @Composable () -> Unit, timeline: @Composable () -> Unit,
     dock: @Composable () -> Unit, transport: @Composable () -> Unit,
-    gest: () -> Float = { 0f }, readout: @Composable () -> Unit = {},
+    gest: () -> Float = { 0f }, readout: @Composable () -> Unit = {}, square: () -> Float = { 0f },
 ) {
     val geo = ed.pvGeo
     Layout(content = {
@@ -178,7 +178,11 @@ internal fun IdleStack(
         val pCtrl = ms[0].measure(lc); val pCrumb = ms[1].measure(lc); val pDock = ms[3].measure(lc); val pTr = ms[4].measure(lc)
         val dn = density
         geo.ctrl = pCtrl.height.toFloat(); geo.crumb = pCrumb.height.toFloat(); geo.dock = pDock.height.toFloat()
-        geo.tl0 = tl0Dp * dn; geo.tlC = min(tlCDp * dn, geo.tl0); geo.extra = extraDp * dn
+        // rasio 1:1: timeline menyusut (paling banyak sampai 150dp) supaya slot preview >= lebar layar -> kanvas persegi penuh selebar layar.
+        // Dihitung pada pv = 0 saja (konstan terhadap pv) supaya geometri tarik-pegangan tetap monoton dan tidak bergetar.
+        val tl0o = tl0Dp * dn; val sqK = square().coerceIn(0f, 1f)
+        val cut = if (sqK > .001f) (w + 2f * stagePad(dn) - (c.maxHeight - (geo.ctrl + geo.crumb + geo.dock + tl0o))).coerceIn(0f, (tl0o - min(150f * dn, tl0o)).coerceAtLeast(0f)) * sqK else 0f
+        geo.tl0 = tl0o - cut; geo.tlC = min(tlCDp * dn, geo.tl0); geo.extra = extraDp * dn
         geo.mini = min(pTr.height.toFloat(), geo.ctrl + geo.tlC)
         val pv = ed.pv.coerceIn(-1.15f, 1f)
         val gq = gest().coerceIn(0f, 1.1f); val gc = gq.coerceAtMost(1f)
