@@ -251,7 +251,7 @@ fun baseOf(c: Clip, k: String): Double = when (k) {
 }
 
 fun evalProp(c: Clip, k: String, tl: Double): Double {
-    val a = c.kf[k]; if (a.isNullOrEmpty()) return baseOf(c, k)
+    val a = c.kf[k]; if (a.isNullOrEmpty()) return if (isPenKey(k)) penBase(c, k) else baseOf(c, k)
     if (tl <= a[0].t) return a[0].v
     val last = a.last(); if (tl >= last.t) return last.v
     var i = 0; while (i < a.size - 2 && tl >= a[i + 1].t) i++
@@ -278,7 +278,7 @@ fun xpFor(c: Clip) = when (c.type) {
 fun keyedProps(c: Clip) = if (c.isAudioOnly) xpFor(c) else KP + KS + xpFor(c) + efxKeys(c)
 fun valOf(c: Clip, k: String, tl: Double) = evalProp(c, k, tl)
 
-fun setBase(c: Clip, k: String, v: Double): Clip = when (k) {
+fun setBase(c: Clip, k: String, v: Double): Clip = if (isPenKey(k)) penSetBase(c, k, v) else when (k) {
     "x" -> c.copy(base = c.base.copy(x = v)); "y" -> c.copy(base = c.base.copy(y = v))
     "s" -> c.copy(base = c.base.copy(s = v)); "r" -> c.copy(base = c.base.copy(r = v)); "o" -> c.copy(base = c.base.copy(o = v))
     "ar" -> c.copy(base = c.base.copy(ar = v)); "skx" -> c.copy(base = c.base.copy(skx = v)); "sky" -> c.copy(base = c.base.copy(sky = v))

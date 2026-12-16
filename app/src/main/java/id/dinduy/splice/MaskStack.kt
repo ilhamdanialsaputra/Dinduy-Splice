@@ -11,10 +11,10 @@ fun maskEdit(c: Clip, f: (MutableList<MaskSpec>, Int) -> Int): Clip {
     val fx = c.fx ?: return c
     val cur = fx.at.coerceIn(0, fx.more.size)
     val list = maskList(fx).toMutableList()
-    list[cur] = fx.mk.copy(kf = c.kf.filterKeys { it in MASK_KEYS })
+    list[cur] = fx.mk.copy(kf = c.kf.filterKeys(::isMaskKey))
     val at = f(list, cur).coerceIn(0, list.lastIndex)
     val act = list.removeAt(at)
-    return c.copy(fx = fx.copy(mk = act.copy(kf = emptyMap()), more = list, at = at), kf = c.kf.filterKeys { it !in MASK_KEYS } + act.kf)
+    return c.copy(fx = fx.copy(mk = act.copy(kf = emptyMap()), more = list, at = at), kf = c.kf.filterKeys { !isMaskKey(it) } + act.kf)
 }
 
 /** (bentuk saat ini, mode, opacity) */

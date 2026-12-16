@@ -94,25 +94,18 @@ internal fun setMaskKind(ed: EditorState, id: String, kind: String) {
 
 internal fun maskReset(ed: EditorState, id: String) {
     if (!fxOk(ed, id)) return
-    ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = MaskSpec(), more = emptyList(), at = 0) }.let { cc -> cc.copy(kf = cc.kf.filterKeys { it !in MASK_KEYS }) } }
+    ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = MaskSpec(), more = emptyList(), at = 0) }.let { cc -> cc.copy(kf = cc.kf.filterKeys { !isMaskKey(it) }) } }
     ed.penSel = -1; ed.hap.click(); ed.commit()
 }
 
 internal fun penWrite(ed: EditorState, id: String, nodes: List<PenNode>) {
-    ed.modify(id) { c ->
-        val t = (ed.tc - c.start).coerceIn(0.0, c.dur)
-        c.fxMap { s ->
-            val keys = if (s.mk.keys.isEmpty() || nodes.isEmpty()) emptyList() else penUpsert(s.mk.keys, t, nodes)
-            s.copy(mk = s.mk.copy(kind = "pen", pen = nodes, keys = keys))
-        }
-    }
+    if (autoKeyBlocked(ed.clipOf(id) ?: return, "mx", ed.tc)) { Toasts.show("Move the playhead to a keyframe"); return }
+    ed.modify(id) { penApply(it, nodes, ed.tc - it.start) }
 }
-
-private fun penUpsert(keys: List<PenKey>, t: Double, p: List<PenNode>) = (keys.filter { abs(it.t - t) > .02 } + PenKey(t, p)).sortedBy { it.t }
 
 private fun penNowOf(ed: EditorState, id: String): List<PenNode> {
     val c = ed.clipOf(id) ?: return emptyList()
-    return c.fx?.mk?.let { penAt(it, (ed.tc - c.start).coerceIn(0.0, c.dur)) } ?: emptyList()
+    return penNow(c, (ed.tc - c.start).coerceIn(0.0, c.dur))
 }
 
 internal fun setKeyMode(ed: EditorState, id: String, mode: String) {
@@ -308,13 +301,6 @@ private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     // titik pen (pilih / geser / tambah / hapus / halus-tajam) ada di sheet titik (PointPanel); di sini hanya yang menyentuh seluruh jalur
     if (mk.kind == "pen") items += RailItem("nodes", "Path", Icons.Rounded.Gesture, mk.pen.isNotEmpty()) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            // key pertama menyalakan animasi bentuk; setelah itu tiap edit titik otomatis jadi key di playhead
-            Chip("Key shape", {
-                if (fxOk(ed, id)) { ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = s.mk.copy(keys = penUpsert(s.mk.keys, (ed.tc - c.start).coerceIn(0.0, c.dur), penAt(s.mk, (ed.tc - c.start).coerceIn(0.0, c.dur))))) } }; ed.commit(); ed.hap.click() }
-            }, icon = Icons.Rounded.Diamond)
-            if (mk.keys.isNotEmpty()) Chip("Stop ${mk.keys.size} keys", {
-                if (fxOk(ed, id)) { val cur = penNowOf(ed, id); ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = s.mk.copy(pen = cur, keys = emptyList())) } }; ed.commit(); ed.hap.click() }
-            }, icon = Icons.Rounded.Close)
             Chip("Smooth all", {
                 if (fxOk(ed, id)) { val cur = penNowOf(ed, id); penWrite(ed, id, cur.indices.map { penSmoothAt(cur, it) }); ed.commit(); ed.hap.click() }
             }, icon = Icons.Rounded.AutoFixHigh)

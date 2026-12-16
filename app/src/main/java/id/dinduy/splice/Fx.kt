@@ -22,26 +22,10 @@ import kotlin.math.*
 @Serializable data class PenNode(val x: Double, val y: Double, val ix: Double = 0.0, val iy: Double = 0.0, val ox: Double = 0.0, val oy: Double = 0.0)
 
 /** Mask geometri. kind: none | rect | ellipse | poly | star | pen. x,y = pusat (pecahan kotak), w,h = ukuran (pecahan kotak; pen: w = skala), r = putar (derajat), q = sudut, f = feather. */
-@Serializable data class PenKey(val t: Double, val p: List<PenNode>)
-
-/** Bentuk pen di waktu tl; antar key diinterpolasi halus (jumlah titik beda = tahan key sebelumnya). */
-fun penAt(m: MaskSpec, tl: Double): List<PenNode> {
-    val k = m.keys; if (k.isEmpty()) return m.pen
-    val j = k.indexOfFirst { it.t > tl }
-    if (j == 0) return k.first().p
-    if (j < 0) return k.last().p
-    val a = k[j - 1]; val b = k[j]
-    if (a.p.size != b.p.size) return a.p
-    val x = (tl - a.t) / (b.t - a.t); val u = x * x * (3 - 2 * x)
-    fun l(p: Double, q: Double) = p + (q - p) * u
-    return a.p.zip(b.p) { p, q -> PenNode(l(p.x, q.x), l(p.y, q.y), l(p.ix, q.ix), l(p.iy, q.iy), l(p.ox, q.ox), l(p.oy, q.oy)) }
-}
-
 @Serializable data class MaskSpec(
     val kind: String = "none",
     val n: Int = 6, val inner: Double = .5, val inv: Boolean = false,
     val pen: List<PenNode> = emptyList(),
-    val keys: List<PenKey> = emptyList(),
     /** mode gabung: add | sub | int; a = opacity; kf = keyframe saat mask tidak aktif */
     val op: String = "add", val a: Double = 1.0, val kf: Map<String, List<Kf>> = emptyMap(),
     val x: Double = 0.0, val y: Double = 0.0, val w: Double = .7, val h: Double = .7,
@@ -120,7 +104,7 @@ fun fxKeys(c: Clip): List<String> {
     val f = c.fx ?: return emptyList()
     val out = ArrayList<String>(12)
     val mk = f.mk
-    if (mk.kind == "pen") out += MK_PEN else if (mk.kind != "none") out += MK_SHAPE
+    if (mk.kind == "pen") { out += MK_PEN; out += penKeys(c) } else if (mk.kind != "none") out += MK_SHAPE
     val ky = f.ky
     when (ky.mode) {
         "color", "chroma" -> { out += "kt"; out += "ks"; out += "kp" }
@@ -218,7 +202,7 @@ private fun fxBase(c: Clip, tl: Double): FxFrame? {
         mt, evalProp(c, "mx", tl).toFloat(), evalProp(c, "my", tl).toFloat(), evalProp(c, "mw", tl).toFloat(),
         (if (mk.kind == "pen") evalProp(c, "mw", tl) else evalProp(c, "mh", tl)).toFloat(),
         evalProp(c, "mr", tl).toFloat(), evalProp(c, "mq", tl).toFloat(), evalProp(c, "mf", tl).toFloat(),
-        mk.inv, mk.n.coerceIn(3, 12), mk.inner.toFloat(), if (mt == 5) penAt(mk, tl) else null,
+        mk.inv, mk.n.coerceIn(3, 12), mk.inner.toFloat(), if (mt == 5) penNow(c, tl) else null,
         kt, act, col, ka, kb, kc, ks, sp, ea, es, eb, warp, wc,
     )
 }
@@ -233,7 +217,7 @@ fun maskNow(c: Clip, tl: Double): MaskNow? {
     val m = c.fx?.mk ?: return null; if (m.kind == "none") return null
     return MaskNow(m.kind, evalProp(c, "mx", tl).toFloat(), evalProp(c, "my", tl).toFloat(), evalProp(c, "mw", tl).toFloat(),
         (if (m.kind == "pen") evalProp(c, "mw", tl) else evalProp(c, "mh", tl)).toFloat(), evalProp(c, "mr", tl).toFloat(),
-        evalProp(c, "mq", tl).toFloat(), evalProp(c, "mf", tl).toFloat(), m.inv, m.n, m.inner.toFloat(), penAt(m, tl))
+        evalProp(c, "mq", tl).toFloat(), evalProp(c, "mf", tl).toFloat(), m.inv, m.n, m.inner.toFloat(), penNow(c, tl))
 }
 
 /* ---------------- jalur pen: polyline + signed distance field ---------------- */

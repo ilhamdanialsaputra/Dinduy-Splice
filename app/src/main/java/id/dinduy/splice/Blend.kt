@@ -49,8 +49,8 @@ val BLEND_MODES: List<BlendDef> = listOf(
     BlendDef("difference", BM_DIFFERENCE, "Difference"),
     BlendDef("dodge", BM_COLOR_DODGE, "Color dodge"),
     BlendDef("burn", BM_COLOR_BURN, "Color burn"),
-    BlendDef("matte", BM_MATTE, "Mask below"),
-    BlendDef("cut", BM_CUT, "Cut below"),
+    BlendDef("matte", BM_MATTE, "Keep inside"),
+    BlendDef("cut", BM_CUT, "Cut hole"),
 )
 
 /** Kode mode dari id; id tidak dikenal (mis. proyek dari versi lebih baru) = Normal. */
