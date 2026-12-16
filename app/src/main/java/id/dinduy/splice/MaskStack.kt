@@ -78,7 +78,7 @@ fun isolateMattes(ls: List<Layer>) {
         val gid = below.gfx.getOrNull(d)?.id
         if (gid != null) while (a > 0 && ls[a - 1].gfx.getOrNull(d)?.id == gid) a--
         val single = gid == null
-        val g = GroupFx("matte:" + m.c.id, 0.0, 0.0, 0.0, 0.0, null, 1.0, bm = if (single) below.bm else BM_NORMAL)
+        val g = GroupFx("matte:" + m.c.id, 0.0, 0.0, 0.0, 1.0, null, 1.0, bm = if (single) below.bm else BM_NORMAL)
         if (single) below.bm = BM_NORMAL
         for (k in a..i) ls[k].gfx = ls[k].gfx.take(d) + g + ls[k].gfx.drop(d)
     }

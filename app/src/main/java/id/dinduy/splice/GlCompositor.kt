@@ -293,14 +293,6 @@ internal class GlCompositor(private val env: CompEnv) {
         try { l.o = 1.0; drawLayer0(l, W, H, st) } finally { l.o = o; bindFbo(parent) }
         val tex = applyEffects(cap.second, l.efx, st)
         // layer ber-blend: hasil (sudah ber-efek) di-blend dengan isi di bawahnya; gagal -> ditempel Normal
-        // mask: cukup kalikan alpha isi buffer lewat blending GL, tanpa salin backdrop (aman di dalam buffer group)
-        if (bm == BM_MATTE || bm == BM_CUT) {
-            val full = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, null, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-            GLES20.glBlendFunc(GLES20.GL_ZERO, if (bm == BM_MATTE) GLES20.GL_SRC_ALPHA else GLES20.GL_ONE_MINUS_SRC_ALPHA)
-            composite(tex, full, o, W, H, st)
-            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-            return
-        }
         if (bm != BM_NORMAL && blendTo(tex, bm, o)) return
         val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, null, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         composite(tex, ly, o, W, H, st)
