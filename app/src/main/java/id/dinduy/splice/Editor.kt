@@ -1478,17 +1478,35 @@ fun stageGeo(p: Project, w: Float, h: Float, pad: Float, aw: Float = p.canvas.w.
     val k0 = min(w / a, (h - pad * 2) / b).coerceAtLeast(1e-4f)
     // selama ukuran preview sedang bergerak (drag pegangan / pegas / sheet) JANGAN dibulatkan ke piksel utuh: pembulatan membuat tepi & pusat kanvas
     // melompat 1 px tidak seragam tiap frame (terlihat sebagai getar). Setelah diam, kembali dibulatkan supaya tepi tajam.
-    val snap = !StageSnap.probe()
+    val snap = !StageSnap.probe() && StageFit.t == 0f
     val cwPx = if (snap) (a * k0).roundToInt().coerceAtLeast(1).toFloat() else (a * k0).coerceAtLeast(1f)
     val k = cwPx / a
     val chPx = b * k
     val left = if (snap) ((w - cwPx) / 2f).roundToInt().toFloat() else (w - cwPx) / 2f
     val top = if (snap) ((h - chPx) / 2f).roundToInt().toFloat() else (h - chPx) / 2f
-    return StageGeo(k, left + cwPx / 2f, top + chPx / 2f)
+    return StageFit.apply(k, left + cwPx / 2f, top + chPx / 2f, w, h)
 }
 
 /** true selama stage sedang berubah ukuran. Diisi EditorScreen dengan lambda yang membaca state hidup (jadi pembaca di fase layout / gambar ikut ter-invalidate). */
 object StageSnap { @Volatile var probe: () -> Boolean = { false } }
+
+/** Mode crop: preview mengecil (dan bergeser seperlunya) supaya seluruh media + 4 pegangannya ada di dalam layar. */
+object StageFit {
+    var t by mutableFloatStateOf(0f)          // 0 = normal, 1 = pas untuk crop (dianimasikan pegas)
+    var box: FloatArray? = null               // kotak media penuh (x0, y0, x1, y1) dalam satuan kanvas dari pusat
+    var margin = 0f                           // ruang untuk pegangan, px
+
+    fun apply(k: Float, cx: Float, cy: Float, w: Float, h: Float): StageGeo {
+        val f = t; val b = box
+        val rw = w - margin * 2; val rh = h - margin * 2
+        if (f == 0f || b == null || rw <= 0f || rh <= 0f) return StageGeo(k, cx, cy)
+        val k1 = minOf(k, rw / (b[2] - b[0]).coerceAtLeast(1f), rh / (b[3] - b[1]).coerceAtLeast(1f))
+        val loX = margin - b[0] * k1; val loY = margin - b[1] * k1
+        val cx1 = cx.coerceIn(loX, maxOf(loX, w - margin - b[2] * k1))
+        val cy1 = cy.coerceIn(loY, maxOf(loY, h - margin - b[3] * k1))
+        return StageGeo(k + (k1 - k) * f, cx + (cx1 - cx) * f, cy + (cy1 - cy) * f)
+    }
+}
 
 /** gagang skala/putar tidak boleh terpotong tepi layar: titiknya ditahan m px di dalam stage (dipakai sama oleh gambar dan sentuhan) */
 private fun clampHandle(x: Float, y: Float, w: Float, h: Float, m: Float): Offset {
@@ -1555,6 +1573,24 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         PointView.onBusy = { b -> ed.engine.setViewBusy(b) }
         onDispose { PointView.onView = null; PointView.onBusy = null }
     }
+    // masuk / keluar crop: GL didorong di frame yang sama dengan overlay, jadi video dan pegangan bergerak serempak
+    val cropping = ed.cropId != null
+    LaunchedEffect(cropping) {
+        val lay = ed.cropId?.let { ed.layerOf(it) }
+        if (lay != null) {
+            val (mw, mh) = ed.painter.boxOf(lay, ed.project.canvas.w.toFloat(), ed.project.canvas.h.toFloat())
+            val m = lay.drawLin()
+            val hx = ((kotlin.math.abs(m[0]) * mw + kotlin.math.abs(m[2]) * mh) / 2).toFloat()
+            val hy = ((kotlin.math.abs(m[1]) * mw + kotlin.math.abs(m[3]) * mh) / 2).toFloat()
+            val x = (lay.x + lay.dx).toFloat(); val y = (lay.y + lay.dy).toFloat()
+            StageFit.box = floatArrayOf(x - hx, y - hy, x + hx, y + hy)
+            StageFit.margin = 28f * dn
+        }
+        androidx.compose.animation.core.animate(StageFit.t, if (cropping) 1f else 0f, animationSpec = mo.spatial(2)) { v, _ ->
+            StageFit.t = v; stagePush.value()
+        }
+    }
+    DisposableEffect(ed) { onDispose { StageFit.t = 0f; StageFit.box = null } }
     // overlay titik muncul dengan fade (bukan tiba-tiba) saat masuk mode edit titik / mask / warp
     val fxIn = remember { Animatable(0f) }
     val fxOn = ed.fxId != null
