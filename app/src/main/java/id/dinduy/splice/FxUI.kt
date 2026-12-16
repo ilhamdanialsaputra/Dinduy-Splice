@@ -48,6 +48,7 @@ internal val FX_PROPS: List<PropDef> = listOf(
     PropDef("mh", "Mask height", .02, 1.8, .01, Icons.Rounded.OpenInFull) { pct(it) },
     PropDef("mr", "Mask rotate", -360.0, 360.0, 1.0, Icons.Rounded.RotateRight) { it.roundToInt().toString() + "°" },
     PropDef("mq", "Mask corners", 0.0, 1.0, .01, Icons.Rounded.RoundedCorner) { pct(it) },
+    PropDef("mo", "Mask opacity", 0.0, 1.0, .01, Icons.Rounded.Opacity) { pct(it) },
     PropDef("mf", "Feather", 0.0, 1.0, .01, Icons.Rounded.BlurOn) { pct(it) },
     PropDef("kt", "Tolerance", 0.0, 1.0, .01, Icons.Rounded.Tune) { pct(it) },
     PropDef("ks", "Softness", 0.0, 1.0, .01, Icons.Rounded.BlurOn) { pct(it) },
@@ -64,7 +65,7 @@ internal val FX_PROPS: List<PropDef> = listOf(
 )
 
 internal val FX_DEFAULTS: Map<String, Double> = mapOf(
-    "mx" to 0.0, "my" to 0.0, "mw" to .7, "mh" to .7, "mr" to 0.0, "mq" to 0.0, "mf" to 0.0,
+    "mx" to 0.0, "my" to 0.0, "mw" to .7, "mh" to .7, "mr" to 0.0, "mq" to 0.0, "mf" to 0.0, "mo" to 1.0,
     "kt" to .3, "ks" to .2, "kp" to 0.0, "kh" to 120.0, "kw" to 30.0, "kn" to .2,
     "ll" to 0.0, "lh" to .5, "lf" to .15, "ea" to 0.0, "es" to 1.0, "eb" to 0.0,
 )
@@ -93,12 +94,25 @@ internal fun setMaskKind(ed: EditorState, id: String, kind: String) {
 
 internal fun maskReset(ed: EditorState, id: String) {
     if (!fxOk(ed, id)) return
-    ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = MaskSpec()) }.let { cc -> cc.copy(kf = cc.kf.filterKeys { it !in MASK_KEYS }) } }
+    ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = MaskSpec(), more = emptyList(), at = 0) }.let { cc -> cc.copy(kf = cc.kf.filterKeys { it !in MASK_KEYS }) } }
     ed.penSel = -1; ed.hap.click(); ed.commit()
 }
 
 internal fun penWrite(ed: EditorState, id: String, nodes: List<PenNode>) {
-    ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = s.mk.copy(kind = "pen", pen = nodes)) } }
+    ed.modify(id) { c ->
+        val t = (ed.tc - c.start).coerceIn(0.0, c.dur)
+        c.fxMap { s ->
+            val keys = if (s.mk.keys.isEmpty() || nodes.isEmpty()) emptyList() else penUpsert(s.mk.keys, t, nodes)
+            s.copy(mk = s.mk.copy(kind = "pen", pen = nodes, keys = keys))
+        }
+    }
+}
+
+private fun penUpsert(keys: List<PenKey>, t: Double, p: List<PenNode>) = (keys.filter { abs(it.t - t) > .02 } + PenKey(t, p)).sortedBy { it.t }
+
+private fun penNowOf(ed: EditorState, id: String): List<PenNode> {
+    val c = ed.clipOf(id) ?: return emptyList()
+    return c.fx?.mk?.let { penAt(it, (ed.tc - c.start).coerceIn(0.0, c.dur)) } ?: emptyList()
 }
 
 internal fun setKeyMode(ed: EditorState, id: String, mode: String) {
@@ -294,14 +308,35 @@ private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     // titik pen (pilih / geser / tambah / hapus / halus-tajam) ada di sheet titik (PointPanel); di sini hanya yang menyentuh seluruh jalur
     if (mk.kind == "pen") items += RailItem("nodes", "Path", Icons.Rounded.Gesture, mk.pen.isNotEmpty()) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // key pertama menyalakan animasi bentuk; setelah itu tiap edit titik otomatis jadi key di playhead
+            Chip("Key shape", {
+                if (fxOk(ed, id)) { ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = s.mk.copy(keys = penUpsert(s.mk.keys, (ed.tc - c.start).coerceIn(0.0, c.dur), penAt(s.mk, (ed.tc - c.start).coerceIn(0.0, c.dur))))) } }; ed.commit(); ed.hap.click() }
+            }, icon = Icons.Rounded.Diamond)
+            if (mk.keys.isNotEmpty()) Chip("Stop ${mk.keys.size} keys", {
+                if (fxOk(ed, id)) { val cur = penNowOf(ed, id); ed.modify(id) { c -> c.fxMap { s -> s.copy(mk = s.mk.copy(pen = cur, keys = emptyList())) } }; ed.commit(); ed.hap.click() }
+            }, icon = Icons.Rounded.Close)
             Chip("Smooth all", {
-                if (fxOk(ed, id)) { val cur = ed.clipOf(id)?.fx?.mk?.pen ?: return@Chip; penWrite(ed, id, cur.indices.map { penSmoothAt(cur, it) }); ed.commit(); ed.hap.click() }
+                if (fxOk(ed, id)) { val cur = penNowOf(ed, id); penWrite(ed, id, cur.indices.map { penSmoothAt(cur, it) }); ed.commit(); ed.hap.click() }
             }, icon = Icons.Rounded.AutoFixHigh)
             Chip("Clear", { if (fxOk(ed, id)) { penWrite(ed, id, emptyList()); ed.penSel = -1; ed.commit(); ed.hap.click() } }, icon = Icons.Rounded.Refresh)
         }
     }
     if (on) {
         items += slider(ed, id, c, "mf")
+        items += slider(ed, id, c, "mo")
+        items += RailItem("masks", "Masks", Icons.Rounded.Layers, c.fx?.more?.isNotEmpty() == true) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val fx = c.fx ?: FxSpec()
+                fun go(f: (MutableList<MaskSpec>, Int) -> Int) { if (fxOk(ed, id)) { ed.modify(id) { maskEdit(it, f) }; ed.penSel = -1; ed.commit(); ed.hap.click() } }
+                val names = mapOf("add" to "Add", "sub" to "Subtract", "int" to "Intersect")
+                val cur = fx.at.coerceIn(0, fx.more.size)
+                maskList(fx).forEachIndexed { i, m -> Chip("${i + 1} ${names[m.op]}", { go { _, _ -> i } }, icon = if (i == cur) Icons.Rounded.Check else Icons.Rounded.Layers) }
+                Chip("New", { go { l, _ -> l.add(MaskSpec(kind = "ellipse", w = .5, h = .5)); l.lastIndex } }, icon = Icons.Rounded.Add)
+                Chip("Mode", { go { l, i -> l[i] = l[i].copy(op = when (l[i].op) { "add" -> "sub"; "sub" -> "int"; else -> "add" }); i } }, icon = Icons.Rounded.Contrast)
+                if (cur > 0) Chip("Move up", { go { l, i -> l.add(i - 1, l.removeAt(i)); i - 1 } }, icon = Icons.Rounded.KeyboardArrowUp)
+                if (fx.more.isNotEmpty()) Chip("Delete", { go { l, i -> l.removeAt(i); i - 1 } }, icon = Icons.Rounded.Delete)
+            }
+        }
         items += slider(ed, id, c, "mw", if (mk.kind == "pen") "Mask size" else "Mask width")
         if (mk.kind != "pen") items += slider(ed, id, c, "mh")
         items += slider(ed, id, c, "mr")
@@ -405,7 +440,7 @@ internal class FxTf(lay: Layer, g: StageGeo) {
 private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 /** Titik kontur mask geometri di ruang mask (px, pusat mask, sebelum putar): [x0,y0,x1,y1,...], tertutup tanpa pengulangan. */
-private fun maskOutline(m: MaskNow, bw: Float, bh: Float): FloatArray {
+internal fun maskOutline(m: MaskNow, bw: Float, bh: Float): FloatArray {
     val hw = m.w * bw / 2f; val hh = m.h * bh / 2f
     val out = ArrayList<Float>()
     when (m.kind) {
@@ -626,7 +661,7 @@ private suspend fun AwaitPointerEventScope.shapeGesture(
 /** Host pen untuk mask pen: nilai ditulis ke jalur pen mask (statis). Dipakai gestur stage dan sheet titik. */
 internal fun maskPenHost(ed: EditorState, id: String): PenHost = object : PenHost {
     override val closed = true
-    override fun nodes(): List<PenNode> = ed.clipOf(id)?.fx?.mk?.pen ?: emptyList()
+    override fun nodes(): List<PenNode> = penNowOf(ed, id)
     override fun set(nodes: List<PenNode>) = penWrite(ed, id, nodes)
     override fun split(seg: Int, t: Double) = penWrite(ed, id, penSplit(nodes(), seg, t))
     override fun append(x: Double, y: Double) = penWrite(ed, id, nodes() + PenNode(x, y))

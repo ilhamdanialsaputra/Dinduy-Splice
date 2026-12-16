@@ -383,12 +383,12 @@ internal class GlCompositor(private val env: CompEnv) {
         else { GLES20.glUniform1i(pr.warpOn, 0); quad.draw() }
     }
 
-    private fun penTex(id: String, nodes: List<PenNode>, aspect: Float): PvPen? {
+    private fun penTex(id: String, nodes: List<PenNode>, aspect: Float, st: List<Triple<MaskNow, String, Float>>? = null, bw: Float = 0f, bh: Float = 0f): PvPen? {
         return try {
-            val dims = penSdfDims(aspect); val sig = nodes.hashCode() * 31 + dims[0] * 1000 + dims[1]
+            val dims = penSdfDims(aspect).let { d -> if (st == null) d else intArrayOf(d[0] * 8 / 5, d[1] * 8 / 5) }; val sig = (st?.let { it.hashCode() + bw.hashCode() } ?: nodes.hashCode()) * 31 + dims[0] * 1000 + dims[1]
             var e = pens[id]; if (e == null) { e = PvPen(); pens[id] = e }
             if (e.tex == 0 || e.sig != sig) {
-                val data = buildPenSdf(nodes, dims[0], dims[1])
+                val data = if (st != null) buildCoverage(st, dims[0], dims[1], bw, bh) else buildPenSdf(nodes, dims[0], dims[1])
                 if (e.tex == 0) { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); e.tex = ids[0] }
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.tex); glTexInit(GLES20.GL_TEXTURE_2D)
@@ -411,6 +411,14 @@ internal class GlCompositor(private val env: CompEnv) {
             val hw = fx.mw * bw / 2f; val hh = fx.mh * bh / 2f
             val corner = fx.mq * min(hw, hh)
             val feather = fx.mf * .3f * minD
+            if (mt == 6) {
+                val pt = penTex(clipId, emptyList(), bw / max(bh, 1f), fx.stack, bw, bh)
+                if (pt == null) mt = 0
+                else {
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE1); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pt.tex); GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                    GLES20.glUniform4f(pr.maskD, 1f / (1.5f * bw), 1f / (1.5f * bh), 0f, 1f)
+                }
+            }
             if (mt == 5) {
                 val pt = fx.pen?.let { penTex(clipId, it, bw / max(bh, 1f)) }
                 if (pt == null) mt = 0
@@ -424,6 +432,7 @@ internal class GlCompositor(private val env: CompEnv) {
             if (mt != 0) {
                 GLES20.glUniform4f(pr.maskA, fx.mx * bw, fx.my * bh, hw, hh)
                 GLES20.glUniform4f(pr.maskB, Math.toRadians(fx.mr.toDouble()).toFloat(), corner, feather, if (fx.inv) 1f else 0f)
+            if (mt == 6) { GLES20.glUniform4f(pr.maskA, 0f, 0f, 0f, 0f); GLES20.glUniform4f(pr.maskB, 0f, 0f, 1f, 0f) }
                 GLES20.glUniform4f(pr.maskC, fx.mn.toFloat(), fx.minner, 0f, 0f)
             }
         } else GLES20.glUniform1i(pr.maskT, 0)

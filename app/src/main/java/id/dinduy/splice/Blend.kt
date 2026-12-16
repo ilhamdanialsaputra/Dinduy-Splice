@@ -18,6 +18,8 @@ import kotlin.math.sqrt
  * ===================================================================================== */
 
 const val BM_NORMAL = 0
+const val BM_MATTE = 12
+const val BM_CUT = 13
 const val BM_MULTIPLY = 1
 const val BM_SCREEN = 2
 const val BM_OVERLAY = 3
@@ -47,6 +49,8 @@ val BLEND_MODES: List<BlendDef> = listOf(
     BlendDef("difference", BM_DIFFERENCE, "Difference"),
     BlendDef("dodge", BM_COLOR_DODGE, "Color dodge"),
     BlendDef("burn", BM_COLOR_BURN, "Color burn"),
+    BlendDef("matte", BM_MATTE, "Mask below"),
+    BlendDef("cut", BM_CUT, "Cut below"),
 )
 
 /** Kode mode dari id; id tidak dikenal (mis. proyek dari versi lebih baru) = Normal. */
@@ -98,6 +102,11 @@ private fun softLight(cb: Float, cs: Float): Float {
  */
 fun blendOver(mode: Int, s: FloatArray, d: FloatArray, opacity: Float = 1f, out: FloatArray = FloatArray(4)): FloatArray {
     val sa = (s[3] * opacity).coerceIn(0f, 1f); val da = d[3]
+    if (mode == BM_MATTE || mode == BM_CUT) {
+        val k = if (mode == BM_MATTE) 1f - opacity + s[3] * opacity else 1f - s[3] * opacity
+        for (i in 0..3) out[i] = d[i] * k
+        return out
+    }
     for (i in 0..2) {
         val sp = s[i] * opacity; val dp = d[i]
         out[i] = if (mode == BM_NORMAL) sp + (1f - sa) * dp else {

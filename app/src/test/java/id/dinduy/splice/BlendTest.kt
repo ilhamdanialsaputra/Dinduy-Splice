@@ -66,7 +66,7 @@ class BlendTest {
     }
 
     @Test fun everyModeStaysInRange() {
-        for (d in BLEND_MODES) for (a in grid) for (b in grid) {
+        for (d in BLEND_MODES.filter { it.code < BM_MATTE }) for (a in grid) for (b in grid) {
             val v = ch(d.code, a, b)
             assertTrue("${d.id}($a,$b)=$v", v >= -eps && v <= 1f + eps)
         }
@@ -82,7 +82,7 @@ class BlendTest {
     private fun assertPx(want: FloatArray, got: FloatArray) { for (i in 0..3) assertEquals("kanal $i", want[i], got[i], eps) }
 
     @Test fun opaqueOverOpaqueIsPlainBlendFunction() {
-        for (d in BLEND_MODES) for (a in grid) for (b in grid) {
+        for (d in BLEND_MODES.filter { it.code < BM_MATTE }) for (a in grid) for (b in grid) {
             val out = blendOver(d.code, px(b, b, b, 1f), px(a, a, a, 1f))
             val want = if (d.code == BM_NORMAL) b else ch(d.code, a, b)
             assertPx(px(want, want, want, 1f), out)
@@ -91,12 +91,12 @@ class BlendTest {
 
     @Test fun transparentBackdropKeepsSourceForEveryMode() {
         val s = px(.2f, .1f, .3f, .5f)   // premultiplied
-        for (d in BLEND_MODES) assertPx(s, blendOver(d.code, s, px(0f, 0f, 0f, 0f)))
+        for (d in BLEND_MODES.filter { it.code < BM_MATTE }) assertPx(s, blendOver(d.code, s, px(0f, 0f, 0f, 0f)))
     }
 
     @Test fun transparentSourceKeepsBackdropForEveryMode() {
         val d0 = px(.5f, .25f, .1f, .8f)
-        for (d in BLEND_MODES) assertPx(d0, blendOver(d.code, px(0f, 0f, 0f, 0f), d0))
+        for (d in BLEND_MODES.filter { it.code < BM_MATTE }) assertPx(d0, blendOver(d.code, px(0f, 0f, 0f, 0f), d0))
     }
 
     @Test fun normalIsSourceOver() {

@@ -22,10 +22,28 @@ import kotlin.math.*
 @Serializable data class PenNode(val x: Double, val y: Double, val ix: Double = 0.0, val iy: Double = 0.0, val ox: Double = 0.0, val oy: Double = 0.0)
 
 /** Mask geometri. kind: none | rect | ellipse | poly | star | pen. x,y = pusat (pecahan kotak), w,h = ukuran (pecahan kotak; pen: w = skala), r = putar (derajat), q = sudut, f = feather. */
+@Serializable data class PenKey(val t: Double, val p: List<PenNode>)
+
+/** Bentuk pen di waktu tl; antar key diinterpolasi halus (jumlah titik beda = tahan key sebelumnya). */
+fun penAt(m: MaskSpec, tl: Double): List<PenNode> {
+    val k = m.keys; if (k.isEmpty()) return m.pen
+    val j = k.indexOfFirst { it.t > tl }
+    if (j == 0) return k.first().p
+    if (j < 0) return k.last().p
+    val a = k[j - 1]; val b = k[j]
+    if (a.p.size != b.p.size) return a.p
+    val x = (tl - a.t) / (b.t - a.t); val u = x * x * (3 - 2 * x)
+    fun l(p: Double, q: Double) = p + (q - p) * u
+    return a.p.zip(b.p) { p, q -> PenNode(l(p.x, q.x), l(p.y, q.y), l(p.ix, q.ix), l(p.iy, q.iy), l(p.ox, q.ox), l(p.oy, q.oy)) }
+}
+
 @Serializable data class MaskSpec(
     val kind: String = "none",
     val n: Int = 6, val inner: Double = .5, val inv: Boolean = false,
     val pen: List<PenNode> = emptyList(),
+    val keys: List<PenKey> = emptyList(),
+    /** mode gabung: add | sub | int; a = opacity; kf = keyframe saat mask tidak aktif */
+    val op: String = "add", val a: Double = 1.0, val kf: Map<String, List<Kf>> = emptyMap(),
     val x: Double = 0.0, val y: Double = 0.0, val w: Double = .7, val h: Double = .7,
     val r: Double = 0.0, val q: Double = 0.0, val f: Double = 0.0,
 )
@@ -46,7 +64,7 @@ import kotlin.math.*
 /** Mesh warp: kisi c x c titik kontrol (c = 3..5). p = offset (dx, dy) tiap titik sebagai pecahan kotak gambar, urut baris; kosong = tidak ada warp. */
 @Serializable data class WarpSpec(val c: Int = 4, val p: List<Double> = emptyList())
 
-@Serializable data class FxSpec(val mk: MaskSpec = MaskSpec(), val ky: KeySpec = KeySpec(), val wp: WarpSpec = WarpSpec())
+@Serializable data class FxSpec(val mk: MaskSpec = MaskSpec(), val ky: KeySpec = KeySpec(), val wp: WarpSpec = WarpSpec(), val more: List<MaskSpec> = emptyList(), val at: Int = 0)
 
 private val FX0 = FxSpec()
 private val D_MK = MaskSpec()
@@ -56,7 +74,7 @@ private val D_KY = KeySpec()
 fun Clip.fxMap(f: (FxSpec) -> FxSpec): Clip { val n = f(fx ?: FX0); return copy(fx = if (n == FX0) null else n) }
 
 /** Mask aktif? (pen butuh >= 3 titik) */
-fun maskActive(c: Clip): Boolean { val m = c.fx?.mk ?: return false; return m.kind != "none" && (m.kind != "pen" || m.pen.size >= 3) }
+fun maskActive(c: Clip): Boolean { val m = c.fx?.mk ?: return false; if (c.fx.more.isNotEmpty()) return true; return m.kind != "none" && (m.kind != "pen" || m.pen.size >= 3) }
 
 /** Key warna menyala? (mode != off) */
 fun keyActive(c: Clip): Boolean { val k = c.fx?.ky ?: return false; return k.mode != "off" }
@@ -92,8 +110,8 @@ fun warpIdx(k: String): Int {
 }
 fun isWarpKey(k: String) = warpIdx(k) >= 0
 
-private val MK_SHAPE = listOf("mx", "my", "mw", "mh", "mr", "mq", "mf")
-private val MK_PEN = listOf("mx", "my", "mw", "mr", "mf")
+private val MK_SHAPE = listOf("mx", "my", "mw", "mh", "mr", "mq", "mf", "mo")
+private val MK_PEN = listOf("mx", "my", "mw", "mr", "mf", "mo")
 val MASK_KEYS: Set<String> = (MK_SHAPE + MK_PEN).toSet()
 val KEY_KEYS: Set<String> = setOf("kt", "ks", "kp", "kh", "kw", "kn", "ll", "lh", "lf", "ea", "es", "eb")
 
@@ -117,7 +135,7 @@ fun fxKeys(c: Clip): List<String> {
 fun fxBase(c: Clip, k: String): Double {
     val f = c.fx; val m = f?.mk ?: D_MK; val y = f?.ky ?: D_KY
     return when (k) {
-        "mx" -> m.x; "my" -> m.y; "mw" -> m.w; "mh" -> m.h; "mr" -> m.r; "mq" -> m.q; "mf" -> m.f
+        "mx" -> m.x; "my" -> m.y; "mw" -> m.w; "mh" -> m.h; "mr" -> m.r; "mq" -> m.q; "mf" -> m.f; "mo" -> m.a
         "kt" -> y.t; "ks" -> y.s; "kp" -> y.sp; "kh" -> y.h; "kw" -> y.w; "kn" -> y.n
         "ll" -> y.lo; "lh" -> y.hi; "lf" -> y.lf; "ea" -> y.ea; "es" -> y.es; "eb" -> y.eb
         else -> { val j = warpIdx(k); if (j >= 0) (f?.wp?.p?.getOrNull(j) ?: 0.0) else 0.0 }
@@ -128,6 +146,7 @@ fun fxSetBase(c: Clip, k: String, v: Double): Clip = when (k) {
     "mx" -> c.fxMap { it.copy(mk = it.mk.copy(x = v)) }; "my" -> c.fxMap { it.copy(mk = it.mk.copy(y = v)) }
     "mw" -> c.fxMap { it.copy(mk = it.mk.copy(w = v)) }; "mh" -> c.fxMap { it.copy(mk = it.mk.copy(h = v)) }
     "mr" -> c.fxMap { it.copy(mk = it.mk.copy(r = v)) }; "mq" -> c.fxMap { it.copy(mk = it.mk.copy(q = v)) }
+    "mo" -> c.fxMap { it.copy(mk = it.mk.copy(a = v)) }
     "mf" -> c.fxMap { it.copy(mk = it.mk.copy(f = v)) }
     "kt" -> c.fxMap { it.copy(ky = it.ky.copy(t = v)) }; "ks" -> c.fxMap { it.copy(ky = it.ky.copy(s = v)) }
     "kp" -> c.fxMap { it.copy(ky = it.ky.copy(sp = v)) }; "kh" -> c.fxMap { it.copy(ky = it.ky.copy(h = v)) }
@@ -159,10 +178,16 @@ class FxFrame(
     val kt: Int, val act: Int, val kcol: Int, val ka: Float, val kb: Float, val kc: Float, val ksoft: Float, val kspill: Float,
     val ea: Float, val es: Float, val eb: Float,
     var warp: FloatArray?, val wc: Int,
-)
+) { var stack: List<Triple<MaskNow, String, Float>>? = null }
 
 /** Efek klip pada waktu lokal tl, atau null bila tidak ada efek yang aktif (jalur cepat: tidak ada uniform / mesh tambahan). */
 fun fxAt(c: Clip, tl: Double): FxFrame? {
+    val st = maskStack(c, tl)?.takeIf { it.isNotEmpty() } ?: return fxBase(c, tl)
+    // mode gabungan: inversi & bentuk sudah dipanggang ke tekstur cakupan
+    return fxBase(c.fxMap { it.copy(mk = it.mk.copy(kind = "rect", inv = false)) }, tl)?.also { it.mt = 6; it.stack = st }
+}
+
+private fun fxBase(c: Clip, tl: Double): FxFrame? {
     val f = c.fx ?: return null
     val mk = f.mk; val ky = f.ky
     val mt = when (mk.kind) { "rect" -> 1; "ellipse" -> 2; "poly" -> 3; "star" -> 4; "pen" -> if (mk.pen.size >= 3) 5 else 0; else -> 0 }
@@ -193,7 +218,7 @@ fun fxAt(c: Clip, tl: Double): FxFrame? {
         mt, evalProp(c, "mx", tl).toFloat(), evalProp(c, "my", tl).toFloat(), evalProp(c, "mw", tl).toFloat(),
         (if (mk.kind == "pen") evalProp(c, "mw", tl) else evalProp(c, "mh", tl)).toFloat(),
         evalProp(c, "mr", tl).toFloat(), evalProp(c, "mq", tl).toFloat(), evalProp(c, "mf", tl).toFloat(),
-        mk.inv, mk.n.coerceIn(3, 12), mk.inner.toFloat(), if (mt == 5) mk.pen else null,
+        mk.inv, mk.n.coerceIn(3, 12), mk.inner.toFloat(), if (mt == 5) penAt(mk, tl) else null,
         kt, act, col, ka, kb, kc, ks, sp, ea, es, eb, warp, wc,
     )
 }
@@ -201,14 +226,14 @@ fun fxAt(c: Clip, tl: Double): FxFrame? {
 /* ---------------- mask: nilai saat ini (overlay + gestur) ---------------- */
 
 /** Nilai mask di waktu lokal tl, apa adanya (termasuk saat pen belum >= 3 titik). null bila klip tidak punya mask. */
-class MaskNow(val kind: String, val x: Float, val y: Float, val w: Float, val h: Float, val r: Float, val q: Float, val f: Float,
+data class MaskNow(val kind: String, val x: Float, val y: Float, val w: Float, val h: Float, val r: Float, val q: Float, val f: Float,
               val inv: Boolean, val n: Int, val inner: Float, val pen: List<PenNode>)
 
 fun maskNow(c: Clip, tl: Double): MaskNow? {
     val m = c.fx?.mk ?: return null; if (m.kind == "none") return null
     return MaskNow(m.kind, evalProp(c, "mx", tl).toFloat(), evalProp(c, "my", tl).toFloat(), evalProp(c, "mw", tl).toFloat(),
         (if (m.kind == "pen") evalProp(c, "mw", tl) else evalProp(c, "mh", tl)).toFloat(), evalProp(c, "mr", tl).toFloat(),
-        evalProp(c, "mq", tl).toFloat(), evalProp(c, "mf", tl).toFloat(), m.inv, m.n, m.inner.toFloat(), m.pen)
+        evalProp(c, "mq", tl).toFloat(), evalProp(c, "mf", tl).toFloat(), m.inv, m.n, m.inner.toFloat(), penAt(m, tl))
 }
 
 /* ---------------- jalur pen: polyline + signed distance field ---------------- */

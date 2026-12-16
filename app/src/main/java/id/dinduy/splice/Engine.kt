@@ -168,7 +168,7 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 }
                 return@forEachIndexed
             }
-            var q = anchorFold(c, propsAt(c, tl))
+            var q = parented(rows, c, t)
             for (k in parents.indices.reversed()) { val (g, gp) = parents[k]; q = composeGroupP(g, gp, q) }
             val src = c.m?.let { min(it.srcDur, clipSrcAt(c, tl)) } ?: 0.0
             ctx.out.add(Layer(c, q.x, q.y, q.s, q.r, q.o, dx, dy, dr, sm, clip, 0, tl, src,
@@ -560,6 +560,7 @@ class Painter {
         BM_SOFT_LIGHT -> BlendMode.SOFT_LIGHT; BM_HARD_LIGHT -> BlendMode.HARD_LIGHT; BM_ADD -> BlendMode.PLUS
         BM_DARKEN -> BlendMode.DARKEN; BM_LIGHTEN -> BlendMode.LIGHTEN; BM_DIFFERENCE -> BlendMode.DIFFERENCE
         BM_COLOR_DODGE -> BlendMode.COLOR_DODGE; BM_COLOR_BURN -> BlendMode.COLOR_BURN
+        BM_MATTE -> BlendMode.DST_IN; BM_CUT -> BlendMode.DST_OUT
         else -> null
     }
     /** Buka layer ber-blend; true = pemanggil wajib `cv.restore()` setelah menggambar. */
@@ -961,6 +962,7 @@ float maskDist() {
     vec2 p = vLoc - uMaskA.xy;
     float cs = cos(uMaskB.x); float sn = sin(uMaskB.x);
     p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y);
+    if (uMaskT == 6) return 0.5 - texture(uMaskTex, vLoc * uMaskD.xy + 0.5).r;
     if (uMaskT == 1) {
         vec2 h = uMaskA.zw;
         float r = min(uMaskB.y, min(h.x, h.y));

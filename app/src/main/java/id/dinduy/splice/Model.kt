@@ -68,6 +68,8 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val bm: String = "normal",
     /** reverse / freeze / kurva kecepatan (lihat TimeMap.kt). null = klip lama: sumber = inn + tl * speed. */
     val tm: TimeSpec? = null,
+    /** parenting antar layer (lihat Parenting.kt). null = berdiri sendiri. */
+    val par: ParentLink? = null,
 )
 /** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
 @Serializable data class Grp(

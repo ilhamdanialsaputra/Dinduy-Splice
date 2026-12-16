@@ -71,6 +71,8 @@ void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 s = texelFetch(uSrc, p, 0) * uOp;   // premultiplied; opacity menskala warna dan alpha
     vec4 d = texelFetch(uDst, p, 0);
+    if (uMode == 12) { oColor = d * (1.0 - uOp + s.a); return; }
+    if (uMode == 13) { oColor = d * (1.0 - s.a); return; }
     vec3 cs = s.a > 0.0001 ? clamp(s.rgb / s.a, 0.0, 1.0) : vec3(0.0);
     vec3 cb = d.a > 0.0001 ? clamp(d.rgb / d.a, 0.0, 1.0) : vec3(0.0);
     vec3 b = vec3(bl(cb.r, cs.r), bl(cb.g, cs.g), bl(cb.b, cs.b));

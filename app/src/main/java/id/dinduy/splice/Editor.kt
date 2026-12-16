@@ -1877,7 +1877,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                     val ddx = ((midX - gN.cx) / kN - pinchMx).toDouble(); val ddy = ((midY - gN.cy) / kN - pinchMy).toDouble()
                     for (id in ids) {
                         ed.setProp(id, "s", (pinchS[id]!! * d / pinchD0).coerceIn(.02, 30.0)); ed.setProp(id, "r", pinchR[id]!! + (an - pinchA0) * 180 / PI)
-                        val (lx, ly) = worldDeltaToLocal(ed.project, ed.scope, ed.t, ddx, ddy); val sp = startPos[id]!!
+                        val (lx, ly) = worldDeltaToLocal(ed.project, ed.scope, ed.t, ddx, ddy).let { parentDelta(ed.project, id, ed.t, it) }; val sp = startPos[id]!!
                         ed.setProp(id, "x", sp.first + lx); ed.setProp(id, "y", sp.second + ly)
                     }
                     // panel bacaan: aktif setelah cubitan / geseran tengah melewati slop; getar hanya di titik magnet (skala 100%, rotasi kelipatan 45)
@@ -1926,7 +1926,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                     var snx = false; var sny = false
                     for (id in tgt) {
                         val sp = startPos[id] ?: continue
-                        var (lx, ly) = worldDeltaToLocal(ed.project, ed.scope, ed.t, ddx, ddy)
+                        var (lx, ly) = worldDeltaToLocal(ed.project, ed.scope, ed.t, ddx, ddy).let { parentDelta(ed.project, id, ed.t, it) }
                         var nx = sp.first + lx; var ny = sp.second + ly
                         if (one && st.snap && ed.clipOf(id)?.isGroup != true) { val th = 9.0 / kN; if (abs(nx) < th) { nx = 0.0; snx = true }; if (abs(ny) < th) { ny = 0.0; sny = true } }
                         ed.setProp(id, "x", nx); ed.setProp(id, "y", ny)
@@ -3077,6 +3077,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     }
                                     if (!isAud) {
                                         val fxOk = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true
+                                        sc?.takeUnless { it.isGroup }?.let { ParentTool(ed, it) }
                                         DockTool(Icons.Rounded.Gesture, "Mask", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "mask") } }
                                         DockTool(Icons.Rounded.Colorize, "Key", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "key") } }
                                         DockTool(Icons.Rounded.GridOn, "Warp", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "warp") } }
@@ -3162,7 +3163,7 @@ private val LocalDockIdx = androidx.compose.runtime.compositionLocalOf<IntArray?
 
 /** Satu alat di dalam capsule: pil tonal yang memuai (morph) saat ditekan. */
 @Composable
-private fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun DockTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
     val me = DockPress.key == label
     // masuk: tiap alat TUMBUH dari bawah (naik + membesar, pegas yang sedikit melewati target), bertingkat dari kiri ke kanan
