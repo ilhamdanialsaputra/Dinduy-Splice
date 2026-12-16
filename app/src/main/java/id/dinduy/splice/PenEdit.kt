@@ -161,6 +161,7 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
                         ed.hap.click(); ed.commit()
                     }
                 }
+                PtTool.Idle -> {}
                 PtTool.Delete -> if (hit.kind == 1) { host.delete(hit.idx); ed.penSel = -1; ed.hap.click(); ed.commit() }
             }
             return
@@ -172,7 +173,7 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
     // ---- 3. geser ----
     fun finish(zoomed: Boolean) { if (zoomed) { ed.penSel = sel0 } }
     // tidak ada yang dipegang (atau alat Delete / titik lama di alat Add): geser tampilan bila di-zoom, selain itu diabaikan
-    val blank = when (tool) { PtTool.Move -> hit.kind == 0 && !locked; PtTool.Add -> hit.kind == 1; PtTool.Delete -> true }
+    val blank = when (tool) { PtTool.Move -> hit.kind == 0 && !locked; PtTool.Add -> hit.kind == 1; PtTool.Delete, PtTool.Idle -> true }
     if (blank) { if (panOrIgnore(ed, down, first, slop, orig)) pointZoom(); return }
 
     var mode = 1          // 1 geser titik, 2 gagang keluar, 3 gagang masuk, 4 titik baru (tarik = bentuk gagang), 5 geser relatif (gembok)

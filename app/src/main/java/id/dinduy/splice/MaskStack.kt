@@ -65,3 +65,21 @@ fun buildCoverage(stack: List<Triple<MaskNow, String, Float>>, tw: Int, th: Int,
     }
     return out
 }
+
+/** Mode mask hanya mengenai unit tepat di bawahnya: keduanya dibungkus group terisolasi. `ls` urut dari bawah. */
+fun isolateMattes(ls: List<Layer>) {
+    for (i in 1 until ls.size) {
+        val m = ls[i]
+        if (m.bm != BM_MATTE && m.bm != BM_CUT) continue
+        val d = m.gfx.size
+        val below = ls[i - 1]
+        if (d > 0 && below.gfx.getOrNull(d - 1)?.id != m.gfx[d - 1].id) continue
+        var a = i - 1
+        val gid = below.gfx.getOrNull(d)?.id
+        if (gid != null) while (a > 0 && ls[a - 1].gfx.getOrNull(d)?.id == gid) a--
+        val single = gid == null
+        val g = GroupFx("matte:" + m.c.id, 0.0, 0.0, 0.0, 0.0, null, 1.0, bm = if (single) below.bm else BM_NORMAL)
+        if (single) below.bm = BM_NORMAL
+        for (k in a..i) ls[k].gfx = ls[k].gfx.take(d) + g + ls[k].gfx.drop(d)
+    }
+}

@@ -121,6 +121,7 @@ fun renderFrame(p: Project, t: Double): List<Layer> {
     val res = ArrayList<Layer>(idx.size)
     var rank = 0
     for (i in idx) { val l = ctx.out[i]; l.z = rank++; res.add(l) }
+    isolateMattes(res)
     return res
 }
 
@@ -587,8 +588,10 @@ class Painter {
             while (j < ls.size && ls[j].gfx.size > depth && ls[j].gfx[depth].id == gid) j++
             val run = ls.subList(i, j)
             val gbl = beginBlend(cv, l.gfx[depth].bm, l.gfx[depth].o)
+            val iso = !gbl && l.gfx[depth].id.startsWith("matte:")
+            if (iso) cv.saveLayer(null, null)
             withEffects(cv, l.gfx[depth].efx, W, H) { c -> drawSeqFx(c, run, depth + 1, W, H, fp, thumb) }
-            if (gbl) cv.restore()
+            if (gbl || iso) cv.restore()
             i = j
         }
     }

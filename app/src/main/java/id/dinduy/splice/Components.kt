@@ -184,7 +184,7 @@ fun Chip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon:
 data class SegOpt<T>(val v: T, val l: String, val icon: ImageVector? = null)
 
 @Composable
-fun <T> Seg(opts: List<SegOpt<T>>, value: T, onSel: (T) -> Unit, modifier: Modifier = Modifier, height: Dp = 48.dp) {
+fun <T> Seg(opts: List<SegOpt<T>>, value: T, onSel: (T) -> Unit, modifier: Modifier = Modifier, height: Dp = 48.dp, reselect: Boolean = false) {
     val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         opts.forEachIndexed { i, o ->
@@ -197,7 +197,7 @@ fun <T> Seg(opts: List<SegOpt<T>>, value: T, onSel: (T) -> Unit, modifier: Modif
             val shape = RoundedCornerShape(
                 topStart = (if (i == 0) outer else inner).dp, topEnd = (if (i == opts.lastIndex) outer else inner).dp,
                 bottomEnd = (if (i == opts.lastIndex) outer else inner).dp, bottomStart = (if (i == 0) outer else inner).dp)
-            Box(Modifier.weight(w).height(height).clip(shape).background(bg).combinedClickable(onClick = { if (!on) { hap.tick(); onSel(o.v) } }), Alignment.Center) {
+            Box(Modifier.weight(w).height(height).clip(shape).background(bg).combinedClickable(onClick = { if (!on || reselect) { hap.tick(); onSel(o.v) } }), Alignment.Center) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (o.icon != null) Ic(o.icon, tint = fg, size = 20.dp)
                     Text(o.l, color = fg, fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)

@@ -35,7 +35,7 @@ import kotlin.math.hypot
  * ===================================================================================== */
 
 /** Alat jari. Saling meniadakan, jadi ketukan tidak pernah bentrok dengan geseran. */
-enum class PtTool { Move, Add, Delete }
+enum class PtTool { Move, Add, Delete, Idle }
 
 /* ---------------- hit-test (murni, tanpa Compose: bisa diuji) ---------------- */
 
@@ -225,8 +225,8 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
         // pageStagger = datang dari halaman induk; morphInAt = tumbuh bersama wadah sheet saat dibuka dari dock (Warp / Mask) dan menyusut saat ditutup
         Row(Modifier.fillMaxWidth().height(rowH).pageStagger(0).morphInAt(sch, 0), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ops.tools.size > 1) Seg(
-                ops.tools.map { SegOpt(it, when (it) { PtTool.Move -> "Move"; PtTool.Add -> "Add"; PtTool.Delete -> "Delete" }, when (it) { PtTool.Move -> Icons.Rounded.OpenWith; PtTool.Add -> Icons.Rounded.Add; PtTool.Delete -> Icons.Rounded.Delete }) },
-                tool, { PointView.tool = it }, Modifier.weight(1f), height = rowH,
+                ops.tools.map { SegOpt(it, when (it) { PtTool.Move -> "Move"; PtTool.Add -> "Add"; else -> "Delete" }, when (it) { PtTool.Move -> Icons.Rounded.OpenWith; PtTool.Add -> Icons.Rounded.Add; else -> Icons.Rounded.Delete }) },
+                tool, { PointView.tool = if (PointView.tool == it) PtTool.Idle else it }, Modifier.weight(1f), height = rowH, reselect = true,
             ) else Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainer), Alignment.Center) {
                 Text("Drag a point to bend the image", fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
             }
@@ -247,6 +247,7 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
                                 IBtn(Icons.Rounded.ChevronRight, { step(1) }, size = 42.dp)
                             }
                             PtTool.Add -> Text(ops.addHint, Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
+                            PtTool.Idle -> Text("Pinch to zoom, drag to pan", Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, color = cs.onSurfaceVariant)
                             PtTool.Delete -> Text("Tap a point to remove it", Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
                         }
                     }
