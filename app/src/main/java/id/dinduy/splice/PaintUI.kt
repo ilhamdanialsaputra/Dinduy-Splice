@@ -125,11 +125,11 @@ private fun fillItems(ed: EditorState, id: String, v: Clip, fid: String, tag: St
                 if (f.stops.size > 2) { ensure(ed, id); ed.modify(id) { removeStop(it, fid, stop.id) }; paintSel.remove(gk); ed.commit(); ed.hap.click() }
             }, tonal = true, enabled = f.stops.size > 2, size = 40.dp)
         }
-        if (f.kind == "linear") out += sSlider(ed, id, "f:$fid:a", "Angle", Sym.RotateRight, -360.0, 360.0, 1.0, 90.0) { it.roundToInt().toString() + "°" }
+        if (f.kind == "linear") out += sSlider(ed, id, "f:$fid:a", "Angle", Sym.SquareFoot, -360.0, 360.0, 1.0, 90.0) { it.roundToInt().toString() + "°" }
         else {
-            out += sSlider(ed, id, "f:$fid:cx", "Center X", Sym.SwapHoriz, 0.0, 1.0, .01, .5, ::pct)
-            out += sSlider(ed, id, "f:$fid:cy", "Center Y", Sym.SwapVert, 0.0, 1.0, .01, .5, ::pct)
-            out += sSlider(ed, id, "f:$fid:rad", "Radius", Sym.OpenInFull, .05, 1.5, .01, .7, ::pct)
+            out += sSlider(ed, id, "f:$fid:cx", "Center X", Sym.AlignHorizontalCenter, 0.0, 1.0, .01, .5, ::pct)
+            out += sSlider(ed, id, "f:$fid:cy", "Center Y", Sym.AlignVerticalCenter, 0.0, 1.0, .01, .5, ::pct)
+            out += sSlider(ed, id, "f:$fid:rad", "Radius", Sym.RadioButtonUnchecked, .05, 1.5, .01, .7, ::pct)
         }
     }
     out += sSlider(ed, id, "f:$fid:o", "Opacity", Sym.Opacity, 0.0, 1.0, .01, 1.0, ::pct)
@@ -208,17 +208,17 @@ private fun strokeItems(ed: EditorState, id: String, v: Clip, kid: String, text:
     val out = ArrayList<RailItem>()
     out += sSlider(ed, id, "k:$kid:w", "Width", Sym.LineWeight, 0.0, 40.0, .5, 4.0, ::px1)
     out += sSlider(ed, id, "k:$kid:o", "Line opacity", Sym.Opacity, 0.0, 1.0, .01, 1.0, ::pct)
-    out += RailItem("kjoin", "Join", Sym.Category, s.join != "round") {
+    out += RailItem("kjoin", "Join", Sym.Polyline, s.join != "round") {
         RailSeg(listOf("miter" to "Miter", "round" to "Round", "bevel" to "Bevel"), s.join, { k ->
             ensure(ed, id); ed.modify(id) { mapStroke(it, kid) { st -> st.copy(join = k) } }; ed.commit()
         }, Modifier.weight(1f))
     }
-    if (!text) out += RailItem("kcap", "Cap", Sym.Category, s.cap != "round") {
+    if (!text) out += RailItem("kcap", "Cap", Sym.LineEndCircle, s.cap != "round") {
         RailSeg(listOf("butt" to "Butt", "round" to "Round", "square" to "Square"), s.cap, { k ->
             ensure(ed, id); ed.modify(id) { mapStroke(it, kid) { st -> st.copy(cap = k) } }; ed.commit()
         }, Modifier.weight(1f))
     }
-    out += RailItem("kdash", "Dash", Sym.LinearScale, s.dash > 0.0) {
+    out += RailItem("kdash", "Dash", Sym.LineStyle, s.dash > 0.0) {
         Note(if (s.dash > 0.0) "Dashed line" else "Solid line")
         RailToggle(s.dash > 0.0) { on ->
             ensure(ed, id)
@@ -227,9 +227,9 @@ private fun strokeItems(ed: EditorState, id: String, v: Clip, kid: String, text:
         }
     }
     if (s.dash > 0.0) {
-        out += sSlider(ed, id, "k:$kid:dl", "Dash", Sym.LinearScale, .5, 80.0, .5, 8.0, ::px1)
-        out += sSlider(ed, id, "k:$kid:dg", "Gap", Sym.LinearScale, 0.0, 80.0, .5, 6.0, ::px1)
-        out += sSlider(ed, id, "k:$kid:do", "Offset", Sym.SwapHoriz, -100.0, 100.0, .5, 0.0, ::px1)
+        out += sSlider(ed, id, "k:$kid:dl", "Dash", Sym.LineStyle, .5, 80.0, .5, 8.0, ::px1)
+        out += sSlider(ed, id, "k:$kid:dg", "Gap", Sym.FormatLetterSpacing, 0.0, 80.0, .5, 6.0, ::px1)
+        out += sSlider(ed, id, "k:$kid:do", "Offset", Sym.Moving, -100.0, 100.0, .5, 0.0, ::px1)
     }
     return out
 }
@@ -361,7 +361,7 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
         out += RailItem("aunit", "Unit", Sym.TextFields, an.unit != "char") {
             RailSeg(listOf("char" to "Letters", "word" to "Words", "line" to "Lines"), an.unit, { k -> setAnim(ed, id) { it?.copy(unit = k) } }, Modifier.weight(1f))
         }
-        if (an.style != "type") out += nSlider(ed, id, "adur", "Duration", Sym.Speed, .05, 3.0, .05, .6, { it.tx?.ext?.anim?.dur ?: .6 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(dur = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
+        if (an.style != "type") out += nSlider(ed, id, "adur", "Duration", Sym.Timer, .05, 3.0, .05, .6, { it.tx?.ext?.anim?.dur ?: .6 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(dur = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
         out += nSlider(ed, id, "astag", "Stagger", Sym.Timeline, 0.0, .6, .01, .05, { it.tx?.ext?.anim?.stagger ?: .05 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(stagger = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
         if (an.style != "type") out += RailItem("aease", "Easing", Sym.ShowChart) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -372,7 +372,7 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
             out += RailItem("adir", "Direction", Sym.SwapVert) {
                 RailSeg(listOf("up" to "Up", "down" to "Down", "left" to "Left", "right" to "Right"), an.dir, { k -> setAnim(ed, id) { it?.copy(dir = k) } }, Modifier.weight(1f))
             }
-            out += nSlider(ed, id, "adist", "Distance", Sym.OpenInFull, .1, 3.0, .05, .8, { it.tx?.ext?.anim?.dist ?: .8 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(dist = v)) } }) { String.format(java.util.Locale.US, "%.2f×", it) }
+            out += nSlider(ed, id, "adist", "Distance", Sym.Straighten, .1, 3.0, .05, .8, { it.tx?.ext?.anim?.dist ?: .8 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(dist = v)) } }) { String.format(java.util.Locale.US, "%.2f×", it) }
         }
         out += RailItem("aorder", "Order", Sym.Category, an.order != "fwd") {
             RailSeg(listOf("fwd" to "Forward", "rev" to "Reverse", "mid" to "Middle", "rand" to "Random"), an.order, { k -> setAnim(ed, id) { it?.copy(order = k) } }, Modifier.weight(1f))
@@ -408,16 +408,16 @@ internal fun stylePropDef(k: String): PropDef? {
         "f" -> when {
             p.size == 4 && last == "p" -> pc("Stop position", Sym.Gradient)
             p.size == 4 -> pc("Stop color", Sym.Palette)
-            last == "a" -> PropDef(k, "Gradient angle", -360.0, 360.0, 1.0, Sym.RotateRight) { it.roundToInt().toString() + "°" }
-            last == "rad" -> PropDef(k, "Gradient radius", .05, 1.5, .01, Sym.OpenInFull) { pct(it) }
-            last == "cx" || last == "cy" -> pc("Gradient center", Sym.SwapHoriz)
+            last == "a" -> PropDef(k, "Gradient angle", -360.0, 360.0, 1.0, Sym.SquareFoot) { it.roundToInt().toString() + "°" }
+            last == "rad" -> PropDef(k, "Gradient radius", .05, 1.5, .01, Sym.RadioButtonUnchecked) { pct(it) }
+            last == "cx" || last == "cy" -> pc("Gradient center", Sym.FilterCenterFocus)
             last == "o" -> pc("Fill opacity", Sym.Opacity)
             else -> pc("Color", Sym.Palette)
         }
         "k" -> when (last) {
             "w" -> PropDef(k, "Line width", 0.0, 40.0, .5, Sym.LineWeight) { px1(it) }
             "o" -> pc("Line opacity", Sym.Opacity)
-            else -> PropDef(k, "Dash", -100.0, 100.0, .5, Sym.LinearScale) { px1(it) }
+            else -> PropDef(k, "Dash", -100.0, 100.0, .5, Sym.LineStyle) { px1(it) }
         }
         "d" -> when (last) {
             "o" -> pc("Shadow opacity", Sym.Opacity)

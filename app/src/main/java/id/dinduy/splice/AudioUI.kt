@@ -81,8 +81,8 @@ import kotlin.math.sqrt
 /** Ikon audio di satu tempat (file lain memakai AIcons.X, jadi tidak perlu impor ikon baru satu-satu). */
 object AIcons {
     val Mic = Sym.Mic
-    val Music = Sym.MusicNote
-    val Wave = Sym.GraphicEq
+    val Music = Sym.GraphicEq
+    val Wave = Sym.Airwave
     val VolUp = Sym.VolumeUp
     val VolOff = Sym.VolumeOff
     val Stop = Sym.Stop
@@ -90,7 +90,7 @@ object AIcons {
     val Play = Sym.PlayArrow
     val Library = Sym.LibraryMusic
     val AudioFile = Sym.AudioFile
-    val Pitch = Sym.MusicNote
+    val Pitch = Sym.Piano
     val Keep = Sym.Lock
     val FadeIn = Sym.TrendingUp
     val FadeOut = Sym.TrendingDown

@@ -74,7 +74,7 @@ internal fun transformItems(ed: EditorState, ids: List<String>, single: String?,
     val r = lin("r", "Rotate", Sym.RotateRight, -360.0, 360.0, 1.0, 0.0, ::deg)
     val o = lin("o", "Opacity", Sym.Opacity, 0.0, 1.0, .01, 1.0, ::pct)
     val skx = lin("skx", "Skew X", Sym.FormatItalic, -SKEW_MAX, SKEW_MAX, 1.0, 0.0, ::deg)
-    val sky = lin("sky", "Skew Y", Sym.Height, -SKEW_MAX, SKEW_MAX, 1.0, 0.0, ::deg)
+    val sky = lin("sky", "Skew Y", Sym.Transform, -SKEW_MAX, SKEW_MAX, 1.0, 0.0, ::deg)
 
     val cw = curve?.invoke("s"); val ch = curve?.invoke("ar")
     val w = RailItem("s", "Width", Sym.SwapHoriz, sc.moving("s"),

@@ -522,7 +522,7 @@ private fun capInfo(l: String): Pair<ImageVector, String> {
     return when (l) {
         "Off" -> i.Block to "No keying"
         "Color" -> i.Colorize to "Key one color"
-        "Hue" -> i.Palette to "Key a hue range"
+        "Hue" -> i.Looks to "Key a hue range"
         "Chroma" -> i.Wallpaper to "Green / blue screen"
         "Luma" -> i.LightMode to "Key by brightness"
         "Remove" -> i.Delete to "Erase selection"

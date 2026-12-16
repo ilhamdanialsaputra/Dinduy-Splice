@@ -121,24 +121,24 @@ private val SmoothEase = androidx.compose.animation.core.CubicBezierEasing(.2f, 
 class PropDef(val k: String, val l: String, val min: Double, val max: Double, val step: Double, val icon: ImageVector, val f: (Double) -> String)
 
 val PROPS = listOf(
-    PropDef("x", "Left – right", -700.0, 700.0, 1.0, Sym.SwapHoriz) { it.roundToInt().toString() },
-    PropDef("y", "Up – down", -1000.0, 1000.0, 1.0, Sym.SwapVert) { it.roundToInt().toString() },
+    PropDef("x", "Left – right", -700.0, 700.0, 1.0, Sym.ArrowRange) { it.roundToInt().toString() },
+    PropDef("y", "Up – down", -1000.0, 1000.0, 1.0, Sym.ArrowsOutput) { it.roundToInt().toString() },
     PropDef("s", "Size", .05, 4.0, .01, Sym.OpenInFull) { (it * 100).roundToInt().toString() + "%" },
     PropDef("r", "Rotate", -360.0, 360.0, 1.0, Sym.RotateRight) { it.roundToInt().toString() + "°" },
     PropDef("o", "Opacity", 0.0, 1.0, .01, Sym.Opacity) { (it * 100).roundToInt().toString() + "%" },
 )
 val XPD: Map<String, PropDef> = listOf(
-    PropDef("ar", "Height ratio", AR_MIN, AR_MAX, .01, Sym.Height) { String.format(java.util.Locale.US, "%.2f×", it) },
+    PropDef("ar", "Height ratio", AR_MIN, AR_MAX, .01, Sym.AspectRatio) { String.format(java.util.Locale.US, "%.2f×", it) },
     PropDef("skx", "Skew X", -SKEW_MAX, SKEW_MAX, 1.0, Sym.FormatItalic) { it.roundToInt().toString() + "°" },
-    PropDef("sky", "Skew Y", -SKEW_MAX, SKEW_MAX, 1.0, Sym.Height) { it.roundToInt().toString() + "°" },
-    PropDef("ts", "Text size", 24.0, 400.0, 2.0, Sym.TextFields) { it.roundToInt().toString() + "px" },
-    PropDef("tw", "Text weight", 100.0, 900.0, 50.0, Sym.Tune) { it.roundToInt().toString() },
-    PropDef("ss", "Shape size", 40.0, 1400.0, 5.0, Sym.OpenInFull) { it.roundToInt().toString() + "px" },
-    PropDef("sw", "Outline width", 0.0, 14.0, .5, Sym.Tune) { String.format("%.1f", it) },
-    PropDef("cl", "Crop left", 0.0, 1.0, .01, Sym.Crop) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("ct", "Crop top", 0.0, 1.0, .01, Sym.Crop) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("cr", "Crop right", 0.0, 1.0, .01, Sym.Crop) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("cb", "Crop bottom", 0.0, 1.0, .01, Sym.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("sky", "Skew Y", -SKEW_MAX, SKEW_MAX, 1.0, Sym.Transform) { it.roundToInt().toString() + "°" },
+    PropDef("ts", "Text size", 24.0, 400.0, 2.0, Sym.FormatSize) { it.roundToInt().toString() + "px" },
+    PropDef("tw", "Text weight", 100.0, 900.0, 50.0, Sym.FormatBold) { it.roundToInt().toString() },
+    PropDef("ss", "Shape size", 40.0, 1400.0, 5.0, Sym.Resize) { it.roundToInt().toString() + "px" },
+    PropDef("sw", "Outline width", 0.0, 14.0, .5, Sym.LineWeight) { String.format("%.1f", it) },
+    PropDef("cl", "Crop left", 0.0, 1.0, .01, Sym.BorderLeft) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("ct", "Crop top", 0.0, 1.0, .01, Sym.BorderTop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("cr", "Crop right", 0.0, 1.0, .01, Sym.BorderRight) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("cb", "Crop bottom", 0.0, 1.0, .01, Sym.BorderBottom) { (it * 100).roundToInt().toString() + "%" },
     PropDef("cq", "Corners", 0.0, 1.0, .01, Sym.RoundedCorner) { (it * 100).roundToInt().toString() + "%" },
     PropDef("v", "Volume", 0.0, 2.0, .01, AIcons.VolUp) { (it * 100).roundToInt().toString() + "%" },
 ) .plus(FX_PROPS).associateBy { it.k }
@@ -869,7 +869,7 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             val t = c.tx ?: return NO_ITEMS
             val head = listOf(
                 propItem(ed, id, XPD["ts"]!!, c), propItem(ed, id, XPD["tw"]!!, c),
-                RailItem("font", "Font", Sym.Title) {
+                RailItem("font", "Font", Sym.CustomTypography) {
                     RailSeg(listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono"), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, Modifier.weight(1f))
                 },
             )
@@ -879,7 +879,7 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             "text" -> {
                 val t = c.tx ?: return NO_ITEMS
                 val paint = if (iPaint < 0) emptyList() else ts.subList(iPaint, if (iAnim < iPaint) ts.size else iAnim)
-                val pill = RailItem("bg", "Pill", Sym.Category) {
+                val pill = RailItem("bg", "Pill", Sym.Pill) {
                     Text("Pill background", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
                     RailToggle(t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
                 }
@@ -892,7 +892,7 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             "text" -> {
                 val t = c.tx ?: return NO_ITEMS
                 val paint = if (iPaint < 0) emptyList() else ts.subList(iPaint, if (iAnim < iPaint) ts.size else iAnim).filter { it.key != "tpaint" }
-                val pill = RailItem("bg", "Pill", Sym.Category) {
+                val pill = RailItem("bg", "Pill", Sym.Pill) {
                     Text("Pill background", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
                     RailToggle(t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
                 }
@@ -909,14 +909,14 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
                     RailItem("shape", "Shape", Sym.Category) {
                         RailShapes(PRESET_SHAPES, sh.shape, { k -> ed.modify(id) { pruneStyle(it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k))) }; ed.commit() }, Modifier.weight(1f))
                     },
-                    RailItem("points", "Points", Sym.Gesture, sh.shape == "path") {
+                    RailItem("points", "Points", Sym.ConversionPath, sh.shape == "path") {
                         Text(if (sh.shape == "path") "Custom path" else "Edit the outline", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
-                        Chip("Edit points", { openVec(ed, id, false) }, icon = Sym.Gesture, height = 36.dp)
+                        Chip("Edit points", { openVec(ed, id, false) }, icon = Sym.ConversionPath, height = 36.dp)
                     },
                 ),
                 listOf(
                     propItem(ed, id, XPD["ss"]!!, c),
-                    RailItem("asp", "Stretch", Sym.OpenInFull, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
+                    RailItem("asp", "Stretch", Sym.ExpandContent, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
                 ),
             )
         }

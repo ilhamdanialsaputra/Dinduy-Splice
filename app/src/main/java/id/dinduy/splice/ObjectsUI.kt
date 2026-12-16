@@ -105,9 +105,9 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     } else {
         val xf = transformItems(ed, ids, single)
         val pivots = if (single != null) listOf(
-            RailItem("pivx", "Pivot X", Sym.Anchor, slider = RailSlider({ ed.clipOf(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
+            RailItem("pivx", "Pivot X", Sym.AlignHorizontalCenter, slider = RailSlider({ ed.clipOf(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
                 { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, v, it.ay, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ax ?: 0.0).roundToInt().toString() })) {},
-            RailItem("pivy", "Pivot Y", Sym.Anchor, slider = RailSlider({ ed.clipOf(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
+            RailItem("pivy", "Pivot Y", Sym.AlignVerticalCenter, slider = RailSlider({ ed.clipOf(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
                 { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, it.ax, v, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ay ?: 0.0).roundToInt().toString() })) {},
         ) else emptyList()
         grouped(xf.take(5), xf.drop(5).take(4), xf.drop(9), pivots)
@@ -168,9 +168,9 @@ internal fun VisLockPane(ed: EditorState, ids: List<String>) {
 private fun PivotPane(ed: EditorState, id: String) {
     val g = ed.clipOf(id) ?: return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DialPanel("Pivot left–right", Sym.Anchor, g.ax.roundToInt().toString(), g.ax, -700.0, 700.0, 1.0, null,
+        DialPanel("Pivot left–right", Sym.AlignHorizontalCenter, g.ax.roundToInt().toString(), g.ax, -700.0, 700.0, 1.0, null,
             { v -> ed.live(ed.project.mapClip(id) { setAnchor(it, v, it.ay, 0.0) }) }, { ed.commit() })
-        DialPanel("Pivot up–down", Sym.Anchor, g.ay.roundToInt().toString(), g.ay, -1000.0, 1000.0, 1.0, null,
+        DialPanel("Pivot up–down", Sym.AlignVerticalCenter, g.ay.roundToInt().toString(), g.ay, -1000.0, 1000.0, 1.0, null,
             { v -> ed.live(ed.project.mapClip(id) { setAnchor(it, it.ax, v, 0.0) }) }, { ed.commit() })
     }
 }

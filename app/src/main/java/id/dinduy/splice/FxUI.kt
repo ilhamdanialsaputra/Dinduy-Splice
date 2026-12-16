@@ -40,25 +40,25 @@ import kotlin.math.*
 private fun pct(v: Double) = (v * 100).roundToInt().toString() + "%"
 
 internal val FX_PROPS: List<PropDef> = listOf(
-    PropDef("mx", "Mask left–right", -.8, .8, .005, Sym.SwapHoriz) { pct(it) },
-    PropDef("my", "Mask up–down", -.8, .8, .005, Sym.SwapVert) { pct(it) },
-    PropDef("mw", "Mask width", .02, 1.8, .01, Sym.OpenInFull) { pct(it) },
-    PropDef("mh", "Mask height", .02, 1.8, .01, Sym.OpenInFull) { pct(it) },
+    PropDef("mx", "Mask left–right", -.8, .8, .005, Sym.ArrowRange) { pct(it) },
+    PropDef("my", "Mask up–down", -.8, .8, .005, Sym.ArrowsOutput) { pct(it) },
+    PropDef("mw", "Mask width", .02, 1.8, .01, Sym.Width) { pct(it) },
+    PropDef("mh", "Mask height", .02, 1.8, .01, Sym.Height) { pct(it) },
     PropDef("mr", "Mask rotate", -360.0, 360.0, 1.0, Sym.RotateRight) { it.roundToInt().toString() + "°" },
     PropDef("mq", "Mask corners", 0.0, 1.0, .01, Sym.RoundedCorner) { pct(it) },
     PropDef("mo", "Mask opacity", 0.0, 1.0, .01, Sym.Opacity) { pct(it) },
-    PropDef("mf", "Feather", 0.0, 1.0, .01, Sym.BlurOn) { pct(it) },
-    PropDef("kt", "Tolerance", 0.0, 1.0, .01, Sym.Tune) { pct(it) },
-    PropDef("ks", "Softness", 0.0, 1.0, .01, Sym.BlurOn) { pct(it) },
-    PropDef("kp", "Spill removal", 0.0, 1.0, .01, Sym.AutoFixHigh) { pct(it) },
-    PropDef("kh", "Hue", 0.0, 360.0, 1.0, Sym.Palette) { it.roundToInt().toString() + "°" },
-    PropDef("kw", "Hue range", 2.0, 180.0, 1.0, Sym.Tune) { "±" + it.roundToInt() + "°" },
+    PropDef("mf", "Feather", 0.0, 1.0, .01, Sym.BlurCircular) { pct(it) },
+    PropDef("kt", "Tolerance", 0.0, 1.0, .01, Sym.Target) { pct(it) },
+    PropDef("ks", "Softness", 0.0, 1.0, .01, Sym.Deblur) { pct(it) },
+    PropDef("kp", "Spill removal", 0.0, 1.0, .01, Sym.CleaningServices) { pct(it) },
+    PropDef("kh", "Hue", 0.0, 360.0, 1.0, Sym.Looks) { it.roundToInt().toString() + "°" },
+    PropDef("kw", "Hue range", 2.0, 180.0, 1.0, Sym.LineCurve) { "±" + it.roundToInt() + "°" },
     PropDef("kn", "Min color", 0.0, 1.0, .01, Sym.Opacity) { pct(it) },
-    PropDef("ll", "Dark point", 0.0, 1.0, .01, Sym.Tonality) { pct(it) },
-    PropDef("lh", "Bright point", 0.0, 1.0, .01, Sym.Brightness6) { pct(it) },
-    PropDef("lf", "Luma softness", 0.0, 1.0, .01, Sym.BlurOn) { pct(it) },
-    PropDef("ea", "Shift hue", -180.0, 180.0, 1.0, Sym.Palette) { it.roundToInt().toString() + "°" },
-    PropDef("es", "Saturation", 0.0, 2.0, .01, Sym.InvertColors) { pct(it) },
+    PropDef("ll", "Dark point", 0.0, 1.0, .01, Sym.BrightnessLow) { pct(it) },
+    PropDef("lh", "Bright point", 0.0, 1.0, .01, Sym.BrightnessHigh) { pct(it) },
+    PropDef("lf", "Luma softness", 0.0, 1.0, .01, Sym.LensBlur) { pct(it) },
+    PropDef("ea", "Shift hue", -180.0, 180.0, 1.0, Sym.Cycle) { it.roundToInt().toString() + "°" },
+    PropDef("es", "Saturation", 0.0, 2.0, .01, Sym.WaterDrop) { pct(it) },
     PropDef("eb", "Brightness", -1.0, 1.0, .01, Sym.Brightness6) { pct(it) },
 )
 
@@ -325,7 +325,7 @@ private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
         if (mk.kind != "pen") items += slider(ed, id, c, "mh")
         items += slider(ed, id, c, "mr")
         if (mk.kind == "rect") items += slider(ed, id, c, "mq")
-        if (mk.kind == "poly" || mk.kind == "star") items += RailItem("pts", if (mk.kind == "poly") "Sides" else "Points", Sym.Category, false,
+        if (mk.kind == "poly" || mk.kind == "star") items += RailItem("pts", if (mk.kind == "poly") "Sides" else "Points", Sym.ConversionPath, false,
             slider = RailSlider({ ed.clipOf(id)?.fx?.mk?.n?.toDouble() ?: 6.0 }, 3.0, 12.0, 1.0, 6.0,
                 { v -> ed.modify(id) { cc -> cc.fxMap { s -> s.copy(mk = s.mk.copy(n = v.roundToInt())) } } }, { ed.commit() }, { (ed.clipOf(id)?.fx?.mk?.n ?: 6).toString() })) {}
         if (mk.kind == "star") items += RailItem("inner", "Depth", Sym.Tune, false,
@@ -388,7 +388,7 @@ private fun warpItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     items += RailItem("grid", "Grid", Sym.GridOn, false) {
         RailSeg(listOf(3 to "3×3", 4 to "4×4", 5 to "5×5"), wp.c, { setWarpDensity(ed, id, it) }, Modifier.weight(1f))
     }
-    items += RailItem("preset", "Presets", Sym.AutoFixHigh, false) {
+    items += RailItem("preset", "Presets", Sym.Style, false) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("bulge" to "Bulge", "pinch" to "Pinch", "wave" to "Wave", "lean" to "Lean", "twist" to "Twist").forEach { (k, l) -> Chip(l, { warpApply(ed, id, k) }) }
         }
