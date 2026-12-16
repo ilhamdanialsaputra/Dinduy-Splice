@@ -105,6 +105,18 @@ import kotlin.math.roundToInt
 
 class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     var projects by mutableStateOf<List<Project>>(emptyList())
+    /**
+     * Versi terbaru proyek yang baru ditutup editornya. Dipasang LANGSUNG ke daftar (urutan kartu di home final seketika), sementara Room menyusul di latar.
+     * Dulu menutup editor menunggu simpan + emisi Room (sampai 600 ms layar diam sebelum animasi menutup mulai). Emisi Room yang lebih tua dari pin ditambal.
+     */
+    private var pin: Project? = null
+    fun merge(list: List<Project>): List<Project> {
+        val pn = pin ?: return list
+        val cur = list.firstOrNull { it.id == pn.id }
+        if (cur != null && cur.ts >= pn.ts) { pin = null; return list }
+        return (list.filter { it.id != pn.id } + pn).sortedByDescending { it.ts }
+    }
+    fun noteEdited(p: Project) { pin = p; projects = merge(projects) }
     var assets by mutableStateOf<List<Asset>>(emptyList())
     var settings by mutableStateOf(Settings())
     var loaded by mutableStateOf(false)
@@ -128,6 +140,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     }
     /** Delete projects. Media that was imported only for them (not in the library, not used by another project) is removed with them. */
     fun delete(ids: List<String>) = scope.launch {
+        pin?.let { if (it.id in ids) pin = null }
         val gone = projects.filter { it.id in ids }
         repo.delete(ids)
         withContext(Dispatchers.IO) { ids.forEach { MotionStore.remove(ctx, it) } }
@@ -207,7 +220,9 @@ object MorphHub {
     /** batas bawah yang lebih ketat: bebas dari FAB (dipakai sebagai TUJUAN geser, supaya kartu tidak mepet / menempel di tepi bawah) */
     var safeBottomFab = 0f
     /** Dipasang HomeTab: gulirkan home sampai kartu [id] terlihat penuh di zona aman. animated=false = instan (tak terlihat, dipakai saat editor masih menutupi layar). */
-    var reveal: (suspend (String, Boolean) -> Unit)? = null
+    var reveal: (suspend (String, Boolean) -> Boolean)? = null
+    /** editor sedang menutup: pre-warm beranda berhenti (urusan menutup yang memegang beranda) */
+    var closing by mutableStateOf(false)
     fun inSafe(b: Rect?, strict: Boolean = false): Boolean {
         val sb = if (strict) safeBottomFab else safeBottom
         return b == null || sb <= safeTop || (if (b.height >= sb - safeTop) b.top >= safeTop - 1f && b.top <= safeTop + 1f else b.top >= safeTop - 1f && b.bottom <= sb + 1f)
@@ -284,13 +299,14 @@ class Rubber {
         fun far(d: Float, other: Float) = sstep(0f, .3f, ((d - other) / max(max(d, other), 1f)).coerceIn(0f, 1f))
         fun mix(a: Float, b: Float, f: Float) = a + (b - a) * f
         // sisi yang menempuh jarak jauh = berat & lembek: tertinggal, lalu tiba dengan kecepatan menurun halus (tidak menabrak tepi layar)
-        fun x(f: Float) = if (open) sp(mix(if (list) .7f else .84f, .95f, f), mix(600f, if (list) 330f else 350f, f))
-            else sp(mix(.92f, .9f, f), mix(560f, 460f, f))
-        fun y(f: Float) = if (open) sp(mix(.86f, .93f, f), mix(640f, if (list) 320f else 340f, f))
-            else sp(mix(.92f, .9f, f), mix(540f, 450f, f))
+        // lebih kencang dari sebelumnya (~15% lebih cepat tiba) dengan redaman tetap tinggi: tegas, bukan goyang. Menutup paling kencang (gerak kecil, jangan terasa menyeret).
+        fun x(f: Float) = if (open) sp(mix(if (list) .72f else .86f, .93f, f), mix(860f, if (list) 480f else 560f, f))
+            else sp(mix(.93f, .92f, f), mix(820f, 640f, f))
+        fun y(f: Float) = if (open) sp(mix(.88f, .93f, f), mix(900f, if (list) 460f else 540f, f))
+            else sp(mix(.93f, .92f, f), mix(800f, 620f, f))
         val dL = o.left; val dR = W - o.right; val dT = o.top; val dB = H - o.bottom
         kotlinx.coroutines.coroutineScope {
-            launch { main.animateTo(to, if (open) sp(.82f, 400f) else sp(.92f, 520f)) }
+            launch { main.animateTo(to, if (open) sp(.84f, 600f) else sp(.95f, 760f)) }
             launch { l.animateTo(to, x(far(dL, dR))) }; launch { r.animateTo(to, x(far(dR, dL))) }
             launch { t.animateTo(to, y(far(dT, dB))) }; launch { b.animateTo(to, y(far(dB, dT))) }
         }
@@ -477,14 +493,18 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
     val allR = rememberUpdatedState(all); val foundR = rememberUpdatedState(found); val searchR = rememberUpdatedState(searching)
     // jumlah halaman dibaca dari state TERBARU; posisi carousel dijepit kalau proyek berkurang
     val car = remember { CarouselState() }
+    val scope = rememberCoroutineScope()
     SideEffect { car.count = all.take(3).size; car.clamp() }
     DisposableEffect(st, car) {
         MorphHub.reveal = { id, animated ->
+            // true = ada yang bergeser (urutan, pager, scroll): pemanggil perlu memberi layout waktu diam. false = semuanya sudah di tempatnya -> menutup bisa mulai SEKETIKA
+            var moved = false
             // 0) saat menutup: urutan proyek baru (kartu yang diedit pindah ke depan) bisa terlambat sampai ke komposisi. Kalau reveal memakai daftar lama, pager Continue
-            //    baru menyusun ulang kartu SAAT morph sudah jalan (kartu ke-3 loncat di akhir, kartu ke-2 menumpuk / nama telat muncul). Tunggu sampai HomeTab benar-benar memakai daftar terbaru.
-            if (!animated) {
+            //    baru menyusun ulang kartu SAAT morph sudah jalan (kartu ke-3 loncat di akhir, kartu ke-2 menumpuk / nama telat muncul). Tunggu hanya kalau HomeTab memang belum memakai daftar terbaru.
+            if (!animated && allR.value !== app.projects) {
                 kotlinx.coroutines.withTimeoutOrNull(500) { snapshotFlow { allR.value === app.projects }.first { it } }
                 androidx.compose.runtime.withFrameNanos { }
+                moved = true
             }
             val a = app.projects; val pi = a.take(3).indexOfFirst { it.id == id }
             val inResume = !searchR.value && pi >= 0
@@ -494,21 +514,22 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                 // 1) item tujuan harus benar-benar ter-compose di grid (bukan sisa kartu lama yang masih menempel): cek lewat key
                 val key: Any = if (inResume) "resume" else id
                 var jumped = false
-                if (st.layoutInfo.visibleItemsInfo.none { it.key == key }) { st.scrollToItem(idx); jumped = true; androidx.compose.runtime.withFrameNanos { } }
-                // 2) Continue: pegang pager sampai kartu tujuan (jenis Pager) benar-benar terdaftar DAN tepat di tengah. Urutan pager baru bisa terlambat berlaku setelah urutan daftar berubah
-                //    (kartu ke-3 pindah ke depan), jadi satu kali scrollToPage tidak cukup: ulangi sampai posisinya benar.
+                if (st.layoutInfo.visibleItemsInfo.none { it.key == key }) { st.scrollToItem(idx); jumped = true; moved = true; androidx.compose.runtime.withFrameNanos { } }
+                // 2) Continue: pager harus di halaman tujuan DAN kartunya tepat di tengah. Urutan pager baru bisa terlambat berlaku setelah urutan daftar berubah
+                //    (kartu ke-3 pindah ke depan), jadi kalau belum pas: ulangi sampai posisinya benar. Kalau SUDAH pas, tidak ada satu frame pun yang dibuang.
                 if (inResume) {
-                    var k = 0
-                    while (k++ < 14) {
-                        car.jump(pi); androidx.compose.runtime.withFrameNanos { }
+                    fun pagerOk(): Boolean {
                         val ci = MorphHub.cards[id]; val cb = if (ci?.kind == CardKind.Pager) ci.bounds() else null
-                        // harus benar-benar di halaman tujuan (bukan cuma kebetulan di tengah karena kartu pindah urutan)
-                        val pageOk = kotlin.math.abs(car.pos - pi) < .002f
-                        if (pageOk && cb != null && MorphHub.winW > 0f && kotlin.math.abs(cb.center.x - MorphHub.winW / 2f) < 3f) break
+                        return kotlin.math.abs(car.pos - pi) < .002f && cb != null && MorphHub.winW > 0f && kotlin.math.abs(cb.center.x - MorphHub.winW / 2f) < 3f
+                    }
+                    if (!pagerOk()) {
+                        moved = true
+                        var k = 0
+                        while (k++ < 14) { car.jump(pi); androidx.compose.runtime.withFrameNanos { }; if (pagerOk()) break }
                     }
                 } else {
                     var n = 0
-                    while (n++ < 8 && MorphHub.cards[id]?.kind == CardKind.Pager) androidx.compose.runtime.withFrameNanos { }   // sisa kartu Continue lama
+                    while (n++ < 8 && MorphHub.cards[id]?.kind == CardKind.Pager) { moved = true; androidx.compose.runtime.withFrameNanos { } }   // sisa kartu Continue lama
                 }
                 fun bounds() = MorphHub.cards[id]?.bounds?.invoke()?.takeIf { it.width > 1f && it.height > 1f }
                 var b = bounds()
@@ -520,22 +541,39 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                     val dy = if (jumped) b.center.y - (MorphHub.safeTop + sb) / 2f
                         else if (b.height >= zoneH || b.top < MorphHub.safeTop) b.top - MorphHub.safeTop else b.bottom - sb
                     if (kotlin.math.abs(dy) > .5f) {
-                        if (animated) st.animateScrollBy(dy, tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else st.scrollBy(dy)
+                        moved = true
+                        if (animated) st.animateScrollBy(dy, tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing)) else st.scrollBy(dy)
                     }
                 }
-                // 3) tunggu layout BENAR-BENAR diam (posisi semua item + pager + kartu tujuan sama selama 3 frame): kalau susunan masih bergeser saat morph jalan, seluruh layar terlihat kedip / loncat
+                // 3) tunggu layout BENAR-BENAR diam, tapi HANYA kalau tadi ada yang bergeser (posisi item + pager + kartu tujuan sama selama 2 frame berturut-turut)
                 if (!animated) {
-                    var last: List<Any?>? = null; var same = 0; var t = 0
-                    while (t++ < 30 && same < 3) {
-                        androidx.compose.runtime.withFrameNanos { }
-                        val sig: List<Any?> = st.layoutInfo.visibleItemsInfo.map { it.key to it.offset } + listOf(car.pos, MorphHub.cards[id]?.bounds?.invoke())
-                        if (sig == last) same++ else same = 0
-                        last = sig
+                    if (moved) {
+                        var last: List<Any?>? = null; var same = 0; var t = 0
+                        while (t++ < 24 && same < 2) {
+                            androidx.compose.runtime.withFrameNanos { }
+                            val sig: List<Any?> = st.layoutInfo.visibleItemsInfo.map { it.key to it.offset } + listOf(car.pos, MorphHub.cards[id]?.bounds?.invoke())
+                            if (sig == last) same++ else same = 0
+                            last = sig
+                        }
                     }
                 } else androidx.compose.runtime.withFrameNanos { }
             }
+            moved
         }
-        onDispose { if (MorphHub.reveal != null) MorphHub.reveal = null }
+        // PRE-WARM: selama editor terbuka dan urutan proyek berubah (autosave memindahkan proyek ke depan), beranda dirapikan DI BELAKANG editor sekarang juga
+        // (pager ke kartu itu, scroll). Saat editor ditutup semuanya sudah di tempatnya, jadi animasi menutup mulai tanpa jeda.
+        val warm = scope.launch {
+            var base: List<String>? = null
+            snapshotFlow { if (MorphHub.openId != null && !MorphHub.closing) app.projects.map { it.id } else null }.collectLatest { ids ->
+                if (ids == null) { base = null; return@collectLatest }
+                if (base == null) { base = ids; return@collectLatest }   // emisi pertama sesi ini = urutan saat editor dibuka
+                if (ids == base) return@collectLatest
+                base = ids
+                val id = MorphHub.openId ?: return@collectLatest
+                MorphHub.reveal?.invoke(id, false)
+            }
+        }
+        onDispose { warm.cancel(); if (MorphHub.reveal != null) MorphHub.reveal = null }
     }
     val dnH = LocalDensity.current.density; val topInset = statusTop(); val botInset = navBottom()
     Box(Modifier.fillMaxSize().onGloballyPositioned {

@@ -48,6 +48,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,7 +78,7 @@ sealed class Page(val origin: Rect?) {
     /** New project: system photo picker already returned [uris]; the files are imported and optimized, then the editor opens. */
     class New(val uris: List<Uri>) : Page(null)
     /** instant = langsung penuh tanpa animasi masuk (project baru: halaman "New project" sudah menutupi layar). */
-    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
+    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null, val restored: Boolean = false) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
     class Pick(origin: Rect?) : Page(origin)
     class Diagnostics(origin: Rect?) : Page(origin)
     class Prefs(origin: Rect?) : Page(origin)
@@ -103,12 +106,19 @@ private fun Root() {
         launch { repo.settings.collect { app.settings = it } }
         launch { repo.assets.collect { app.assets = it } }
         launch {
-            repo.projects.collect { app.projects = it; app.loaded = true }
+            repo.projects.collect { app.projects = app.merge(it); app.loaded = true }
         }
     }
-    LaunchedEffect(app.loaded) {
+    // Proses sempat dimatikan sistem saat app di latar belakang: editor dipulihkan LANGSUNG, tanpa menunggu daftar proyek, tanpa beranda sekilas, tanpa animasi masuk.
+    // Selama pemulihan, layar ditutup permukaan polos (lihat `restoring` di bawah) supaya beranda tidak sempat terlihat.
+    val restoring = restoreId != null && pages.isEmpty()
+    LaunchedEffect(Unit) {
         val id = restoreId
-        if (app.loaded && id != null && pages.isEmpty()) repo.load(id)?.let { pages.add(Page.Edit(it, null)) }
+        if (id != null && pages.isEmpty()) {
+            runCatching { app.settings = repo.settings.first() }   // tema benar sejak frame pertama editor
+            val p = runCatching { repo.load(id) }.getOrNull()
+            if (p != null && pages.isEmpty()) pages.add(Page.Edit(p, null, null, restored = true)) else restoreId = null
+        }
     }
     DisposableEffect(Unit) { onDispose { app.preview.close() } }
 
@@ -118,7 +128,7 @@ private fun Root() {
             restoreId = p.project.id; val oo = p.origin
             if (oo != null && oo.width > 0f) { MorphHub.openId = p.project.id; MorphHub.openRect = oo } else { MorphHub.openId = null; MorphHub.openRect = null }
         }
-        MorphHub.landed = false
+        MorphHub.landed = false; MorphHub.closing = false
         pages.add(p)
     }
     SideEffect { MorphHub.pagesOpen = pages.size }
@@ -127,8 +137,12 @@ private fun Root() {
     DinduyTheme(app.settings) {
         val back = remember { Animatable(0f) }
         PredictiveBackHandler(pages.isNotEmpty()) { flow ->
-            try { flow.collect { back.snapTo(it.progress) }; pages.lastOrNull()?.let { close(it) }; back.snapTo(0f) }
-            catch (e: CancellationException) { back.animateTo(0f); throw e }
+            try {
+                flow.collect { back.snapTo(it.progress) }
+                pages.lastOrNull()?.let { close(it) }
+                // dulu snapTo(0f): halaman yang sedang mengecil karena gestur MELONCAT ke ukuran penuh, baru menutup (terasa kaku). Sekarang kembali mulus selagi wadah menutup.
+                back.animateTo(0f, tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            } catch (e: CancellationException) { back.animateTo(0f); throw e }
         }
         // how far the layer at index i is pushed back by a slide page above it (-1 = home)
         val under: (Int) -> Float = { i ->
@@ -147,21 +161,17 @@ private fun Root() {
                         ThumbSpec({ editor?.takeIf { it.project.id == e.project.id }?.project ?: e.project }, app.thumbs, e.shared,
                             { MorphHub.cards[e.project.id]?.thumb?.invoke() }, { e.stage }, { editor?.takeIf { it.project.id == e.project.id }?.let { it.stageLive || it.glFailed } ?: true },
                             {
-                                // simpan perubahan terakhir SEKARANG dan tunggu daftar proyek di home ikut urut ulang: kartu tidak lompat setelah morph menutup mendarat
+                                // simpan perubahan terakhir ke DB di latar (tidak ditunggu) dan pasang ke daftar beranda SEKETIKA: urutan kartu final tanpa menunggu Room, kartu tidak lompat setelah morph menutup mendarat
                                 val ed = editor?.takeIf { it.project.id == e.project.id }
                                 if (ed != null) {
                                     val ts = ed.project.ts; val stored = app.projects.firstOrNull { it.id == e.project.id }?.ts
-                                    if (stored == null || stored < ts) {
-                                        ed.flush()
-                                        withTimeoutOrNull(600) { snapshotFlow { app.projects.firstOrNull { it.id == e.project.id }?.ts ?: 0L }.first { it >= ts } }
-                                        withFrameNanos { }
-                                    }
+                                    if (stored == null || stored < ts) { ed.flush(); app.noteEdited(ed.project) }
                                 }
                             })
                     }, onHandoff = { reset ->
                         pages.removeAll { it is Page.New }; MorphHub.nm = null; if (reset) scope.launch { MorphHub.reset() }
                     }, onGone = {
-                        pages.remove(page); MorphHub.fabOpen = false; MorphHub.landed = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
+                        pages.remove(page); MorphHub.fabOpen = false; MorphHub.landed = false; MorphHub.closing = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
                         when (page) {
@@ -179,6 +189,7 @@ private fun Root() {
                     }
                 }
             }
+            if (restoring) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
             ToastOverlay()
             crash?.let { txt ->
                 AlertDialog(onDismissRequest = {}, title = { Text("Last crash") },
@@ -223,6 +234,69 @@ private fun cornerR(fr: Float, q: Float): Float =
 class ThumbSpec(val project: () -> Project, val frames: FrameProvider, val shared: Rect?, val card: () -> Rect?, val to: () -> Rect?, val live: () -> Boolean = { true }, val sync: suspend () -> Unit = {})
 
 /**
+ * Gambar terbang antara kartu dan stage editor.
+ *
+ * Dulu: satu Canvas yang MENGGAMBAR ULANG seluruh proyek (+ clipPath + saveLayer) di setiap frame animasi, dan dipotong oleh jendela hitungan sendiri
+ * yang tidak terkunci ke wadah (tiap sisi wadah punya pegas berbeda, jadi saat rasio kartu dan kanvas berbeda gambar bisa keluar / tertinggal dari wadah).
+ * Sekarang: isi proyek digambar SEKALI di lapisannya sendiri; tiap frame hanya properti lapisan yang berubah (geser, skala, alpha), tanpa menggambar ulang.
+ * Pemotongannya dilakukan oleh wadah morph (gambar ini anak wadah), jadi bentuknya selalu pas dengan sudut dan sisi wadah.
+ * Gerak gambar: rect gambar kartu (cover bisa lebih besar dari kartu) -> rect kanvas di editor, rasionya sama di kedua ujung sehingga skalanya seragam, tidak gepeng.
+ */
+@Composable
+private fun FlyPreview(page: Page, thumb: ThumbSpec, morph: () -> Boolean, local: () -> Float, liveFrame: android.graphics.Bitmap?, xf: (Float, Float) -> Triple<Float, Float, Float>) {
+    val rb = MorphHub.rubber
+    val painter = remember { Painter() }
+    val lastFrom = remember { arrayOfNulls<Rect>(1) }; val openFrom = remember { arrayOfNulls<Rect>(1) }
+    val dim = remember { intArrayOf(0, 0) }; val out = remember { FloatArray(3) }
+    val q: () -> Float = { (if (morph()) rb.main.value else local()).coerceIn(0f, 1f) }
+    val alphaNow: () -> Float = { if (morph()) MorphHub.thumbA else 1f - sstep(.98f, .998f, q()) }
+    // lapisan hanya "hidup" selagi terlihat: saat tak terlihat tidak ada yang digambar dan perubahan proyek di editor tidak memicu apa pun di sini
+    val show = remember { derivedStateOf { alphaNow() > .01f } }
+    /** isi out = [kiri, atas, kanan] rect gambar saat ini (koordinat layar); false = belum ada rect kartu */
+    fun geo(): Boolean {
+        val W = MorphHub.winW; val H = MorphHub.winH; if (W <= 0f || H <= 0f) return false
+        // membuka: titik awal = rect kartu saat diketuk (dikunci, tidak ikut kartu yang pindah baris); menutup: ikut kartu SEKARANG
+        val from0 = if (!page.closing) openFrom[0] ?: (thumb.card() ?: thumb.shared)?.also { openFrom[0] = it } else thumb.card() ?: thumb.shared
+        if (from0 != null) lastFrom[0] = from0
+        val from = from0 ?: lastFrom[0] ?: return false   // rect kartu sempat hilang (kartu re-layout) -> pakai yang terakhir, jangan menghilang
+        val (dx, dy, s) = xf(W, H); val cx = W / 2f; val cy = H / 2f
+        val to = thumb.to()?.let { t0 ->
+            Rect(cx + (t0.left - cx) * s + dx, cy + (t0.top - cy) * s + dy, cx + (t0.right - cx) * s + dx, cy + (t0.bottom - cy) * s + dy)
+        } ?: from
+        val qq = q()
+        out[0] = from.left + (to.left - from.left) * qq; out[1] = from.top + (to.top - from.top) * qq; out[2] = from.right + (to.right - from.right) * qq
+        return true
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = alphaNow() }) {
+        Box(Modifier.layout { m, c ->
+            if (show.value) { val pr = thumb.project(); dim[0] = pr.canvas.w; dim[1] = pr.canvas.h }
+            val p = m.measure(Constraints.fixed(dim[0].coerceAtLeast(1), dim[1].coerceAtLeast(1)))
+            layout(c.maxWidth, c.maxHeight) { p.place(0, 0) }
+        }.graphicsLayer {
+            transformOrigin = TransformOrigin(0f, 0f)
+            // progres SELALU dibaca dulu: blok lapisan ini terdaftar ke pegas wadah, jadi ikut dihitung ulang tiap frame animasi walau di frame pertama ukuran layar belum diketahui
+            val q0 = q()
+            if (q0.isNaN() || !show.value || size.width < 2f || !geo()) alpha = 0f
+            else {
+                val k = (out[2] - out[0]) / size.width
+                if (k <= 0f) alpha = 0f else { translationX = out[0]; translationY = out[1]; scaleX = k; scaleY = k }
+            }
+        }) {
+            Canvas(Modifier.fillMaxSize()) {
+                if (!show.value) return@Canvas
+                (thumb.frames as? ThumbStore)?.version?.intValue   // thumbnail baru selesai di-decode -> gambar ulang
+                val pr = thumb.project()
+                drawIntoCanvas { cv -> ThumbRender.draw(cv.nativeCanvas, painter, pr, thumb.frames) }
+            }
+            // frame bergerak yang tampil saat kartu diketuk: dilebur ke gambar kartu selagi membuka, supaya tidak loncat
+            if (liveFrame != null && !page.closing) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(0f, .45f, rb.main.value.coerceIn(0f, 1f)) }) {
+                drawIntoCanvas { cv -> cv.nativeCanvas.drawBitmap(liveFrame, null, android.graphics.RectF(0f, 0f, size.width, size.height), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
+            }
+        }
+    }
+}
+
+/**
  * Container transform karet: wadah tumbuh dari rect kartu/FAB ke layar penuh (atau sebaliknya). Tiap sisi punya pegas
  * sendiri ([Rubber]) sehingga bentuknya melar dan memantul, sudutnya ikut bulat/melar. Isi sumber (ghost) menempel di
  * pusat wadah lalu memudar; isi editor ikut pusat wadah sambil tumbuh (skala seragam, tidak gepeng) dan memudar masuk.
@@ -242,11 +316,12 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
     var badge by remember { mutableStateOf(page.badge) }
     var badgeSrc by remember { mutableStateOf(page.badgeRect) }
     val instant = edit?.instant == true
+    val restored = edit?.restored == true   // dipulihkan setelah proses dimatikan sistem: langsung penuh, tanpa animasi masuk apa pun
     val slide = page.slide; val focus = page is Page.New
     // slide: spring hampir kritis (nyaris tanpa overshoot, supaya tepi halaman tidak membuka celah); lainnya: pegas ekspresif bawaan
     val spec: FiniteAnimationSpec<Float> = if (slide) remember { spring<Float>(.92f, 300f, .001f) } else m.spatial(3)
     val nm = edit?.fromNew
-    val local = remember { Animatable(if (instant) 1f else 0f) }
+    val local = remember { Animatable(if (instant || restored) 1f else 0f) }
     val enter = remember { Animatable(if (instant && nm == null) 0f else 1f) }
     // alpha gambar terbang: 1 selama terbang/mendarat, baru memudar SETELAH stage asli di bawahnya siap (tanpa crossfade yang bolong = tanpa kedip)
     remember { if (openMorph) { MorphHub.thumbA = 1f }; 0 }   // sinkron di komposisi pertama: tidak ada frame tanpa gambar terbang
@@ -268,7 +343,9 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 val s = snapshotFlow { win.value }.first { it.width > 0 }
                 rb.snap(0f); rb.run(1f, page.origin!!, s.width.toFloat(), s.height.toFloat(), isList)
                 withTimeoutOrNull(500) { snapshotFlow { thumb?.live?.invoke() ?: true }.first { it } }
-                animate(1f, 0f, animationSpec = tween(120, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> MorphHub.thumbA = v }
+                animate(1f, 0f, animationSpec = tween(90, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> MorphHub.thumbA = v }
+            } else if (restored) {
+                // sudah penuh sejak frame pertama
             } else if (instant) {
                 if (nm != null) {
                     nm.run()
@@ -282,13 +359,16 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
     }
     LaunchedEffect(page.closing) {
         if (!page.closing) return@LaunchedEffect
+        // pre-warm beranda berhenti (snapshotFlow di HomeTab melihat flag ini); mulai dari sini urusan menutup yang memegang beranda
+        MorphHub.closing = true
         if (instant && nm == null) onHandoff(false)   // ditutup sebelum animasi masuk selesai: halaman pilih media jangan muncul lagi
         if (nm != null && MorphHub.nm === nm) { nm.finishNow(); onHandoff(false) }
-        // 1) Editor masih menutupi layar: simpan, tunggu urutan kartu final, lalu geser home (INSTAN, tak terlihat) sampai kartu tujuan utuh di dalam layar
-        //    (kartu yang baru diedit bisa pindah ke baris Continue / jauh di bawah / di luar layar)
+        // 1) Editor masih menutupi layar: simpan (daftar beranda dipasang seketika, tanpa menunggu Room), lalu rapikan beranda (INSTAN, tak terlihat) sampai kartu tujuan utuh di dalam layar.
+        //    Pre-warm selama editor terbuka biasanya sudah merapikannya: `moved` = false, jadi tidak ada satu frame pun yang menunggu.
+        var moved = false
         if (edit != null && nm == null) {
             thumb?.sync?.invoke()
-            MorphHub.reveal?.invoke(edit.project.id, false)
+            moved = MorphHub.reveal?.invoke(edit.project.id, false) ?: false
         }
         // 2) Ambil ulang SEMUA info sumber dari kartu SEKARANG (posisi, ukuran, warna, radius, isi): kartu bisa sudah berubah jenis (Other -> Continue) / geser sejak dibuka
         if (edit != null && nm == null) {
@@ -297,13 +377,13 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 val wasMorph = morph
                 morph = true; src = nb; fromC = ci.color(); fromR = ci.radius(); ghost = ci.ghostT; isList = ci.list; badge = ci.badge; badgeSrc = ci.badgeRect()
                 MorphHub.live[id] = nb; MorphHub.openId = id; MorphHub.openRect = nb
-                if (!wasMorph) { MorphHub.thumbA = 0f; rb.snap(1f) }   // dibuka tanpa kartu (project baru): morph balik ke kartunya di home, bukan zoom-out
+                if (!wasMorph) { MorphHub.thumbA = 0f; rb.snap(1f) }   // dibuka tanpa kartu (project baru / dipulihkan): morph balik ke kartunya di home, bukan zoom-out
             }
         }
         if (morph) {
             val s = snapshotFlow { win.value }.first { it.width > 0 }
-            // 3) pra-muat thumbnail yang akan digambar sebagai preview terbang. Kalau belum ter-decode (kartu baru ter-compose oleh auto-scroll), preview kosong sementara stage sudah
-            //    disembunyikan -> seluruh layar berkedip. Tunggu (maks 300 ms) sampai siap, lalu beri 2 frame supaya layout hasil auto-scroll benar-benar diam sebelum morph mulai.
+            // 3) pra-muat thumbnail yang akan digambar sebagai preview terbang. Kalau belum ter-decode, preview kosong sementara stage sudah disembunyikan -> seluruh layar berkedip.
+            //    Biasanya sudah siap (tidak menunggu apa pun); hanya kalau belum, tunggu (maks 300 ms). Frame tambahan HANYA kalau beranda tadi bergeser (supaya layout hasil auto-scroll diam).
             if (edit != null && nm == null && thumb != null) {
                 withTimeoutOrNull(300) {
                     while (true) {
@@ -311,17 +391,17 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                         if (ready) break; withFrameNanos { }
                     }
                 }
-                withFrameNanos { }; withFrameNanos { }
+                if (moved) withFrameNanos { }
                 // posisi kartu bisa bergeser sedikit selama menunggu: ambil ulang sekali lagi
                 MorphHub.cards[edit.project.id]?.bounds?.invoke()?.takeIf { it.width > 1f && it.height > 1f }?.let { nb2 -> src = nb2; MorphHub.live[edit.project.id] = nb2; MorphHub.openRect = nb2 }
             }
             kotlinx.coroutines.coroutineScope {
                 // preview kartu cross-fade MASUK di atas stage yang masih penuh (bukan tiba-tiba opak): isi stage (frame terkini) dan thumbnail kartu bisa beda, pergantian instan itulah yang berkedip
-                launch { animate(MorphHub.thumbA, 1f, animationSpec = tween(110, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> MorphHub.thumbA = v } }
+                launch { animate(MorphHub.thumbA, 1f, animationSpec = tween(80, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> MorphHub.thumbA = v } }
                 launch { rb.run(0f, liveO() ?: src ?: Rect(0f, 0f, 1f, 1f), s.width.toFloat(), s.height.toFloat(), isList) }
             }
             MorphHub.thumbA = 1f
-            // mendarat: kartu asli tampil dulu di bawah wadah (identik), tunggu 2 frame, baru lepas halaman (pelepasan editor yang berat tidak lagi terlihat sebagai kedip)
+            // mendarat: kartu asli tampil dulu di bawah wadah (identik), tunggu 2 frame, baru lepas halaman (pelepasan editor yang berat tidak lagi terlihat sebagai kedip; gerak sudah selesai, jadi hitch ini tak terlihat)
             MorphHub.landed = true
             withFrameNanos { }; withFrameNanos { }
         } else local.animateTo(0f, spec)
@@ -362,59 +442,25 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
         }.drawBehind { if (nm != null && MorphHub.nm != null) Unit else drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else if (instant && nm == null) surface.copy(alpha = enter.value.coerceIn(0f, 1f)) else surface) }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
-                alpha = if (morph) sstep(.18f, .8f, rb.main.value) else enter.value
+                alpha = if (morph) sstep(.22f, .86f, rb.main.value) else enter.value
                 // isi halaman slide tertinggal sedikit di belakang tepinya: ada kedalaman, bukan satu papan datar
                 if (slide) translationX = (1f - local.value.coerceIn(0f, 1f)) * size.width * .16f
             }.drawWithContent {
                 val (dx, dy, s) = xf(size.width, size.height)
                 if (dx == 0f && dy == 0f && s == 1f) drawContent()
                 else translate(dx, dy) { scale(s, s, Offset(size.width / 2f, size.height / 2f)) { this@drawWithContent.drawContent() } }
-            }) { content() }
+            }) {
+                // isi editor punya lapisan (RenderNode) sendiri: direkam SEKALI, lalu tiap frame morph hanya diputar ulang dengan geser + skala.
+                // Tanpa ini seluruh UI editor (timeline, dock, top bar) ikut digambar ulang di tiap frame animasi, itu sumber berat / patah-patah saat buka & tutup.
+                // Koordinat layout tidak berubah (identitas), jadi boundsInRoot di dalam editor tetap benar.
+                Box(Modifier.fillMaxSize().graphicsLayer { }) { content() }
+            }
             val gh = ghost; val sr = src
             if (morph && gh != null && sr != null) MorphGhost(sr, {
                 val w = win.value; liveO()?.let { rb.rect(it, w.width.toFloat(), w.height.toFloat()).center } ?: sr.center
             }, { rb.main.value }, gh)
-        }
-        if (thumb != null && nm == null) {
-            val painter = remember { Painter() }; val lastFrom = remember { arrayOfNulls<Rect>(1) }; val openFrom = remember { arrayOfNulls<Rect>(1) }
-            // kartu cover (Continue 4:3): gambar lebih besar dari kartu; yang terlihat hanya rect kartu. Clip ikut terbang dari rect kartu ke rect gambar penuh di editor.
-            val openClip = remember { arrayOfNulls<Rect>(1) }; val lastClip = remember { arrayOfNulls<Rect>(1) }
-            Canvas(Modifier.fillMaxSize()) {
-                val q = (if (morph) rb.main.value else local.value).coerceIn(0f, 1f)
-                val a = if (morph) MorphHub.thumbA else 1f - sstep(.98f, .998f, q); if (a <= .01f) return@Canvas
-                (thumb.frames as? ThumbStore)?.version?.intValue   // thumbnail baru selesai di-decode -> gambar ulang
-                // membuka: titik awal preview = rect kartu saat diketuk (dikunci, tidak ikut kartu yang pindah baris); menutup: ikut kartu sekarang
-                val from0 = if (!page.closing) openFrom[0] ?: (thumb.card() ?: thumb.shared)?.also { openFrom[0] = it } else thumb.card() ?: thumb.shared
-                if (from0 != null) lastFrom[0] = from0
-                val from = from0 ?: lastFrom[0] ?: return@Canvas   // rect kartu sempat hilang (kartu re-layout) -> pakai yang terakhir, jangan menghilang
-                val (dx, dy, s) = xf(size.width, size.height); val cx = size.width / 2f; val cy = size.height / 2f
-                val to = thumb.to()?.let { t0 ->
-                    Rect(cx + (t0.left - cx) * s + dx, cy + (t0.top - cy) * s + dy, cx + (t0.right - cx) * s + dx, cy + (t0.bottom - cy) * s + dy)
-                } ?: from
-                val l = from.left + (to.left - from.left) * q; val t = from.top + (to.top - from.top) * q
-                val r = from.right + (to.right - from.right) * q; val b = from.bottom + (to.bottom - from.bottom) * q
-                val pr = thumb.project(); val k = (r - l) / pr.canvas.w.toFloat(); if (k <= 0f) return@Canvas
-                val ci = MorphHub.cards[pr.id]
-                val fc0 = if (!page.closing) openClip[0] ?: ci?.clip?.invoke()?.also { openClip[0] = it } else ci?.clip?.invoke()
-                if (fc0 != null) lastClip[0] = fc0
-                // hanya dipakai kalau rect gambar sumbernya juga ada (pasangan yang sama), dan clip benar-benar di dalam gambar
-                val fc = (fc0 ?: lastClip[0])?.takeIf { from0 != null || lastFrom[0] != null }
-                var cl = l; var ct = t; var cr = r; var cb = b
-                if (fc != null && ci?.kind == CardKind.Pager) {
-                    cl = max(l, fc.left + (to.left - fc.left) * q); ct = max(t, fc.top + (to.top - fc.top) * q)
-                    cr = min(r, fc.right + (to.right - fc.right) * q); cb = min(b, fc.bottom + (to.bottom - fc.bottom) * q)
-                    if (cr - cl < 1f || cb - ct < 1f) { cl = l; ct = t; cr = r; cb = b }
-                }
-                drawIntoCanvas { cv ->
-                    val n = cv.nativeCanvas; n.saveLayerAlpha(cl, ct, cr, cb, (a * 255).toInt()); val cr0 = (ci?.thumbR?.invoke() ?: 0f) * (1f - q); n.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(cl, ct, cr, cb), cr0, cr0, android.graphics.Path.Direction.CW) }); n.translate(l, t); n.scale(k, k)
-                    ThumbRender.draw(n, painter, pr, thumb.frames)
-                    if (liveFrame != null && !page.closing) {
-                        val fade = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = ((1f - sstep(0f, .45f, q)) * 255).toInt() }
-                        n.drawBitmap(liveFrame, null, android.graphics.RectF(0f, 0f, pr.canvas.w.toFloat(), pr.canvas.h.toFloat()), fade)
-                    }
-                    n.restore()
-                }
-            }
+            // gambar terbang menempel DI DALAM wadah: dipotong bentuk wadah itu sendiri (tidak pernah keluar dari wadah, sinkron dengan sisinya yang melar, apa pun rasionya)
+            if (thumb != null && nm == null) FlyPreview(page, thumb, { morph }, { local.value }, liveFrame, xf)
         }
         // New project -> editor: kotak stage, kotak rasio & tombol Start melar jadi stage, kanvas & dock
         if (nm != null && MorphHub.nm === nm && thumb != null) NewMorphOverlay(nm, thumb.frames)
