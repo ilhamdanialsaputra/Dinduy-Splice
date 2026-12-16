@@ -34,6 +34,8 @@ object PointView {
     /** Dipanggil SEKARANG (di thread gestur) tiap zoom / geser berubah: StageView mendorong geometri baru ke mesin GL saat itu juga,
      *  jadi kanvas GL dan overlay titik / garis (yang membaca zoom + pan langsung saat menggambar) berganti di frame yang sama, tidak tertinggal. */
     var onView: (() -> Unit)? = null
+    /** jari memegang zoom (true) / dilepas (false): mesin menahan raster ulang shape / teks selama true */
+    var onBusy: ((Boolean) -> Unit)? = null
     /** alat aktif + gembok titik terpilih (lihat PointEdit.kt); hanya hidup selama satu sesi edit titik */
     var tool by mutableStateOf(PtTool.Move)
     var locked by mutableStateOf(false)
@@ -58,23 +60,26 @@ object PointView {
 internal suspend fun AwaitPointerEventScope.pointZoom() {
     PointView.loupe = Offset.Unspecified
     var prevMid = Offset.Unspecified; var prevD = 1f
-    while (true) {
-        val ev = awaitPointerEvent(); val p = ev.changes.filter { it.pressed }
-        ev.changes.forEach { it.consume() }
-        if (p.isEmpty()) break
-        if (p.size < 2) { prevMid = Offset.Unspecified; continue }
-        val mid = (p[0].position + p[1].position) / 2f
-        val d = (p[0].position - p[1].position).getDistance().coerceAtLeast(1f)
-        if (prevMid.isSpecified) {
-            val z0 = PointView.zoom; val z = (z0 * d / prevD).coerceIn(1f, 8f)
-            val c = Offset(PointView.vw / 2, PointView.vh / 2)
-            val n = mid - c - (prevMid - c - PointView.pan) * (z / z0)
-            val mx = c.x * (z - 1f); val my = c.y * (z - 1f)
-            PointView.zoom = z; PointView.pan = Offset(n.x.coerceIn(-mx, mx), n.y.coerceIn(-my, my))
-            PointView.onView?.invoke()
+    PointView.onBusy?.invoke(true)
+    try {
+        while (true) {
+            val ev = awaitPointerEvent(); val p = ev.changes.filter { it.pressed }
+            ev.changes.forEach { it.consume() }
+            if (p.isEmpty()) break
+            if (p.size < 2) { prevMid = Offset.Unspecified; continue }
+            val mid = (p[0].position + p[1].position) / 2f
+            val d = (p[0].position - p[1].position).getDistance().coerceAtLeast(1f)
+            if (prevMid.isSpecified) {
+                val z0 = PointView.zoom; val z = (z0 * d / prevD).coerceIn(1f, 8f)
+                val c = Offset(PointView.vw / 2, PointView.vh / 2)
+                val n = mid - c - (prevMid - c - PointView.pan) * (z / z0)
+                val mx = c.x * (z - 1f); val my = c.y * (z - 1f)
+                PointView.zoom = z; PointView.pan = Offset(n.x.coerceIn(-mx, mx), n.y.coerceIn(-my, my))
+                PointView.onView?.invoke()
+            }
+            prevMid = mid; prevD = d
         }
-        prevMid = mid; prevD = d
-    }
+    } finally { PointView.onBusy?.invoke(false) }
 }
 
 /** Kaca pembesar bawaan Android di kanan atas (pindah ke kiri bila jari ada di bawahnya). [y] negatif = di atas komponen. */

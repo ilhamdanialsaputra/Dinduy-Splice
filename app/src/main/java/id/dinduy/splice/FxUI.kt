@@ -225,7 +225,7 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: 
     val off = if (mode == "mask") "none" else "off"
     val kind = if (mode == "mask") c.fx?.mk?.kind ?: "none" else c.fx?.ky?.mode ?: "off"
     val picking = mode != "warp" && !edit
-    if (edit && mode != "warp" && kind == off) { LaunchedEffect(Unit) { ed.back() }; return }
+    if (edit && mode != "warp" && kind == off) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     if (picking) LaunchedEffect(Unit) { ed.pickMode = false; ed.penSel = -1; ed.railOpen = false }
     val items = when (mode) { "mask" -> maskItems(ed, id, c).drop(1); "key" -> keyItems(ed, id, c).drop(1); else -> warpItems(ed, id, c) }
     val ik = "$id#$mode"

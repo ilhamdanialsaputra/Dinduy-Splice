@@ -193,8 +193,14 @@ internal fun PointPanel(ed: EditorState, id: String, kind: String) {
 @Composable
 private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
     val cs = MaterialTheme.colorScheme
-    val ops = pointOps(ed, id, kind)
-    if (ops == null) { LaunchedEffect(Unit) { ed.back() }; return }
+    val ops0 = pointOps(ed, id, kind)
+    // Sheet sedang MENUTUP (ed.panel == null) tapi isinya masih tampil selama animasi: data bisa sudah hilang (mis. Warp tanpa perubahan dibersihkan saat ditutup).
+    // Pakai potret terakhir supaya baris kontrol ikut menyusut bersama sheet, bukan lenyap seketika; tanpa potret ini sheet tampil kosong sampai habis.
+    val lastOps = remember(id, kind) { arrayOfNulls<PointOps>(1) }
+    if (ops0 != null) lastOps[0] = ops0
+    val ops = ops0 ?: (if (ed.panel == null) lastOps[0] else null)
+    if (ops == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
+    val sch = LocalSheetMorph.current
     val tool = PointView.tool
     val has = ops.sel in 0 until ops.count
     val lockOn = PointView.locked && tool == PtTool.Move && has
@@ -213,8 +219,11 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
     }
     val rowH = 50.dp
     // gaya sama dengan sheet alat lain: padding 12dp, baris 50dp, kartu tonal bersudut penuh; tiap baris TUMBUH bergiliran saat halaman datang (pageStagger)
-    Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
-        Row(Modifier.fillMaxWidth().height(rowH).pageStagger(0), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // menempel ke DASAR (bukan dipusatkan): saat tinggi sheet berubah (induk -> sheet titik) baris tidak meluncur naik-turun mengikuti pusat area yang menyusut,
+    // mereka diam di tempat dan tumbuh / memudar di sana. Jarak bawah 9dp = posisi akhir yang sama dengan dipusatkan di tinggi POINT_BODY (128 = 110 + 2 x 9).
+    Column(Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 9.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)) {
+        // pageStagger = datang dari halaman induk; morphInAt = tumbuh bersama wadah sheet saat dibuka dari dock (Warp / Mask) dan menyusut saat ditutup
+        Row(Modifier.fillMaxWidth().height(rowH).pageStagger(0).morphInAt(sch, 0), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ops.tools.size > 1) Seg(
                 ops.tools.map { SegOpt(it, when (it) { PtTool.Move -> "Move"; PtTool.Add -> "Add"; PtTool.Delete -> "Delete" }, when (it) { PtTool.Move -> Icons.Rounded.OpenWith; PtTool.Add -> Icons.Rounded.Add; PtTool.Delete -> Icons.Rounded.Delete }) },
                 tool, { PointView.tool = it }, Modifier.weight(1f), height = rowH,
@@ -223,7 +232,7 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
             }
             IBtn(if (lockOn) Icons.Rounded.Lock else Icons.Rounded.LockOpen, { toggleLock() }, tonal = true, sel = lockOn, enabled = tool == PtTool.Move, size = rowH)
         }
-        Row(Modifier.fillMaxWidth().height(rowH).pageStagger(1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(rowH).pageStagger(1).morphInAt(sch, 1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // kartu navigasi titik / petunjuk alat: satu wadah tonal, isinya bergantian dengan pegas (bukan fade)
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainer)) {
                 androidx.compose.animation.AnimatedContent(tool, transitionSpec = {

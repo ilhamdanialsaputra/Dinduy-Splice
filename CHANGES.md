@@ -1,3 +1,15 @@
+# Undo / redo sheet anak (akar masalah), seleksi Warp, transisi sheet titik, zoom edit titik
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`, `CurveTemplates.kt`, `PointEdit.kt`, `PointZoom.kt`, `EnginePreview.kt`, `GlCompositor.kt`, `FxUI.kt`, `Inspector.kt`, `EffectsUI.kt`.
+
+- **Undo / redo di sheet induk dihapus**: hanya tampil di sheet anak (termasuk "More" dari sheet titik). `histAlways` / `undoAlways` tidak lagi dipakai.
+- **Undo / redo sheet anak tidak bisa dipencet (AKAR MASALAH)**: `shrinkW` hanya mengecilkan kotak layout tombol Selesai ke lebar 0, isinya tetap selebar aslinya dan terpusat, jadi meluber ke kiri tepat di atas slot undo / redo. `clickable(enabled = false)` tetap node pointer-input yang kena hit-test, jadi menelan sentuhan (tanpa efek tekan). Kini Selesai hanya memasang `clickable` saat benar-benar hidup (`!solo && s < .3`), slot undo diberi `zIndex(1f)`. Pola yang sama di `CurveBar` (tombol Edit) diperbaiki juga.
+- **Warp ditutup = seleksi klip hilang (AKAR MASALAH)**: menutup Warp tanpa perubahan memicu `cleanWarp` -> `fx` null -> `pointOps` null -> `PointBody` memanggil `ed.back()` saat sheet sudah menutup, dan `back()` jatuh ke cabang "batal pilih". Ditambah `EditorState.sheetBack()` (hanya naik bila sheet masih terbuka) menggantikan 7 pemanggilan `LaunchedEffect { ed.back() }` serupa. `PointBody` juga memakai potret `ops` terakhir saat sheet menutup, jadi isinya tidak lenyap seketika.
+- **Transisi induk -> sheet titik**: pv (padat / normal) kini per halaman dan halaman tujuan meluncur dari pv asal mengikuti `pc` (dulu semua halaman langsung ikut pv sheet tujuan, jadi seekbar / play MELOMPAT). Baris kontrol sheet titik menempel ke dasar (tidak meluncur mengikuti pusat area yang menyusut) dan tumbuh / menyusut bersama wadah lewat `morphInAt` (dibuka dari dock & ditutup).
+- **Buka Warp**: pegas `reveal` sheet titik dibuat hampir kritis (.95 / 380) supaya stage + overlay tidak berayun.
+- **Zoom edit titik**: (1) `PreviewEngine.setStageNow` menggambar frame GL saat itu juga (thread GL) alih-alih menunggu vsync GL berikutnya, jadi shape tidak lagi 1-2 frame di belakang titik / garis; (2) selama cubit (`PointView.onBusy`) raster shape / teks tidak dibangun ulang tiap langkah skala 19% (gambar CPU + unggah tekstur sampai 2048x2048 = penyebab "terutama shape" tersendat); bitmap dipertahankan sampai melenceng > 1 oktaf dan dipertajam saat jari lepas.
+- Bila build gagal / perilaku belum pas, yang paling mungkin perlu disetel: ambang `s < .3f` (Selesai), nilai `.95f, 380f` (reveal sheet titik), ambang `abs(idx - prev) < 5` (raster saat cubit).
+
 # Tombol undo / redo bilah sheet: sentuhan dipastikan masuk
 
 Belum dikompilasi: kirim log `e:` bila build gagal. File: `Editor.kt`.

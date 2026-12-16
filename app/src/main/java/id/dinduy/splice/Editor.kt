@@ -996,6 +996,9 @@ class EditorState(val app: AppState, first: Project) {
     private fun popChild() { val c = panel ?: return; val p = c.parent ?: return; if (playing) pause(); panel = p; panelDragDp = null; c.onClose(); lockId = c.parentLock }
     fun panelSub(onClose: () -> Unit = {}, frac: Float? = null, content: @Composable () -> Unit) { subs.add(SubSpec(onClose, panelBig, frac, content)); panelBig = frac == null; panelDragDp = null }
     fun panelBack() { if (subs.isEmpty()) return; val r = subs.removeAt(subs.lastIndex); r.onClose(); panelBig = r.bigBefore; panelDragDp = null }
+    /** Pengaman isi sheet yang tiba-tiba kosong (klip / efek hilang): naik satu tingkat HANYA bila sheet masih terbuka.
+     *  Saat sheet sudah menutup (isinya masih tampil selama animasi), [back] biasa jatuh ke cabang "batal pilih" dan klip malah kehilangan seleksinya. */
+    fun sheetBack() { if (panel != null) back() }
     fun back(): Boolean { if (rec != null) { stopRec(); return true }; if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel?.parent != null) { popChild(); return true }; if (panel != null) { closePanel(); return true }; if (sel != null) { sel = null; return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
 
     /* ---------- penanda (marker) ---------- */
@@ -1582,10 +1585,14 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         val bw = box.width.toFloat(); val bh = box.height.toFloat()
         if (bw > 0f && bh > 0f) {
             val gg = PointView.geo(stageGeo(ed.project, bw, bh, stagePad(dn), aw, ah), bw, bh)
-            ed.engine.setStage(gg.k, gg.cx, gg.cy, aw, ah)
+            ed.engine.setStageNow(gg.k, gg.cx, gg.cy, aw, ah)
         }
     })
-    DisposableEffect(ed) { PointView.onView = { stagePush.value() }; onDispose { PointView.onView = null } }
+    DisposableEffect(ed) {
+        PointView.onView = { stagePush.value() }
+        PointView.onBusy = { b -> ed.engine.setViewBusy(b) }
+        onDispose { PointView.onView = null; PointView.onBusy = null }
+    }
     // overlay titik muncul dengan fade (bukan tiba-tiba) saat masuk mode edit titik / mask / warp
     val fxIn = remember { Animatable(0f) }
     val fxOn = ed.fxId != null
@@ -3316,7 +3323,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                     mounted = pn; ed.stageBig = false
                     // inspektur / panel objek: pegas membal halus (komponen tumbuh, sedikit melewati ukuran akhir lalu mengendap);
                     // sheet lain: naik dari bawah, hampir kritis (tanpa membal) supaya mulus
-                    reveal.animateTo(1f, if (m.reduced) tween(180) else if (pn.morph) spring<Float>(.82f, 340f, .0005f) else spring<Float>(.92f, 430f, .0005f))
+                    // sheet titik (compact, mis. Warp / Mask dari dock): hampir kritis, karena melewati ukuran akhir membuat stage + overlay titik ikut berayun dan terasa tidak mulus
+                    reveal.animateTo(1f, if (m.reduced) tween(180) else if (pn.morph && pn.compact) spring<Float>(.95f, 380f, .0005f) else if (pn.morph) spring<Float>(.82f, 340f, .0005f) else spring<Float>(.92f, 430f, .0005f))
                     idleGone = true
                 } else {
                     idleGone = false
@@ -3521,10 +3529,14 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                     val pcCh = remember { MorphChannel().also { it.p = { pc.value } } }
                     var shownSp by remember { mutableStateOf(spec) }
                     var prevSp by remember { mutableStateOf<PanelSpec?>(null) }
+                    // pv (tinggi header: normal / padat) halaman ASAL saat perpindahan dimulai. Header halaman tujuan meluncur dari nilai ini ke nilainya sendiri mengikuti pc,
+                    // jadi seekbar / play / judul bergeser mulus ke bentuk padat (sheet titik) atau sebaliknya. Dulu pv semua halaman langsung ikut sheet tujuan: header MELOMPAT.
+                    val pvFrom = remember { FloatArray(1) }
                     LaunchedEffect(spec) {
                         if (spec !== shownSp) {
                             // sheet titik (compact): pegas lebih lembut & selaras dengan tinggi sheet (lihat mainA) supaya induk <-> anak mulus
                             val soft = spec.compact || shownSp.compact
+                            pvFrom[0] = if (shownSp.compact) 1f else ed.sv
                             prevSp = shownSp; shownSp = spec; pc.snapTo(0f)
                             // halaman tujuan langsung bisa disentuh begitu morph hampir sampai (97%); ekor pegas jalan sendiri tanpa menahan apa pun
                             kotlinx.coroutines.coroutineScope {
@@ -3540,7 +3552,14 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                                 for (sp in listOfNotNull(prevSp, shownSp)) androidx.compose.runtime.key(sp) {
                                     val isB = sp === shownSp
                                     val role = remember(isB) { PageRole(pcCh, isB) }
-                                    CompositionLocalProvider(LocalPage provides role, LocalWizTitle provides sp.wizIdx) {
+                                    // pv milik halaman ini sendiri (halaman titik selalu padat = 1, lainnya ikut pegangan sv); halaman tujuan meluncur dari pv asal (pvFrom)
+                                    val pagePv: () -> Float = remember(sp, isB) {
+                                        {
+                                            val own = if (sp.compact) 1f else ed.sv
+                                            if (isB) { val q = pc.value.coerceIn(0f, 1f); pvFrom[0] + (own - pvFrom[0]) * q } else own
+                                        }
+                                    }
+                                    CompositionLocalProvider(LocalPage provides role, LocalWizTitle provides sp.wizIdx, LocalSheetPv provides pagePv) {
                                         // ada elemen yang terbang ke halaman tujuan: halaman asal memudar sedikit lebih lambat supaya elemen itu tetap terlihat selama terbang
                                         Box(Modifier.fillMaxSize().graphicsLayer { if (!isB) alpha = 1f - (if (pcCh.anyPaired()) sstep(.14f, .42f, pc.value) else sstep(0f, .26f, pc.value)) }.deadTouch(!isB)) { sp.content() }
                                     }
@@ -3683,10 +3702,10 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
     // undo muncul hanya setelah ada perubahan di sheet ini (atau rantai sheet ini); redo hanya setelah undo dipakai di sini
     val base = remember(key) { ed.histNet }
     var undone by remember(key) { mutableStateOf(false) }
-    // histAlways (sheet titik): juga di sheet induk, dan [key] = awal rantai sheet, jadi pindah halaman (Points -> More -> kembali) tidak menyembunyikan undo
-    // undo / redo kini ada di SEMUA sheet (induk maupun anak): sebelumnya sheet induk (Transform, Shape, Mask, ...) menyembunyikannya
-    val showUndo = ed.histNet > base && ed.canUndo
-    val showRedo = undone && ed.canRedo
+    // undo / redo HANYA di sheet anak ([solo]); sheet induk (di samping Selesai) tidak punya. [key] = awal rantai sheet, jadi pindah halaman tidak menyembunyikan undo.
+    // [histAlways] tidak lagi dipakai (sheet induk, termasuk sheet titik, tanpa undo / redo).
+    val showUndo = solo && ed.histNet > base && ed.canUndo
+    val showRedo = solo && undone && ed.canRedo
     val sc = s.coerceIn(0f, 1f)
     Row(Modifier.fillMaxWidth().padding(start = (16f - 6f * sc).dp, end = (16f - 4f * sc).dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -3702,9 +3721,17 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
         Row(Modifier.zIndex(2f), verticalAlignment = Alignment.CenterVertically) {
             UndoSlot(showUndo, Icons.AutoMirrored.Rounded.Undo) { undone = true; ed.undo() }
             UndoSlot(showRedo, Icons.AutoMirrored.Rounded.Redo) { ed.redo() }
-            MorphPart(sch, "done", true, (if (solo) Modifier else Modifier.melar()).shrinkW { 1f - s }) {
+            // AKAR MASALAH undo / redo yang "tidak bisa dipencet" di sheet anak: [shrinkW] hanya mengecilkan kotak layout Selesai ke lebar 0, tapi isinya tetap
+            // selebar aslinya dan terpusat di kotak itu, jadi meluber ~56dp ke kiri, tepat di atas slot undo / redo (anak terakhir Row = z paling atas).
+            // clickable(enabled = false) TETAP menjadi node pointer-input yang kena hit-test, jadi ia menelan sentuhan tanpa melakukan apa-apa.
+            // Perbaikan: tombol Selesai hanya punya penanganan sentuh selama benar-benar hidup (bukan solo dan sudah hampir selebar penuh);
+            // selain itu tidak ada node pointer sama sekali, jadi tidak bisa menelan apa pun.
+            val doneLive = !solo && s < .3f
+            MorphPart(sch, "done", true, (if (doneLive) Modifier.melar() else Modifier).shrinkW { 1f - s }) {
                 Box(Modifier.graphicsLayer { val q = s.coerceIn(0f, 1f); alpha = 1f - sstep(0f, .6f, q); val k = 1f - .2f * q; scaleX = k; scaleY = k }
-                    .height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface).clickable(remember { MutableInteractionSource() }, null, enabled = !solo) { hap.confirm(); onDone() }.padding(horizontal = 30.dp), Alignment.Center) {
+                    .height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface)
+                    .then(if (doneLive) Modifier.clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); onDone() } else Modifier)
+                    .padding(horizontal = 30.dp), Alignment.Center) {
                     Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
                 }
             }
@@ -3725,7 +3752,8 @@ internal fun Modifier.shrinkW(f: () -> Float): Modifier = layout { m, c ->
 @Composable
 internal fun UndoSlot(show: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     val k by animateFloatAsState(if (show) 1f else 0f, spring(.65f, 520f), label = "undo-slot")
-    Box(Modifier.width(42.dp * k.coerceAtLeast(0f)).height(42.dp), Alignment.Center) {
+    // zIndex: slot selalu di atas tetangga selebar apa pun (mis. tombol yang sedang menyusut) supaya sentuhannya tidak pernah dicegat
+    Box(Modifier.zIndex(1f).width(42.dp * k.coerceAtLeast(0f)).height(42.dp), Alignment.Center) {
         Box(Modifier.requiredSize(42.dp).graphicsLayer { scaleX = k; scaleY = k; alpha = k.coerceIn(0f, 1f) }, Alignment.Center) {
             if (k > .02f) {
                 val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current

@@ -58,6 +58,8 @@ internal class GlCompositor(private val env: CompEnv) {
     /** mode edit preview: id klip yang digambar dengan 'hantu' (versi tanpa mask, samar) di belakangnya, dan latar kotak-kotak untuk melihat transparansi */
     @Volatile var ghostId: String? = null
     @Volatile var checker = false
+    /** zoom / geser tampilan sedang dipegang jari: raster yang sudah ada dipakai ulang (hanya diperhalus saat jari lepas), supaya tidak ada lonjakan CPU per langkah skala */
+    @Volatile var viewBusy = false
     private var patOn = false
     private var white = 0
     private var curProg: GlProg? = null
@@ -524,6 +526,12 @@ internal class GlCompositor(private val env: CompEnv) {
                 sg[0] = 3.0; sg[1] = if (m.kind == "sample") c.inn + l.tl * c.speed else 0.0; sg[2] = m.hue.toDouble()
                 sg[3] = if (env.isMissing(l)) 1.0 else 0.0; sg[4] = if (m.kind == "audio") 1.0 else 0.0; sg[5] = W.toDouble(); sg[6] = H.toDouble(); a = m.kind
             }
+        }
+        // selama cubit: bitmap yang ada dipertahankan sampai skalanya melenceng > 1 oktaf (idx = 1/4 oktaf per langkah); selebihnya cuma ditarik / ditekan GPU.
+        // Membangun ulang (gambar CPU + unggah tekstur sampai 2048x2048) tiap langkah 19% inilah yang membuat shape tersendat saat zoom.
+        if (viewBusy && ent.valid && (c.type == "shape" || c.type == "text")) {
+            val prev = ent.sig[7].toInt()
+            if (kotlin.math.abs(idx - prev) < 5) idx = prev
         }
         sg[7] = idx.toDouble()
         sg[8] = (l.sty?.sig ?: 0L).toDouble()   // gaya kaya (fill / stroke / shadow / animasi / titik): berubah -> raster ulang

@@ -256,10 +256,13 @@ private fun CurveBar(
             UndoSlot(canReset, Icons.Rounded.Refresh) { onReset() }
             UndoSlot(canUndo, Icons.AutoMirrored.Rounded.Undo) { onUndo() }
             UndoSlot(canRedo, Icons.AutoMirrored.Rounded.Redo) { onRedo() }
+            // sama dengan SheetBar: isi yang menyusut meluber keluar kotak 0-lebar; clickable nonaktif tetap menelan sentuhan, jadi dipasang hanya saat hidup
+            val editLive = !editing && e < .3f
             Box(Modifier.shrinkW { 1f - e }) {
                 Box(Modifier.graphicsLayer { val q = e.coerceIn(0f, 1f); alpha = 1f - sstep(0f, .6f, q); val k = 1f - .2f * q; scaleX = k; scaleY = k }
                     .height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface)
-                    .clickable(remember { MutableInteractionSource() }, null, enabled = !editing) { hap.confirm(); onEdit() }.padding(horizontal = 26.dp), Alignment.Center) {
+                    .then(if (editLive) Modifier.clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); onEdit() } else Modifier)
+                    .padding(horizontal = 26.dp), Alignment.Center) {
                     Text("Edit", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
                 }
             }
@@ -276,7 +279,7 @@ private fun CurveBar(
 @Composable
 internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all: Boolean, sess: CurveSession, base: Int) {
     val c0 = ed.clipOf(id); val arr0 = c0?.kf?.get(k)
-    if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.back() }; return }
+    if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val a = arr0[i]; val b = arr0[i + 1]
     val cs = MaterialTheme.colorScheme; val mo = LocalMotion.current
     val bch = LocalSubMorph.current; val sch = LocalSheetMorph.current

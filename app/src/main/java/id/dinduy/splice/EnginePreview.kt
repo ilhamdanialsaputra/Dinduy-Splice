@@ -464,6 +464,29 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         } finally { l.fx = kFx; l.cp = kCp; l.o = kO; l.efx = kEfx; l.gfx = kGfx; l.bm = kBm }
     }
     fun setStage(k: Float, cx: Float, cy: Float, aw: Float, ah: Float) { stage = GlStage(k, cx, cy, aw, ah, true); requestRender() }
+
+    /**
+     * Zoom / geser editor titik: geometri baru digambar SEKARANG di thread GL, tidak menunggu vsync thread GL berikutnya.
+     * Sebelumnya frame GL baru muncul 1-2 vsync setelah overlay titik / garis (overlay digambar di frame UI yang sama dengan sentuhan), jadi titik
+     * "mendahului" shape. Dengan gambar langsung, frame GL hampir selalu siap sebelum RenderThread mengambil tekstur frame ini.
+     * Hanya saat jeda (saat putar, vsync yang sudah berjalan yang menggambar). Beberapa panggilan berturut-turut digabung: yang terakhir yang dipakai.
+     */
+    @Volatile private var nowPending = false
+    private val nowRun = java.lang.Runnable {
+        nowPending = false
+        if (closing) return@Runnable
+        if (suspended || clock.running) { dirty = true; schedule(); return@Runnable }
+        dirty = false
+        try { drawFrame(0L, false) } catch (t: Throwable) { Diag.warn("draw gagal", t) }
+    }
+    fun setStageNow(k: Float, cx: Float, cy: Float, aw: Float, ah: Float) {
+        stage = GlStage(k, cx, cy, aw, ah, true)
+        if (closing) return
+        if (clock.running) { requestRender(); return }
+        if (!nowPending) { nowPending = true; handler.postAtFrontOfQueue(nowRun) }
+    }
+    /** true selama jari memegang zoom / geser tampilan titik: raster shape / teks tidak dibangun ulang tiap perubahan skala (lihat GlCompositor.rasterFor) */
+    fun setViewBusy(b: Boolean) { comp.viewBusy = b; if (!b) requestRender() }
     fun markMissing(path: String, ok: Boolean) { if (ok) missingSet.remove(path) else missingSet.add(path); requestRender() }
     fun ensureProxies(p: Project) {
         val keep = ArrayList<String>()

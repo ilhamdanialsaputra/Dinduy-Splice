@@ -202,7 +202,7 @@ private fun EffectPage(ed: EditorState, id: String, eid: String) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val e = c.efx.firstOrNull { it.id == eid }
-    if (e == null) { LaunchedEffect(Unit) { ed.back() }; return }
+    if (e == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, efxDef(e.type)?.name ?: "Effect", efxIcon(e.type))
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {

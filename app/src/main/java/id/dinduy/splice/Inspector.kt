@@ -1039,7 +1039,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
             val x = v.sh?.ext
             opened != null && x != null && x.fills.none { it.id == opened } && x.strokes.none { it.id == opened }
         }
-        if (gone) { LaunchedEffect(Unit) { ed.back() }; return }
+        if (gone) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     }
     // Wizard: Transform / Text / Audio / Time = sheet induk berisi kartu tema, tiap kartu membuka sheet anak (section "base#indeksGrup").
     // Mengedit teks langsung dari stage (focus) tetap membuka rel penuh supaya keyboard cepat muncul.
@@ -1060,7 +1060,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         }
     }
     val animEdit = section == "animEdit"
-    if (animEdit && animNow == "none") { LaunchedEffect(Unit) { ed.back() }; return }
+    if (animEdit && animNow == "none") { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val edit = section == "shapeEdit"
     val (raw, rawCuts) = inspItems(ed, id, c, type, if (edit) "shape" else if (animEdit) "anim" else wizBase, tf, fr)
     val wGroup = if (wizIdx != null && wizBase in WIZ_SECTIONS) wizGroups(raw, rawCuts).getOrNull(wizIdx) else null
@@ -1288,7 +1288,7 @@ private fun CurvePct(u: () -> Float, ease: () -> Ease) {
 internal fun CurveEditorBody(ed: EditorState, id: String, k: String, i: Int, all: Boolean, sess: CurveSession, ch: MorphChannel?, live: Boolean, appear: () -> Float) {
     val c0 = ed.clipOf(id)
     val arr0 = c0?.kf?.get(k)
-    if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.back() }; return }
+    if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val a = arr0[i]; val b = arr0[i + 1]
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     var ease by remember { mutableStateOf(a.ease) }
