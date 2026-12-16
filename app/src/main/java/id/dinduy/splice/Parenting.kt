@@ -1,7 +1,5 @@
 package id.dinduy.splice
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -54,7 +52,7 @@ fun parentDelta(p: Project, id: String, t: Double, d: Pair<Double, Double>): Pai
 fun ParentTool(ed: EditorState, c: Clip) {
     var open by remember { mutableStateOf(false) }
     Box {
-        DockTool(Icons.Rounded.AccountTree, "Parent") { open = true }
+        DockTool(Sym.AccountTree, "Parent") { open = true }
         DropdownMenu(open, { open = false }) {
             val (rows, t) = levelOf(ed.project.tracks, c.id, ed.t) ?: return@DropdownMenu
             fun set(l: ParentLink?) { ed.modify(c.id) { it.copy(par = l) }; open = false }

@@ -11,12 +11,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RoundedCorner
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -341,7 +335,7 @@ fun CropPanel(ed: EditorState, id: String, edit: Boolean = false) {
     val exists by remember(id) { derivedStateOf { ed.clipOf(id)?.m != null } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, "media", "Crop", Icons.Rounded.Crop)
+        InspHeader(ed, id, "media", "Crop", Sym.Crop)
         CropBody(ed, id, edit)
     }
 }
@@ -379,9 +373,9 @@ private fun ColumnScope.CropBody(ed: EditorState, id: String, edit: Boolean) {
     val cropped = cropAt(c, (ed.tc - c.start).coerceIn(0.0, c.dur)) != null
     val items = mutableListOf<RailItem>()
     for (k in listOf("cl", "cr", "ct", "cb", "cq")) items += propItem(ed, id, XPD[k]!!, c)
-    items += RailItem("reset", "Reset", Icons.Rounded.Refresh, cropped) {
+    items += RailItem("reset", "Reset", Sym.Refresh, cropped) {
         Text(if (cropped) "Back to full frame" else "Already full frame", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
-        IBtn(Icons.Rounded.Refresh, { ed.resetCrop(id) }, sel = true, enabled = cropped, size = 40.dp)
+        IBtn(Sym.Refresh, { ed.resetCrop(id) }, sel = true, enabled = cropped, size = 40.dp)
     }
     val ik = id + "#crop"
     var selKey by remember(id) { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }

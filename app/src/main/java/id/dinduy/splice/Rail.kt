@@ -2,37 +2,6 @@ package id.dinduy.splice
 
 import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.animateTo
-import androidx.compose.material.icons.rounded.Colorize
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Wallpaper
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.FilterAlt
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.GridOn
-import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.FitScreen
-import androidx.compose.material.icons.rounded.Circle
-import androidx.compose.material.icons.rounded.Gradient
-import androidx.compose.material.icons.rounded.Adjust
-import androidx.compose.material.icons.rounded.ChangeHistory
-import androidx.compose.material.icons.rounded.Hexagon
-import androidx.compose.material.icons.rounded.HorizontalRule
-import androidx.compose.material.icons.rounded.Square
-import androidx.compose.material.icons.rounded.Opacity
-import androidx.compose.material.icons.rounded.SwipeRight
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Abc
-import androidx.compose.material.icons.rounded.ShortText
-import androidx.compose.material.icons.rounded.Notes
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -63,9 +32,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -490,7 +456,7 @@ private fun ToolCell(item: RailItem, selected: Boolean, modifier: Modifier, pair
     Column(modifier.melar().clickable(remember { MutableInteractionSource() }, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(TOOL_D.dp), Alignment.Center) {
             Box(Modifier.size(28.dp), Alignment.Center) {
-                if (pairKey != null && selected) PagePart(pairKey) { Ic(item.icon, tint = fg, size = 28.dp) } else Ic(item.icon, tint = fg, size = 28.dp)
+                if (pairKey != null && selected) PagePart(pairKey) { Ic(item.icon.fillIf(selected), tint = fg, size = 28.dp) } else Ic(item.icon.fillIf(selected), tint = fg, size = 28.dp)
                 // penanda nilai berubah: titik kecil, bukan angka
                 androidx.compose.animation.AnimatedVisibility(modified, Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-5).dp), enter = androidx.compose.animation.scaleIn(spring(.5f, 500f)), exit = androidx.compose.animation.scaleOut()) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(cs.primary))
@@ -552,7 +518,7 @@ internal fun Capsule(icon: ImageVector, title: String, desc: String, on: Boolean
 }
 
 private fun capInfo(l: String): Pair<ImageVector, String> {
-    val i = Icons.Rounded
+    val i = Sym
     return when (l) {
         "Off" -> i.Block to "No keying"
         "Color" -> i.Colorize to "Key one color"
@@ -610,7 +576,7 @@ internal fun RailSwatches(cur: Int?, onPick: (Int?) -> Unit, modifier: Modifier 
             val ringC by animateColorAsState(if (on) cs.primary else Color.Transparent, tween(200), label = "sw-ring")
             Box(Modifier.size(sicon(42f)).clip(CircleShape).border(2.dp, ringC, CircleShape).clickable { hap.tick(); onPick(col) }, Alignment.Center) {
                 Box(Modifier.size(sicon(30f)).clip(RoundedCornerShape(r)).background(if (col == null) cs.surfaceContainerHighest else Color(col)), Alignment.Center) {
-                    if (col == null) Ic(Icons.Rounded.Block, tint = cs.onSurface, size = 18.dp)
+                    if (col == null) Ic(Sym.Block, tint = cs.onSurface, size = 18.dp)
                 }
             }
         }

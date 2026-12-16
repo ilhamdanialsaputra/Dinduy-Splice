@@ -5,8 +5,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -225,12 +223,12 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
         // pageStagger = datang dari halaman induk; morphInAt = tumbuh bersama wadah sheet saat dibuka dari dock (Warp / Mask) dan menyusut saat ditutup
         Row(Modifier.fillMaxWidth().height(rowH).pageStagger(0).morphInAt(sch, 0), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ops.tools.size > 1) Seg(
-                ops.tools.map { SegOpt(it, when (it) { PtTool.Move -> "Move"; PtTool.Add -> "Add"; else -> "Delete" }, when (it) { PtTool.Move -> Icons.Rounded.OpenWith; PtTool.Add -> Icons.Rounded.Add; else -> Icons.Rounded.Delete }) },
+                ops.tools.map { SegOpt(it, when (it) { PtTool.Move -> "Move"; PtTool.Add -> "Add"; else -> "Delete" }, when (it) { PtTool.Move -> Sym.OpenWith; PtTool.Add -> Sym.Add; else -> Sym.Delete }) },
                 tool, { PointView.tool = if (PointView.tool == it) PtTool.Idle else it }, Modifier.weight(1f), height = rowH, reselect = true,
             ) else Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainer), Alignment.Center) {
                 Text("Drag a point to bend the image", fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
             }
-            IBtn(if (lockOn) Icons.Rounded.Lock else Icons.Rounded.LockOpen, { toggleLock() }, tonal = true, sel = lockOn, enabled = tool == PtTool.Move, size = rowH)
+            IBtn(if (lockOn) Sym.Lock else Sym.LockOpen, { toggleLock() }, tonal = true, sel = lockOn, enabled = tool == PtTool.Move, size = rowH)
         }
         Row(Modifier.fillMaxWidth().height(rowH).pageStagger(1).morphInAt(sch, 1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // kartu navigasi titik / petunjuk alat: satu wadah tonal, isinya bergantian dengan pegas (bukan fade)
@@ -242,9 +240,9 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         when (t) {
                             PtTool.Move -> {
-                                IBtn(Icons.Rounded.ChevronLeft, { step(-1) }, size = 42.dp)
+                                IBtn(Sym.ChevronLeft, { step(-1) }, size = 42.dp)
                                 Text(if (has) "${ops.sel + 1} / ${ops.count}" else "${ops.count} pts", Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
-                                IBtn(Icons.Rounded.ChevronRight, { step(1) }, size = 42.dp)
+                                IBtn(Sym.ChevronRight, { step(1) }, size = 42.dp)
                             }
                             PtTool.Add -> Text(ops.addHint, Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
                             PtTool.Idle -> Text("Pinch to zoom, drag to pan", Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, color = cs.onSurfaceVariant)
@@ -257,9 +255,9 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
             androidx.compose.animation.AnimatedVisibility(sm != null && has && tool == PtTool.Move,
                 enter = androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.spring(.8f, 480f)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(.7f, 520f), .6f),
                 exit = androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.spring(.9f, 560f)) + androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(120), .6f)) {
-                if (sm != null && ops.sel in 0 until ops.count) Chip(if (sm(ops.sel)) "Sharp" else "Smooth", { ops.setSmooth(ops.sel, !sm(ops.sel)) }, icon = Icons.Rounded.Gesture, height = rowH)
+                if (sm != null && ops.sel in 0 until ops.count) Chip(if (sm(ops.sel)) "Sharp" else "Smooth", { ops.setSmooth(ops.sel, !sm(ops.sel)) }, icon = Sym.Gesture, height = rowH)
             }
-            if (ops.more != null) IBtn(Icons.Rounded.Tune, { ed.hap.click(); ops.more?.invoke() }, tonal = true, size = rowH)
+            if (ops.more != null) IBtn(Sym.Tune, { ed.hap.click(); ops.more?.invoke() }, tonal = true, size = rowH)
         }
     }
 }

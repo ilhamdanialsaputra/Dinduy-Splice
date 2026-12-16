@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -117,6 +115,6 @@ private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOp
             Text(g.hint, Modifier.pageContent(), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (changed) Box(Modifier.pageContent().size(8.dp).clip(CircleShape).background(cs.primary))
-        Ic(Icons.Rounded.ChevronRight, Modifier.pageContent(), tint = cs.onSurfaceVariant, size = 22.dp)
+        Ic(Sym.ChevronRight, Modifier.pageContent(), tint = cs.onSurfaceVariant, size = 22.dp)
     }
 }

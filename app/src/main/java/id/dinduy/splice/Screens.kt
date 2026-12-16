@@ -47,11 +47,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -399,7 +394,7 @@ private fun BoxScope.HomeFab(app: AppState, fabMin: State<Boolean>, onNew: () ->
     var settled by remember { mutableStateOf(true) }
     val open = MorphHub.openId != null
     LaunchedEffect(open) { if (open) settled = false else { delay(160); settled = true } }
-    Fab(Icons.Rounded.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && !open && settled, fabMin.value,
+    Fab(Sym.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && !open && settled, fabMin.value,
         Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { onNew() }
 }
 
@@ -436,19 +431,19 @@ private fun HomeDrawer(onClose: () -> Unit, onImport: () -> Unit, onSettings: ()
         Column(Modifier.fillMaxHeight().padding(horizontal = 12.dp)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Text("Dinduy Splice", Modifier.padding(start = 22.dp, top = 28.dp, bottom = 24.dp), fontSize = 30.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, color = c.primary, maxLines = 1)
-                DrawerItem(Icons.Rounded.VideoLibrary, "Projects", selected = true) { onClose() }
-                DrawerItem(Icons.Rounded.Layers, "Templates") { soon("Templates") }
-                DrawerItem(Icons.Rounded.FolderShared, "Shared files") { soon("Shared files") }
+                DrawerItem(Sym.VideoLibrary, "Projects", selected = true) { onClose() }
+                DrawerItem(Sym.Layers, "Templates") { soon("Templates") }
+                DrawerItem(Sym.FolderShared, "Shared files") { soon("Shared files") }
                 DrawerLabel("Folders")
-                DrawerItem(Icons.Rounded.Add, "New folder") { soon("Folders") }
+                DrawerItem(Sym.Add, "New folder") { soon("Folders") }
                 DrawerDivider()
-                DrawerItem(Icons.Rounded.FileUpload, "New from media") { onClose(); onImport() }
-                DrawerItem(Icons.Rounded.Archive, "Archive") { soon("Archive") }
-                DrawerItem(Icons.Rounded.Delete, "Trash") { soon("Trash") }
+                DrawerItem(Sym.FileUpload, "New from media") { onClose(); onImport() }
+                DrawerItem(Sym.Archive, "Archive") { soon("Archive") }
+                DrawerItem(Sym.Delete, "Trash") { soon("Trash") }
             }
             DrawerDivider()
-            DrawerItem(Icons.Rounded.Info, "Info") { onClose(); Toasts.show("Dinduy Splice 0.1 · open-source video editor") }
-            DrawerItem(Icons.Rounded.Settings, "Settings") { onClose(); onSettings() }
+            DrawerItem(Sym.Info, "Info") { onClose(); Toasts.show("Dinduy Splice 0.1 · open-source video editor") }
+            DrawerItem(Sym.Settings, "Settings") { onClose(); onSettings() }
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -573,7 +568,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
             } else {
                 if (found.isEmpty()) item(key = "none", span = StaggeredGridItemSpan.FullLine) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 72.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Ic(Icons.Rounded.SearchOff, tint = c.onSurfaceVariant, size = 56.dp)
+                        Ic(Sym.SearchOff, tint = c.onSurfaceVariant, size = 56.dp)
                         Text("No projects found", fontWeight = FontWeight(750), fontSize = 20.sp, modifier = Modifier.padding(top = 6.dp))
                         Text("Try another keyword.", fontSize = 14.sp, color = c.onSurfaceVariant)
                     }
@@ -753,10 +748,10 @@ private fun HomeHeader(app: AppState, onMenu: () -> Unit) {
             transitionSpec = { (slideInVertically(m.spatial(2)) { if (targetState) it else -it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(2)) { if (targetState) -it else it } + fadeOut()) }) { s ->
             if (!s) SearchCapsule(app, onMenu)
             else Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IBtn(Icons.Rounded.Close, { sel.clear() })
+                IBtn(Sym.Close, { sel.clear() })
                 Text("${sel.size} selected", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight(750))
-                IBtn(Icons.Rounded.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); })
-                IBtn(Icons.Rounded.Delete, { val n = sel.size; app.delete(sel.toList()); sel.clear(); Toasts.show("$n deleted") })
+                IBtn(Sym.ContentCopy, { app.duplicate(sel.toList()); sel.clear(); })
+                IBtn(Sym.Delete, { val n = sel.size; app.delete(sel.toList()); sel.clear(); Toasts.show("$n deleted") })
             }
         }
     }
@@ -781,8 +776,8 @@ private fun SearchCapsule(app: AppState, onMenu: () -> Unit) {
             .background(androidx.compose.ui.graphics.lerp(c.surfaceContainerHigh, c.surfaceContainerHighest, p))
             .then(if (!active) Modifier.clickable { hap.tick(); app.homeSearch = true } else Modifier), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(56.dp).fillMaxHeight().then(if (active) Modifier.clickable { close() } else Modifier), Alignment.Center) {
-                Ic(Icons.Rounded.Search, Modifier.graphicsLayer { alpha = 1f - p; rotationZ = -90f * p }, c.onSurfaceVariant)
-                Ic(Icons.AutoMirrored.Rounded.ArrowBack, Modifier.graphicsLayer { alpha = p; rotationZ = 90f * (1f - p) }, c.onSurface)
+                Ic(Sym.Search, Modifier.graphicsLayer { alpha = 1f - p; rotationZ = -90f * p }, c.onSurfaceVariant)
+                Ic(Sym.ArrowBack, Modifier.graphicsLayer { alpha = p; rotationZ = 90f * (1f - p) }, c.onSurface)
             }
             Box(Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart) {
                 if (app.homeQuery.isEmpty()) Text("Search projects", color = c.onSurfaceVariant, fontSize = 16.sp, fontWeight = FontWeight(500), maxLines = 1)
@@ -792,10 +787,10 @@ private fun SearchCapsule(app: AppState, onMenu: () -> Unit) {
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { kb?.hide() }))
             }
-            if (active && app.homeQuery.isNotEmpty()) IBtn(Icons.Rounded.Close, { app.homeQuery = "" }) else Spacer(Modifier.width(12.dp))
+            if (active && app.homeQuery.isNotEmpty()) IBtn(Sym.Close, { app.homeQuery = "" }) else Spacer(Modifier.width(12.dp))
         }
-        IBtn(Icons.Rounded.Menu, { hap.tick(); onMenu() }, Modifier.align(Alignment.CenterStart).graphicsLayer { alpha = 1f - p; translationX = -24.dp.toPx() * p }, enabled = !active)
-        IBtn(if (list) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, { app.homeList = !list; hap.tick() },
+        IBtn(Sym.Menu, { hap.tick(); onMenu() }, Modifier.align(Alignment.CenterStart).graphicsLayer { alpha = 1f - p; translationX = -24.dp.toPx() * p }, enabled = !active)
+        IBtn(if (list) Sym.GridView else Sym.ViewAgenda, { app.homeList = !list; hap.tick() },
             Modifier.align(Alignment.CenterEnd).graphicsLayer { alpha = 1f - p; translationX = 24.dp.toPx() * p }, enabled = !active)
     }
 }
@@ -938,7 +933,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
             if (chips && showBadge) {
                 ChipPill(fmtS(p.dur()), Modifier.align(Alignment.BottomEnd).padding(8.dp).then(badgeMod), c.inverseSurface.copy(alpha = .8f), c.inverseOnSurface)
             }
-            Box(Modifier.padding(10.dp).size(badge).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp) }
+            Box(Modifier.padding(10.dp).size(badge).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) { Ic(Sym.Check, tint = c.onPrimary, size = 20.dp) }
         }
     }
     when (kind) {
@@ -950,7 +945,7 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
                     Text(p.name, Modifier.padding(top = 2.dp), color = tone.on, fontSize = 24.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(rel(p.ts), color = subC, fontSize = 13.sp, fontWeight = FontWeight(550))
                 }
-                Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(tone.on), Alignment.Center) { Ic(Icons.AutoMirrored.Rounded.ArrowForward, tint = tone.bg, size = 26.dp) }
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(tone.on), Alignment.Center) { Ic(Sym.ArrowForward, tint = tone.bg, size = 26.dp) }
             }
         }
         CardKind.Pager -> Well(Modifier.fillMaxSize(), 0.dp, 32.dp, false)
@@ -1025,7 +1020,7 @@ fun LazyGridScope.assetItems(app: AppState, sel: MutableList<String>, onToggle: 
         val c = MaterialTheme.colorScheme
         CompositionLocalProvider(LocalContentColor provides c.onSecondaryContainer) {
             MorphSurface(launcher, Modifier.aspectRatio(1f), rest = 26.dp, pressed = 14.dp, scale = .95f, color = c.secondaryContainer) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) { Ic(Icons.Rounded.AddPhotoAlternate, size = 32.dp); Text("Import", fontWeight = FontWeight(700), fontSize = 13.sp) }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) { Ic(Sym.AddPhotoAlternate, size = 32.dp); Text("Import", fontWeight = FontWeight(700), fontSize = 13.sp) }
             }
         }
     }
@@ -1041,9 +1036,9 @@ fun AssetTile(a: Asset, selected: Boolean, modifier: Modifier, order: Int = 0, o
     val r by animateFloatAsState(if (selected) 50f else 26f, m.bounce(2), label = "r"); val sc by animateFloatAsState(if (selected) .9f else 1f, m.bounce(2), label = "sc")
     Box(modifier.aspectRatio(1f).graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(r.toInt().coerceIn(0, 50))).background(c.surfaceContainerHigh).combinedClickable(onClick = { hap.tick(); onClick() })) {
         if (a.kind == "sample") SampleArt(a.hue, Modifier.fillMaxSize()) else if (a.kind == "audio") AudioArt(a, Modifier.fillMaxSize()) else if (a.thumb != null) AsyncImage(File(a.thumb), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        else Box(Modifier.fillMaxSize(), Alignment.Center) { Ic(Icons.Rounded.Movie, tint = c.onSurfaceVariant, size = 32.dp) }
+        else Box(Modifier.fillMaxSize(), Alignment.Center) { Ic(Sym.Movie, tint = c.onSurfaceVariant, size = 32.dp) }
         Row(Modifier.align(Alignment.BottomEnd).padding(8.dp).graphicsLayer { translationX = if (selected) -14.dp.toPx() else 0f; translationY = if (selected) -10.dp.toPx() else 0f }.height(22.dp).clip(RoundedCornerShape(11.dp)).background(c.inverseSurface).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Ic(if (a.kind == "image") Icons.Rounded.Image else if (a.kind == "audio") AIcons.Music else Icons.Rounded.Videocam, tint = c.inverseOnSurface, size = 12.dp)
+            Ic(if (a.kind == "image") Sym.Image else if (a.kind == "audio") AIcons.Music else Sym.Videocam, tint = c.inverseOnSurface, size = 12.dp)
             Text(if (a.kind == "image") "Photo" else fmtS(a.dur), color = c.inverseOnSurface, fontSize = 11.sp, fontWeight = FontWeight(700))
         }
         Text(a.name, Modifier.align(Alignment.BottomStart).padding(8.dp).widthIn(max = 80.dp).clip(RoundedCornerShape(11.dp)).background(c.surface).padding(horizontal = 8.dp, vertical = 2.dp)
@@ -1051,7 +1046,7 @@ fun AssetTile(a: Asset, selected: Boolean, modifier: Modifier, order: Int = 0, o
         val chk by animateFloatAsState(if (selected) 1f else 0f, m.bounce(1), label = "chk")
         Box(Modifier.align(Alignment.Center).size(32.dp).graphicsLayer { scaleX = chk; scaleY = chk }.clip(CircleShape).background(c.primary), Alignment.Center) {
             // nomor = urutan pilih (media nomor 1 menentukan rasio proyek baru)
-            if (order > 0) Text(order.toString(), color = c.onPrimary, fontSize = 15.sp, fontWeight = FontWeight(800)) else Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 20.dp)
+            if (order > 0) Text(order.toString(), color = c.onPrimary, fontSize = 15.sp, fontWeight = FontWeight(800)) else Ic(Sym.Check, tint = c.onPrimary, size = 20.dp)
         }
     }
 }
@@ -1072,20 +1067,20 @@ fun SettingsBody(app: AppState, onDiag: () -> Unit) {
     Reveal(0) { Column {
         sub("Appearance")
         Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Li(Icons.Rounded.Contrast, "Theme", "Follows your system by default", 0, below = {
-                Seg(listOf(SegOpt("system", "System", Icons.Rounded.BrightnessAuto), SegOpt("light", "Light", Icons.Rounded.LightMode), SegOpt("dark", "Dark", Icons.Rounded.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
+            Li(Sym.Contrast, "Theme", "Follows your system by default", 0, below = {
+                Seg(listOf(SegOpt("system", "System", Sym.BrightnessAuto), SegOpt("light", "Light", Sym.LightMode), SegOpt("dark", "Dark", Sym.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
             })
-            Li(Icons.Rounded.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
+            Li(Sym.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
         }
     } }
     Reveal(1) { Column {
         sub("Editor")
         Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Li(Icons.Rounded.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.updateSettings(s.copy(snap = it)) } })
-            Li(Icons.Rounded.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.updateSettings(s.copy(guides = it)) } })
-            Li(Icons.Rounded.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.updateSettings(s.copy(haptics = it)) } })
-            Li(Icons.Rounded.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.updateSettings(s.copy(loop = it)) } })
-            Li(Icons.Rounded.Speed, "Default frame rate", "Used for new projects", 2, below = {
+            Li(Sym.Straighten, "Snapping", "Clips, playhead and canvas center", 0, trail = { DSwitch(s.snap) { app.updateSettings(s.copy(snap = it)) } })
+            Li(Sym.GridOn, "Canvas guides", "Show alignment lines while moving layers", 1, trail = { DSwitch(s.guides) { app.updateSettings(s.copy(guides = it)) } })
+            Li(Sym.Vibration, "Haptics", "Subtle taps on snap and select", 1, trail = { DSwitch(s.haptics) { app.updateSettings(s.copy(haptics = it)) } })
+            Li(Sym.Repeat, "Loop playback", null, 1, trail = { DSwitch(s.loop) { app.updateSettings(s.copy(loop = it)) } })
+            Li(Sym.Speed, "Default frame rate", "Used for new projects", 2, below = {
                 Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), s.fps, { app.updateSettings(s.copy(fps = it)) })
             })
         }
@@ -1093,15 +1088,15 @@ fun SettingsBody(app: AppState, onDiag: () -> Unit) {
     Reveal(2) { Column {
         sub("Performance")
         Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Li(Icons.Rounded.Speed, "Diagnostics", "Playback, proxies and export report", 3, onTap = onDiag, trail = { Ic(Icons.Rounded.ChevronRight) })
+            Li(Sym.Speed, "Diagnostics", "Playback, proxies and export report", 3, onTap = onDiag, trail = { Ic(Sym.ChevronRight) })
         }
     } }
     Reveal(3) { Column {
         sub("About")
         Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Li(Icons.Rounded.Info, "Dinduy Splice", "Version 0.1 prototype. Open source video editor", 0)
-            Li(Icons.Rounded.Code, "Source code", "Contribute and read the license", 1, onTap = { Toasts.show("Repository link goes here") }, trail = { Ic(Icons.AutoMirrored.Rounded.OpenInNew) })
-            Li(Icons.Rounded.DeleteSweep, "Reset demo data", "Restore sample projects", 2, onTap = { app.scope.launch { app.repo.resetDemo() }; Toasts.show("Samples restored") }, trail = { Ic(Icons.Rounded.ChevronRight) })
+            Li(Sym.Info, "Dinduy Splice", "Version 0.1 prototype. Open source video editor", 0)
+            Li(Sym.Code, "Source code", "Contribute and read the license", 1, onTap = { Toasts.show("Repository link goes here") }, trail = { Ic(Sym.OpenInNew) })
+            Li(Sym.DeleteSweep, "Reset demo data", "Restore sample projects", 2, onTap = { app.scope.launch { app.repo.resetDemo() }; Toasts.show("Samples restored") }, trail = { Ic(Sym.ChevronRight) })
         }
     } }
 }
@@ -1144,7 +1139,7 @@ fun RatioPicker(init: RatioSel, onChange: (RatioSel) -> Unit, showStage: Boolean
                         Column(Modifier.weight(1f).clip(shape).background(if (on) c.primary else c.surfaceContainer).combinedClickable(onClick = { hap.click(); if (r != null) set(RatioSel(r.id, r.w, r.h)) else set(RatioSel("custom", cur.rw, cur.rh)) }).padding(top = 12.dp, bottom = 10.dp, start = 8.dp, end = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(Modifier.size(40.dp), Alignment.Center) {
-                                if (r != null) { val k = 32f / max(r.w, r.h); Box(Modifier.size((r.w * k).dp, (r.h * k).dp).border(2.5.dp, LocalContentColor.current, RoundedCornerShape(if (on) 12.dp else 6.dp))) } else Ic(Icons.Rounded.Tune)
+                                if (r != null) { val k = 32f / max(r.w, r.h); Box(Modifier.size((r.w * k).dp, (r.h * k).dp).border(2.5.dp, LocalContentColor.current, RoundedCornerShape(if (on) 12.dp else 6.dp))) } else Ic(Sym.Tune)
                             }
                             Text(if (id == "custom") "Custom" else id, fontWeight = FontWeight(700), fontSize = 14.sp)
                             Text(sub, fontSize = 11.sp, fontWeight = FontWeight(600), color = if (on) c.onPrimary else c.onSurfaceVariant, modifier = Modifier.offset(y = (-4).dp))
@@ -1155,7 +1150,7 @@ fun RatioPicker(init: RatioSel, onChange: (RatioSel) -> Unit, showStage: Boolean
         }
         AnimatedVisibility(isCustom, enter = expandVertically(m.spatial(2)) + fadeIn(), exit = shrinkVertically(m.spatial(2)) + fadeOut()) {
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Stepper(cur.rw, Modifier.weight(1f)) { set(RatioSel("custom", it, cur.rh)) }; Ic(Icons.Rounded.Close); Stepper(cur.rh, Modifier.weight(1f)) { set(RatioSel("custom", cur.rw, it)) }
+                Stepper(cur.rw, Modifier.weight(1f)) { set(RatioSel("custom", it, cur.rh)) }; Ic(Sym.Close); Stepper(cur.rh, Modifier.weight(1f)) { set(RatioSel("custom", cur.rw, it)) }
             }
         }
     }
@@ -1165,12 +1160,12 @@ fun RatioPicker(init: RatioSel, onChange: (RatioSel) -> Unit, showStage: Boolean
 fun Stepper(v: Int, modifier: Modifier, onChange: (Int) -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(modifier.clip(RoundedCornerShape(24.dp)).background(c.surfaceContainer).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IBtn(Icons.Rounded.Remove, { onChange((v - 1).coerceIn(1, 99)) }, size = 44.dp)
+        IBtn(Sym.Remove, { onChange((v - 1).coerceIn(1, 99)) }, size = 44.dp)
         var txt by remember(v) { mutableStateOf(v.toString()) }
         androidx.compose.foundation.text.BasicTextField(txt, { txt = it.filter(Char::isDigit).take(2); txt.toIntOrNull()?.let { n -> onChange(n.coerceIn(1, 99)) } }, Modifier.weight(1f),
             textStyle = androidx.compose.ui.text.TextStyle(fontFamily = UiFont, color = c.onSurface, fontSize = 20.sp, fontWeight = FontWeight(750), textAlign = androidx.compose.ui.text.style.TextAlign.Center),
             singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary))
-        IBtn(Icons.Rounded.Add, { onChange((v + 1).coerceIn(1, 99)) }, size = 44.dp)
+        IBtn(Sym.Add, { onChange((v + 1).coerceIn(1, 99)) }, size = 44.dp)
     }
 }
 
@@ -1191,7 +1186,7 @@ fun PageScaffold(title: String, onClose: () -> Unit, bottom: @Composable BoxScop
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 8.dp, end = 8.dp, top = statusTop() + 8.dp, bottom = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IBtn(Icons.AutoMirrored.Rounded.ArrowBack, onClose, tonal = true); Text(title, Modifier.padding(start = 8.dp), fontSize = 26.sp, fontWeight = FontWeight(800), letterSpacing = (-.6).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IBtn(Sym.ArrowBack, onClose, tonal = true); Text(title, Modifier.padding(start = 8.dp), fontSize = 26.sp, fontWeight = FontWeight(800), letterSpacing = (-.6).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 140.dp), content = body)
         }
@@ -1226,7 +1221,7 @@ fun newProjectFrom(app: AppState, assets: List<Asset>): Project {
 @Composable
 fun MediaPickerPage(
     app: AppState, onClose: () -> Unit, title: String = "Add media", subtitle: String? = null,
-    cta: (Int) -> String = { "Add $it clip${if (it > 1) "s" else ""}" }, ctaIcon: ImageVector = Icons.Rounded.Add,
+    cta: (Int) -> String = { "Add $it clip${if (it > 1) "s" else ""}" }, ctaIcon: ImageVector = Sym.Add,
     hint: (List<Asset>) -> String? = { null }, onAdd: (List<Asset>) -> Unit,
 ) {
     val sel = remember { mutableStateListOf<String>() }; val pick = rememberPicker(app); val m = LocalMotion.current; val c = MaterialTheme.colorScheme
@@ -1235,7 +1230,7 @@ fun MediaPickerPage(
     Box(Modifier.fillMaxSize().background(c.surface)) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = 8.dp, end = 8.dp, top = statusTop() + 8.dp, bottom = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IBtn(Icons.Rounded.Close, onClose)
+                IBtn(Sym.Close, onClose)
                 Column(Modifier.padding(start = 6.dp)) {
                     Text(title, fontSize = 24.sp, fontWeight = FontWeight(750), letterSpacing = (-.5).sp, maxLines = 1)
                     if (subtitle != null) Text(subtitle, fontSize = 13.sp, fontWeight = FontWeight(550), color = c.onSurfaceVariant, maxLines = 2)
@@ -1253,10 +1248,10 @@ fun MediaPickerPage(
                     note?.let { Text(it, Modifier.clip(RoundedCornerShape(16.dp)).background(c.inverseSurface.copy(alpha = .88f)).padding(horizontal = 14.dp, vertical = 7.dp), color = c.inverseOnSurface, fontSize = 13.sp, fontWeight = FontWeight(650)) }
                     if (confirming && own.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Btn("Cancel", { confirming = false }, kind = BK.Tonal)
-                        Btn("Delete ${own.size}", { val ids = own.map { it.id }; confirming = false; sel.removeAll(ids); app.deleteAssets(ids) }, icon = Icons.Rounded.Delete, kind = BK.Danger)
+                        Btn("Delete ${own.size}", { val ids = own.map { it.id }; confirming = false; sel.removeAll(ids); app.deleteAssets(ids) }, icon = Sym.Delete, kind = BK.Danger)
                     } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Btn(cta(sel.size), { onAdd(chosen) }, icon = ctaIcon)
-                        if (own.isNotEmpty()) IBtn(Icons.Rounded.Delete, { confirming = true }, tonal = true, size = 56.dp, tint = c.error)
+                        if (own.isNotEmpty()) IBtn(Sym.Delete, { confirming = true }, tonal = true, size = 56.dp, tint = c.error)
                     }
                 }
             }

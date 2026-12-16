@@ -2,8 +2,6 @@ package id.dinduy.splice
 
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -71,27 +69,27 @@ internal fun transformItems(ed: EditorState, ids: List<String>, single: String?,
                 { if (single != null) ed.setProp(single, k, it) else ed.setMulti(ids, k, it) }, { ed.commit() }, { fmt(cur()) }),
             curveSeg = cv?.first, onCurve = cv?.second)
     }
-    val x = lin("x", "Left–right", Icons.Rounded.SwapHoriz, -700.0, 700.0, 1.0, 0.0) { it.roundToInt().toString() }
-    val y = lin("y", "Up–down", Icons.Rounded.SwapVert, -1000.0, 1000.0, 1.0, 0.0) { it.roundToInt().toString() }
-    val r = lin("r", "Rotate", Icons.Rounded.RotateRight, -360.0, 360.0, 1.0, 0.0, ::deg)
-    val o = lin("o", "Opacity", Icons.Rounded.Opacity, 0.0, 1.0, .01, 1.0, ::pct)
-    val skx = lin("skx", "Skew X", Icons.Rounded.FormatItalic, -SKEW_MAX, SKEW_MAX, 1.0, 0.0, ::deg)
-    val sky = lin("sky", "Skew Y", Icons.Rounded.Height, -SKEW_MAX, SKEW_MAX, 1.0, 0.0, ::deg)
+    val x = lin("x", "Left–right", Sym.SwapHoriz, -700.0, 700.0, 1.0, 0.0) { it.roundToInt().toString() }
+    val y = lin("y", "Up–down", Sym.SwapVert, -1000.0, 1000.0, 1.0, 0.0) { it.roundToInt().toString() }
+    val r = lin("r", "Rotate", Sym.RotateRight, -360.0, 360.0, 1.0, 0.0, ::deg)
+    val o = lin("o", "Opacity", Sym.Opacity, 0.0, 1.0, .01, 1.0, ::pct)
+    val skx = lin("skx", "Skew X", Sym.FormatItalic, -SKEW_MAX, SKEW_MAX, 1.0, 0.0, ::deg)
+    val sky = lin("sky", "Skew Y", Sym.Height, -SKEW_MAX, SKEW_MAX, 1.0, 0.0, ::deg)
 
     val cw = curve?.invoke("s"); val ch = curve?.invoke("ar")
-    val w = RailItem("s", "Width", Icons.Rounded.SwapHoriz, sc.moving("s"),
+    val w = RailItem("s", "Width", Sym.SwapHoriz, sc.moving("s"),
         RailSlider({ sc.width() }, SZ_MIN, SZ_MAX, .01, 1.0, { sc.setWidth(it) }, { ed.commit() }, { pct(sc.width()) }),
         curveSeg = cw?.first, onCurve = cw?.second)
-    val h = RailItem("sh", "Height", Icons.Rounded.Height, sc.moving("s", "ar"),
+    val h = RailItem("sh", "Height", Sym.Height, sc.moving("s", "ar"),
         RailSlider({ sc.height() }, SZ_MIN, SZ_MAX, .01, 1.0, { sc.setHeight(it) }, { ed.commit() }, { pct(sc.height()) }),
         curveSeg = ch?.first, onCurve = ch?.second)
-    val lock = RailItem("lock", "Ratio", if (ed.sizeLock) Icons.Rounded.Lock else Icons.Rounded.LockOpen, !ed.sizeLock) {
+    val lock = RailItem("lock", "Ratio", if (ed.sizeLock) Sym.Lock else Sym.LockOpen, !ed.sizeLock) {
         SizeNote(if (ed.sizeLock) "Width and height move together" else "Width and height are separate")
         RailToggle(ed.sizeLock) { ed.sizeLock = it }
     }
-    val reset = RailItem("shape0", "Reset", Icons.Rounded.Refresh, !sc.neutral()) {
+    val reset = RailItem("shape0", "Reset", Sym.Refresh, !sc.neutral()) {
         SizeNote(if (sc.neutral()) "Shape is not stretched" else "Clear stretch and skew")
-        IBtn(Icons.Rounded.Refresh, { sc.reset(); ed.commit() }, sel = true, enabled = !sc.neutral(), size = 40.dp)
+        IBtn(Sym.Refresh, { sc.reset(); ed.commit() }, sel = true, enabled = !sc.neutral(), size = 40.dp)
     }
     return listOf(x, y, w, h, lock, r, skx, sky, reset, o)
 }

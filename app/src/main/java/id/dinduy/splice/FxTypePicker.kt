@@ -5,8 +5,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,7 +45,7 @@ internal fun PhotoTilePicker(
                 // terpilih: kontras (digelapkan) + ikon panel kontrol di tengah
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = .42f)))
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = k; scaleX = .6f + .4f * k; scaleY = .6f + .4f * k }, Alignment.Center) {
-                    Icon(Icons.Rounded.Tune, null, Modifier.size(30.dp), Color.White)
+                    Icon(Sym.Tune, null, Modifier.size(30.dp), Color.White)
                 }
                 PhotoLabel(name, Modifier.align(Alignment.BottomStart))
             }

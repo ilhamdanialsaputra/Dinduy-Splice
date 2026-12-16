@@ -10,9 +10,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,8 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -244,7 +239,7 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
                 ) {
                     val fg = if (anyFail) c.onErrorContainer else c.onTertiaryContainer
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(fg.copy(alpha = .12f)), Alignment.Center) {
-                        Ic(if (anyFail) Icons.Rounded.Warning else Icons.Rounded.Info, tint = fg)
+                        Ic(if (anyFail) Sym.Warning else Sym.Info, tint = fg)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(if (anyFail) "Something didn't go smoothly" else "Your originals are safe", color = fg, fontSize = 15.sp, fontWeight = FontWeight(700))
@@ -279,8 +274,8 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
                         ) {
                             Box(Modifier.size(48.dp), Alignment.Center) {
                                 ShapeIcon(shapes[idx % shapes.size], if (failed) c.errorContainer else if (done) c.primary else c.secondaryContainer, Modifier.size(48.dp), rotation = if (done) 0f else spin * (if (idx % 2 == 0) 3f else -3f))
-                                if (done) Ic(Icons.Rounded.Check, tint = c.onPrimary, size = 22.dp)
-                                if (failed) Ic(Icons.Rounded.Warning, tint = c.onErrorContainer, size = 20.dp)
+                                if (done) Ic(Sym.Check, tint = c.onPrimary, size = 22.dp)
+                                if (failed) Ic(Sym.Warning, tint = c.onErrorContainer, size = 20.dp)
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(File(path).name, fontWeight = FontWeight(700), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -335,7 +330,7 @@ fun DiagnosticsPage(onClose: () -> Unit) {
                 cm.setPrimaryClip(ClipData.newPlainText("Dinduy Splice report", Diag.report(ctx)))
             }
             Toasts.show("Report copied")
-        }, Modifier.fillMaxWidth(), icon = Icons.Rounded.ContentCopy)
+        }, Modifier.fillMaxWidth(), icon = Sym.ContentCopy)
         Cap("Preview")
         Text(
             "${stats.fps} fps · ${stats.drops} dropped/s · decoders ${stats.decActive}/${stats.decBudget}\n" +

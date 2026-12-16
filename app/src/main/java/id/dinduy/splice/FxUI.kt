@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -42,26 +40,26 @@ import kotlin.math.*
 private fun pct(v: Double) = (v * 100).roundToInt().toString() + "%"
 
 internal val FX_PROPS: List<PropDef> = listOf(
-    PropDef("mx", "Mask left–right", -.8, .8, .005, Icons.Rounded.SwapHoriz) { pct(it) },
-    PropDef("my", "Mask up–down", -.8, .8, .005, Icons.Rounded.SwapVert) { pct(it) },
-    PropDef("mw", "Mask width", .02, 1.8, .01, Icons.Rounded.OpenInFull) { pct(it) },
-    PropDef("mh", "Mask height", .02, 1.8, .01, Icons.Rounded.OpenInFull) { pct(it) },
-    PropDef("mr", "Mask rotate", -360.0, 360.0, 1.0, Icons.Rounded.RotateRight) { it.roundToInt().toString() + "°" },
-    PropDef("mq", "Mask corners", 0.0, 1.0, .01, Icons.Rounded.RoundedCorner) { pct(it) },
-    PropDef("mo", "Mask opacity", 0.0, 1.0, .01, Icons.Rounded.Opacity) { pct(it) },
-    PropDef("mf", "Feather", 0.0, 1.0, .01, Icons.Rounded.BlurOn) { pct(it) },
-    PropDef("kt", "Tolerance", 0.0, 1.0, .01, Icons.Rounded.Tune) { pct(it) },
-    PropDef("ks", "Softness", 0.0, 1.0, .01, Icons.Rounded.BlurOn) { pct(it) },
-    PropDef("kp", "Spill removal", 0.0, 1.0, .01, Icons.Rounded.AutoFixHigh) { pct(it) },
-    PropDef("kh", "Hue", 0.0, 360.0, 1.0, Icons.Rounded.Palette) { it.roundToInt().toString() + "°" },
-    PropDef("kw", "Hue range", 2.0, 180.0, 1.0, Icons.Rounded.Tune) { "±" + it.roundToInt() + "°" },
-    PropDef("kn", "Min color", 0.0, 1.0, .01, Icons.Rounded.Opacity) { pct(it) },
-    PropDef("ll", "Dark point", 0.0, 1.0, .01, Icons.Rounded.Tonality) { pct(it) },
-    PropDef("lh", "Bright point", 0.0, 1.0, .01, Icons.Rounded.Brightness6) { pct(it) },
-    PropDef("lf", "Luma softness", 0.0, 1.0, .01, Icons.Rounded.BlurOn) { pct(it) },
-    PropDef("ea", "Shift hue", -180.0, 180.0, 1.0, Icons.Rounded.Palette) { it.roundToInt().toString() + "°" },
-    PropDef("es", "Saturation", 0.0, 2.0, .01, Icons.Rounded.InvertColors) { pct(it) },
-    PropDef("eb", "Brightness", -1.0, 1.0, .01, Icons.Rounded.Brightness6) { pct(it) },
+    PropDef("mx", "Mask left–right", -.8, .8, .005, Sym.SwapHoriz) { pct(it) },
+    PropDef("my", "Mask up–down", -.8, .8, .005, Sym.SwapVert) { pct(it) },
+    PropDef("mw", "Mask width", .02, 1.8, .01, Sym.OpenInFull) { pct(it) },
+    PropDef("mh", "Mask height", .02, 1.8, .01, Sym.OpenInFull) { pct(it) },
+    PropDef("mr", "Mask rotate", -360.0, 360.0, 1.0, Sym.RotateRight) { it.roundToInt().toString() + "°" },
+    PropDef("mq", "Mask corners", 0.0, 1.0, .01, Sym.RoundedCorner) { pct(it) },
+    PropDef("mo", "Mask opacity", 0.0, 1.0, .01, Sym.Opacity) { pct(it) },
+    PropDef("mf", "Feather", 0.0, 1.0, .01, Sym.BlurOn) { pct(it) },
+    PropDef("kt", "Tolerance", 0.0, 1.0, .01, Sym.Tune) { pct(it) },
+    PropDef("ks", "Softness", 0.0, 1.0, .01, Sym.BlurOn) { pct(it) },
+    PropDef("kp", "Spill removal", 0.0, 1.0, .01, Sym.AutoFixHigh) { pct(it) },
+    PropDef("kh", "Hue", 0.0, 360.0, 1.0, Sym.Palette) { it.roundToInt().toString() + "°" },
+    PropDef("kw", "Hue range", 2.0, 180.0, 1.0, Sym.Tune) { "±" + it.roundToInt() + "°" },
+    PropDef("kn", "Min color", 0.0, 1.0, .01, Sym.Opacity) { pct(it) },
+    PropDef("ll", "Dark point", 0.0, 1.0, .01, Sym.Tonality) { pct(it) },
+    PropDef("lh", "Bright point", 0.0, 1.0, .01, Sym.Brightness6) { pct(it) },
+    PropDef("lf", "Luma softness", 0.0, 1.0, .01, Sym.BlurOn) { pct(it) },
+    PropDef("ea", "Shift hue", -180.0, 180.0, 1.0, Sym.Palette) { it.roundToInt().toString() + "°" },
+    PropDef("es", "Saturation", 0.0, 2.0, .01, Sym.InvertColors) { pct(it) },
+    PropDef("eb", "Brightness", -1.0, 1.0, .01, Sym.Brightness6) { pct(it) },
 )
 
 internal val FX_DEFAULTS: Map<String, Double> = mapOf(
@@ -220,7 +218,7 @@ fun FxPanel(ed: EditorState, id: String, mode: String, edit: Boolean = false) {
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, "media", when (mode) { "mask" -> "Mask"; "key" -> "Key"; else -> "Warp" }, when (mode) { "mask" -> Icons.Rounded.Gesture; "key" -> Icons.Rounded.Colorize; else -> Icons.Rounded.GridOn })
+        InspHeader(ed, id, "media", when (mode) { "mask" -> "Mask"; "key" -> "Key"; else -> "Warp" }, when (mode) { "mask" -> Sym.Gesture; "key" -> Sym.Colorize; else -> Sym.GridOn })
         FxBody(ed, id, mode, edit)
     }
 }
@@ -267,8 +265,8 @@ private fun ShapeGlyph(kind: String, on: Boolean, onClick: () -> Unit) {
     Box(Modifier.size(sicon(42f)).melar().clip(RoundedCornerShape(if (on) 20.dp else 12.dp)).background(if (on) cs.primary else cs.surfaceContainerHighest)
         .clickable { hap.click(); onClick() }, Alignment.Center) {
         when (kind) {
-            "none" -> Ic(Icons.Rounded.Block, tint = fg, size = 22.dp)
-            "pen" -> Ic(Icons.Rounded.Gesture, tint = fg, size = 22.dp)
+            "none" -> Ic(Sym.Block, tint = fg, size = 22.dp)
+            "pen" -> Ic(Sym.Gesture, tint = fg, size = 22.dp)
             else -> Canvas(Modifier.size(20.dp)) {
                 val w = size.width; val st = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 when (kind) {
@@ -293,53 +291,53 @@ private fun RowScope.RailNote(text: String) = Text(text, Modifier.weight(1f).pad
 private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     val mk = c.fx?.mk ?: MaskSpec(); val on = mk.kind != "none" && (mk.kind != "pen" || mk.pen.size >= 3)
     val items = mutableListOf<RailItem>()
-    items += RailItem("shape", "Shape", Icons.Rounded.Category, mk.kind != "none") {
+    items += RailItem("shape", "Shape", Sym.Category, mk.kind != "none") {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("none", "rect", "ellipse", "poly", "star", "pen").forEach { k -> ShapeGlyph(k, mk.kind == k) { setMaskKind(ed, id, k) } }
         }
     }
     // titik pen (pilih / geser / tambah / hapus / halus-tajam) ada di sheet titik (PointPanel); di sini hanya yang menyentuh seluruh jalur
-    if (mk.kind == "pen") items += RailItem("nodes", "Path", Icons.Rounded.Gesture, mk.pen.isNotEmpty()) {
+    if (mk.kind == "pen") items += RailItem("nodes", "Path", Sym.Gesture, mk.pen.isNotEmpty()) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Chip("Smooth all", {
                 if (fxOk(ed, id)) { val cur = penNowOf(ed, id); penWrite(ed, id, cur.indices.map { penSmoothAt(cur, it) }); ed.commit(); ed.hap.click() }
-            }, icon = Icons.Rounded.AutoFixHigh)
-            Chip("Clear", { if (fxOk(ed, id)) { penWrite(ed, id, emptyList()); ed.penSel = -1; ed.commit(); ed.hap.click() } }, icon = Icons.Rounded.Refresh)
+            }, icon = Sym.AutoFixHigh)
+            Chip("Clear", { if (fxOk(ed, id)) { penWrite(ed, id, emptyList()); ed.penSel = -1; ed.commit(); ed.hap.click() } }, icon = Sym.Refresh)
         }
     }
     if (on) {
         items += slider(ed, id, c, "mf")
         items += slider(ed, id, c, "mo")
-        items += RailItem("masks", "Masks", Icons.Rounded.Layers, c.fx?.more?.isNotEmpty() == true) {
+        items += RailItem("masks", "Masks", Sym.Layers, c.fx?.more?.isNotEmpty() == true) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 val fx = c.fx ?: FxSpec()
                 fun go(f: (MutableList<MaskSpec>, Int) -> Int) { if (fxOk(ed, id)) { ed.modify(id) { maskEdit(it, f) }; ed.penSel = -1; ed.commit(); ed.hap.click() } }
                 val names = mapOf("add" to "Add", "sub" to "Subtract", "int" to "Intersect")
                 val cur = fx.at.coerceIn(0, fx.more.size)
-                maskList(fx).forEachIndexed { i, m -> Chip("${i + 1} ${names[m.op]}", { go { _, _ -> i } }, icon = if (i == cur) Icons.Rounded.Check else Icons.Rounded.Layers) }
-                Chip("New", { go { l, _ -> l.add(MaskSpec(kind = "ellipse", w = .5, h = .5)); l.lastIndex } }, icon = Icons.Rounded.Add)
-                Chip("Mode", { go { l, i -> l[i] = l[i].copy(op = when (l[i].op) { "add" -> "sub"; "sub" -> "int"; else -> "add" }); i } }, icon = Icons.Rounded.Contrast)
-                if (cur > 0) Chip("Move up", { go { l, i -> l.add(i - 1, l.removeAt(i)); i - 1 } }, icon = Icons.Rounded.KeyboardArrowUp)
-                if (fx.more.isNotEmpty()) Chip("Delete", { go { l, i -> l.removeAt(i); i - 1 } }, icon = Icons.Rounded.Delete)
+                maskList(fx).forEachIndexed { i, m -> Chip("${i + 1} ${names[m.op]}", { go { _, _ -> i } }, icon = if (i == cur) Sym.Check else Sym.Layers) }
+                Chip("New", { go { l, _ -> l.add(MaskSpec(kind = "ellipse", w = .5, h = .5)); l.lastIndex } }, icon = Sym.Add)
+                Chip("Mode", { go { l, i -> l[i] = l[i].copy(op = when (l[i].op) { "add" -> "sub"; "sub" -> "int"; else -> "add" }); i } }, icon = Sym.Contrast)
+                if (cur > 0) Chip("Move up", { go { l, i -> l.add(i - 1, l.removeAt(i)); i - 1 } }, icon = Sym.KeyboardArrowUp)
+                if (fx.more.isNotEmpty()) Chip("Delete", { go { l, i -> l.removeAt(i); i - 1 } }, icon = Sym.Delete)
             }
         }
         items += slider(ed, id, c, "mw", if (mk.kind == "pen") "Mask size" else "Mask width")
         if (mk.kind != "pen") items += slider(ed, id, c, "mh")
         items += slider(ed, id, c, "mr")
         if (mk.kind == "rect") items += slider(ed, id, c, "mq")
-        if (mk.kind == "poly" || mk.kind == "star") items += RailItem("pts", if (mk.kind == "poly") "Sides" else "Points", Icons.Rounded.Category, false,
+        if (mk.kind == "poly" || mk.kind == "star") items += RailItem("pts", if (mk.kind == "poly") "Sides" else "Points", Sym.Category, false,
             slider = RailSlider({ ed.clipOf(id)?.fx?.mk?.n?.toDouble() ?: 6.0 }, 3.0, 12.0, 1.0, 6.0,
                 { v -> ed.modify(id) { cc -> cc.fxMap { s -> s.copy(mk = s.mk.copy(n = v.roundToInt())) } } }, { ed.commit() }, { (ed.clipOf(id)?.fx?.mk?.n ?: 6).toString() })) {}
-        if (mk.kind == "star") items += RailItem("inner", "Depth", Icons.Rounded.Tune, false,
+        if (mk.kind == "star") items += RailItem("inner", "Depth", Sym.Tune, false,
             slider = RailSlider({ ed.clipOf(id)?.fx?.mk?.inner ?: .5 }, .15, .9, .01, .5,
                 { v -> ed.modify(id) { cc -> cc.fxMap { s -> s.copy(mk = s.mk.copy(inner = v)) } } }, { ed.commit() }, { pct(ed.clipOf(id)?.fx?.mk?.inner ?: .5) })) {}
         items += slider(ed, id, c, "mx"); items += slider(ed, id, c, "my")
-        items += RailItem("inv", "Invert", Icons.Rounded.InvertColors, mk.inv) {
+        items += RailItem("inv", "Invert", Sym.InvertColors, mk.inv) {
             RailNote(if (mk.inv) "Showing outside the shape" else "Showing inside the shape")
             RailToggle(mk.inv) { v -> if (fxOk(ed, id)) { ed.modify(id) { cc -> cc.fxMap { s -> s.copy(mk = s.mk.copy(inv = v)) } }; ed.commit() } }
         }
-        items += RailItem("reset", "Remove", Icons.Rounded.Refresh, false) {
-            RailNote("Remove mask"); IBtn(Icons.Rounded.Refresh, { maskReset(ed, id) }, sel = true, size = 40.dp)
+        items += RailItem("reset", "Remove", Sym.Refresh, false) {
+            RailNote("Remove mask"); IBtn(Sym.Refresh, { maskReset(ed, id) }, sel = true, size = 40.dp)
         }
     }
     return items
@@ -348,11 +346,11 @@ private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
 private fun keyItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     val ky = c.fx?.ky ?: KeySpec()
     val items = mutableListOf<RailItem>()
-    items += RailItem("method", "Method", Icons.Rounded.Colorize, ky.mode != "off") {
+    items += RailItem("method", "Method", Sym.Colorize, ky.mode != "off") {
         RailSeg(listOf("off" to "Off", "color" to "Color", "range" to "Hue", "chroma" to "Chroma", "luma" to "Luma"), ky.mode, { setKeyMode(ed, id, it) }, Modifier.weight(1f))
     }
     if (ky.mode == "off") return items
-    items += RailItem("pick", "Pick", Icons.Rounded.Colorize, ed.pickMode) {
+    items += RailItem("pick", "Pick", Sym.Colorize, ed.pickMode) {
         if (ky.mode != "luma") Box(Modifier.size(30.dp).clip(CircleShape).background(Color(ky.color)))
         RailNote(if (ed.pickMode) "Tap or drag on the image" else if (ky.mode == "luma") "Pick a brightness" else "Pick a color")
         if (ky.mode == "chroma") {
@@ -361,7 +359,7 @@ private fun keyItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
             Chip("Blue", { setKeyColor(ed, id, 0xFF1F5CDC.toInt()) }, height = 34.dp)
             Spacer(Modifier.width(4.dp))
         }
-        IBtn(Icons.Rounded.Colorize, { ed.pickMode = !ed.pickMode }, sel = ed.pickMode, size = 40.dp)
+        IBtn(Sym.Colorize, { ed.pickMode = !ed.pickMode }, sel = ed.pickMode, size = 40.dp)
     }
     when (ky.mode) {
         "color", "chroma" -> { items += slider(ed, id, c, "kt"); items += slider(ed, id, c, "ks"); items += slider(ed, id, c, "kp") }
@@ -369,16 +367,16 @@ private fun keyItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
         "luma" -> { items += slider(ed, id, c, "ll"); items += slider(ed, id, c, "lh"); items += slider(ed, id, c, "lf") }
     }
     if (ky.mode != "chroma") {
-        items += RailItem("act", "Action", Icons.Rounded.InvertColors, ky.act != "remove") {
+        items += RailItem("act", "Action", Sym.InvertColors, ky.act != "remove") {
             RailSeg(listOf("remove" to "Remove", "keep" to "Keep only", "edit" to "Edit"), ky.act, { setKeyAct(ed, id, it) }, Modifier.weight(1f))
         }
         if (ky.act == "edit") { items += slider(ed, id, c, "ea"); items += slider(ed, id, c, "es"); items += slider(ed, id, c, "eb") }
     }
-    items += RailItem("bg", "Backdrop", Icons.Rounded.GridOn, false) {
+    items += RailItem("bg", "Backdrop", Sym.GridOn, false) {
         RailNote("Checkerboard preview"); RailToggle(ed.fxChecker) { ed.fxChecker = it }
     }
-    items += RailItem("reset", "Clear", Icons.Rounded.Refresh, false) {
-        RailNote("Clear key"); IBtn(Icons.Rounded.Refresh, { keyReset(ed, id) }, sel = true, size = 40.dp)
+    items += RailItem("reset", "Clear", Sym.Refresh, false) {
+        RailNote("Clear key"); IBtn(Sym.Refresh, { keyReset(ed, id) }, sel = true, size = 40.dp)
     }
     return items
 }
@@ -387,22 +385,22 @@ private fun warpItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
     val wp = c.fx?.wp ?: WarpSpec()
     val moved = wp.p.any { abs(it) > 1e-6 } || c.kf.keys.any { isWarpKey(it) }
     val items = mutableListOf<RailItem>()
-    items += RailItem("grid", "Grid", Icons.Rounded.GridOn, false) {
+    items += RailItem("grid", "Grid", Sym.GridOn, false) {
         RailSeg(listOf(3 to "3×3", 4 to "4×4", 5 to "5×5"), wp.c, { setWarpDensity(ed, id, it) }, Modifier.weight(1f))
     }
-    items += RailItem("preset", "Presets", Icons.Rounded.AutoFixHigh, false) {
+    items += RailItem("preset", "Presets", Sym.AutoFixHigh, false) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("bulge" to "Bulge", "pinch" to "Pinch", "wave" to "Wave", "lean" to "Lean", "twist" to "Twist").forEach { (k, l) -> Chip(l, { warpApply(ed, id, k) }) }
         }
     }
-    items += RailItem("soft", "Pull", Icons.Rounded.Tune, ed.warpSoft) {
+    items += RailItem("soft", "Pull", Sym.Tune, ed.warpSoft) {
         RailNote(if (ed.warpSoft) "Neighbors follow" else "Single point"); RailToggle(ed.warpSoft) { ed.warpSoft = it }
     }
-    items += RailItem("net", "Grid lines", Icons.Rounded.GridOn, !ed.warpNet) {
+    items += RailItem("net", "Grid lines", Sym.GridOn, !ed.warpNet) {
         RailNote(if (ed.warpNet) "Showing the grid" else "Grid hidden"); RailToggle(ed.warpNet) { ed.warpNet = it }
     }
-    items += RailItem("flat", "Flatten", Icons.Rounded.Refresh, moved) {
-        RailNote(if (moved) "Back to the original shape" else "Already flat"); IBtn(Icons.Rounded.Refresh, { warpApply(ed, id, "flat") }, sel = true, enabled = moved, size = 40.dp)
+    items += RailItem("flat", "Flatten", Sym.Refresh, moved) {
+        RailNote(if (moved) "Back to the original shape" else "Already flat"); IBtn(Sym.Refresh, { warpApply(ed, id, "flat") }, sel = true, enabled = moved, size = 40.dp)
     }
     return items
 }

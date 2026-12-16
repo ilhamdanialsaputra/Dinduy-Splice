@@ -5,9 +5,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -90,8 +87,8 @@ fun NewMorphOverlay(nm: NewMorph, frames: FrameProvider) {
     val c = MaterialTheme.colorScheme; val dn = LocalDensity.current.density
     val painter = remember { Painter() }
     val tm = androidx.compose.ui.text.rememberTextMeasurer()
-    val arrow = rememberVectorPainter(Icons.AutoMirrored.Rounded.ArrowForward)
-    val plus = rememberVectorPainter(Icons.Rounded.Add)
+    val arrow = rememberVectorPainter(Sym.ArrowForward)
+    val plus = rememberVectorPainter(Sym.Add)
     val base = MaterialTheme.typography.bodyLarge
     val surfC = c.surfaceContainer; val surfPage = c.surface; val primC = c.primaryContainer; val prim = c.primary; val onPrim = c.onPrimary
     val onPC = c.onPrimaryContainer; val onSV = c.onSurfaceVariant

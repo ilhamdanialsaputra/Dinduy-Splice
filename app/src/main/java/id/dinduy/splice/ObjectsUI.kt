@@ -18,31 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Anchor
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FlipToBack
-import androidx.compose.material.icons.rounded.FlipToFront
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Title
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -79,8 +54,8 @@ fun openObjectPanel(ed: EditorState, section: String = "xform") {
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {
-    if (ed.clipOf(id)?.isGroup == true) return Icons.Rounded.Layers
-    return when (ed.clipOf(id)?.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; else -> if (ed.clipOf(id)?.m?.kind == "image") Icons.Rounded.Image else Icons.Rounded.Movie }
+    if (ed.clipOf(id)?.isGroup == true) return Sym.Layers
+    return when (ed.clipOf(id)?.type) { "text" -> Sym.Title; "shape" -> Sym.Category; else -> if (ed.clipOf(id)?.m?.kind == "image") Sym.Image else Sym.Movie }
 }
 
 private val OBJ_DEF = mapOf("x" to 0.0, "y" to 0.0, "s" to 1.0, "r" to 0.0, "o" to 1.0)
@@ -122,17 +97,17 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
     val (all, cuts) = if (section == "arrange") {
         grouped(
             listOf(
-                RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerControl(ed) },
-                RailItem("vis", "Visible", Icons.Rounded.Visibility) { VisLockControl(ed, ids) },
+                RailItem("layer", "Layer", Sym.FlipToFront) { LayerControl(ed) },
+                RailItem("vis", "Visible", Sym.Visibility) { VisLockControl(ed, ids) },
             ),
-            if (single != null) listOf(RailItem("name", "Name", Icons.Rounded.Tune) { NameControl(ed, single) }) else emptyList(),
+            if (single != null) listOf(RailItem("name", "Name", Sym.Tune) { NameControl(ed, single) }) else emptyList(),
         )
     } else {
         val xf = transformItems(ed, ids, single)
         val pivots = if (single != null) listOf(
-            RailItem("pivx", "Pivot X", Icons.Rounded.Anchor, slider = RailSlider({ ed.clipOf(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
+            RailItem("pivx", "Pivot X", Sym.Anchor, slider = RailSlider({ ed.clipOf(single)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, null,
                 { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, v, it.ay, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ax ?: 0.0).roundToInt().toString() })) {},
-            RailItem("pivy", "Pivot Y", Icons.Rounded.Anchor, slider = RailSlider({ ed.clipOf(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
+            RailItem("pivy", "Pivot Y", Sym.Anchor, slider = RailSlider({ ed.clipOf(single)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, null,
                 { v -> ed.live(ed.project.mapClip(single) { setAnchor(it, it.ax, v, 0.0) }) }, { ed.commit() }, { (ed.clipOf(single)?.ay ?: 0.0).roundToInt().toString() })) {},
         ) else emptyList()
         grouped(xf.take(5), xf.drop(5).take(4), xf.drop(9), pivots)
@@ -167,12 +142,12 @@ internal fun LayerPane(ed: EditorState, ids: List<String>) {
     PaneCard {
         Text(if (rank != null) "Layer $rank of $total" else "Layer order", Modifier.padding(start = 4.dp, bottom = 8.dp), fontSize = 12.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Front", { ed.layer("front") }, Modifier.weight(1f), Icons.Rounded.FlipToFront)
-            Chip("Back", { ed.layer("back") }, Modifier.weight(1f), Icons.Rounded.FlipToBack)
+            Chip("Front", { ed.layer("front") }, Modifier.weight(1f), Sym.FlipToFront)
+            Chip("Back", { ed.layer("back") }, Modifier.weight(1f), Sym.FlipToBack)
         }
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Forward", { ed.layer("forward") }, Modifier.weight(1f), Icons.Rounded.ArrowUpward)
-            Chip("Backward", { ed.layer("backward") }, Modifier.weight(1f), Icons.Rounded.ArrowDownward)
+            Chip("Forward", { ed.layer("forward") }, Modifier.weight(1f), Sym.ArrowUpward)
+            Chip("Backward", { ed.layer("backward") }, Modifier.weight(1f), Sym.ArrowDownward)
         }
     }
 }
@@ -193,9 +168,9 @@ internal fun VisLockPane(ed: EditorState, ids: List<String>) {
 private fun PivotPane(ed: EditorState, id: String) {
     val g = ed.clipOf(id) ?: return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DialPanel("Pivot left–right", Icons.Rounded.Anchor, g.ax.roundToInt().toString(), g.ax, -700.0, 700.0, 1.0, null,
+        DialPanel("Pivot left–right", Sym.Anchor, g.ax.roundToInt().toString(), g.ax, -700.0, 700.0, 1.0, null,
             { v -> ed.live(ed.project.mapClip(id) { setAnchor(it, v, it.ay, 0.0) }) }, { ed.commit() })
-        DialPanel("Pivot up–down", Icons.Rounded.Anchor, g.ay.roundToInt().toString(), g.ay, -1000.0, 1000.0, 1.0, null,
+        DialPanel("Pivot up–down", Sym.Anchor, g.ay.roundToInt().toString(), g.ay, -1000.0, 1000.0, 1.0, null,
             { v -> ed.live(ed.project.mapClip(id) { setAnchor(it, it.ax, v, 0.0) }) }, { ed.commit() })
     }
 }
@@ -215,8 +190,8 @@ private fun NamePane(ed: EditorState, id: String) {
 internal fun AnchorPane(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DialPanel("Anchor left–right", Icons.Rounded.Anchor, c.ax.roundToInt().toString(), c.ax, -700.0, 700.0, 1.0, 0.0, { ed.setAnchorOf(id, it, c.ay) }, { ed.commit() })
-        DialPanel("Anchor up–down", Icons.Rounded.Anchor, c.ay.roundToInt().toString(), c.ay, -1000.0, 1000.0, 1.0, 0.0, { ed.setAnchorOf(id, c.ax, it) }, { ed.commit() })
+        DialPanel("Anchor left–right", Sym.Anchor, c.ax.roundToInt().toString(), c.ax, -700.0, 700.0, 1.0, 0.0, { ed.setAnchorOf(id, it, c.ay) }, { ed.commit() })
+        DialPanel("Anchor up–down", Sym.Anchor, c.ay.roundToInt().toString(), c.ay, -1000.0, 1000.0, 1.0, 0.0, { ed.setAnchorOf(id, c.ax, it) }, { ed.commit() })
     }
 }
 
@@ -224,25 +199,25 @@ internal fun AnchorPane(ed: EditorState, id: String) {
 internal fun DurationPane(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     val mx = if (c.type == "media") maxDurOf(c).coerceIn(.2, 3600.0) else 600.0
-    DialPanel("Duration", Icons.Rounded.Timer, fmtKfTime(c.dur), c.dur.coerceIn(.2, mx), .2, max(.4, mx), .1, null, { ed.setDuration(id, it) }, { ed.commit() })
+    DialPanel("Duration", Sym.Timer, fmtKfTime(c.dur), c.dur.coerceIn(.2, mx), .2, max(.4, mx), .1, null, { ed.setDuration(id, it) }, { ed.commit() })
 }
 
 internal fun manageItems(ed: EditorState, id: String, c: Clip?): List<RailItem> {
     val mx = if (c != null && c.type == "media") maxDurOf(c).coerceIn(.2, 3600.0) else 600.0
     if (c != null && c.isAudioOnly) return listOf(
-        RailItem("time", "Time", Icons.Rounded.Timer, slider = RailSlider({ (ed.clipOf(id)?.dur ?: .2).coerceIn(.2, mx) }, .2, max(.4, mx), .1, null,
+        RailItem("time", "Time", Sym.Timer, slider = RailSlider({ (ed.clipOf(id)?.dur ?: .2).coerceIn(.2, mx) }, .2, max(.4, mx), .1, null,
             { v -> ed.setDuration(id, v) }, { ed.commit() }, { fmtKfTime(ed.clipOf(id)?.dur ?: .2) })) {},
-        RailItem("lock", "Lock", Icons.Rounded.Lock, c.locked) { VisLockControl(ed, listOf(id)) },
+        RailItem("lock", "Lock", Sym.Lock, c.locked) { VisLockControl(ed, listOf(id)) },
     )
     return listOf(
-        RailItem("ax", "Anchor X", Icons.Rounded.Anchor, (c?.ax ?: 0.0) != 0.0, slider = RailSlider({ ed.clipOf(id)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, 0.0,
+        RailItem("ax", "Anchor X", Sym.Anchor, (c?.ax ?: 0.0) != 0.0, slider = RailSlider({ ed.clipOf(id)?.ax ?: 0.0 }, -700.0, 700.0, 1.0, 0.0,
             { v -> ed.setAnchorOf(id, v, ed.clipOf(id)?.ay ?: 0.0) }, { ed.commit() }, { (ed.clipOf(id)?.ax ?: 0.0).roundToInt().toString() })) {},
-        RailItem("ay", "Anchor Y", Icons.Rounded.Anchor, (c?.ay ?: 0.0) != 0.0, slider = RailSlider({ ed.clipOf(id)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, 0.0,
+        RailItem("ay", "Anchor Y", Sym.Anchor, (c?.ay ?: 0.0) != 0.0, slider = RailSlider({ ed.clipOf(id)?.ay ?: 0.0 }, -1000.0, 1000.0, 1.0, 0.0,
             { v -> ed.setAnchorOf(id, ed.clipOf(id)?.ax ?: 0.0, v) }, { ed.commit() }, { (ed.clipOf(id)?.ay ?: 0.0).roundToInt().toString() })) {},
-        RailItem("time", "Time", Icons.Rounded.Timer, slider = RailSlider({ (ed.clipOf(id)?.dur ?: .2).coerceIn(.2, mx) }, .2, max(.4, mx), .1, null,
+        RailItem("time", "Time", Sym.Timer, slider = RailSlider({ (ed.clipOf(id)?.dur ?: .2).coerceIn(.2, mx) }, .2, max(.4, mx), .1, null,
             { v -> ed.setDuration(id, v) }, { ed.commit() }, { fmtKfTime(ed.clipOf(id)?.dur ?: .2) })) {},
-        RailItem("layer", "Layer", Icons.Rounded.FlipToFront) { LayerControl(ed) },
-        RailItem("vis", "Visible", Icons.Rounded.Visibility, c?.hidden == true || c?.locked == true) { VisLockControl(ed, listOf(id)) },
+        RailItem("layer", "Layer", Sym.FlipToFront) { LayerControl(ed) },
+        RailItem("vis", "Visible", Sym.Visibility, c?.hidden == true || c?.locked == true) { VisLockControl(ed, listOf(id)) },
     )
 }
 
@@ -251,10 +226,10 @@ internal fun manageItems(ed: EditorState, id: String, c: Clip?): List<RailItem> 
 @Composable
 internal fun RowScope.LayerControl(ed: EditorState) {
     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Capsule(Icons.Rounded.FlipToFront, "To front", "Above everything", false) { ed.layer("front") }
-        Capsule(Icons.Rounded.FlipToBack, "To back", "Below everything", false) { ed.layer("back") }
-        Capsule(Icons.Rounded.ArrowUpward, "Forward", "Up one layer", false) { ed.layer("forward") }
-        Capsule(Icons.Rounded.ArrowDownward, "Backward", "Down one layer", false) { ed.layer("backward") }
+        Capsule(Sym.FlipToFront, "To front", "Above everything", false) { ed.layer("front") }
+        Capsule(Sym.FlipToBack, "To back", "Below everything", false) { ed.layer("back") }
+        Capsule(Sym.ArrowUpward, "Forward", "Up one layer", false) { ed.layer("forward") }
+        Capsule(Sym.ArrowDownward, "Backward", "Down one layer", false) { ed.layer("backward") }
     }
 }
 
@@ -262,8 +237,8 @@ internal fun RowScope.LayerControl(ed: EditorState) {
 internal fun RowScope.VisLockControl(ed: EditorState, ids: List<String>) {
     val tops = ids.distinct()
     val vis = tops.none { hiddenOf(ed, it) }; val lk = tops.all { lockedOf(ed, it) } && tops.isNotEmpty()
-    IBtn(if (vis) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, { ed.setHiddenSel(tops, vis) }, sel = vis, size = 44.dp)
-    IBtn(if (lk) Icons.Rounded.Lock else Icons.Rounded.LockOpen, { ed.setLockedSel(tops, !lk) }, sel = lk, size = 44.dp)
+    IBtn(if (vis) Sym.Visibility else Sym.VisibilityOff, { ed.setHiddenSel(tops, vis) }, sel = vis, size = 44.dp)
+    IBtn(if (lk) Sym.Lock else Sym.LockOpen, { ed.setLockedSel(tops, !lk) }, sel = lk, size = 44.dp)
 }
 
 @Composable
@@ -332,12 +307,12 @@ private fun ObjRow(ed: EditorState, id: String, depth: Int, isGroup: Boolean, op
     }, Modifier.fillMaxWidth().padding(start = (depth * 18).dp).height(56.dp), rest = if (direct) 16.dp else 22.dp, pressed = 12.dp, scale = .97f, color = bg,
         onLongClick = { if (ed.multiActive) ed.toggleSel(id) else { ed.selectIds(listOf(id)); ed.enterMulti() } }, align = Alignment.CenterStart) {
         Row(Modifier.padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (isGroup) Box(Modifier.size(32.dp).graphicsLayer { rotationZ = rot }.clip(RoundedCornerShape(16.dp)).clickableNoRipple(onToggle), Alignment.Center) { Ic(Icons.Rounded.ExpandMore, size = 22.dp) }
+            if (isGroup) Box(Modifier.size(32.dp).graphicsLayer { rotationZ = rot }.clip(RoundedCornerShape(16.dp)).clickableNoRipple(onToggle), Alignment.Center) { Ic(Sym.ExpandMore, size = 22.dp) }
             else Spacer(Modifier.width(4.dp))
             Ic(iconOf(ed, id), tint = if (direct) cs.onPrimaryContainer else cs.onSurfaceVariant, size = 22.dp)
             Text(name, Modifier.weight(1f).graphicsLayer { alpha = if (hidden) .45f else 1f }, fontSize = 15.sp, fontWeight = FontWeight(if (isGroup) 750 else 650), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IBtn(if (hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, { ed.setHiddenSel(listOf(id), !hidden) }, size = 40.dp, tint = if (hidden) cs.outline else null)
-            IBtn(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, { ed.setLockedSel(listOf(id), !locked) }, size = 40.dp, tint = if (locked) cs.tertiary else cs.outline)
+            IBtn(if (hidden) Sym.VisibilityOff else Sym.Visibility, { ed.setHiddenSel(listOf(id), !hidden) }, size = 40.dp, tint = if (hidden) cs.outline else null)
+            IBtn(if (locked) Sym.Lock else Sym.LockOpen, { ed.setLockedSel(listOf(id), !locked) }, size = 40.dp, tint = if (locked) cs.tertiary else cs.outline)
         }
     }
 }

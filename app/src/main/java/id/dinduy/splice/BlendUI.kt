@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -92,7 +90,7 @@ private fun BlendTile(def: BlendDef, selected: Boolean, mod: Modifier = Modifier
                 Modifier.align(Alignment.BottomEnd).padding(6.dp).size(22.dp).graphicsLayer { val q = k.coerceAtLeast(0f); scaleX = q; scaleY = q }
                     .clip(CircleShape).background(cs.primary),
                 Alignment.Center,
-            ) { Ic(Icons.Rounded.Check, tint = cs.onPrimary, size = 16.dp) }
+            ) { Ic(Sym.Check, tint = cs.onPrimary, size = 16.dp) }
         }
         Text(
             def.name, Modifier.padding(top = 6.dp).fillMaxWidth(), fontSize = ssp(12f), fontWeight = FontWeight(if (selected) 800 else 600),

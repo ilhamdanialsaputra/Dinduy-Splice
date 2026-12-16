@@ -13,11 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.drawBehind
@@ -27,9 +22,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -247,15 +239,15 @@ private fun CurveBar(
             Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); onBack() }
                 .padding(horizontal = 16.dp).morphInAt(grow, 2), Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(Icons.AutoMirrored.Rounded.ArrowBack, tint = cs.onSurface, size = 20.dp); Spacer(Modifier.width(8.dp))
+                    Ic(Sym.ArrowBack, tint = cs.onSurface, size = 20.dp); Spacer(Modifier.width(8.dp))
                     Text("Back", color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
                 }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            UndoSlot(canReset, Icons.Rounded.Refresh) { onReset() }
-            UndoSlot(canUndo, Icons.AutoMirrored.Rounded.Undo) { onUndo() }
-            UndoSlot(canRedo, Icons.AutoMirrored.Rounded.Redo) { onRedo() }
+            UndoSlot(canReset, Sym.Refresh) { onReset() }
+            UndoSlot(canUndo, Sym.Undo) { onUndo() }
+            UndoSlot(canRedo, Sym.Redo) { onRedo() }
             // sama dengan SheetBar: isi yang menyusut meluber keluar kotak 0-lebar; clickable nonaktif tetap menelan sentuhan, jadi dipasang hanya saat hidup
             val editLive = !editing && e < .3f
             Box(Modifier.shrinkW { 1f - e }) {

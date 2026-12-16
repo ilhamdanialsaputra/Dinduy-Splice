@@ -49,8 +49,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -91,14 +89,14 @@ internal fun efxFmt(k: String, v: Double): String = when (k) {
 }
 
 internal fun efxParamIcon(k: String) = when (k) {
-    "rad" -> Icons.Rounded.BlurOn; "ex" -> Icons.Rounded.Exposure; "br" -> Icons.Rounded.LightMode; "ct" -> Icons.Rounded.Contrast
-    "hi" -> Icons.Rounded.WbSunny; "sd" -> Icons.Rounded.DarkMode; "sat" -> Icons.Rounded.InvertColors; "vib" -> Icons.Rounded.Colorize
-    "hue" -> Icons.Rounded.Palette; "tmp" -> Icons.Rounded.Thermostat; "tnt" -> Icons.Rounded.Tonality; "amt" -> Icons.Rounded.Opacity
-    else -> Icons.Rounded.Timeline
+    "rad" -> Sym.BlurOn; "ex" -> Sym.Exposure; "br" -> Sym.LightMode; "ct" -> Sym.Contrast
+    "hi" -> Sym.WbSunny; "sd" -> Sym.DarkMode; "sat" -> Sym.InvertColors; "vib" -> Sym.Colorize
+    "hue" -> Sym.Palette; "tmp" -> Sym.Thermostat; "tnt" -> Sym.Tonality; "amt" -> Sym.Opacity
+    else -> Sym.Timeline
 }
 private fun efxIcon(type: String) = when (type) {
-    EFX_BLUR -> Icons.Rounded.BlurOn; EFX_BC -> Icons.Rounded.LightMode; EFX_COLOR -> Icons.Rounded.Palette
-    EFX_FILTER -> Icons.Rounded.FilterVintage; EFX_CURVE -> Icons.Rounded.Timeline; else -> Icons.Rounded.Gradient
+    EFX_BLUR -> Sym.BlurOn; EFX_BC -> Sym.LightMode; EFX_COLOR -> Sym.Palette
+    EFX_FILTER -> Sym.FilterVintage; EFX_CURVE -> Sym.Timeline; else -> Sym.Gradient
 }
 
 internal fun efxAllowed(ed: EditorState, id: String): Boolean { if (ed.project.isLockedId(id)) { ed.lockedToast(); return false }; return true }
@@ -173,7 +171,7 @@ fun EffectsPanel(ed: EditorState, id: String) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, c.type, "Effects", Icons.Rounded.AutoAwesome)
+        InspHeader(ed, id, c.type, "Effects", Sym.AutoAwesome)
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
             // daftar / pemilih = SATU bagian morph "rail": tumbuh dari capsule dock
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxSize()) {
@@ -189,7 +187,7 @@ private fun PickerPage(ed: EditorState, id: String) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, c.type, "Add effect", Icons.Rounded.AutoAwesome)
+        InspHeader(ed, id, c.type, "Add effect", Sym.AutoAwesome)
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
             MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxSize()) { EffectPicker(ed, id, true) }
         }
@@ -241,14 +239,14 @@ private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
         val k = efxKey(e.id, p.k)
         efxPropDef(c, k)?.let { items += propItem(ed, id, it, c) }
     }
-    if (e.type == EFX_LUT) items.add(0, RailItem("src", "File", Icons.Rounded.UploadFile, e.ref.isNotEmpty()) { LutRow(ed, id, e, Modifier.weight(1f)) })
-    items += RailItem("on", "Active", if (e.on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, !e.on) {
+    if (e.type == EFX_LUT) items.add(0, RailItem("src", "File", Sym.UploadFile, e.ref.isNotEmpty()) { LutRow(ed, id, e, Modifier.weight(1f)) })
+    items += RailItem("on", "Active", if (e.on) Sym.Visibility else Sym.VisibilityOff, !e.on) {
         Text(if (e.on) "Effect is on" else "Effect is off", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
         RailToggle(e.on) { efxEdit(ed, id) { toggleEfx(it, e.id) } }
     }
-    items += RailItem("remove", "Remove", Icons.Rounded.Delete, false) {
+    items += RailItem("remove", "Remove", Sym.Delete, false) {
         Text("Remove effect", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
-        IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, sel = true, size = 40.dp)
+        IBtn(Sym.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, sel = true, size = 40.dp)
     }
     val ik = "$id#efx#${e.id}"
     var selKey by remember { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
@@ -297,7 +295,7 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
                 .clickable { ed.hap.tick(); if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects") else openEffectPicker(ed, id) }.padding(horizontal = 18.dp),
             Arrangement.Center, Alignment.CenterVertically,
         ) {
-            Ic(Icons.Rounded.Add, tint = cs.onPrimaryContainer, size = 22.dp); Spacer(Modifier.width(8.dp))
+            Ic(Sym.Add, tint = cs.onPrimaryContainer, size = 22.dp); Spacer(Modifier.width(8.dp))
             Text("Add effect", color = cs.onPrimaryContainer, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
         }
         if (c.efx.isEmpty()) Text("No effects yet", Modifier.fillMaxWidth().padding(top = 28.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center)
@@ -341,16 +339,16 @@ private fun EffectList(ed: EditorState, id: String, c: Clip) {
                         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(.6f), Color.Transparent, Color.Black.copy(.45f)))))
                         Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp).clip(CircleShape).background(if (e.on) cs.primaryContainer else cs.surfaceContainerHigh), Alignment.Center) {
-                            Ic(efxIcon(e.type), tint = if (e.on) cs.onPrimaryContainer else cs.onSurfaceVariant, size = 22.dp)
+                            Ic(efxIcon(e.type).fillIf(e.on), tint = if (e.on) cs.onPrimaryContainer else cs.onSurfaceVariant, size = 22.dp)
                         }
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = if (e.on) 1f else .5f }) {
                             Text(efxDef(e.type)?.name ?: e.type, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(efxSummary(e), color = Color.White.copy(.8f), fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Box(Modifier.size(40.dp).clip(CircleShape).clickable { efxEdit(ed, id) { toggleEfx(it, e.id) } }, Alignment.Center) {
-                            Ic(if (e.on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, tint = Color.White, size = 20.dp)
+                            Ic(if (e.on) Sym.Visibility else Sym.VisibilityOff, tint = Color.White, size = 20.dp)
                         }
-                        Ic(Icons.Rounded.ChevronRight, Modifier.padding(end = 6.dp), tint = Color.White, size = 22.dp)
+                        Ic(Sym.ChevronRight, Modifier.padding(end = 6.dp), tint = Color.White, size = 22.dp)
                         }
                     }
                 }
@@ -391,7 +389,7 @@ private fun LutRow(ed: EditorState, id: String, e: Effect, modifier: Modifier = 
         }
     }
     Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(CHIP_GAP), verticalAlignment = Alignment.CenterVertically) {
-        Chip("Import .cube", { pick.launch(arrayOf("*/*")) }, icon = Icons.Rounded.UploadFile, height = 40.dp * LocalSheetScale.current)
+        Chip("Import .cube", { pick.launch(arrayOf("*/*")) }, icon = Sym.UploadFile, height = 40.dp * LocalSheetScale.current)
         if (e.ref.isNotEmpty() && e.ref !in luts) Chip("Missing: ${LutStore.label(e.ref)}", {}, on = true, height = 40.dp * LocalSheetScale.current)
         luts.forEach { ref -> Chip(LutStore.label(ref), { efxEdit(ed, id) { setEfxRef(it, e.id, ref) } }, on = e.ref == ref, height = 40.dp * LocalSheetScale.current) }
     }
@@ -442,13 +440,13 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
                 }
             }
             Spacer(Modifier.weight(1f))
-            IBtn(Icons.Rounded.Refresh, {
+            IBtn(Sym.Refresh, {
                 val flat = List(CURVE_PTS) { it / (CURVE_PTS - 1.0) }
                 ed.editCurve(id, e.id, ch) { cl, t -> setCurveChannel(cl, e.id, ch, flat, flat, t) }
                 active = -1; ed.hap.click(); ed.commit()
             }, size = 36.dp)
-            if (seg != null) IBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, seg.first, seg.second) }, sel = true, size = 36.dp)
-            IBtn(Icons.Rounded.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, size = 36.dp)
+            if (seg != null) IBtn(Sym.ShowChart, { openCurve(ed, id, seg.first, seg.second) }, sel = true, size = 36.dp)
+            IBtn(Sym.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, size = 36.dp)
         }
         Canvas(
             Modifier.weight(1f).fillMaxWidth().pointLoupe(-56f) { loupe }.clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh)

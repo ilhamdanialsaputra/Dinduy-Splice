@@ -21,8 +21,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -101,7 +99,7 @@ fun IBtn(icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, 
     val back = bg ?: if (sel) c.primary else if (tonal) c.surfaceContainerHighest else Color.Transparent
     val fg = tint ?: if (!enabled) c.outline else if (sel) c.onPrimary else c.onSurface
     CompositionLocalProvider(LocalContentColor provides fg) {
-        MorphSurface(onClick, modifier.size(size), rest = if (sel) 16.dp else (size / 2), pressed = 14.dp, scale = .9f, color = back, enabled = enabled) { Ic(icon) }
+        MorphSurface(onClick, modifier.size(size), rest = if (sel) 16.dp else (size / 2), pressed = 14.dp, scale = .9f, color = back, enabled = enabled) { Ic(icon.fillIf(sel)) }
     }
 }
 
@@ -219,7 +217,7 @@ fun DSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
     Box(Modifier.size(56.dp, 34.dp).clip(RoundedCornerShape(17.dp)).background(bg).border(2.dp, bd, RoundedCornerShape(17.dp))
         .combinedClickable(src, null, onClick = { hap.click(); onChange(!on) }), Alignment.CenterStart) {
         Box(Modifier.offset(x = x).size(d).clip(RoundedCornerShape(50)).background(th), Alignment.Center) {
-            if (on) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), c.primary)
+            if (on) Icon(Sym.Check, null, Modifier.size(16.dp), c.primary)
         }
     }
 }

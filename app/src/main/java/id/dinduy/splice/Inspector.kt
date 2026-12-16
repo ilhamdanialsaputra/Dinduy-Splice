@@ -33,20 +33,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import kotlin.math.abs
-import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -89,45 +82,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Compare
-import androidx.compose.material.icons.rounded.CropFree
-import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.RoundedCorner
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FitScreen
-import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.Opacity
-import androidx.compose.material.icons.rounded.FormatItalic
-import androidx.compose.material.icons.rounded.Height
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.OpenWith
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RadioButtonChecked
-import androidx.compose.material.icons.rounded.RotateRight
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ShowChart
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.Title
-import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.UnfoldLess
-import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material3.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -167,32 +121,32 @@ private val SmoothEase = androidx.compose.animation.core.CubicBezierEasing(.2f, 
 class PropDef(val k: String, val l: String, val min: Double, val max: Double, val step: Double, val icon: ImageVector, val f: (Double) -> String)
 
 val PROPS = listOf(
-    PropDef("x", "Left – right", -700.0, 700.0, 1.0, Icons.Rounded.SwapHoriz) { it.roundToInt().toString() },
-    PropDef("y", "Up – down", -1000.0, 1000.0, 1.0, Icons.Rounded.SwapVert) { it.roundToInt().toString() },
-    PropDef("s", "Size", .05, 4.0, .01, Icons.Rounded.OpenInFull) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("r", "Rotate", -360.0, 360.0, 1.0, Icons.Rounded.RotateRight) { it.roundToInt().toString() + "°" },
-    PropDef("o", "Opacity", 0.0, 1.0, .01, Icons.Rounded.Opacity) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("x", "Left – right", -700.0, 700.0, 1.0, Sym.SwapHoriz) { it.roundToInt().toString() },
+    PropDef("y", "Up – down", -1000.0, 1000.0, 1.0, Sym.SwapVert) { it.roundToInt().toString() },
+    PropDef("s", "Size", .05, 4.0, .01, Sym.OpenInFull) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("r", "Rotate", -360.0, 360.0, 1.0, Sym.RotateRight) { it.roundToInt().toString() + "°" },
+    PropDef("o", "Opacity", 0.0, 1.0, .01, Sym.Opacity) { (it * 100).roundToInt().toString() + "%" },
 )
 val XPD: Map<String, PropDef> = listOf(
-    PropDef("ar", "Height ratio", AR_MIN, AR_MAX, .01, Icons.Rounded.Height) { String.format(java.util.Locale.US, "%.2f×", it) },
-    PropDef("skx", "Skew X", -SKEW_MAX, SKEW_MAX, 1.0, Icons.Rounded.FormatItalic) { it.roundToInt().toString() + "°" },
-    PropDef("sky", "Skew Y", -SKEW_MAX, SKEW_MAX, 1.0, Icons.Rounded.Height) { it.roundToInt().toString() + "°" },
-    PropDef("ts", "Text size", 24.0, 400.0, 2.0, Icons.Rounded.TextFields) { it.roundToInt().toString() + "px" },
-    PropDef("tw", "Text weight", 100.0, 900.0, 50.0, Icons.Rounded.Tune) { it.roundToInt().toString() },
-    PropDef("ss", "Shape size", 40.0, 1400.0, 5.0, Icons.Rounded.OpenInFull) { it.roundToInt().toString() + "px" },
-    PropDef("sw", "Outline width", 0.0, 14.0, .5, Icons.Rounded.Tune) { String.format("%.1f", it) },
-    PropDef("cl", "Crop left", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("ct", "Crop top", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("cr", "Crop right", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("cb", "Crop bottom", 0.0, 1.0, .01, Icons.Rounded.Crop) { (it * 100).roundToInt().toString() + "%" },
-    PropDef("cq", "Corners", 0.0, 1.0, .01, Icons.Rounded.RoundedCorner) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("ar", "Height ratio", AR_MIN, AR_MAX, .01, Sym.Height) { String.format(java.util.Locale.US, "%.2f×", it) },
+    PropDef("skx", "Skew X", -SKEW_MAX, SKEW_MAX, 1.0, Sym.FormatItalic) { it.roundToInt().toString() + "°" },
+    PropDef("sky", "Skew Y", -SKEW_MAX, SKEW_MAX, 1.0, Sym.Height) { it.roundToInt().toString() + "°" },
+    PropDef("ts", "Text size", 24.0, 400.0, 2.0, Sym.TextFields) { it.roundToInt().toString() + "px" },
+    PropDef("tw", "Text weight", 100.0, 900.0, 50.0, Sym.Tune) { it.roundToInt().toString() },
+    PropDef("ss", "Shape size", 40.0, 1400.0, 5.0, Sym.OpenInFull) { it.roundToInt().toString() + "px" },
+    PropDef("sw", "Outline width", 0.0, 14.0, .5, Sym.Tune) { String.format("%.1f", it) },
+    PropDef("cl", "Crop left", 0.0, 1.0, .01, Sym.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("ct", "Crop top", 0.0, 1.0, .01, Sym.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("cr", "Crop right", 0.0, 1.0, .01, Sym.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("cb", "Crop bottom", 0.0, 1.0, .01, Sym.Crop) { (it * 100).roundToInt().toString() + "%" },
+    PropDef("cq", "Corners", 0.0, 1.0, .01, Sym.RoundedCorner) { (it * 100).roundToInt().toString() + "%" },
     PropDef("v", "Volume", 0.0, 2.0, .01, AIcons.VolUp) { (it * 100).roundToInt().toString() + "%" },
 ) .plus(FX_PROPS).associateBy { it.k }
 fun propDef(k: String): PropDef? = PROPS.firstOrNull { it.k == k } ?: XPD[k]
 
 val TRANS_ICONS: Map<String, ImageVector> = mapOf(
-    "none" to Icons.Rounded.Block, "slide" to Icons.Rounded.SwapHoriz, "push" to Icons.Rounded.KeyboardDoubleArrowRight, "expand" to Icons.Rounded.OpenInFull,
-    "iris" to Icons.Rounded.RadioButtonChecked, "wipe" to Icons.Rounded.Compare, "spin" to Icons.Rounded.Autorenew, "zoom" to Icons.Rounded.ZoomIn,
+    "none" to Sym.Block, "slide" to Sym.SwapHoriz, "push" to Sym.KeyboardDoubleArrowRight, "expand" to Sym.OpenInFull,
+    "iris" to Sym.RadioButtonChecked, "wipe" to Sym.Compare, "spin" to Sym.Autorenew, "zoom" to Sym.ZoomIn,
 )
 
 /* ---------- potongan umum ---------- */
@@ -235,16 +189,16 @@ fun HeadBtn(icon: ImageVector, onClick: () -> Unit, enabled: Boolean = true, sha
 }
 
 @Composable
-fun SizeBtn(ed: EditorState) = HeadBtn(if (ed.panelBig) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore, { ed.panelBig = !ed.panelBig; ed.panelDragDp = null }, shape = RoundedCornerShape(8.dp, 20.dp, 20.dp, 8.dp))
+fun SizeBtn(ed: EditorState) = HeadBtn(if (ed.panelBig) Sym.UnfoldLess else Sym.UnfoldMore, { ed.panelBig = !ed.panelBig; ed.panelDragDp = null }, shape = RoundedCornerShape(8.dp, 20.dp, 20.dp, 8.dp))
 
 @Composable
-fun DoneBtn(ed: EditorState) = HeadBtn(Icons.Rounded.Check, { ed.closePanel() }, shape = RoundedCornerShape(18.dp), size = androidx.compose.ui.unit.DpSize(48.dp, 44.dp), done = true)
+fun DoneBtn(ed: EditorState) = HeadBtn(Sym.Check, { ed.closePanel() }, shape = RoundedCornerShape(18.dp), size = androidx.compose.ui.unit.DpSize(48.dp, 44.dp), done = true)
 
 /** Header halaman panel biasa (Transition / Canvas / Export): judul di tengah, batal (opsional) kiri, selesai kanan. */
 @Composable
 fun PanelPageHead(ed: EditorState, title: String, sub: String, onCancel: (() -> Unit)? = null) {
     Box(Modifier.fillMaxWidth().height(56.dp).padding(start = 8.dp, end = 10.dp, bottom = 4.dp)) {
-        if (onCancel != null) Box(Modifier.align(Alignment.CenterStart)) { GhostBtn(Icons.Rounded.Close, true, onCancel) }
+        if (onCancel != null) Box(Modifier.align(Alignment.CenterStart)) { GhostBtn(Sym.Close, true, onCancel) }
         Column(Modifier.align(Alignment.Center).padding(horizontal = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, fontSize = 20.sp, fontWeight = FontWeight(850), letterSpacing = (-.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             if (sub.isNotEmpty()) StatusLine(sub, true, false)
@@ -270,7 +224,7 @@ fun SwatchRow(cur: Int?, onPick: (Int?) -> Unit, none: Boolean = false, list: Li
                         val fg = if (col == null) cs.onSurface else if (col == 0xFF141414.toInt()) Color.White else Color(0xFF111111)
                         Box(Modifier.size(46.dp).melar().clip(RoundedCornerShape(r)).background(bg).then(if (border) Modifier.border(2.dp, cs.outlineVariant, RoundedCornerShape(r)) else Modifier)
                             .clickable { hap.tick(); onPick(col) }, Alignment.Center) {
-                            Ic(if (col == null) Icons.Rounded.Block else Icons.Rounded.Check, Modifier.graphicsLayer { scaleX = ic; scaleY = ic }, tint = fg, size = 22.dp)
+                            Ic(if (col == null) Sym.Block else Sym.Check, Modifier.graphicsLayer { scaleX = ic; scaleY = ic }, tint = fg, size = 22.dp)
                         }
                     }
                 }
@@ -431,7 +385,7 @@ internal fun SheetPlay(ed: EditorState) {
     val on = ed.playing
     Box(Modifier.size(44.dp).melar().clip(CircleShape).clickable(remember { MutableInteractionSource() }, null) { hap.click(); ed.toggle() }, Alignment.Center) {
         androidx.compose.animation.Crossfade(on, animationSpec = tween(if (m.reduced) 60 else 140), label = "sp-i") { pl ->
-            Ic(if (pl) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tint = cs.onSurface, size = 34.dp)
+            Ic(if (pl) Sym.Pause else Sym.PlayArrow, tint = cs.onSurface, size = 34.dp)
         }
     }
 }
@@ -641,10 +595,10 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
         val base = list.mapNotNull { (k, i) ->
             val ease = c.kf[k]?.getOrNull(i)?.ease ?: return@mapNotNull null
             val def = propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k)
-            CRow(k, i, false, ease, CURVE_ID[k] ?: def?.l ?: k, def?.icon ?: Icons.Rounded.Tune)
+            CRow(k, i, false, ease, CURVE_ID[k] ?: def?.l ?: k, def?.icon ?: Sym.Tune)
         }
         // "Semua" = satu kendali untuk semua kurva di segmen ini; [eases] memuat kurva tiap baris supaya kartunya bisa menunjukkan seragam / campuran
-        if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "Semua", Icons.Rounded.AllInclusive, base.map { it.ease })) + base else base
+        if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "Semua", Sym.AllInclusive, base.map { it.ease })) + base else base
     }
     // selama Play daftar dibekukan: baris tidak berganti saat playhead menyentuh ujung segmen
     val frozen = remember(ed.playing) { live }
@@ -811,12 +765,12 @@ fun DialPanel(title: String, icon: ImageVector, text: String, value: Double, min
                 Text(text, fontSize = 28.sp, fontWeight = FontWeight(800), letterSpacing = (-.5).sp, maxLines = 1)
             }
             extra()
-            IBtn(Icons.Rounded.Refresh, { if (def != null) { onChange(def); onEnd() } }, tonal = true, enabled = def != null && abs(value - def) > 1e-9, size = 40.dp)
+            IBtn(Sym.Refresh, { if (def != null) { onChange(def); onEnd() } }, tonal = true, enabled = def != null && abs(value - def) > 1e-9, size = 40.dp)
         }
         Row(Modifier.padding(top = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IBtn(Icons.Rounded.Remove, { onChange(snap(value - step)); onEnd() }, tonal = true, enabled = value > min + 1e-9, size = 44.dp)
+            IBtn(Sym.Remove, { onChange(snap(value - step)); onEnd() }, tonal = true, enabled = value > min + 1e-9, size = 44.dp)
             CapsuleSlider(value, min, max, step, def, onChange, onEnd, Modifier.weight(1f))
-            IBtn(Icons.Rounded.Add, { onChange(snap(value + step)); onEnd() }, tonal = true, enabled = value < max - 1e-9, size = 44.dp)
+            IBtn(Sym.Add, { onChange(snap(value + step)); onEnd() }, tonal = true, enabled = value < max - 1e-9, size = 44.dp)
         }
     }
 }
@@ -831,7 +785,7 @@ private fun PropDial(ed: EditorState, id: String, def: PropDef) {
     DialPanel(def.l, def.icon, def.f(v), v, def.min, def.max, def.step, PDEF[def.k], { ed.setProp(id, def.k, it) }, { ed.commit() }) {
         // tombol kurva muncul / hilang dengan melebar halus, bukan loncat
         AnimatedVisibility(seg >= 0, enter = fadeIn(tween(160)) + expandHorizontally(tween(240, easing = SmoothEase)), exit = fadeOut(tween(100)) + shrinkHorizontally(tween(200, easing = SmoothEase))) {
-            Box(Modifier.padding(end = 6.dp)) { HeadBtn(Icons.Rounded.ShowChart, { openCurve(ed, id, def.k, seg) }, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(40.dp, 40.dp)) }
+            Box(Modifier.padding(end = 6.dp)) { HeadBtn(Sym.ShowChart, { openCurve(ed, id, def.k, seg) }, shape = RoundedCornerShape(16.dp), size = androidx.compose.ui.unit.DpSize(40.dp, 40.dp)) }
         }
     }
 }
@@ -856,7 +810,7 @@ internal fun grouped(vararg g: List<RailItem>): Pair<List<RailItem>, List<Int>> 
 private val NO_ITEMS: Pair<List<RailItem>, List<Int>> = emptyList<RailItem>() to emptyList()
 
 private fun speedItem(ed: EditorState, id: String): RailItem =
-    RailItem("speed", "Speed", Icons.Rounded.Speed, slider = RailSlider({ ed.clipOf(id)?.speed ?: 1.0 }, .25, 4.0, .05, 1.0, { v ->
+    RailItem("speed", "Speed", Sym.Speed, slider = RailSlider({ ed.clipOf(id)?.speed ?: 1.0 }, .25, 4.0, .05, 1.0, { v ->
         val c = ed.clipOf(id) ?: return@RailSlider
         val f = ed.project.find(id); val next = f?.let { ed.project.rowsAt(it.path).getOrNull(it.ti)?.clips?.getOrNull(it.ci + 1) }
         val lim = next?.let { it.start - c.start } ?: Double.POSITIVE_INFINITY
@@ -867,17 +821,17 @@ private fun speedItem(ed: EditorState, id: String): RailItem =
 
 private fun framingItem(ed: EditorState, id: String, c: Clip): RailItem? {
     if (c.type != "media" || c.isAudioOnly) return null
-    return if (c.m != null && isNative(c.m)) RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
+    return if (c.m != null && isNative(c.m)) RailItem("fit", "Framing", Sym.FitScreen) {
         Chip("Fit", { ed.fitMedia(id, false) }, Modifier.weight(1f))
         Chip("Fill", { ed.fitMedia(id, true) }, Modifier.weight(1f))
-    } else RailItem("fit", "Framing", Icons.Rounded.FitScreen) {
+    } else RailItem("fit", "Framing", Sym.FitScreen) {
         RailSeg(listOf("cover" to "Fill", "contain" to "Fit"), c.m?.fit ?: "cover", { v -> ed.modify(id) { it.copy(m = it.m!!.copy(fit = v)) }; ed.commit() }, Modifier.weight(1f))
     }
 }
 
 private fun toneItem(ed: EditorState, id: String, c: Clip): RailItem? {
     if (c.m?.kind != "sample") return null
-    return RailItem("tone", "Tone", Icons.Rounded.Palette) {
+    return RailItem("tone", "Tone", Sym.Palette) {
         val hues = listOf(55, 205, 140, 335, 285, 28, 100, 235); val cols = hues.map { oklch(.7, .14, it.toDouble()) }
         RailSwatches(oklch(.7, .14, c.m!!.hue.toDouble()), { col -> val i = cols.indexOf(col); if (i >= 0) { ed.modify(id) { it.copy(m = it.m!!.copy(hue = hues[i])) }; ed.commit() } }, Modifier.weight(1f), list = cols)
     }
@@ -915,7 +869,7 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             val t = c.tx ?: return NO_ITEMS
             val head = listOf(
                 propItem(ed, id, XPD["ts"]!!, c), propItem(ed, id, XPD["tw"]!!, c),
-                RailItem("font", "Font", Icons.Rounded.Title) {
+                RailItem("font", "Font", Sym.Title) {
                     RailSeg(listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono"), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, Modifier.weight(1f))
                 },
             )
@@ -925,7 +879,7 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             "text" -> {
                 val t = c.tx ?: return NO_ITEMS
                 val paint = if (iPaint < 0) emptyList() else ts.subList(iPaint, if (iAnim < iPaint) ts.size else iAnim)
-                val pill = RailItem("bg", "Pill", Icons.Rounded.Category) {
+                val pill = RailItem("bg", "Pill", Sym.Category) {
                     Text("Pill background", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
                     RailToggle(t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
                 }
@@ -938,7 +892,7 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             "text" -> {
                 val t = c.tx ?: return NO_ITEMS
                 val paint = if (iPaint < 0) emptyList() else ts.subList(iPaint, if (iAnim < iPaint) ts.size else iAnim).filter { it.key != "tpaint" }
-                val pill = RailItem("bg", "Pill", Icons.Rounded.Category) {
+                val pill = RailItem("bg", "Pill", Sym.Category) {
                     Text("Pill background", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
                     RailToggle(t.bg) { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(bg = v)) }; ed.commit() }
                 }
@@ -952,17 +906,17 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
             val sh = c.sh ?: return NO_ITEMS
             grouped(
                 listOf(
-                    RailItem("shape", "Shape", Icons.Rounded.Category) {
+                    RailItem("shape", "Shape", Sym.Category) {
                         RailShapes(PRESET_SHAPES, sh.shape, { k -> ed.modify(id) { pruneStyle(it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k))) }; ed.commit() }, Modifier.weight(1f))
                     },
-                    RailItem("points", "Points", Icons.Rounded.Gesture, sh.shape == "path") {
+                    RailItem("points", "Points", Sym.Gesture, sh.shape == "path") {
                         Text(if (sh.shape == "path") "Custom path" else "Edit the outline", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
-                        Chip("Edit points", { openVec(ed, id, false) }, icon = Icons.Rounded.Gesture, height = 36.dp)
+                        Chip("Edit points", { openVec(ed, id, false) }, icon = Sym.Gesture, height = 36.dp)
                     },
                 ),
                 listOf(
                     propItem(ed, id, XPD["ss"]!!, c),
-                    RailItem("asp", "Stretch", Icons.Rounded.OpenInFull, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
+                    RailItem("asp", "Stretch", Sym.OpenInFull, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
                 ),
             )
         }
@@ -1246,7 +1200,7 @@ fun openCurve(ed: EditorState, id: String, k: String, i: Int, all: Boolean = fal
 
 /** Ikon & judul kurva: dipakai kartu daftar dan kepala sheet kurva. */
 internal fun curveIcon(c: Clip, k: String, all: Boolean): ImageVector =
-    if (all) Icons.Rounded.AllInclusive else (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.icon ?: Icons.Rounded.Tune
+    if (all) Sym.AllInclusive else (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.icon ?: Sym.Tune
 
 internal fun curveTitle(c: Clip, k: String, all: Boolean): String =
     if (all) "Semua" else CURVE_ID[k] ?: (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.l ?: k
@@ -1355,7 +1309,7 @@ internal fun CurveEditorBody(ed: EditorState, id: String, k: String, i: Int, all
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 CurvePct({ u }, { ease })
                 Spacer(Modifier.weight(1f))
-                IBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 44.dp)
+                IBtn(if (playing) Sym.Pause else Sym.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 44.dp)
             }
             Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(id, i) {
                 awaitEachGesture {
@@ -1528,7 +1482,7 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
                                         if (v == "none") ed.modify(id) { it.copy(trans = null) } else ed.modify(id) { it.copy(trans = Trans(v, it.trans?.dur ?: min(.8, maxD))) }
                                         restart++; Unit
                                     }
-                                    TransTile(TRANS_ICONS[v] ?: Icons.Rounded.Block, l, v == cur, Modifier.tapWhileScrolling(sc) { pick() }, pick)
+                                    TransTile(TRANS_ICONS[v] ?: Sym.Block, l, v == cur, Modifier.tapWhileScrolling(sc) { pick() }, pick)
                                 }
                             }
                         }
@@ -1541,7 +1495,7 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (cur == "none") .38f else 1f }) {
                             ExpressiveSlider(sl, Modifier.fillMaxSize(), inset = 44.dp)
                             Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Ic(Icons.Rounded.Timer, tint = cs.onSurfaceVariant, size = sicon(22f))
+                                Ic(Sym.Timer, tint = cs.onSurfaceVariant, size = sicon(22f))
                                 Text(sl.text(), Modifier.widthIn(min = sdp(44f)), fontSize = ssp(15f), fontWeight = FontWeight(800), maxLines = 1, textAlign = TextAlign.End)
                             }
                             if (cur == "none") Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {})
@@ -1613,7 +1567,7 @@ fun ExportPanel(ed: EditorState) {
                     AnimatedContent(s, transitionSpec = { (slideInVertically(m.spatial(3)) { it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(3)) { -it } + fadeOut()) }, label = "xs") { n ->
                         when (n) {
                             0 -> Box(Modifier.fillMaxSize().clickable { start() }, Alignment.Center) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Ic(Icons.Rounded.Movie, size = 28.dp); Text("Export video", fontSize = 22.sp, fontWeight = FontWeight(750)) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Ic(Sym.Movie, size = 28.dp); Text("Export video", fontSize = 22.sp, fontWeight = FontWeight(750)) }
                             }
                             1 -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center) {
                                 val run = st as? ExportState.Run
@@ -1629,17 +1583,17 @@ fun ExportPanel(ed: EditorState) {
                             else -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center) {
                                 val dn = st as? ExportState.Done
                                 Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Ic(Icons.Rounded.CheckCircle, size = 36.dp); Text(((dn?.name ?: p.name)) + ".mp4", Modifier.weight(1f), fontWeight = FontWeight(700), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Ic(Sym.CheckCircle, size = 36.dp); Text(((dn?.name ?: p.name)) + ".mp4", Modifier.weight(1f), fontWeight = FontWeight(700), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 dn?.warn?.let { Text(it, Modifier.padding(bottom = 12.dp), fontSize = 13.sp, fontWeight = FontWeight(600), color = cs.onPrimaryContainer) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Btn("Save", { Toasts.show("Saved to Movies/DinduySplice") }, Modifier.weight(1f), icon = Icons.Rounded.Download)
+                                    Btn("Save", { Toasts.show("Saved to Movies/DinduySplice") }, Modifier.weight(1f), icon = Sym.Download)
                                     Btn("Share", {
                                         dn?.let { d ->
                                             val i = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, Uri.parse(d.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             runCatching { ctx.startActivity(Intent.createChooser(i, "Share video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { Toasts.show("Nothing to share with") }
                                         }
-                                    }, Modifier.weight(1f), icon = Icons.Rounded.Share, kind = BK.Tonal)
+                                    }, Modifier.weight(1f), icon = Sym.Share, kind = BK.Tonal)
                                 }
                             }
                         }

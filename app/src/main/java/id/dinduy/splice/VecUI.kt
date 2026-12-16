@@ -3,8 +3,6 @@ package id.dinduy.splice
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -97,7 +95,7 @@ fun VecPanel(ed: EditorState, id: String, text: Boolean) {
     val exists by remember(id) { derivedStateOf { ed.clipOf(id) != null } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, if (text) "text" else "shape", if (text) "Curve options" else "Path options", if (text) Icons.Rounded.Timeline else Icons.Rounded.Gesture)
+        InspHeader(ed, id, if (text) "text" else "shape", if (text) "Curve options" else "Path options", if (text) Sym.Timeline else Sym.Gesture)
         VecBody(ed, id, text)
     }
 }
@@ -126,21 +124,21 @@ private fun vecItems(ed: EditorState, id: String, c: Clip, text: Boolean): List<
     val nodes = host.nodes()
     val sel = ed.penSel; val has = sel in nodes.indices
     // titik sendiri (pilih / geser / tambah / hapus / halus-tajam) ada di sheet utama (PointPanel); di sini hanya yang menyentuh seluruh jalur
-    items += RailItem("nodes", "Path", Icons.Rounded.Gesture, nodes.isNotEmpty()) {
+    items += RailItem("nodes", "Path", Sym.Gesture, nodes.isNotEmpty()) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Chip("Smooth all", {
                 if (vecOk(ed, id)) { ed.modify(id) { vecSmoothAll(it, text, host.closed) }; ed.commit(); ed.hap.click() }
-            }, icon = Icons.Rounded.AutoFixHigh)
-            if (!text) Chip("Clear", { if (vecOk(ed, id)) { ed.modify(id) { vecClear(it, false) }; ed.penSel = -1; ed.commit(); ed.hap.click() } }, icon = Icons.Rounded.Refresh)
+            }, icon = Sym.AutoFixHigh)
+            if (!text) Chip("Clear", { if (vecOk(ed, id)) { ed.modify(id) { vecClear(it, false) }; ed.penSel = -1; ed.commit(); ed.hap.click() } }, icon = Sym.Refresh)
         }
     }
     if (!text) {
         val closed = c.sh?.ext?.closed != false
-        items += RailItem("closed", "Close", Icons.Rounded.Category, !closed) {
+        items += RailItem("closed", "Close", Sym.Category, !closed) {
             VNote(if (closed) "Closed shape" else "Open line")
             RailToggle(closed) { v -> if (vecOk(ed, id)) { ed.modify(id) { vecSetClosed(it, v) }; ed.commit() } }
         }
-        items += RailItem("back", "Preset", Icons.Rounded.Refresh) {
+        items += RailItem("back", "Preset", Sym.Refresh) {
             VNote("Start over from a preset")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (k in listOf("circle", "square", "star", "heart")) Chip(SHAPES[k]?.name ?: k, {
@@ -156,9 +154,9 @@ private fun vecItems(ed: EditorState, id: String, c: Clip, text: Boolean): List<
             }
         }
     } else {
-        items += RailItem("off", "Remove", Icons.Rounded.Refresh) {
+        items += RailItem("off", "Remove", Sym.Refresh) {
             VNote("Back to straight text")
-            IBtn(Icons.Rounded.Refresh, { removeTextCurve(ed, id) }, sel = true, size = 40.dp)
+            IBtn(Sym.Refresh, { removeTextCurve(ed, id) }, sel = true, size = 40.dp)
         }
     }
     return items

@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -164,7 +162,7 @@ internal fun FilterPicker(ed: EditorState, id: String, e: Effect?, removeOnNone:
                 Box(Modifier.fillMaxSize()) {
                     ExpressiveSlider(sl, Modifier.fillMaxSize(), inset = 44.dp)
                     Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Ic(Icons.Rounded.Opacity, tint = cs.onSurfaceVariant, size = sicon(22f))
+                        Ic(Sym.Opacity, tint = cs.onSurfaceVariant, size = sicon(22f))
                         Text(sl.text(), Modifier.widthIn(min = sdp(44f)), fontSize = ssp(15f), fontWeight = FontWeight(800), maxLines = 1, textAlign = TextAlign.End)
                     }
                 }
@@ -278,7 +276,7 @@ fun AdjustPanel(ed: EditorState, id: String, group: Int? = null, groupTitle: Str
     var selKey by remember(id, group) { mutableStateOf(ed.inspSel[ik] ?: railItems.first().key) }
     val idx = railItems.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, type, groupTitle ?: "Adjust", Icons.Rounded.Tune)
+        InspHeader(ed, id, type, groupTitle ?: "Adjust", Sym.Tune)
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
             val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
             if (group == null) MorphPart(sch, "rail", true, Modifier.fillMaxSize()) {

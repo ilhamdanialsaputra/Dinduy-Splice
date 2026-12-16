@@ -6,14 +6,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AcUnit
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ShowChart
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -44,36 +36,36 @@ import kotlin.math.min
 /** Reverse: satu tombol. Jendela sumber tetap, hanya arah putarnya berbalik; durasi klip tidak berubah. */
 internal fun reverseItem(ed: EditorState, id: String): RailItem {
     val c = ed.clipOf(id)
-    return RailItem("reverse", "Reverse", Icons.Rounded.FastRewind, c?.isReversed == true) {
+    return RailItem("reverse", "Reverse", Sym.FastRewind, c?.isReversed == true) {
         val on = ed.clipOf(id)?.isReversed == true
-        Chip(if (on) "Play forward" else "Play backward", { ed.toggleReverse(id) }, Modifier.weight(1f), icon = Icons.Rounded.FastRewind, on = on)
+        Chip(if (on) "Play forward" else "Play backward", { ed.toggleReverse(id) }, Modifier.weight(1f), icon = Sym.FastRewind, on = on)
     }
 }
 
 /** Freeze frame di playhead: klip baru sepanjang 2 dtk menahan satu frame; klip asal dibelah (lihat freezeClipAt). */
 internal fun freezeItem(ed: EditorState, id: String): RailItem =
-    RailItem("freeze", "Freeze frame", Icons.Rounded.AcUnit) {
+    RailItem("freeze", "Freeze frame", Sym.AcUnit) {
         Chip("Freeze frame at playhead", {
             val before = ed.selClip?.id
             ed.freeze()
             if (ed.selClip?.id != before) ed.closePanel()
-        }, Modifier.weight(1f), icon = Icons.Rounded.AcUnit)
+        }, Modifier.weight(1f), icon = Sym.AcUnit)
     }
 
 /** Klip beku: satu tombol untuk mengembalikannya jadi video biasa (mulai dari frame yang ditahan). */
 internal fun unfreezeItem(ed: EditorState, id: String): RailItem =
-    RailItem("unfreeze", "Frozen frame", Icons.Rounded.AcUnit, true) {
+    RailItem("unfreeze", "Frozen frame", Sym.AcUnit, true) {
         Chip("Play as video from this frame", {
             ed.modify(id) { it.copy(tm = it.tm?.copy(frz = false).norm(), au = it.au.copy(mute = false)) }
             ed.commit(); ed.seekTo(ed.t)
-        }, Modifier.weight(1f), icon = Icons.Rounded.Speed)
+        }, Modifier.weight(1f), icon = Sym.Speed)
     }
 
 /** Kartu Speed curve di sheet Time. Ketuk kartunya langsung membuka sheet grafik (lihat WizardHub di Inspector). */
 internal fun rampItem(ed: EditorState, id: String): RailItem {
     val c = ed.clipOf(id)
-    return RailItem("ramp", "Speed curve", Icons.Rounded.ShowChart, c?.hasRamp == true) {
-        Chip("Open speed curve", { openSpeedCurve(ed, id) }, Modifier.weight(1f), icon = Icons.Rounded.ShowChart)
+    return RailItem("ramp", "Speed curve", Sym.ShowChart, c?.hasRamp == true) {
+        Chip("Open speed curve", { openSpeedCurve(ed, id) }, Modifier.weight(1f), icon = Sym.ShowChart)
     }
 }
 
@@ -230,18 +222,18 @@ internal fun SpeedCurvePanel(ed: EditorState, id: String) {
                         val v = (clipSpeedAt(cc, want) / cc.speed).coerceIn(RAMP_MIN, RAMP_MAX)
                         val np = (l + RampPt(want, v)).sortedBy { it.s }
                         ed.setRamp(id, np); sel = np.indexOfFirst { it.s == want }; ed.commit(); ed.hap.click()
-                    }, icon = Icons.Rounded.Add, height = 36.dp)
+                    }, icon = Sym.Add, height = 36.dp)
                     Chip("Delete", {
                         val cc = ed.clipOf(id) ?: return@Chip
                         val l = cc.tm?.ramp ?: emptyList()
                         if (sel < 0 || sel >= l.size || l.size <= 2) { ed.hap.tick(); return@Chip }
                         ed.setRamp(id, l.filterIndexed { i, _ -> i != sel }); sel = -1; ed.commit(); ed.hap.click()
-                    }, icon = Icons.Rounded.Delete, height = 36.dp)
+                    }, icon = Sym.Delete, height = 36.dp)
                     Chip("Reset", {
                         val cc = ed.clipOf(id) ?: return@Chip
                         ed.setRamp(id, listOf(RampPt(cc.inn, 1.0 / cc.speed), RampPt(max(clipSrcEnd(cc), cc.inn + .05), 1.0 / cc.speed)).map { RampPt(it.s, it.v.coerceIn(RAMP_MIN, RAMP_MAX)) })
                         sel = -1; ed.commit(); ed.hap.click()
-                    }, icon = Icons.Rounded.Refresh, height = 36.dp)
+                    }, icon = Sym.Refresh, height = 36.dp)
                 }
             }
         }

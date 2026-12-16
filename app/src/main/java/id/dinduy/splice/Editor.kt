@@ -48,63 +48,14 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.FilterVintage
-import androidx.compose.material.icons.rounded.Exposure
-import androidx.compose.material.icons.rounded.Tonality
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.AddCircle
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Animation
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.Colorize
-import androidx.compose.material.icons.rounded.GridOn
-import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentCut
-import androidx.compose.material.icons.rounded.AcUnit
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.FlipToFront
-import androidx.compose.material.icons.rounded.LayersClear
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.Title
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ContentTransform
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1739,13 +1690,13 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             }.height(34.dp).clip(RoundedCornerShape(17.dp)).background(isoBg)
                 .pointerInput(ed) { detectTapGestures { ed.isolate = !ed.isolate; ed.hap.click() } }.padding(horizontal = 12.dp), Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Ic(Icons.Rounded.Layers, tint = isoFg, size = 16.dp); Text("Isolate", fontSize = 12.sp, fontWeight = FontWeight(750), color = isoFg)
+                    Ic(Sym.Layers, tint = isoFg, size = 16.dp); Text("Isolate", fontSize = 12.sp, fontWeight = FontWeight(750), color = isoFg)
                 }
             }
         }
         val empty = ed.project.tracks.isEmpty(); val es by animateFloatAsState(if (empty) 1f else 0f, LocalMotion.current.bounce(2), label = "empty")
         Column(Modifier.align(Alignment.Center).graphicsLayer { scaleX = es; scaleY = es }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Ic(Icons.Rounded.Movie, tint = c.onSurfaceVariant, size = 40.dp); Text("Your canvas is empty", color = c.onSurfaceVariant, fontWeight = FontWeight(650), fontSize = 15.sp)
+            Ic(Sym.Movie, tint = c.onSurfaceVariant, size = 40.dp); Text("Your canvas is empty", color = c.onSurfaceVariant, fontWeight = FontWeight(650), fontSize = 15.sp)
         }
     }
 }
@@ -2266,7 +2217,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             }
         }
 
-        val icon = when (c.type) { "text" -> Icons.Rounded.Title; "shape" -> Icons.Rounded.Category; GROUP -> Icons.Rounded.Layers; else -> if (mr?.kind == "image") Icons.Rounded.Image else if (c.isAudioOnly) AIcons.Wave else Icons.Rounded.Movie }
+        val icon = when (c.type) { "text" -> Sym.Title; "shape" -> Sym.Category; GROUP -> Sym.Layers; else -> if (mr?.kind == "image") Sym.Image else if (c.isAudioOnly) AIcons.Wave else Sym.Movie }
         val label0 = when (c.type) { "text" -> c.tx!!.text.replace("\n", " ").ifBlank { "Text" }; "shape" -> SHAPES[c.sh!!.shape]?.name ?: "Shape"; GROUP -> c.name + " · " + c.leafCount(); else -> c.name + timeTag(c) + (if (c.speed != 1.0 && !c.hasRamp) " · ${c.speed}x" else "") + (if (c.hasSound && c.au.pit != 0.0) " · ${fmtSt(c.au.pit)}" else "") }
         val label = if (trimmingMe) label0 + " · " + fmtKfTime(c.dur) else label0
         // label klip: DIAM di awal klip (tidak ikut playhead). Teks / shape: ikon + nama langsung di badan klip; lainnya: pil kecil di atas thumbnail / gelombang.
@@ -2330,10 +2281,10 @@ private fun ClipLabel(c: Clip, bad: Boolean, text: String, icon: androidx.compos
         }.graphicsLayer { val k = 1f - .2f * TlMetrics.compact; scaleX = k; scaleY = k; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }
         .then(frame).height(24.dp).padding(start = 3.dp, end = if (direct) 2.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(18.dp).clip(CircleShape).background(disc), Alignment.Center) { Ic(if (bad) Icons.Rounded.Warning else icon, tint = onDisc, size = 11.dp) }
+        Box(Modifier.size(18.dp).clip(CircleShape).background(disc), Alignment.Center) { Ic(if (bad) Sym.Warning else icon, tint = onDisc, size = 11.dp) }
         Text(text, Modifier.weight(1f, fill = false), color = ink, fontSize = 12.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip)
-        if (c.locked) Ic(Icons.Rounded.Lock, tint = ink, size = 12.dp)
-        if (c.hidden) Ic(Icons.Rounded.VisibilityOff, tint = ink, size = 12.dp)
+        if (c.locked) Ic(Sym.Lock, tint = ink, size = 12.dp)
+        if (c.hidden) Ic(Sym.VisibilityOff, tint = ink, size = 12.dp)
         if (c.hasSound && c.au.mute) Ic(AIcons.VolOff, tint = ink, size = 12.dp)
     }
 }
@@ -2515,7 +2466,7 @@ private fun GutterRow(ed: EditorState, ti: Int, tr: Track) {
                 }
                 val r = ed.rowDrag; ed.rowDrag = null; if (r != null) ed.moveRow(r.from, r.to)
             }
-        }, Alignment.Center) { Ic(Icons.Rounded.DragHandle, tint = androidx.compose.ui.graphics.lerp(ink.copy(alpha = .75f), cs.onSurface, lift.coerceIn(0f, 1f)), size = 24.dp) }
+        }, Alignment.Center) { Ic(Sym.DragHandle, tint = androidx.compose.ui.graphics.lerp(ink.copy(alpha = .75f), cs.onSurface, lift.coerceIn(0f, 1f)), size = 24.dp) }
         // mata: menekan = menciut pegas, ganti ikon = mekar pegas
         val eyeSrc = remember { MutableInteractionSource() }; val eyePr by eyeSrc.collectIsPressedAsState()
         val es by animateFloatAsState(if (eyePr) .78f else 1f, spring(.5f, 700f), label = "eye")
@@ -2523,7 +2474,7 @@ private fun GutterRow(ed: EditorState, ti: Int, tr: Track) {
             AnimatedContent(allHidden, transitionSpec = {
                 androidx.compose.animation.scaleIn(spring(.5f, 520f), .3f) togetherWith androidx.compose.animation.scaleOut(tween(100), .3f)
             }, label = "eyeIc") { hid ->
-                Ic(if (isAudio) (if (hid) AIcons.VolOff else AIcons.VolUp) else if (hid) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, tint = if (hid) ink.copy(alpha = .45f) else ink.copy(alpha = .75f), size = 24.dp)
+                Ic(if (isAudio) (if (hid) AIcons.VolOff else AIcons.VolUp) else if (hid) Sym.VisibilityOff else Sym.Visibility, tint = if (hid) ink.copy(alpha = .45f) else ink.copy(alpha = .75f), size = 24.dp)
             }
         }
     }
@@ -2662,7 +2613,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
             if (sn != null) Box(Modifier.offset { IntOffset((sn * ed.pps * density).roundToInt() - 1.dp.roundToPx(), 0) }.width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(tertiary))
         }
         if (ed.rows.isEmpty()) Column(Modifier.align(Alignment.Center).padding(top = 30.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Ic(Icons.Rounded.AddCircle, tint = cs.onSurfaceVariant); Text("Tap Add to place your first layer", color = cs.onSurfaceVariant, fontWeight = FontWeight(650), fontSize = 14.sp)
+            Ic(Sym.AddCircle, tint = cs.onSurfaceVariant); Text("Tap Add to place your first layer", color = cs.onSurfaceVariant, fontWeight = FontWeight(650), fontSize = 14.sp)
         }
         }
         // keluar group: isi group menyusut ke dalam kapsulnya (kapsul = wadah yang sama, mengecil), level induk kembali di bawahnya
@@ -2723,7 +2674,7 @@ private fun ScopeGhost(ed: EditorState, sa: ScopeAnim, prog: Animatable<Float, a
     val inRows = remember(sa) { if (sa.enter) ed.project.rowsAt(sa.oldScope + sa.gid) else outRows }
     val group = remember(sa) { ed.clipOf(sa.gid) }
     val tm = rememberTextMeasurer(cacheSize = 32)
-    val layers = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.Rounded.Layers)
+    val layers = androidx.compose.ui.graphics.vector.rememberVectorPainter(Sym.Layers)
     val chipStyle = remember(chipFg) { TextStyle(fontFamily = UiFont, color = chipFg, fontSize = 11.sp, fontWeight = FontWeight(700)) }
     val nameStyle = remember(cs.onSurface) { TextStyle(fontFamily = UiFont, color = cs.onSurface.copy(alpha = .78f), fontSize = 11.sp, fontWeight = FontWeight(700)) }
     fun colorOf(c: Clip) = when (c.type) { "text" -> cText; "shape" -> cShape; GROUP -> capC; else -> cPrim }
@@ -2814,7 +2765,7 @@ private fun JoinChip(ed: EditorState, c: Clip, selected: Boolean, x: () -> Float
     Box(Modifier.zIndex(.5f).offset { IntOffset((x() * ed.pps * density).roundToInt() - (wdt.toPx() / 2f).roundToInt(), ((RT.value + row() * RH.value + (CH.value - 26f) / 2f) * density - ed.sy).roundToInt()) }
         .graphicsLayer { scaleX = sc; scaleY = sc }.size(wdt, 26.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg), Alignment.Center) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Ic(if (has) Icons.Rounded.Animation else Icons.Rounded.Add, tint = fg, size = 16.dp)
+            Ic(if (has) Sym.Animation else Sym.Add, tint = fg, size = 16.dp)
             if (wdt > 60.dp && tr != null) Text("$name · ${String.format(java.util.Locale.US, "%.1f", tr.dur)}s", color = fg, fontSize = 11.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
         }
     }
@@ -2953,11 +2904,11 @@ fun Breadcrumb(ed: EditorState) {
     val sc = androidx.compose.foundation.rememberScrollState()
     LaunchedEffect(ed.scope.size) { sc.animateScrollTo(sc.maxValue) }
     Row(Modifier.fillMaxWidth().height(h).clipToBounds().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IBtn(Icons.AutoMirrored.Rounded.ArrowBack, { ed.exit() }, size = 40.dp)
+        IBtn(Sym.ArrowBack, { ed.exit() }, size = 40.dp)
         Row(Modifier.weight(1f).androidx_hscroll(sc), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Crumb("Project", false, null) { ed.exitTo(0) }
             names.forEachIndexed { i, n ->
-                Ic(Icons.Rounded.ChevronRight, tint = cs.onSurfaceVariant, size = 18.dp)
+                Ic(Sym.ChevronRight, tint = cs.onSurfaceVariant, size = 18.dp)
                 val gid = ed.scope[i]
                 Crumb(n, i == names.lastIndex, { openRename(ed, gid) }) { ed.exitTo(i + 1) }
             }
@@ -3050,76 +3001,76 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     // "Edit" dipecah per urusan: tiap tombol membuka satu sheet kecil yang fokus (urutan = alur kerja ngedit)
                                     val isTxt = sc?.type == "text"; val isShp = sc?.type == "shape"
                                     // urutan terawal: Transform, Split, Copy, Delete. Freeze dan Reverse paling akhir.
-                                    if (!isAud) DockTool(Icons.Rounded.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
-                                    DockTool(Icons.Rounded.ContentCut, "Split", enabled = ed.canSplit) { ed.split() }
-                                    DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
-                                    DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
+                                    if (!isAud) DockTool(Sym.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
+                                    DockTool(Sym.ContentCut, "Split", enabled = ed.canSplit) { ed.split() }
+                                    DockTool(Sym.ContentCopy, "Copy") { ed.duplicate() }
+                                    DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
                                     if (isTxt) {
-                                        DockTool(Icons.Rounded.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
-                                        DockTool(Icons.Rounded.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
-                                        DockTool(Icons.Rounded.Animation, "Animate") { ed.selClip?.let { openInspector(ed, it.id, section = "anim") } }
+                                        DockTool(Sym.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
+                                        DockTool(Sym.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
+                                        DockTool(Sym.Animation, "Animate") { ed.selClip?.let { openInspector(ed, it.id, section = "anim") } }
                                     }
                                     if (isShp) {
-                                        DockTool(Icons.Rounded.Category, "Shape") { ed.selClip?.let { openInspector(ed, it.id, section = "shape") } }
-                                        DockTool(Icons.Rounded.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
+                                        DockTool(Sym.Category, "Shape") { ed.selClip?.let { openInspector(ed, it.id, section = "shape") } }
+                                        DockTool(Sym.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
                                     }
                                     if (isAud || isVid) DockTool(AIcons.VolUp, "Audio") { ed.selClip?.let { openInspector(ed, it.id, section = "audio") } }
-                                    DockTool(Icons.Rounded.Timer, "Time") { ed.selClip?.let { openInspector(ed, it.id, section = "time") } }
-                                    DockTool(Icons.Rounded.Layers, "Arrange") { ed.selClip?.let { openInspector(ed, it.id, section = "arrange") } }
+                                    DockTool(Sym.Timer, "Time") { ed.selClip?.let { openInspector(ed, it.id, section = "time") } }
+                                    DockTool(Sym.Layers, "Arrange") { ed.selClip?.let { openInspector(ed, it.id, section = "arrange") } }
                                     if (isAud) DockTool(if (sc?.au?.mute == true) AIcons.VolOff else AIcons.VolUp, if (sc?.au?.mute == true) "Unmute" else "Mute") { ed.toggleMute() }
-                                    else DockTool(Icons.Rounded.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
+                                    else DockTool(Sym.Crop, "Crop", enabled = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true) { ed.selClip?.let { openCrop(ed, it.id) } }
                                     if (!isAud) {
                                         // dipecah seperti YouTube Create: Filters & Adjust satu ketuk, Effects = tumpukan lengkap
-                                        DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selClip?.let { openFilters(ed, it.id) } }
-                                        DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selClip?.let { openAdjust(ed, it.id) } }
-                                        DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selClip?.let { openEffects(ed, it.id) } }
-                                        DockTool(Icons.Rounded.Tonality, "Blend") { ed.selClip?.let { openBlend(ed, it.id) } }
+                                        DockTool(Sym.FilterVintage, "Filters") { ed.selClip?.let { openFilters(ed, it.id) } }
+                                        DockTool(Sym.Exposure, "Adjust") { ed.selClip?.let { openAdjust(ed, it.id) } }
+                                        DockTool(Sym.AutoAwesome, "Effects") { ed.selClip?.let { openEffects(ed, it.id) } }
+                                        DockTool(Sym.Tonality, "Blend") { ed.selClip?.let { openBlend(ed, it.id) } }
                                     }
                                     if (!isAud) {
                                         val fxOk = sc?.let { it.type == "media" && it.m?.kind != "audio" } == true
                                         sc?.takeUnless { it.isGroup }?.let { ParentTool(ed, it) }
-                                        DockTool(Icons.Rounded.Gesture, "Mask", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "mask") } }
-                                        DockTool(Icons.Rounded.Colorize, "Key", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "key") } }
-                                        DockTool(Icons.Rounded.GridOn, "Warp", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "warp") } }
+                                        DockTool(Sym.Gesture, "Mask", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "mask") } }
+                                        DockTool(Sym.Colorize, "Key", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "key") } }
+                                        DockTool(Sym.GridOn, "Warp", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "warp") } }
                                     }
                                     if (isVid) DockTool(AIcons.Wave, "Extract") { ed.extractSelAudio() }
-                                    DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
-                                    if (isVid) DockTool(Icons.Rounded.AcUnit, "Freeze", enabled = ed.canFreeze) { ed.freeze() }
-                                    if (isVid || isAud) DockTool(Icons.Rounded.FastRewind, if (sc?.isReversed == true) "Forward" else "Reverse") { ed.selClip?.let { ed.toggleReverse(it.id) } }
+                                    DockTool(Sym.SelectAll, "Multi") { ed.enterMulti() }
+                                    if (isVid) DockTool(Sym.AcUnit, "Freeze", enabled = ed.canFreeze) { ed.freeze() }
+                                    if (isVid || isAud) DockTool(Sym.FastRewind, if (sc?.isReversed == true) "Forward" else "Reverse") { ed.selClip?.let { ed.toggleReverse(it.id) } }
                                 }
                                 0 -> ToolRow {
-                                    DockTool(Icons.Rounded.Movie, "Media") { ed.menu = false; onMedia() }
+                                    DockTool(Sym.Movie, "Media") { ed.menu = false; onMedia() }
                                     DockTool(AIcons.Library, "Audio") { ed.menu = false; onAudio() }
-                                    DockTool(Icons.Rounded.Title, "Text") { ed.menu = false; ed.addText() }
-                                    DockTool(Icons.Rounded.Category, "Shape") { ed.menu = false; ed.addShape() }
+                                    DockTool(Sym.Title, "Text") { ed.menu = false; ed.addText() }
+                                    DockTool(Sym.Category, "Shape") { ed.menu = false; ed.addShape() }
                                     DockTool(AIcons.Mic, "Record") { ed.menu = false; onRecord() }
                                 }
                                 6 -> RecBar(ed)
                                 4 -> ToolRow {
-                                    DockTool(Icons.Rounded.Layers, "Open") { (ed.sel as? ClipSel)?.let { ed.enter(it.id) } }
-                                    DockTool(Icons.Rounded.OpenInFull, "Transform") { openObjectPanel(ed, "xform") }
-                                    DockTool(Icons.Rounded.Layers, "Arrange") { openObjectPanel(ed, "arrange") }
-                                    DockTool(Icons.Rounded.FilterVintage, "Filters") { ed.selIds.singleOrNull()?.let { openFilters(ed, it) } }
-                                    DockTool(Icons.Rounded.Exposure, "Adjust") { ed.selIds.singleOrNull()?.let { openAdjust(ed, it) } }
-                                    DockTool(Icons.Rounded.AutoAwesome, "Effects") { ed.selIds.singleOrNull()?.let { openEffects(ed, it) } }
-                                    DockTool(Icons.Rounded.Tonality, "Blend") { ed.selIds.singleOrNull()?.let { openBlend(ed, it) } }
-                                    DockTool(Icons.Rounded.LayersClear, "Ungroup") { ed.ungroupSel() }
-                                    DockTool(Icons.Rounded.ContentCopy, "Copy") { ed.duplicate() }
-                                    DockTool(Icons.Rounded.FlipToFront, "Layer") { ed.layer("forward") }
-                                    DockTool(Icons.Rounded.SelectAll, "Multi") { ed.enterMulti() }
-                                    DockTool(Icons.Rounded.Delete, "Delete", danger = true) { ed.deleteSel() }
+                                    DockTool(Sym.Layers, "Open") { (ed.sel as? ClipSel)?.let { ed.enter(it.id) } }
+                                    DockTool(Sym.OpenInFull, "Transform") { openObjectPanel(ed, "xform") }
+                                    DockTool(Sym.Layers, "Arrange") { openObjectPanel(ed, "arrange") }
+                                    DockTool(Sym.FilterVintage, "Filters") { ed.selIds.singleOrNull()?.let { openFilters(ed, it) } }
+                                    DockTool(Sym.Exposure, "Adjust") { ed.selIds.singleOrNull()?.let { openAdjust(ed, it) } }
+                                    DockTool(Sym.AutoAwesome, "Effects") { ed.selIds.singleOrNull()?.let { openEffects(ed, it) } }
+                                    DockTool(Sym.Tonality, "Blend") { ed.selIds.singleOrNull()?.let { openBlend(ed, it) } }
+                                    DockTool(Sym.LayersClear, "Ungroup") { ed.ungroupSel() }
+                                    DockTool(Sym.ContentCopy, "Copy") { ed.duplicate() }
+                                    DockTool(Sym.FlipToFront, "Layer") { ed.layer("forward") }
+                                    DockTool(Sym.SelectAll, "Multi") { ed.enterMulti() }
+                                    DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
                                 }
                                 5 -> ToolRow {
-                                    DockTool(Icons.Rounded.Close, "Cancel") { ed.exitMulti() }
-                                    DockTool(Icons.Rounded.Layers, "Group", enabled = nSel > 1) { ed.groupSel() }
-                                    DockTool(Icons.Rounded.OpenInFull, "Transform", enabled = nSel > 0) { openObjectPanel(ed, "xform") }
-                                    DockTool(Icons.Rounded.Layers, "Arrange", enabled = nSel > 0) { openObjectPanel(ed, "arrange") }
-                                    DockTool(Icons.Rounded.ContentCopy, "Copy", enabled = nSel > 0) { ed.duplicate() }
-                                    DockTool(Icons.Rounded.Delete, "Delete", danger = true, enabled = nSel > 0) { ed.deleteSel() }
+                                    DockTool(Sym.Close, "Cancel") { ed.exitMulti() }
+                                    DockTool(Sym.Layers, "Group", enabled = nSel > 1) { ed.groupSel() }
+                                    DockTool(Sym.OpenInFull, "Transform", enabled = nSel > 0) { openObjectPanel(ed, "xform") }
+                                    DockTool(Sym.Layers, "Arrange", enabled = nSel > 0) { openObjectPanel(ed, "arrange") }
+                                    DockTool(Sym.ContentCopy, "Copy", enabled = nSel > 0) { ed.duplicate() }
+                                    DockTool(Sym.Delete, "Delete", danger = true, enabled = nSel > 0) { ed.deleteSel() }
                                 }
                                 else -> ToolRow(even = false) {
-                                    DockTool(Icons.Rounded.Animation, "Transition") { ed.sel?.id?.let { openTransition(ed, it) } }
-                                    DockTool(Icons.Rounded.Block, "Remove") { ed.removeTransition() }
+                                    DockTool(Sym.Animation, "Transition") { ed.sel?.id?.let { openTransition(ed, it) } }
+                                    DockTool(Sym.Block, "Remove") { ed.removeTransition() }
                                 }
                             }
                         }
@@ -3190,11 +3141,11 @@ private fun CurveDockBar(cv: DockCurve) {
     Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Box(Modifier.height(48.dp).melar().clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); cv.onBack() }.padding(horizontal = 16.dp), Alignment.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Ic(Icons.AutoMirrored.Rounded.ArrowBack, tint = cs.onSurface, size = 20.dp); Spacer(Modifier.width(8.dp))
+                Ic(Sym.ArrowBack, tint = cs.onSurface, size = 20.dp); Spacer(Modifier.width(8.dp))
                 Text("Back", color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
             }
         }
-        UndoSlot(cv.canReset, Icons.Rounded.Refresh) { hap.confirm(); cv.onReset() }
+        UndoSlot(cv.canReset, Sym.Refresh) { hap.confirm(); cv.onReset() }
     }
 }
 
@@ -3715,13 +3666,13 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
                 .padding(horizontal = (26f - 10f * sc).dp).morphInAt(sch, 2), Alignment.Center) {
                 Text("Batal", Modifier.shrinkW { 1f - s }.graphicsLayer { alpha = 1f - sstep(0f, .55f, s) }, color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(600), maxLines = 1, softWrap = false)
                 Row(Modifier.shrinkW { s }.graphicsLayer { alpha = sstep(.45f, 1f, s) }, verticalAlignment = Alignment.CenterVertically) {
-                    Ic(Icons.AutoMirrored.Rounded.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Back", fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+                    Ic(Sym.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Back", fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
                 }
             }
         }
         Row(Modifier.zIndex(2f), verticalAlignment = Alignment.CenterVertically) {
-            UndoSlot(showUndo, Icons.AutoMirrored.Rounded.Undo) { undone = true; ed.undo() }
-            UndoSlot(showRedo, Icons.AutoMirrored.Rounded.Redo) { ed.redo() }
+            UndoSlot(showUndo, Sym.Undo) { undone = true; ed.undo() }
+            UndoSlot(showRedo, Sym.Redo) { ed.redo() }
             // AKAR MASALAH undo / redo yang "tidak bisa dipencet" di sheet anak: [shrinkW] hanya mengecilkan kotak layout Selesai ke lebar 0, tapi isinya tetap
             // selebar aslinya dan terpusat di kotak itu, jadi meluber ~56dp ke kiri, tepat di atas slot undo / redo (anak terakhir Row = z paling atas).
             // clickable(enabled = false) TETAP menjadi node pointer-input yang kena hit-test, jadi ia menelan sentuhan tanpa melakukan apa-apa.
@@ -3810,7 +3761,7 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
             // ketuk di luar menu = tutup
             if (open) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { open = false } })
             Box(Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = top)) {
-                IBtn(Icons.AutoMirrored.Rounded.ArrowBack, onBack, size = 40.dp, bg = cs.surfaceContainerHighest.copy(alpha = .74f * bleed()))
+                IBtn(Sym.ArrowBack, onBack, size = 40.dp, bg = cs.surfaceContainerHighest.copy(alpha = .74f * bleed()))
             }
             val q = mp.value; val qc = q.coerceIn(0f, 1f)
             val closedBg = cs.surfaceContainerHighest.copy(alpha = .74f * bleed())
@@ -3826,17 +3777,17 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
                     layout(w, h) { p.place(w - fw, 0) }
                 }) {
                 Column(Modifier.align(Alignment.TopStart).padding(top = 40.dp).width(cardW)) {
-                    HeaderMenuItem(0, Icons.Rounded.AspectRatio, "Aspect ratio", ed.project.canvas.rid, open, { mp.value }) { hap.tick(); open = false; openCanvasPanel(ed) }
-                    HeaderMenuItem(1, Icons.Rounded.FileUpload, "Export", null, open, { mp.value }) { hap.tick(); open = false; openExportPanel(ed) }
-                    HeaderMenuItem(2, Icons.Rounded.Edit, "Rename", null, open, { mp.value },
+                    HeaderMenuItem(0, Sym.AspectRatio, "Aspect ratio", ed.project.canvas.rid, open, { mp.value }) { hap.tick(); open = false; openCanvasPanel(ed) }
+                    HeaderMenuItem(1, Sym.FileUpload, "Export", null, open, { mp.value }) { hap.tick(); open = false; openExportPanel(ed) }
+                    HeaderMenuItem(2, Sym.Edit, "Rename", null, open, { mp.value },
                         Modifier.onGloballyPositioned { if (open) renameFrom = it.boundsInRoot() }) { hap.tick(); open = false; renaming = true }
                 }
                 Box(Modifier.align(Alignment.TopEnd).size(40.dp)) {
                     MorphSurface({ hap.tick(); open = !open }, Modifier.fillMaxSize(), rest = 20.dp, pressed = 14.dp, scale = .9f) {
-                        Ic(Icons.Rounded.MoreVert, Modifier.graphicsLayer {
+                        Ic(Sym.MoreVert, Modifier.graphicsLayer {
                             val a = 1f - sstep(0f, .5f, mp.value); alpha = a; rotationZ = 90f * mp.value; val sc = .6f + .4f * a; scaleX = sc; scaleY = sc
                         }, tint = cs.onSurface)
-                        Ic(Icons.Rounded.Close, Modifier.graphicsLayer {
+                        Ic(Sym.Close, Modifier.graphicsLayer {
                             val a = sstep(.25f, .85f, mp.value); alpha = a; rotationZ = -90f * (1f - mp.value.coerceIn(0f, 1f)); val sc = .6f + .4f * a; scaleX = sc; scaleY = sc
                         }, tint = cs.onSurface)
                     }

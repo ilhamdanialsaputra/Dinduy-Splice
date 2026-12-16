@@ -22,18 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.TrendingDown
-import androidx.compose.material.icons.automirrored.rounded.TrendingUp
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,8 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.Lock
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -94,20 +80,20 @@ import kotlin.math.sqrt
 
 /** Ikon audio di satu tempat (file lain memakai AIcons.X, jadi tidak perlu impor ikon baru satu-satu). */
 object AIcons {
-    val Mic = Icons.Rounded.Mic
-    val Music = Icons.Rounded.MusicNote
-    val Wave = Icons.Rounded.GraphicEq
-    val VolUp = Icons.Rounded.VolumeUp
-    val VolOff = Icons.Rounded.VolumeOff
-    val Stop = Icons.Rounded.Stop
-    val Pause = Icons.Rounded.Pause
-    val Play = Icons.Rounded.PlayArrow
-    val Library = Icons.Rounded.LibraryMusic
-    val AudioFile = Icons.Rounded.AudioFile
-    val Pitch = Icons.Rounded.MusicNote
-    val Keep = Icons.Rounded.Lock
-    val FadeIn = Icons.AutoMirrored.Rounded.TrendingUp
-    val FadeOut = Icons.AutoMirrored.Rounded.TrendingDown
+    val Mic = Sym.Mic
+    val Music = Sym.MusicNote
+    val Wave = Sym.GraphicEq
+    val VolUp = Sym.VolumeUp
+    val VolOff = Sym.VolumeOff
+    val Stop = Sym.Stop
+    val Pause = Sym.Pause
+    val Play = Sym.PlayArrow
+    val Library = Sym.LibraryMusic
+    val AudioFile = Sym.AudioFile
+    val Pitch = Sym.MusicNote
+    val Keep = Sym.Lock
+    val FadeIn = Sym.TrendingUp
+    val FadeOut = Sym.TrendingDown
 }
 
 /* ================= peaks ================= */
@@ -414,7 +400,7 @@ fun RecBar(ed: EditorState) {
         }
         Box(Modifier.width(6.dp))
         MorphSurface({ hap.confirm(); ed.stopRec() }, Modifier.size(44.dp), rest = 14.dp, pressed = 10.dp, scale = .9f, color = cs.primary) {
-            Ic(Icons.Rounded.Stop, tint = cs.onPrimary, size = 24.dp)
+            Ic(Sym.Stop, tint = cs.onPrimary, size = 24.dp)
         }
         Box(Modifier.width(4.dp))
     }
