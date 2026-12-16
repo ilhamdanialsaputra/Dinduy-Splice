@@ -1330,8 +1330,8 @@ internal fun CurveEditorBody(ed: EditorState, id: String, k: String, i: Int, all
         }
     }
     val tm = rememberTextMeasurer(cacheSize = 48)
-    val ts = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight(650)) }
-    val zs = remember(cs.onTertiaryContainer) { TextStyle(color = cs.onTertiaryContainer, fontSize = 10.sp, fontWeight = FontWeight(700)) }
+    val ts = remember(cs.onSurfaceVariant) { TextStyle(fontFamily = UiFont, color = cs.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight(650)) }
+    val zs = remember(cs.onTertiaryContainer) { TextStyle(fontFamily = UiFont, color = cs.onTertiaryContainer, fontSize = 10.sp, fontWeight = FontWeight(700)) }
     // grafik "menggambar" dirinya saat halaman dibuka
     val intro = remember { Animatable(if (m.reduced) 1f else 0f) }
     LaunchedEffect(Unit) { if (!m.reduced) intro.animateTo(1f, tween(520, easing = SmoothEase)) }

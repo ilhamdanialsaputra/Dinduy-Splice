@@ -408,7 +408,7 @@ fun RecBar(ed: EditorState) {
             }
             if (n == 0) drawLine(onSurf.copy(alpha = .3f), Offset(0f, cy), Offset(size.width, cy), barW, StrokeCap.Round)
         }
-        Text(fmtRec(el), color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(800), style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false, modifier = Modifier.padding(end = 6.dp))
+        Text(fmtRec(el), color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(800), style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false, modifier = Modifier.padding(end = 6.dp))
         MorphSurface({ rec.togglePause(); hap.click() }, Modifier.size(44.dp), rest = 22.dp, pressed = 12.dp, scale = .9f, color = cs.surfaceContainerHighest) {
             Ic(if (paused) AIcons.Mic else AIcons.Pause, tint = cs.onSurface, size = 22.dp)
         }

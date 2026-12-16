@@ -787,7 +787,7 @@ private fun SearchCapsule(app: AppState, onMenu: () -> Unit) {
             Box(Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart) {
                 if (app.homeQuery.isEmpty()) Text("Search projects", color = c.onSurfaceVariant, fontSize = 16.sp, fontWeight = FontWeight(500), maxLines = 1)
                 androidx.compose.foundation.text.BasicTextField(app.homeQuery, { app.homeQuery = it.take(60) }, Modifier.fillMaxWidth().focusRequester(focus), enabled = active, singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = c.onSurface, fontSize = 16.sp, fontWeight = FontWeight(500)),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = UiFont, color = c.onSurface, fontSize = 16.sp, fontWeight = FontWeight(500)),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { kb?.hide() }))
@@ -1168,7 +1168,7 @@ fun Stepper(v: Int, modifier: Modifier, onChange: (Int) -> Unit) {
         IBtn(Icons.Rounded.Remove, { onChange((v - 1).coerceIn(1, 99)) }, size = 44.dp)
         var txt by remember(v) { mutableStateOf(v.toString()) }
         androidx.compose.foundation.text.BasicTextField(txt, { txt = it.filter(Char::isDigit).take(2); txt.toIntOrNull()?.let { n -> onChange(n.coerceIn(1, 99)) } }, Modifier.weight(1f),
-            textStyle = androidx.compose.ui.text.TextStyle(color = c.onSurface, fontSize = 20.sp, fontWeight = FontWeight(750), textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = UiFont, color = c.onSurface, fontSize = 20.sp, fontWeight = FontWeight(750), textAlign = androidx.compose.ui.text.style.TextAlign.Center),
             singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary))
         IBtn(Icons.Rounded.Add, { onChange((v + 1).coerceIn(1, 99)) }, size = 44.dp)
     }
@@ -1180,7 +1180,7 @@ fun Field(label: String, value: String, onChange: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp, 20.dp, 8.dp, 8.dp)).background(c.surfaceContainer).drawBehind2(if (focus) c.primary else c.outline).padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 8.dp)) {
         Text(label, fontSize = 12.sp, fontWeight = FontWeight(700), color = c.onSurfaceVariant)
         androidx.compose.foundation.text.BasicTextField(value, { onChange(it.take(40)) }, Modifier.fillMaxWidth().padding(vertical = 4.dp).onFocusChanged2 { focus = it },
-            textStyle = androidx.compose.ui.text.TextStyle(color = c.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary))
+            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = UiFont, color = c.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(c.primary))
     }
 }
 private fun Modifier.drawBehind2(col: Color) = this.drawBehind { drawRect(col, Offset(0f, size.height - 2.dp.toPx()), androidx.compose.ui.geometry.Size(size.width, 2.dp.toPx())) }

@@ -253,7 +253,7 @@ private fun SliderStage(item: RailItem, sl: RailSlider) {
         Text(
             sl.text(), Modifier.align(Alignment.TopCenter).padding(top = 6.dp).graphicsLayer { alpha = tip; scaleX = .9f + .1f * tip; scaleY = .9f + .1f * tip },
             color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false,
-            style = TextStyle(fontFeatureSettings = "tnum"),
+            style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"),
         )
     }
 }

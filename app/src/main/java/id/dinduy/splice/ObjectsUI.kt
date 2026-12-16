@@ -207,7 +207,7 @@ private fun NamePane(ed: EditorState, id: String) {
     var name by remember(id) { mutableStateOf(cur) }
     LaunchedEffect(name) { if (name.isNotBlank() && name != (ed.clipOf(id)?.name ?: name)) { kotlinx.coroutines.delay(600); ed.renameObj(id, name) } }
     BasicTextField(name, { name = it.take(32) }, Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(horizontal = 16.dp, vertical = 16.dp),
-        textStyle = TextStyle(color = cs.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), singleLine = true)
+        textStyle = TextStyle(fontFamily = UiFont, color = cs.onSurface, fontSize = 18.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), singleLine = true)
 }
 
 /** Chip tambahan untuk inspektur klip tunggal: Anchor, Time (durasi), Layer, Visible/Lock. */
@@ -273,7 +273,7 @@ internal fun RowScope.NameControl(ed: EditorState, id: String) {
     var name by remember(id) { mutableStateOf(cur) }
     LaunchedEffect(name) { if (name.isNotBlank() && name != (ed.clipOf(id)?.name ?: name)) { kotlinx.coroutines.delay(600); ed.renameObj(id, name) } }
     BasicTextField(name, { name = it.take(32) }, Modifier.weight(1f),
-        textStyle = TextStyle(color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), singleLine = true)
+        textStyle = TextStyle(fontFamily = UiFont, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(650)), cursorBrush = SolidColor(cs.primary), singleLine = true)
 }
 
 /* ---------- hierarki objek: pohon group / klip, tersinkron dengan stage & timeline ---------- */

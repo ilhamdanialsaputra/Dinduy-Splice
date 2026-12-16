@@ -424,8 +424,8 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
     val line = tintOf(ch)
     val halo by animateFloatAsState(if (dragging) 1f else 0f, spring(.6f, 500f), label = "crv-halo")
     val tm = rememberTextMeasurer(cacheSize = 16)
-    val hint = remember(cs.onSurfaceVariant) { TextStyle(color = cs.onSurfaceVariant.copy(alpha = .75f), fontSize = 9.5.sp, fontWeight = FontWeight(650)) }
-    val readStyle = remember(line) { TextStyle(color = line, fontSize = 11.5.sp, fontWeight = FontWeight(800)) }
+    val hint = remember(cs.onSurfaceVariant) { TextStyle(fontFamily = UiFont, color = cs.onSurfaceVariant.copy(alpha = .75f), fontSize = 9.5.sp, fontWeight = FontWeight(650)) }
+    val readStyle = remember(line) { TextStyle(fontFamily = UiFont, color = line, fontSize = 11.5.sp, fontWeight = FontWeight(800)) }
     // satu baris kontrol di atas (kanal + reset / easing / hapus), kurva memakai lebar penuh
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {

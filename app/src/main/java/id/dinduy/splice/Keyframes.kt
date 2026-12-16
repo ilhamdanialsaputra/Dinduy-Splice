@@ -91,7 +91,7 @@ fun KfTip(text: String, visible: Boolean, modifier: Modifier = Modifier) {
     ) {
         Text(
             text, color = cs.onTertiary, fontSize = 12.sp, fontWeight = FontWeight(800),
-            style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false,
+            style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false,
         )
     }
 }

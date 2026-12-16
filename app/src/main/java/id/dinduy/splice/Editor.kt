@@ -1977,7 +1977,7 @@ fun TimeText(ed: EditorState, modifier: Modifier = Modifier, bare: Boolean = fal
     val r by animateDpAsState(if (playing) 14.dp else 22.dp, androidx.compose.animation.core.spring(.5f, 380f), label = "tr")
     val fps = ed.project.fps
     fun short(v: Double) = fmtTc(v, fps).let { if (it.startsWith("00:")) it.substring(3) else it }
-    val num = TextStyle(fontFeatureSettings = "tnum")
+    val num = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum")
     Column((if (bare) modifier else modifier.clip(RoundedCornerShape(r)).background(bg)).padding(horizontal = 14.dp, vertical = 6.dp)) {
         Text(short(ed.t), color = fg, style = num, fontSize = 16.sp, fontWeight = FontWeight(800), maxLines = 1, softWrap = false)
         Text(short(ed.project.dur()), color = fg.copy(alpha = .62f), style = num, fontSize = 11.sp, fontWeight = FontWeight(650), maxLines = 1, softWrap = false)
@@ -2077,9 +2077,9 @@ internal class MkGroups {
 fun Ruler(ed: EditorState, modifier: Modifier) {
     val mkC = MaterialTheme.colorScheme.secondary; val mkLock = MaterialTheme.colorScheme.tertiary; val mkOn = MaterialTheme.colorScheme.onSecondary
     val c = MaterialTheme.colorScheme.onSurfaceVariant; val tm = rememberTextMeasurer()
-    val mkStyle = remember { TextStyle(fontSize = 10.sp, fontWeight = FontWeight(800)) }
+    val mkStyle = remember { TextStyle(fontFamily = UiFont, fontSize = 10.sp, fontWeight = FontWeight(800)) }
     val groups = remember { MkGroups() }
-    val style = remember(c) { TextStyle(color = c.copy(alpha = .62f), fontSize = 11.sp, fontWeight = FontWeight(600), fontFeatureSettings = "tnum") }
+    val style = remember(c) { TextStyle(fontFamily = UiFont, color = c.copy(alpha = .62f), fontSize = 11.sp, fontWeight = FontWeight(600), fontFeatureSettings = "tnum") }
     val dotC = remember(c) { c.copy(alpha = .32f) }
     // Ruler polos seperti app native: hanya angka waktu + titik kecil di antaranya (tanpa garis tick), sewarna latar.
     Canvas(modifier) {
@@ -2674,7 +2674,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         // playhead: batang tipis + kapsul waktu yang SELALU tampil ("0:12 / 1:01"). Normal (diam, scrub, play) = abu-abu samar; tepat di penanda / melewati penanda = primary + mengembang sebentar.
         val beat = rememberBeat(ed)
         val tmHead = rememberTextMeasurer()
-        val headStyle = remember { TextStyle(fontSize = 12.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
+        val headStyle = remember { TextStyle(fontFamily = UiFont, fontSize = 12.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum") }
         val cBase = androidx.compose.ui.graphics.lerp(cs.surface, cs.surfaceContainerHigh, .6f); val cOnBase = cs.onSurfaceVariant   // pekat 100%, warna mendekati latar (agak nyaru)
         Canvas(Modifier.align(Alignment.TopCenter).width(200.dp).fillMaxHeight()) {
             val b = beat().coerceIn(0f, 1f)   // pegas: 1 saat tepat di penanda / tepat melewatinya, lalu mengendap ke 0
@@ -2724,8 +2724,8 @@ private fun ScopeGhost(ed: EditorState, sa: ScopeAnim, prog: Animatable<Float, a
     val group = remember(sa) { ed.clipOf(sa.gid) }
     val tm = rememberTextMeasurer(cacheSize = 32)
     val layers = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.Rounded.Layers)
-    val chipStyle = remember(chipFg) { TextStyle(color = chipFg, fontSize = 11.sp, fontWeight = FontWeight(700)) }
-    val nameStyle = remember(cs.onSurface) { TextStyle(color = cs.onSurface.copy(alpha = .78f), fontSize = 11.sp, fontWeight = FontWeight(700)) }
+    val chipStyle = remember(chipFg) { TextStyle(fontFamily = UiFont, color = chipFg, fontSize = 11.sp, fontWeight = FontWeight(700)) }
+    val nameStyle = remember(cs.onSurface) { TextStyle(fontFamily = UiFont, color = cs.onSurface.copy(alpha = .78f), fontSize = 11.sp, fontWeight = FontWeight(700)) }
     fun colorOf(c: Clip) = when (c.type) { "text" -> cText; "shape" -> cShape; GROUP -> capC; else -> cPrim }
     fun nameOf(c: Clip): String = c.name.ifBlank { "Clip" }
     Canvas(Modifier.fillMaxSize()) {
@@ -3863,7 +3863,7 @@ private fun HeaderMenuItem(
             Text(label, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(650), maxLines = 1, softWrap = false)
             if (trail != null) {
                 Spacer(Modifier.weight(1f))
-                Text(trail, color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(700), style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
+                Text(trail, color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(700), style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
             }
         }
     }
@@ -3933,7 +3933,7 @@ private fun RenameDialog(ed: EditorState, show: Boolean, from: androidx.compose.
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         BasicTextField(
                             tf, { tf = it.copy(text = it.text.replace("\n", " ").take(limit)) }, Modifier.fillMaxWidth().focusRequester(fr),
-                            textStyle = TextStyle(color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(650)), singleLine = true,
+                            textStyle = TextStyle(fontFamily = UiFont, color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(650)), singleLine = true,
                             cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { close(true) }),
                             decorationBox = { inner ->
@@ -3942,7 +3942,7 @@ private fun RenameDialog(ed: EditorState, show: Boolean, from: androidx.compose.
                             })
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text("${tf.text.length}/$limit", color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(650), style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
+                    Text("${tf.text.length}/$limit", color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(650), style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
                 }
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
@@ -4058,7 +4058,7 @@ private fun ReadCell(label: String, value: String, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Text(label, color = cs.onSurfaceVariant, fontSize = 15.sp, fontWeight = FontWeight(500), maxLines = 1, softWrap = false)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = cs.onSurface, fontSize = 40.sp, fontWeight = FontWeight(350), style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
+        Text(value, color = cs.onSurface, fontSize = 40.sp, fontWeight = FontWeight(350), style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
     }
 }
 

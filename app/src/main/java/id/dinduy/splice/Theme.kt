@@ -1,6 +1,5 @@
 package id.dinduy.splice
 
-import android.content.Context
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
@@ -18,6 +17,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -70,12 +71,24 @@ val LocalSheetScale = staticCompositionLocalOf { 1f }
 val LocalHaptics = staticCompositionLocalOf { Haptics(null) }
 val LocalSettings = compositionLocalOf { Settings() }
 
+/** Font UI, untuk TextStyle buatan sendiri (tidak otomatis ikut Typography). Teks di kanvas / hasil video tidak memakai ini. */
+var UiFont: FontFamily = FontFamily.Default
+    private set
+
+/** AMOLED: latar hitam murni, panel tetap berjenjang dengan sedikit rona wallpaper. */
+private fun ColorScheme.amoled() = copy(
+    background = Color.Black, surface = Color.Black, surfaceDim = Color.Black, surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = lerp(Color.Black, surfaceContainerLow, .45f),
+    surfaceContainer = lerp(Color.Black, surfaceContainer, .6f),
+    surfaceContainerHigh = lerp(Color.Black, surfaceContainerHigh, .72f),
+    surfaceContainerHighest = lerp(Color.Black, surfaceContainerHighest, .82f),
+    surfaceBright = lerp(Color.Black, surfaceBright, .82f),
+)
+
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private fun appFont(ctx: Context): FontFamily {
-    val id = ctx.resources.getIdentifier("google_sans_flex", "font", ctx.packageName).takeIf { it != 0 }
-        ?: ctx.resources.getIdentifier("outfit", "font", ctx.packageName).takeIf { it != 0 } ?: return FontFamily.Default
+private fun appFont(): FontFamily {
     return FontFamily(listOf(300, 400, 500, 600, 650, 700, 750, 800, 850).map { w ->
-        Font(id, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
+        Font(R.font.google_sans_flex, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w), FontVariation.Setting("ROND", 100f)))
     })
 }
 
@@ -87,13 +100,13 @@ private fun Typography.withFont(f: FontFamily) = Typography(
     labelLarge.copy(fontFamily = f), labelMedium.copy(fontFamily = f), labelSmall.copy(fontFamily = f),
 )
 
-/** Material You murni: skema warna dari wallpaper. Tidak ada ColorScheme buatan. */
+/** Material You: skema warna dari wallpaper; mode gelap dibuat AMOLED. */
 @Composable
 fun DinduyTheme(s: Settings, content: @Composable () -> Unit) {
     val ctx = LocalContext.current; val view = LocalView.current
     val dark = when (s.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    val cs = remember(dark, ctx) { if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx) }
-    val font = remember { appFont(ctx) }
+    val cs = remember(dark, ctx) { if (dark) dynamicDarkColorScheme(ctx).amoled() else dynamicLightColorScheme(ctx) }
+    val font = remember { appFont().also { UiFont = it } }
     val typo = remember(font) { Typography().withFont(font) }
     val motion = remember { Motion("expressive") }
     val hap = remember(view) { Haptics(view) }.also { it.enabled = s.haptics }
