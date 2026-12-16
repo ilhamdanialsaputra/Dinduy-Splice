@@ -1,5 +1,6 @@
 package id.dinduy.splice
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -70,7 +71,8 @@ private const val CM = .04f
 
 /** Gambar bingkai crop di atas stage: scrim di luar bingkai, garis bingkai, braket sudut, pil tepi, grid sepertiga saat menyeret. */
 internal fun DrawScope.drawCropOverlay(
-    l: Layer, bw: Float, bh: Float, g: StageGeo, cp: DoubleArray?, active: Boolean, snap: Int, frameC: Color, snapC: Color,
+    l: Layer, bw: Float, bh: Float, g: StageGeo, cp: DoubleArray?, snap: Int, idleC: Color, hotC: Color, snapC: Color,
+    hot: FloatArray, grid: Float, intro: Float,
 ) {
     val k = g.k; val lm = l.drawLin()
     val n1 = hypot(lm[0], lm[1]).coerceAtLeast(1e-6); val n2 = hypot(lm[2], lm[3]).coerceAtLeast(1e-6)
@@ -90,46 +92,53 @@ internal fun DrawScope.drawCropOverlay(
         val scrim = Path().apply {
             fillType = PathFillType.EvenOdd
             addRect(Rect(-pw / 2, -ph / 2, pw / 2, ph / 2))
-            addRoundRect(RoundRect(Rect(fl, ft, frr, fb), CornerRadius(rad)))
+            addRoundRect(RoundRect(Rect(fl, ft, frr, fb), CornerRadius(max(rad, 8.dp.toPx()))))
         }
         drawPath(scrim, Color.Black.copy(alpha = .6f))
         // garis tengah magnet
         if ((snap and S_CX) != 0) drawLine(snapC.copy(alpha = .85f), Offset(0f, -ph / 2), Offset(0f, ph / 2), 1.5.dp.toPx())
         if ((snap and S_CY) != 0) drawLine(snapC.copy(alpha = .85f), Offset(-pw / 2, 0f), Offset(pw / 2, 0f), 1.5.dp.toPx())
         val fw = frr - fl; val fh = fb - ft
-        // grid sepertiga (hanya saat menyeret)
-        if (active) {
-            val gc = Color.White.copy(alpha = .38f); val gw = 1.dp.toPx()
+        // grid sepertiga: memudar masuk hanya saat dimanipulasi
+        if (grid > .01f) {
+            val gc = Color.White.copy(alpha = .42f * grid.coerceIn(0f, 1f)); val gw = 1.5.dp.toPx()
             for (i in 1..2) {
                 drawLine(gc, Offset(fl + fw * i / 3f, ft), Offset(fl + fw * i / 3f, fb), gw)
                 drawLine(gc, Offset(fl, ft + fh * i / 3f), Offset(frr, ft + fh * i / 3f), gw)
             }
         }
-        // garis bingkai
-        drawRoundRect(frameC, Offset(fl, ft), Size(fw, fh), CornerRadius(rad), style = Stroke(2.dp.toPx()))
         // sisi yang menempel
         val sw = 4.dp.toPx()
         if ((snap and C_L) != 0) drawLine(snapC, Offset(fl, ft + rad), Offset(fl, fb - rad), sw, StrokeCap.Round)
         if ((snap and C_R) != 0) drawLine(snapC, Offset(frr, ft + rad), Offset(frr, fb - rad), sw, StrokeCap.Round)
         if ((snap and C_T) != 0) drawLine(snapC, Offset(fl + rad, ft), Offset(frr - rad, ft), sw, StrokeCap.Round)
         if ((snap and C_B) != 0) drawLine(snapC, Offset(fl + rad, fb), Offset(frr - rad, fb), sw, StrokeCap.Round)
-        // braket sudut
-        val arm = min(22.dp.toPx(), min(fw, fh) / 3f); val bt = 4.5.dp.toPx()
-        drawLine(frameC, Offset(fl, ft), Offset(fl + arm, ft), bt, StrokeCap.Round); drawLine(frameC, Offset(fl, ft), Offset(fl, ft + arm), bt, StrokeCap.Round)
-        drawLine(frameC, Offset(frr, ft), Offset(frr - arm, ft), bt, StrokeCap.Round); drawLine(frameC, Offset(frr, ft), Offset(frr, ft + arm), bt, StrokeCap.Round)
-        drawLine(frameC, Offset(fl, fb), Offset(fl + arm, fb), bt, StrokeCap.Round); drawLine(frameC, Offset(fl, fb), Offset(fl, fb - arm), bt, StrokeCap.Round)
-        drawLine(frameC, Offset(frr, fb), Offset(frr - arm, fb), bt, StrokeCap.Round); drawLine(frameC, Offset(frr, fb), Offset(frr, fb - arm), bt, StrokeCap.Round)
-        // pil tepi (hanya bila cukup ruang di antara braket)
-        val pl = 24.dp.toPx(); val room = arm * 2 + pl + 8.dp.toPx()
-        val mx = (fl + frr) / 2; val my = (ft + fb) / 2
-        if (fw > room) {
-            drawLine(frameC, Offset(mx - pl / 2, ft), Offset(mx + pl / 2, ft), bt, StrokeCap.Round)
-            drawLine(frameC, Offset(mx - pl / 2, fb), Offset(mx + pl / 2, fb), bt, StrokeCap.Round)
+        // 4 pegangan sudut tebal di luar bingkai; yang ditekan membesar (pegas) dan berwarna
+        for (i in 0..3) {
+            val h = hot[i]; val hc = h.coerceIn(0f, 1f)
+            val sx = if (i % 2 == 0) 1f else -1f; val sy = if (i < 2) 1f else -1f
+            val sw = (5f + 2f * h).dp.toPx()
+            val out = (6f + 3f * h + 18f * (1f - intro)).dp.toPx()
+            val arm = min((28f + 7f * h).dp.toPx(), min(fw, fh) / 2f + out - 3.dp.toPx())
+            val r = min(20.dp.toPx(), arm * .75f)
+            val x = (if (sx > 0) fl else frr) - sx * out; val y = (if (sy > 0) ft else fb) - sy * out
+            val p = Path().apply {
+                moveTo(x, y + sy * arm); lineTo(x, y + sy * r)
+                quadraticBezierTo(x, y, x + sx * r, y); lineTo(x + sx * arm, y)
+            }
+            drawPath(p, androidx.compose.ui.graphics.lerp(idleC, hotC, hc).copy(alpha = intro.coerceIn(0f, 1f)), style = Stroke(sw, cap = StrokeCap.Round))
         }
-        if (fh > room) {
-            drawLine(frameC, Offset(fl, my - pl / 2), Offset(fl, my + pl / 2), bt, StrokeCap.Round)
-            drawLine(frameC, Offset(frr, my - pl / 2), Offset(frr, my + pl / 2), bt, StrokeCap.Round)
-        }
+    }
+}
+
+/** Animasi tiap sudut (kiri-atas, kanan-atas, kiri-bawah, kanan-bawah). Tepi = dua sudutnya, geser / cubit = semua. */
+@Composable
+internal fun cropCorners(ed: EditorState): List<State<Float>> {
+    val m = LocalMotion.current
+    return listOf(C_L or C_T, C_R or C_T, C_L or C_B, C_R or C_B).map { bits ->
+        val h = ed.cropHot
+        val on = ed.cropActive && h != 0 && (h and C_MV != 0 || h and bits == h)
+        animateFloatAsState(if (on) 1f else 0f, m.bounce(1), label = "crop-corner")
     }
 }
 
@@ -202,7 +211,7 @@ internal suspend fun AwaitPointerEventScope.cropGesture(ed: EditorState, down: P
     }
     fun setSnap(v: Int) { if (v != snapNow && v != 0) ed.hap.tick(); snapNow = v; ed.cropSnap = v }
 
-    ed.cropActive = mask != 0
+    ed.cropActive = mask != 0; ed.cropHot = mask
     try {
         while (true) {
             val ev = awaitPointerEvent(); val pressed = ev.changes.filter { it.pressed }
@@ -210,7 +219,7 @@ internal suspend fun AwaitPointerEventScope.cropGesture(ed: EditorState, down: P
                 // dua jari: cubit = skala bingkai (rasio terjaga), geser = pindahkan bingkai
                 val a = pressed[0].position; val b = pressed[1].position
                 val d = hypot(a.x - b.x, a.y - b.y).coerceAtLeast(1f); val mx = (a.x + b.x) / 2; val my = (a.y + b.y) / 2
-                if (!pinch) { pinch = true; pd0 = d; pmu = uOf(mx, my); pmv = vOf(mx, my); sL = cL; sT = cT; sR = cR; sB = cB; ed.cropActive = true }
+                if (!pinch) { pinch = true; ed.cropHot = C_MV; pd0 = d; pmu = uOf(mx, my); pmv = vOf(mx, my); sL = cL; sT = cT; sR = cR; sB = cB; ed.cropActive = true }
                 val fw = 1 - sL - sR; val fh = 1 - sT - sB
                 val fMax = min(1f / fw, 1f / fh); val fMin = min(max(CM / fw, CM / fh), fMax)
                 val f = (d / pd0).coerceIn(fMin, fMax)
@@ -302,7 +311,7 @@ internal suspend fun AwaitPointerEventScope.cropGesture(ed: EditorState, down: P
             ch.consume()
         }
     } finally {
-        ed.cropActive = false; ed.cropSnap = 0
+        ed.cropActive = false; ed.cropSnap = 0; ed.cropHot = 0
         if (moved) ed.commit()
     }
 }

@@ -260,6 +260,8 @@ class EditorState(val app: AppState, first: Project) {
     var cropAspectKey by mutableStateOf("free")
     /** jari sedang menyeret bingkai (grid aturan sepertiga muncul) */
     var cropActive by mutableStateOf(false)
+    var cropHot by mutableIntStateOf(0)
+    var fxTouch by mutableStateOf(false)
     /** sisi bingkai yang sedang menempel (magnet): bit 1 kiri, 2 atas, 4 kanan, 8 bawah, 32 tengah-X, 64 tengah-Y */
     var cropSnap by mutableIntStateOf(0)
     /** buffer bingkai terlihat [kiri, atas, kanan, bawah, radius] untuk hit-test & gambar seleksi (hanya thread utama) */
@@ -1511,6 +1513,15 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val aw by animateFloatAsState(cv.w.toFloat(), mo.bounce(3), label = "aw")
     val ah by animateFloatAsState(cv.h.toFloat(), mo.bounce(3), label = "ah")
     val primary = c.primary; val tertiary = c.tertiary; val onPrimary = c.onPrimary
+    // outline preview: netral (putih / hitam), baru berwarna saat dimanipulasi
+    val idle = c.onSurface; val halo = c.surface.copy(alpha = .45f)
+    val manip by animateFloatAsState(if (ed.stageGest != 0) 1f else 0f, mo.bounce(1), label = "manip")
+    val fxManip by animateFloatAsState(if (ed.fxTouch) 1f else 0f, mo.bounce(1), label = "fx-manip")
+    val cropIn by animateFloatAsState(if (ed.cropId != null) 1f else 0f, mo.bounce(2), label = "crop-in")
+    val cropGrid by animateFloatAsState(if (ed.cropActive) 1f else 0f, mo.eff(1), label = "crop-grid")
+    val corners = cropCorners(ed)
+    val selIn = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(ed.sel) { selIn.snapTo(0f); selIn.animateTo(1f, mo.bounce(2)) }
     val stageFrames = app.stageFrames
     TextEditOverlay(ed)
     val dn = LocalDensity.current.density
@@ -1615,11 +1626,11 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val (fbw, fbh) = painter.boxOf(fxLayer, W, H)
                 val fa = fxIn.value.coerceIn(0f, 1f)
                 if (fa < .995f) drawIntoCanvas { it.saveLayer(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height), androidx.compose.ui.graphics.Paint().apply { alpha = fa }) }
-                drawFxOverlay(ed, fxLayer, fbw, fbh, g, primary, tertiary)
+                drawFxOverlay(ed, fxLayer, fbw, fbh, g, androidx.compose.ui.graphics.lerp(idle, primary, fxManip.coerceIn(0f, 1f)), tertiary)
                 if (fa < .995f) drawIntoCanvas { it.restore() }
             } else if (cropLayer != null) {
                 val (cbw, cbh) = painter.boxOf(cropLayer, W, H)
-                drawCropOverlay(cropLayer, cbw, cbh, g, cropCp, ed.cropActive, ed.cropSnap, primary, tertiary)
+                drawCropOverlay(cropLayer, cbw, cbh, g, cropCp, ed.cropSnap, idle, primary, tertiary, FloatArray(4) { corners[it].value }, cropGrid, cropIn)
             } else if (l != null) {
                 painter.frameOf(l, W, H, ed.fr5); val lm = l.lin()
                 // kolom matriks dinormalkan: kotak digambar dalam px layar, bentuk (regang / skew / putar) mengikuti matriks layer
@@ -1628,16 +1639,12 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val skx = n1.toFloat() * k; val sky = n2.toFloat() * k
                 val fx0 = ed.fr5[0] * skx; val fy0 = ed.fr5[1] * sky; val fx1 = ed.fr5[2] * skx; val fy1 = ed.fr5[3] * sky; val ww = fx1 - fx0; val hh = fy1 - fy0
                 withTransform({ translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); transform(nm) }) {
-                    drawRect(primary, Offset(fx0, fy0), Size(ww, hh), style = Stroke(2.5.dp.toPx()))
+                    stageBox(Offset(fx0, fy0), Size(ww, hh), stageTint(idle, primary, manip), halo, manip, selIn.value)
                 }
                 val (hox, hoy) = linApply(lm, ed.fr5[2].toDouble(), ed.fr5[3].toDouble())
                 val hw0 = clampHandle(g.cx + l.x.toFloat() * k + (hox * k).toFloat(), g.cy + l.y.toFloat() * k + (hoy * k).toFloat(), vw0, vh0, 20.dp.toPx())
                 withTransform({ translate(hw0.x, hw0.y); rotate(l.r.toFloat(), Offset.Zero) }) {
-                    val hc = Offset.Zero; drawCircle(primary, 17.dp.toPx(), hc)
-                    val a = 6.dp.toPx(); val sw = 2.dp.toPx()
-                    drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(a, a), sw, StrokeCap.Round)
-                    drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a - 5.dp.toPx(), a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a, a - 5.dp.toPx()), sw, StrokeCap.Round)
-                    drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(-a + 5.dp.toPx(), -a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(-a, -a + 5.dp.toPx()), sw, StrokeCap.Round)
+                    stageHandle(Offset.Zero, stageTint(idle, primary, manip), stageTint(c.surface, onPrimary, manip), halo, manip, selIn.value)
                 }
             }
             // scope aktif: garis putus halus mengelilingi isi group (objek di luar tetap tampil sebagai konteks, tetapi tidak bisa disentuh)
@@ -1645,7 +1652,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val ob = ed.boundsOf(ed.rows.flatMap { r -> r.clips.map { it.id } })
                 if (ob != null) {
                     val pd = 8.dp.toPx(); val x0 = g.cx + ob[0] * k - pd; val y0 = g.cy + ob[1] * k - pd; val x1 = g.cx + ob[2] * k + pd; val y1 = g.cy + ob[3] * k + pd
-                    drawRoundRect(primary.copy(alpha = .55f), Offset(x0, y0), Size(x1 - x0, y1 - y0), CornerRadius(14.dp.toPx()), style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))))
+                    drawRoundRect(stageTint(idle, primary, manip).copy(alpha = .55f), Offset(x0, y0), Size(x1 - x0, y1 - y0), CornerRadius(14.dp.toPx()), style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))))
                 }
             }
             // group / pilihan banyak: kotak pembatas dunia per item, pivot + gagang untuk group
@@ -1657,18 +1664,14 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val pad = 4.dp.toPx(); val sw2 = 2.5.dp.toPx()
                 for (id in items) {
                     val b = ed.boundsOf(listOf(id)) ?: continue
-                    val col = if (ssel is MultiSel) tertiary else primary
+                    val col = stageTint(idle, if (ssel is MultiSel) tertiary else primary, manip)
                     val x0 = g.cx + b[0] * k - pad; val y0 = g.cy + b[1] * k - pad; val x1 = g.cx + b[2] * k + pad; val y1 = g.cy + b[3] * k + pad
-                    drawRect(col, Offset(x0, y0), Size(x1 - x0, y1 - y0), style = Stroke(sw2, pathEffect = if (ed.clipOf(id)?.isGroup == true) dash else null))
+                    stageBox(Offset(x0, y0), Size(x1 - x0, y1 - y0), col, halo, manip, selIn.value, if (ed.clipOf(id)?.isGroup == true) dash else null)
                     if (ed.project.isLockedId(id)) drawCircle(col, 9.dp.toPx(), Offset(x1, y0))
                     if (selIsGroup) {
                         val pv = ed.pivotWorld(id)
-                        if (pv != null) { val pc = Offset(g.cx + pv.first.toFloat() * k, g.cy + pv.second.toFloat() * k); drawCircle(primary, 6.dp.toPx(), pc); drawCircle(onPrimary, 2.5.dp.toPx(), pc) }
-                        val hc = clampHandle(x1, y1, vw0, vh0, 20.dp.toPx()); drawCircle(primary, 17.dp.toPx(), hc)
-                        val a = 6.dp.toPx(); val sw = 2.dp.toPx()
-                        drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(a, a), sw, StrokeCap.Round)
-                        drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a - 5.dp.toPx(), a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(a, a), hc + Offset(a, a - 5.dp.toPx()), sw, StrokeCap.Round)
-                        drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(-a + 5.dp.toPx(), -a), sw, StrokeCap.Round); drawLine(onPrimary, hc + Offset(-a, -a), hc + Offset(-a, -a + 5.dp.toPx()), sw, StrokeCap.Round)
+                        if (pv != null) { val pc = Offset(g.cx + pv.first.toFloat() * k, g.cy + pv.second.toFloat() * k); drawCircle(col, 6.dp.toPx(), pc); drawCircle(stageTint(c.surface, onPrimary, manip), 2.5.dp.toPx(), pc) }
+                        stageHandle(clampHandle(x1, y1, vw0, vh0, 20.dp.toPx()), col, stageTint(c.surface, onPrimary, manip), halo, manip, selIn.value)
                     }
                 }
             }
@@ -1719,7 +1722,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
         val down = awaitFirstDown(requireUnconsumed = false)
         val dn = density; val vs = vis().let { if (it.width > 0 && it.height > 0) it else size }; val g = PointView.geo(stageGeo(ed.project, vs.width.toFloat(), vs.height.toFloat(), stagePad(dn)), vs.width.toFloat(), vs.height.toFloat()); val k = g.k
         if (ed.cropId != null) { cropGesture(ed, down, g, dn); return@awaitEachGesture }
-        if (ed.fxId != null) { fxGesture(ed, down, g, dn); return@awaitEachGesture }   // mode Mask / Key / Warp   // mode crop: semua gestur stage = bingkai
+        if (ed.fxId != null) { ed.fxTouch = true; try { fxGesture(ed, down, g, dn) } finally { ed.fxTouch = false }; return@awaitEachGesture }   // mode Mask / Key / Warp   // mode crop: semua gestur stage = bingkai
         val x0 = down.position.x; val y0 = down.position.y; val slop = 4f * dn
         val st = ed.app.settings
         val lock = ed.lockId
@@ -4032,4 +4035,27 @@ private fun HeaderSlot(e: Float, start: Boolean, content: @Composable () -> Unit
 fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTextSafe(tm: androidx.compose.ui.text.TextMeasurer, text: String, topLeft: androidx.compose.ui.geometry.Offset, style: androidx.compose.ui.text.TextStyle) {
     val r = tm.measure(text, style, softWrap = false)
     drawText(r, topLeft = topLeft)
+}
+
+private fun stageTint(idle: Color, hot: Color, f: Float) = androidx.compose.ui.graphics.lerp(idle, hot, f.coerceIn(0f, 1f))
+
+/** Kotak seleksi: sudut membulat, ada halo supaya terbaca di latar apa pun, muncul dengan pegas. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.stageBox(o: Offset, s: Size, col: Color, halo: Color, hot: Float, intro: Float, dash: PathEffect? = null) {
+    val p = (8f * (1f - intro)).dp.toPx()
+    val tl = o - Offset(p, p); val sz = Size(s.width + 2 * p, s.height + 2 * p); val r = CornerRadius(10.dp.toPx())
+    val w = (2f + hot).dp.toPx()
+    drawRoundRect(halo, tl, sz, r, style = Stroke(w + 2.dp.toPx()))
+    drawRoundRect(col, tl, sz, r, style = Stroke(w, pathEffect = dash))
+}
+
+/** Gagang skala + putar. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.stageHandle(hc: Offset, col: Color, ink: Color, halo: Color, hot: Float, intro: Float) {
+    val r = (15f + 4f * hot).dp.toPx() * intro.coerceAtLeast(0f)
+    if (r < 1f) return
+    drawCircle(halo, r + 1.5.dp.toPx(), hc); drawCircle(col, r, hc)
+    val a = r * .34f; val h = r * .29f; val sw = 2.25.dp.toPx()
+    val p = hc + Offset(-a, -a); val q = hc + Offset(a, a)
+    drawLine(ink, p, q, sw, StrokeCap.Round)
+    drawLine(ink, q, q - Offset(h, 0f), sw, StrokeCap.Round); drawLine(ink, q, q - Offset(0f, h), sw, StrokeCap.Round)
+    drawLine(ink, p, p + Offset(h, 0f), sw, StrokeCap.Round); drawLine(ink, p, p + Offset(0f, h), sw, StrokeCap.Round)
 }
