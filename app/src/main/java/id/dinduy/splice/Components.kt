@@ -286,15 +286,15 @@ fun Loader(modifier: Modifier = Modifier.size(48.dp), color: Color = MaterialThe
 suspend fun withFrameNanosSafe(): Long = androidx.compose.runtime.withFrameNanos { it }
 
 @Composable
-fun Wavy(progress: () -> Float, modifier: Modifier = Modifier.fillMaxWidth().height(20.dp)) {
+fun Wavy(progress: () -> Float, modifier: Modifier = Modifier.fillMaxWidth().height(20.dp), stroke: Dp = 5.dp, amplitude: Dp = 4.dp, wavelength: Dp = 20.dp) {
     val c = MaterialTheme.colorScheme; var t by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) { val t0 = withFrameNanosSafe(); while (true) { t = ((withFrameNanosSafe() - t0) / 1e9).toFloat() } }
     Canvas(modifier) {
-        val p = progress().coerceIn(0f, 1f); val w = size.width; val cy = size.height / 2; val sw = 5.dp.toPx(); val amp = 4.dp.toPx(); val wl = 20.dp.toPx()
+        val p = progress().coerceIn(0f, 1f); val w = size.width; val cy = size.height / 2; val sw = stroke.toPx(); val amp = amplitude.toPx(); val wl = wavelength.toPx()
         val endX = (p * w - sw).coerceAtLeast(0f)
         if (p < .995f) drawLine(c.primaryContainer, Offset(min(w - sw, p * w + sw * 1.4f), cy), Offset(w - sw / 2, cy), sw, StrokeCap.Round)
         if (endX > 0f) clipRect(0f, 0f, endX, size.height) {
-            val path = Path(); val shift = (t * 40.dp.toPx()) % (wl * 2); var x = -wl * 2 + shift; path.moveTo(x, cy)
+            val path = Path(); val shift = (t * wl * 2f) % (wl * 2); var x = -wl * 2 + shift; path.moveTo(x, cy)
             while (x < endX + wl * 2) { path.quadraticBezierTo(x + wl / 2, cy - amp, x + wl, cy); path.quadraticBezierTo(x + wl * 1.5f, cy + amp, x + wl * 2, cy); x += wl * 2 }
             drawPath(path, c.primary, style = Stroke(sw, cap = StrokeCap.Round))
         }

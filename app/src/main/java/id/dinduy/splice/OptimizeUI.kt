@@ -20,6 +20,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,21 +88,6 @@ fun PreparingPill(ed: EditorState, modifier: Modifier = Modifier) {
 }
 
 /* ---------- Halaman "Optimizing media": bahasa awam + gaya Material 3 Expressive ---------- */
-
-/** Status satu file, ditulis untuk orang awam (detail teknis tetap ada di Diagnostics). */
-private fun friendlyStatus(i: ProxyStore.Info?): String {
-    if (i == null) return "Waiting in line"
-    val pct = (i.progress * 100).toInt()
-    if (i.v == ProxyStore.VSt.FAILED || i.a == ProxyStore.ASt.FAILED) return "This one couldn't be optimized. You can still play it, but playback may be less smooth."
-    if (i.msg == "Source file missing") return "This file can't be found. It may have been moved or deleted."
-    if (i.msg.startsWith("Paused")) return "Taking a short break to keep your phone cool. Back in a moment."
-    if (i.msg.startsWith("Interrupted")) return "Interrupted. Trying again…"
-    if (i.fBuilding) return "Preparing timeline thumbnails · $pct%"
-    if (i.v == ProxyStore.VSt.BUILDING || i.a == ProxyStore.ASt.BUILDING)
-        return (if (i.a == ProxyStore.ASt.BUILDING) "Preparing the audio" else "Creating a lightweight copy") + " · $pct%"
-    if (i.allDone) return "Ready to use"
-    return "Waiting in line"
-}
 
 /** Alasan teknis ("3840x2160", "HEVC", "60 fps"…) diterjemahkan jadi kata sehari-hari. */
 private fun friendlyReasons(raw: String?): String? {
@@ -148,6 +136,9 @@ fun OptimizingOverlay(ed: EditorState) {
 /**
  * The optimize screen. [importing] = (done, total) while the picked files are still being copied (new project flow),
  * null once only the lightweight-copy work is left. Progress is real: copy phase fills the first 30 %, proxies the rest.
+ *
+ * Tata letak: murni teks (tanpa kartu / bingkai), rata kiri. Satu bentuk Material 3 Expressive besar terpotong di pojok kanan atas,
+ * label kecil, judul, angka persen raksasa, lalu satu gelombang loading untuk SEMUA file sekaligus (bukan per video).
  */
 @Composable
 fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, Int>?, skipLabel: String, onSkip: () -> Unit, onCancel: () -> Unit, copyPhase: Boolean = false) {
@@ -168,104 +159,58 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
     val shown by animateFloatAsState(frac, m.spatial(), label = "frac")
     val none = remember { MutableInteractionSource() }
 
-    val spin by rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(24000, easing = LinearEasing)), label = "spin")
+    val spin by rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(32000, easing = LinearEasing)), label = "spin")
 
-    val mood = when {
-        anyFail -> "Some files had trouble"
-        importing != null -> "Copying files"
-        frac < .5f -> "Just getting started"
-        frac < .8f -> "Making progress"
-        frac < .98f -> "Almost done"
-        else -> "All set"
-    }
-    val timeLeft = when {
-        anyFail -> "You can still preview"
+    val note = when {
+        anyFail -> "Some files couldn't be optimized. You can still preview them, but playback may be less smooth."
         importing != null -> "${importing.first} of ${importing.second} files"
         eta > 0 -> etaText(eta)
         infos.isEmpty() -> "Opening the editor…"
         else -> "Estimating time…"
     }
+    val ui = remember { TextStyle(fontFamily = UiFont) }
 
-    Box(Modifier.fillMaxSize().background(c.surface).clickable(none, null) { }) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = statusTop() + 32.dp, bottom = 24.dp + navBottom()),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-        ) {
-            // ---- Hero: spinning shapes + morphing loader ----
-            Stagger(0) {
-                Box(Modifier.size(136.dp), Alignment.Center) {
-                    ShapeIcon("cookie", c.primaryContainer, Modifier.size(120.dp), rotation = spin)
-                    ShapeIcon("flower", c.tertiaryContainer, Modifier.size(46.dp).align(Alignment.TopEnd), rotation = -spin * 1.5f)
-                    ShapeIcon("sunny", c.secondaryContainer, Modifier.size(34.dp).align(Alignment.BottomStart), rotation = spin * 2f)
-                    Loader(Modifier.size(56.dp), c.onPrimaryContainer)
-                }
-            }
-            Spacer(Modifier.height(20.dp))
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.surface).clickable(none, null) { }) {
+        // ukuran tipografi mengikuti lebar layar; TETAP selama proses (tidak melompat saat angka berubah)
+        val bigSp = ((maxWidth.value - 56f) / 2.6f).coerceIn(72f, 150f)
+        val headSp = (maxWidth.value * .105f).coerceIn(34f, 46f)
+
+        // ---- bentuk besar terpotong di pojok kanan atas ----
+        Box(Modifier.align(Alignment.TopEnd).offset(x = 64.dp, y = (-56).dp)) {
+            Stagger(0) { ShapeIcon("cookie", c.primary, Modifier.size(340.dp), rotation = spin) }
+        }
+
+        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp).padding(bottom = 28.dp + navBottom())) {
+            Spacer(Modifier.weight(.62f))
             Stagger(1) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (importing != null) "IMPORTING MEDIA" else "OPTIMIZING MEDIA", color = c.primary, fontSize = 12.sp, fontWeight = FontWeight(750), letterSpacing = 1.2.sp)
+                Column {
+                    Text(if (importing != null) "Importing media" else "Optimizing media", style = ui, color = c.onSurfaceVariant, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight(500))
                     Spacer(Modifier.height(6.dp))
-                    Text(if (anyFail) "Something went wrong" else "Almost ready", fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight(850), textAlign = TextAlign.Center)
+                    Text(if (anyFail) "Something went wrong" else "Getting your media ready", style = ui, color = c.onSurface, fontSize = headSp.sp, lineHeight = (headSp * 1.14f).sp, letterSpacing = (-.4).sp, fontWeight = FontWeight(600))
                 }
             }
             Spacer(Modifier.height(18.dp))
-
-            // ---- Big progress card ----
             Stagger(2) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(c.surfaceContainerHigh).padding(horizontal = 22.dp, vertical = 20.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text((shown * 100).toInt().toString() + "%", fontSize = 52.sp, lineHeight = 52.sp, fontWeight = FontWeight(800), letterSpacing = (-1.5).sp, color = c.primary)
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(mood, fontSize = 15.sp, fontWeight = FontWeight(700), textAlign = TextAlign.End)
-                            Text(timeLeft, color = c.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.End)
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Wavy({ shown })
+                Row {
+                    Text(
+                        (shown * 100).toInt().toString(), Modifier.alignByBaseline(), style = ui, color = c.onSurface,
+                        fontSize = bigSp.sp, lineHeight = (bigSp * 1.05f).sp, letterSpacing = (-bigSp * .02f).sp, fontWeight = FontWeight(600),
+                        softWrap = false, maxLines = 1,
+                    )
+                    Text("%", Modifier.alignByBaseline().padding(start = 4.dp), style = ui, color = c.onSurface, fontSize = (bigSp * .45f).sp, fontWeight = FontWeight(600), softWrap = false, maxLines = 1)
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            Stagger(3) { Text(note, style = ui, color = if (anyFail) c.error else c.onSurfaceVariant, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight(500)) }
 
-            val shapes = listOf("cookie", "flower", "sunny", "heart")
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for ((idx, pair) in infos.withIndex()) {
-                    val (path, info) = pair
-                    Stagger(minOf(idx, 5) + 4) {
-                        val top = if (idx == 0) 28.dp else 10.dp; val bot = if (idx == infos.lastIndex) 28.dp else 10.dp
-                        val done = info?.allDone == true
-                        val failed = info != null && (info.v == ProxyStore.VSt.FAILED || info.a == ProxyStore.ASt.FAILED)
-                        val own by animateFloatAsState(if (done) 1f else (info?.progress ?: 0f).coerceIn(0f, 1f), m.spatial(), label = "own")
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bot, bot)).background(c.surfaceContainer).padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(48.dp), Alignment.Center) {
-                                ShapeIcon(shapes[idx % shapes.size], if (failed) c.errorContainer else if (done) c.primary else c.secondaryContainer, Modifier.size(48.dp), rotation = if (done) 0f else spin * (if (idx % 2 == 0) 3f else -3f))
-                                if (done) Ic(Sym.Check, tint = c.onPrimary, size = 22.dp)
-                                if (failed) Ic(Sym.Warning, tint = c.onErrorContainer, size = 20.dp)
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(File(path).name, fontWeight = FontWeight(700), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(friendlyStatus(info), color = if (failed) c.error else c.onSurfaceVariant, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                if (!done && !failed) {
-                                    Box(Modifier.fillMaxWidth().padding(top = 3.dp).height(6.dp).clip(RoundedCornerShape(50)).background(c.primaryContainer)) {
-                                        Box(Modifier.fillMaxWidth(own).height(6.dp).clip(RoundedCornerShape(50)).background(c.primary))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-
-            // ---- Buttons ----
-            Stagger(6) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Btn("Cancel", if (canCancel) onCancel else onSkip, Modifier.weight(1f), kind = BK.Tonal)
-                        if (anyFail && importing == null) Btn("Continue", onSkip, Modifier.weight(1f), kind = BK.Primary)
-                    }
+            Spacer(Modifier.weight(.38f))
+            // ---- satu gelombang loading untuk semua file ----
+            Stagger(4) { Wavy({ shown }, Modifier.fillMaxWidth().height(36.dp), stroke = 8.dp, amplitude = 10.dp, wavelength = 36.dp) }
+            Spacer(Modifier.height(20.dp))
+            Stagger(5) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Btn("Cancel", if (canCancel) onCancel else onSkip, Modifier.weight(1f), kind = BK.Tonal)
+                    if (anyFail && importing == null) Btn("Continue", onSkip, Modifier.weight(1f), kind = BK.Primary)
                 }
             }
         }

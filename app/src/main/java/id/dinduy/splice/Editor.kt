@@ -32,6 +32,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -4220,20 +4223,26 @@ private fun GestureReadout(ed: EditorState) {
     LaunchedEffect(ix) { if (seen[0] != ix) { seen[0] = ix; ax.animateTo(1f, tween(70)); delay(170); ax.animateTo(0f, spring(1f, 300f)) } }
     LaunchedEffect(iy) { if (seen[1] != iy) { seen[1] = iy; ay.animateTo(1f, tween(70)); delay(170); ay.animateTo(0f, spring(1f, 300f)) } }
     Box(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        // hanya memudar (alpha): judul & angka tidak pernah berubah ukuran, jadi tidak terlihat meloncat
         ReadPair("Position X", pos(vx, "x"), "Position Y", pos(vy, "y"), true, { ax.value }, { ay.value }, 0f,
-            Modifier.graphicsLayer { val a = 1f - pa; alpha = a; val z = .94f + .06f * a; scaleX = z; scaleY = z })
+            Modifier.graphicsLayer { alpha = 1f - pa })
         ReadPair("Scale", sc, "Rotation", rt, false, { 0f }, { 0f }, vr.toFloat(),
-            Modifier.graphicsLayer { alpha = pa; val z = .94f + .06f * pa; scaleX = z; scaleY = z })
+            Modifier.graphicsLayer { alpha = pa })
     }
 }
+
+/** Ukuran TETAP (tidak bergantung panjang nilai, tidak dianimasikan): angka & judul tidak boleh terlihat loncat. */
+private const val RD_VALUE_SP = 40f
+private const val RD_LABEL_SP = 16f
 
 @Composable
 private fun ReadPair(la: String, va: String, lb: String, vb: String, plus: Boolean, hotX: () -> Float, hotY: () -> Float, rotDeg: Float, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     Row(modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-        ReadCell(la, va, hotX, Modifier.weight(1f))
-        Canvas(Modifier.padding(horizontal = 8.dp).size(32.dp)) {
-            val w = size.width; val h = size.height; val sw = 5.dp.toPx()
+        // sel "Scale" tetap memakai animasi nilai lamanya (pop); sel lain memakai gulungan angka
+        ReadCell(la, va, hotX, Modifier.weight(1f), keepPop = la == "Scale")
+        Canvas(Modifier.padding(horizontal = 6.dp).size(40.dp)) {
+            val w = size.width; val h = size.height; val sw = 6.dp.toPx()
             if (plus) {
                 // batang vertikal = sumbu Y, horizontal = sumbu X
                 drawRect(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, hotY()), Offset(w / 2f - sw / 2f, 0f), Size(sw, h))
@@ -4242,27 +4251,62 @@ private fun ReadPair(la: String, va: String, lb: String, vb: String, plus: Boole
                 drawLine(cs.onSurface, Offset(w / 2f, 0f), Offset(w / 2f, h), sw, StrokeCap.Butt)
             }
         }
-        ReadCell(lb, vb, hotY, Modifier.weight(1f))
+        ReadCell(lb, vb, hotY, Modifier.weight(1f), keepPop = false)
+    }
+}
+
+private fun rdValueStyle() = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum")
+private val RD_INT = Regex("-?\\d+")
+private fun rdNum(s: String): Double = if (s == "Center") 0.0 else RD_INT.find(s)?.value?.toDoubleOrNull() ?: 0.0
+
+@Composable
+private fun ReadCell(label: String, value: String, hot: () -> Float, modifier: Modifier, keepPop: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val h = hot().coerceIn(0f, 1f)
+    val ink = androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, h)
+    // tidak ada skala di kolom ini: hanya warna yang menyala saat sumbunya berubah
+    Column(modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, color = ink.copy(alpha = .72f), fontSize = RD_LABEL_SP.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+        if (keepPop) {
+            val pop = remember { Animatable(1f) }
+            LaunchedEffect(value) { pop.snapTo(1.12f); pop.animateTo(1f, spring(.4f, 600f)) }
+            Text(value, Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }, color = ink, fontSize = RD_VALUE_SP.sp, lineHeight = (RD_VALUE_SP * 1.2f).sp,
+                fontWeight = FontWeight(850), style = rdValueStyle(), maxLines = 1, softWrap = false)
+        } else RollingValue(value, ink)
+    }
+}
+
+private class RdHold(var prev: String, var dir: Int = 1)
+
+private fun <T> rdRoll(dir: Int): AnimatedContentTransitionScope<T>.() -> ContentTransform = {
+    (slideInVertically(spring(.72f, 650f)) { it * dir } + fadeIn(tween(120))) togetherWith
+        (slideOutVertically(spring(.72f, 650f)) { -it * dir } + fadeOut(tween(90))) using SizeTransform(clip = true) { _, _ -> snap() }
+}
+
+/**
+ * Nilai yang berubah tampil sebagai gulungan per karakter (odometer): angka naik -> karakter baru masuk dari bawah dan yang lama keluar ke atas,
+ * angka turun -> sebaliknya. Ukuran huruf TETAP (tabular figures, slot per karakter dari kanan), yang bergerak hanya karakter yang berubah.
+ * "Center" <-> angka bergulir sebagai satu kata utuh.
+ */
+@Composable
+private fun RollingValue(value: String, color: Color) {
+    val hold = remember { RdHold(value) }
+    if (hold.prev != value) { hold.dir = if (rdNum(value) >= rdNum(hold.prev)) 1 else -1; hold.prev = value }
+    val dir = hold.dir
+    AnimatedContent(value, transitionSpec = rdRoll<String>(dir), contentKey = { it == "Center" }, label = "rd-kind") { s ->
+        if (s == "Center") RdText("Center", color)
+        else Row {
+            val n = s.length
+            for (i in 0 until n) key(n - 1 - i) {
+                AnimatedContent(s[i], transitionSpec = rdRoll<Char>(dir), label = "rd-ch") { ch -> RdText(ch.toString(), color) }
+            }
+        }
     }
 }
 
 @Composable
-private fun ReadCell(label: String, value: String, hot: () -> Float, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val pop = remember { Animatable(1f) }
-    LaunchedEffect(value) { pop.snapTo(1.12f); pop.animateTo(1f, spring(.4f, 600f)) }
-    val h = hot().coerceIn(0f, 1f)
-    val ink = androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, h)
-    Column(
-        modifier.graphicsLayer { val z = 1f + .05f * h; scaleX = z; scaleY = z }
-            .padding(horizontal = 6.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(label, color = ink.copy(alpha = .72f), fontSize = 13.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
-        Text(value, Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }, color = ink, fontSize = if (value.length > 5) 24.sp else 32.sp, lineHeight = 38.sp,
-            fontWeight = FontWeight(850), style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
-    }
-}
+private fun RdText(t: String, color: Color) =
+    Text(t, color = color, fontSize = RD_VALUE_SP.sp, lineHeight = (RD_VALUE_SP * 1.2f).sp, fontWeight = FontWeight(850), style = rdValueStyle(), maxLines = 1, softWrap = false)
 
 /** Slot samping header: lebar ikut menyusut (1-e), isi meluncur ke luar tepi (dipotong Row), memudar & mengecil sedikit. */
 @Composable

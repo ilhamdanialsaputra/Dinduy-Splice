@@ -1,3 +1,20 @@
+# Layar Optimizing media ala tipografi + panel angka gestur lebih besar
+
+Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. Diubah: `OptimizeUI.kt`, `Components.kt`, `Editor.kt`.
+
+## Optimizing media
+- `OptimizingPage` ditulis ulang: murni teks rata kiri, tanpa kartu / bingkai. Bentuk Material 3 Expressive (cookie, berputar pelan) besar terpotong di pojok kanan atas, label kecil, judul "Getting your media ready", angka persen raksasa (digit besar, tanda % lebih kecil, ukuran mengikuti lebar layar dan tetap selama proses), lalu SATU gelombang loading untuk semua file.
+- Daftar progres per file / per video dibuang; progres tunggal tetap dihitung dari semua file (copy 30 % + proxy 70 %). Baris kecil di bawah persen: sisa waktu / jumlah file, atau pesan bila ada file gagal. Tombol Cancel / Continue tetap ada di bawah gelombang.
+- `Wavy` punya parameter baru `stroke`, `amplitude`, `wavelength` (bawaan sama dengan sebelumnya, jadi panel Export tidak berubah).
+
+## Panel angka gestur (Position X / Y, Scale, Rotation)
+- Judul 13 -> 16 sp, angka 32 / 24 -> 40 sp. Ukuran SATU untuk semua nilai (dulu mengecil ke 24 sp bila teks > 5 karakter, itu yang terlihat loncat).
+- Dibuang: skala saat nilai berubah (pop), skala sel saat sumbu menyala, dan skala .94 -> 1 saat pergantian pasangan. Pergantian pasangan sekarang hanya alpha; sumbu aktif hanya berganti warna.
+- Angka yang berubah bergulir per karakter (odometer, `RollingValue`): naik = masuk dari bawah, turun = dari atas, pegas cepat. "Center" <-> angka bergulir sebagai satu kata.
+- Sel **Scale** dipertahankan: tetap memakai animasi pop nilainya yang lama (hanya ikut membesar ukurannya).
+
+---
+
 # Paste jadi satu tombol bercabang; sheet atribut dirapikan; "values only" dibuang
 
 Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. Diubah: `ClipboardUI.kt` (ditulis ulang), `Flash.kt` (ditulis ulang), `Editor.kt`, `Clipboard.kt`, `Rail.kt`.
