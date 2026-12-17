@@ -4239,11 +4239,9 @@ private fun ReadCell(label: String, value: String, hot: () -> Float, modifier: M
     val pop = remember { Animatable(1f) }
     LaunchedEffect(value) { pop.snapTo(1.12f); pop.animateTo(1f, spring(.4f, 600f)) }
     val h = hot().coerceIn(0f, 1f)
-    val ink = androidx.compose.ui.graphics.lerp(cs.onSurface, cs.onPrimaryContainer, h)
+    val ink = androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, h)
     Column(
         modifier.graphicsLayer { val z = 1f + .05f * h; scaleX = z; scaleY = z }
-            .clip(RoundedCornerShape((32f - 14f * h).dp))
-            .background(androidx.compose.ui.graphics.lerp(cs.surfaceContainerHigh, cs.primaryContainer, h))
             .padding(horizontal = 6.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
