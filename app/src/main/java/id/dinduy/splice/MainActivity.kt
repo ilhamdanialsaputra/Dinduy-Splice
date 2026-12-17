@@ -167,7 +167,8 @@ private fun Root() {
                                     val ts = ed.project.ts; val stored = app.projects.firstOrNull { it.id == e.project.id }?.ts
                                     if (stored == null || stored < ts) { ed.flush(); app.noteEdited(ed.project) }
                                 }
-                            })
+                            },
+                            corner = { MorphHub.cards[e.project.id]?.let { ci -> if (ci.kind == CardKind.Pager) 0f else ci.thumbR() } })
                     }, onHandoff = { reset ->
                         pages.removeAll { it is Page.New }; MorphHub.nm = null; if (reset) scope.launch { MorphHub.reset() }
                     }, onGone = {
@@ -231,7 +232,12 @@ class RubberShape(val rc: Rect, val tl: Float, val tr: Float, val br: Float, val
 private fun cornerR(fr: Float, q: Float): Float =
     if (q <= 0f) fr * (1f - q * 1.6f) else { val x = (q / .85f).coerceIn(0f, 1f); fr * (1f - x * x * (3f - 2f * x)) }
 
-class ThumbSpec(val project: () -> Project, val frames: FrameProvider, val shared: Rect?, val card: () -> Rect?, val to: () -> Rect?, val live: () -> Boolean = { true }, val sync: suspend () -> Unit = {})
+/** Lama peleburan (ms) gambar kartu di atas stage editor saat menutup; wadah baru bergerak sesudahnya. Kecilkan kalau menutup terasa menunggu. */
+private const val CLOSE_DISSOLVE_MS = 56
+
+class ThumbSpec(val project: () -> Project, val frames: FrameProvider, val shared: Rect?, val card: () -> Rect?, val to: () -> Rect?, val live: () -> Boolean = { true }, val sync: suspend () -> Unit = {},
+    /** radius sudut (px layar) gambar preview di kartu yang SEBENARNYA terlihat; null = kartu tak dikenal, 0 = siku (di-letterbox / cover) */
+    val corner: () -> Float? = { null })
 
 /**
  * Gambar terbang antara kartu dan stage editor.
@@ -247,7 +253,7 @@ private fun FlyPreview(page: Page, thumb: ThumbSpec, morph: () -> Boolean, local
     val rb = MorphHub.rubber
     val painter = remember { Painter() }
     val lastFrom = remember { arrayOfNulls<Rect>(1) }; val openFrom = remember { arrayOfNulls<Rect>(1) }
-    val dim = remember { intArrayOf(0, 0) }; val out = remember { FloatArray(3) }
+    val dim = remember { intArrayOf(0, 0) }; val out = remember { FloatArray(3) }; val lastR = remember { floatArrayOf(0f) }
     val q: () -> Float = { (if (morph()) rb.main.value else local()).coerceIn(0f, 1f) }
     val alphaNow: () -> Float = { if (morph()) MorphHub.thumbA else 1f - sstep(.98f, .998f, q()) }
     // lapisan hanya "hidup" selagi terlihat: saat tak terlihat tidak ada yang digambar dan perubahan proyek di editor tidak memicu apa pun di sini
@@ -279,7 +285,14 @@ private fun FlyPreview(page: Page, thumb: ThumbSpec, morph: () -> Boolean, local
             if (q0.isNaN() || !show.value || size.width < 2f || !geo()) alpha = 0f
             else {
                 val k = (out[2] - out[0]) / size.width
-                if (k <= 0f) alpha = 0f else { translationX = out[0]; translationY = out[1]; scaleX = k; scaleY = k }
+                if (k <= 0f) alpha = 0f else {
+                    translationX = out[0]; translationY = out[1]; scaleX = k; scaleY = k
+                    // sudut gambar ikut sudut well kartu (membundar di kartu, meluruh jadi siku di editor). Tanpa ini sudut bawah gambar kartu grid / list siku selagi mendarat,
+                    // lalu mendadak membundar saat kartu asli tampil. Radius dalam px layar dibagi skala lapisan; null (kartu hilang) = pakai nilai terakhir.
+                    val fr0 = thumb.corner()?.also { lastR[0] = it } ?: lastR[0]
+                    val rr = if (fr0 > .5f) cornerR(fr0, q0) else 0f
+                    if (rr > .5f) { clip = true; shape = RoundedCornerShape(rr / k) }
+                }
             }
         }) {
             Canvas(Modifier.fillMaxSize()) {
@@ -397,8 +410,13 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
             }
             kotlinx.coroutines.coroutineScope {
                 // preview kartu cross-fade MASUK di atas stage yang masih penuh (bukan tiba-tiba opak): isi stage (frame terkini) dan thumbnail kartu bisa beda, pergantian instan itulah yang berkedip
-                launch { animate(MorphHub.thumbA, 1f, animationSpec = tween(80, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> MorphHub.thumbA = v } }
-                launch { rb.run(0f, liveO() ?: src ?: Rect(0f, 0f, 1f, 1f), s.width.toFloat(), s.height.toFloat(), isList) }
+                // Editor masih penuh (utuh di tempatnya): lebur gambar kartu masuk DI TEMPAT dulu (rect preview terbang = rect stage persis), baru wadah mulai menciut.
+                // Dulu peleburan 80 ms berjalan bersamaan dengan pegas menutup yang kencang (~65% jarak tempuh dalam 80 ms): stage editor nyaris diam sementara gambar kartu
+                // sudah menciut di atasnya -> tampak seperti preview editor ketimpa thumbnail yang tidak sinkron.
+                if (MorphHub.thumbA < .999f && rb.main.value > .97f) {
+                    animate(MorphHub.thumbA, 1f, animationSpec = tween(CLOSE_DISSOLVE_MS, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> MorphHub.thumbA = v }
+                } else launch { animate(MorphHub.thumbA, 1f, animationSpec = tween(80, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> MorphHub.thumbA = v } }
+                rb.run(0f, liveO() ?: src ?: Rect(0f, 0f, 1f, 1f), s.width.toFloat(), s.height.toFloat(), isList)
             }
             MorphHub.thumbA = 1f
             // mendarat: kartu asli tampil dulu di bawah wadah (identik), tunggu 2 frame, baru lepas halaman (pelepasan editor yang berat tidak lagi terlihat sebagai kedip; gerak sudah selesai, jadi hitch ini tak terlihat)

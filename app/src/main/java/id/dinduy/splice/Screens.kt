@@ -873,11 +873,14 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
         val cx = cb.center.x; val cy = cb.center.y
         return Rect(cx + (b.left - cx) * k, cy + (b.top - cy) * k, cx + (b.right - cx) * k, cy + (b.bottom - cy) * k)
     }
-    val wellDp = when (kind) { CardKind.Hero -> 26f; CardKind.Pager -> 28f; else -> 22f }
+    val wellDp = when (kind) { CardKind.Hero -> 26f; CardKind.Pager -> 28f; CardKind.Row -> 24f; else -> 22f }
     val wellColor = c.surfaceContainerHigh
     // info terkini untuk morph balik (mis. project baru yang ditutup dari editor)
     val info = remember { CardInfo() }
-    info.color = { bg }; info.radius = { (if (selected) 22f else rest) * dn }; info.list = kind == CardKind.Row
+    // wadah morph kartu carousel (cover) diisi warna PERMUKAAN halaman, bukan warna kanvas proyek (sering hitam): sisi wadah yang sekejap lebih lebar dari preview terbang
+    // (tiap sisi punya pegas sendiri) dulu tampak sebagai garis / latar hitam di mode terang. Gambar cover memenuhi kartu, jadi warna ini tidak pernah terlihat di keadaan diam.
+    val fillC = if (cover) c.surface else bg
+    info.color = { fillC }; info.radius = { (if (selected) 22f else rest) * dn }; info.list = kind == CardKind.Row
     info.bounds = { cardB() }; info.kind = kind
     info.thumbR = {
         val w = unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()); val t = unp(thumbRect(thumbH[0], p, 0f, cover))
@@ -928,7 +931,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
                 fun go() {
                     // semua rect diambil dalam keadaan TANPA skala tekan: wadah mulai persis dari ukuran kartu diam, bukan kartu yang mengecil 3%
                     MorphHub.rect = info.well() ?: unp(thumbRect(thumbH[0], p, 0f, cover))
-                    MorphHub.color = bg; MorphHub.radius = rest * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
+                    MorphHub.color = fillC; MorphHub.radius = rest * dn; MorphHub.ghost = info.ghost; MorphHub.list = kind == CardKind.Row
                     MorphHub.badge = info.badge; MorphHub.badgeRect = info.badgeRect()
                     MorphHub.liveFrame = motion?.frame?.value?.let { runCatching { it.copy(it.config ?: Bitmap.Config.RGB_565, false) }.getOrNull() }   // salinan: bitmap pemutar dipakai ulang (inBitmap)
                     onClick(cardB())

@@ -1,3 +1,11 @@
+# Perbaikan transisi buka / tutup editor (carousel, Other projects, preview editor)
+
+Belum dikompilasi (tidak ada toolchain Android di sini; hanya dibaca ulang): kirim log `e:` bila build gagal. File: `Screens.kt`, `MainActivity.kt`.
+
+- **Garis / latar hitam di sisi kiri-kanan preview (carousel Continue, mode terang)**: wadah morph kartu carousel diisi warna kanvas proyek (hitam), padahal tiap sisi wadah punya pegas sendiri dan sekejap lebih lebar dari preview terbang, jadi isiannya sempat terlihat. Sekarang kartu cover mengisi wadah dengan warna permukaan halaman (`fillC` di `ProjectCard`); gambar cover tetap memenuhi kartu, jadi keadaan diam tidak berubah.
+- **Sudut thumbnail "Other projects" siku sekejap saat mendarat**: preview terbang hanya dipotong sudut wadah (kartu utuh), bukan sudut well-nya, jadi sudut bawah gambar siku lalu membundar saat kartu asli tampil. `FlyPreview` kini memotong gambarnya dengan radius well kartu (`ThumbSpec.corner` -> `CardInfo.thumbR`), meluruh jadi siku saat membesar ke editor (memakai `cornerR` yang sama dengan wadah). Carousel (cover) tidak dipotong tambahan. Radius well kartu list dikoreksi 22 -> 24 dp.
+- **Preview editor tampak ketimpa thumbnail saat menciut**: peleburan gambar kartu (80 ms) berjalan bersamaan dengan pegas menutup yang kencang, sehingga stage editor hampir diam sementara gambar kartu sudah menciut di atasnya. Sekarang peleburan berjalan DI TEMPAT lebih dulu (rect preview terbang = rect stage), baru wadah menciut. Lama peleburan: `CLOSE_DISSOLVE_MS` (56 ms) di `MainActivity.kt`; kecilkan kalau menutup terasa menunggu.
+
 # Undo / redo sheet anak (akar masalah), seleksi Warp, transisi sheet titik, zoom edit titik
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`, `CurveTemplates.kt`, `PointEdit.kt`, `PointZoom.kt`, `EnginePreview.kt`, `GlCompositor.kt`, `FxUI.kt`, `Inspector.kt`, `EffectsUI.kt`.
