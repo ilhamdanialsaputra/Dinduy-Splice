@@ -939,13 +939,14 @@ class EditorState(val app: AppState, first: Project) {
     }
     /* ---------- copy / paste klip, paste atribut (Clipboard.kt) ---------- */
     val canPaste: Boolean get() = Pasteboard.clips.isNotEmpty()
-    /** klip pertama di clipboard = sumber atribut (Effects / Transform / Keyframes) */
-    val attrSource: Clip? get() = Pasteboard.clips.firstOrNull()?.clip
+    /** klip sumber atribut = yang dipilih user di clipboard (bila yang disalin lebih dari satu), kalau tidak klip pertama */
+    val attrSource: Clip? get() = Pasteboard.clips.getOrNull(Pasteboard.src)?.clip
     /** Salin klip terpilih (satu atau banyak, group ikut isinya). Klip terkunci pun boleh disalin. */
     fun copySel() {
         val items = captureClips(project, selIds.filter { exists(it) }, tc, scope); if (items.isEmpty()) return
-        Pasteboard.clips = items; hap.confirm()
-        Toasts.show(if (items.size == 1) "Copied" else "Copied ${items.size} clips")
+        Pasteboard.clips = items; Pasteboard.src = 0; Pasteboard.attrPick = emptySet(); Pasteboard.anim = true
+        hap.confirm()
+        Flash.show(Sym.ContentCopy, if (items.size == 1) "Copied" else "Copied ${items.size} clips")
     }
     /**
      * Tempel di playhead. Ada klip terpilih = masuk ke barisnya (tidak muat = baris baru tepat di depannya); tanpa seleksi = baris depan pertama yang muat.
@@ -959,27 +960,32 @@ class EditorState(val app: AppState, first: Project) {
         val prefer = selIds.firstNotNullOfOrNull { id -> rows.indexOfFirst { r -> r.clips.any { it.id == id } }.takeIf { it >= 0 } }
         val r = insertClips(project, items, tc, scope, prefer) ?: return
         project = r.project; commit(); selectIds(r.ids); hap.confirm(); revealObjects(r.ids)
+        Flash.show(Sym.ContentPaste, if (r.ids.size == 1) "Pasted" else "Pasted ${r.ids.size} clips")
     }
-    /** Tempel satu kategori atribut dari klip di clipboard ke semua klip terpilih (satu langkah undo). true bila ada yang berubah. */
-    fun pasteAttr(kind: String): Boolean {
-        val src = Pasteboard.clips.firstOrNull() ?: return false
-        val ids = selIds.filter { exists(it) }; if (ids.isEmpty()) return false
-        val free = ids.filter { !project.isLockedId(it) }
+    /**
+     * Tempel atribut [ids] dari klip sumber yang dipilih di clipboard ke semua klip terpilih (SATU langkah undo). [anim] true = keyframe ikut
+     * (atribut jadi sama dengan sumber), false = hanya nilainya. true bila ada yang berubah.
+     */
+    fun pasteAttrSel(ids: Set<String>, anim: Boolean): Boolean {
+        val item = Pasteboard.clips.getOrNull(Pasteboard.src) ?: return false
+        if (ids.isEmpty()) { Toasts.show("Pick something to paste"); hap.tick(); return false }
+        val targets = selIds.filter { exists(it) }; if (targets.isEmpty()) return false
+        val free = targets.filter { !project.isLockedId(it) }
         if (free.isEmpty()) { lockedToast(); return false }
-        var p = project; var done = 0; var blocked = 0; var skipped = 0
+        var p = project; var clips = 0; var blocked = 0; var dropped = 0; val used = LinkedHashSet<String>()
         for (id in free) {
             val c = p.find(id)?.c ?: continue
-            val out: Clip? = when (kind) {
-                ATTR_EFFECTS -> pasteEffects(c, src.clip)
-                ATTR_TRANSFORM -> if (transformBlocked(c, tc)) { blocked++; null } else pasteTransform(c, src.clip, src.tl, tc)
-                else -> pasteKeyframes(c, src.clip)?.let { skipped += it.skipped; it.clip }
-            }
-            if (out != null) { p = p.mapClip(id) { out }; done++ }
+            val r = pasteAttrs(c, item.clip, item.tl, tc, ids, anim) ?: continue
+            if (r.blocked.isNotEmpty()) blocked++
+            if (r.done.isEmpty()) continue
+            p = p.mapClip(id) { r.clip }; clips++; used += r.done; dropped += r.skipped
         }
-        if (done == 0) { Toasts.show(if (blocked > 0) "Move the playhead inside this clip" else "Nothing to paste here"); hap.tick(); return false }
+        if (clips == 0) { Toasts.show(if (blocked > 0) "Move the playhead inside this clip" else "Nothing here can take that"); hap.tick(); return false }
         project = p; commit(); hap.confirm()
-        val what = when (kind) { ATTR_EFFECTS -> "Effects"; ATTR_TRANSFORM -> "Transform"; else -> "Keyframes" }
-        Toasts.show(what + " pasted" + (if (free.size > 1) " on $done clips" else "") + (if (skipped > 0) " · $skipped past the end skipped" else ""))
+        val what = if (used.size == 1) attrTitle(used.first()) else "${used.size} attributes"
+        Flash.show(Sym.Tune, "Pasted $what" + (if (free.size > 1) " on $clips clips" else ""))
+        if (dropped > 0) Toasts.show(if (dropped == 1) "1 keyframe past the end was skipped" else "$dropped keyframes past the end were skipped")
+        else if (blocked > 0) Toasts.show("Some values need the playhead inside the clip")
         return true
     }
 
@@ -993,7 +999,7 @@ class EditorState(val app: AppState, first: Project) {
         if (playing) pause()
         kfModeId = id; kfSel = keyNear(c, tc - c.start)?.let { listOf(it) } ?: emptyList(); hap.heavy()
     }
-    fun exitKeys() { kfModeId = null; kfSel = emptyList() }
+    fun exitKeys() { kfModeId = null; kfSel = emptyList(); hap.click() }
     /** ketuk titik: tambah / kurangi dari pilihan */
     fun toggleKey(t: Double) {
         if (!keysActive) return
@@ -1010,22 +1016,40 @@ class EditorState(val app: AppState, first: Project) {
         val ts = kfSel.ifEmpty { listOfNotNull(keyNear(c, tc - c.start)) }
         val kc = captureKeys(c, ts)
         if (kc == null) { Toasts.show("Tap keyframes to select them first"); hap.tick(); return }
-        Pasteboard.keys = kc; kfSel = ts; hap.confirm()
-        Toasts.show(if (kc.count == 1) "Copied 1 keyframe" else "Copied ${kc.count} keyframes")
+        Pasteboard.keys = kc; Pasteboard.keyPick = null; kfSel = ts; hap.confirm()
+        Flash.show(Sym.ContentCopy, if (kc.count == 1) "Copied 1 keyframe" else "Copied ${kc.count} keyframes")
     }
-    /** Tempel di playhead (key pertama tepat di playhead, jarak antar key terjaga). Hasilnya terpilih supaya bisa langsung digeser. */
+    /**
+     * Tempel titik key di playhead (key pertama tepat di playhead, jarak antar key terjaga). Salinan yang memuat lebih dari satu atribut
+     * (mis. Position + Opacity) membuka sheet pilihan: user menentukan atribut mana yang ikut. Hasilnya terpilih supaya bisa langsung digeser.
+     */
     fun pasteKeySel() {
-        val id = kfModeId ?: return; val c = clipOf(id) ?: return
         val kc = Pasteboard.keys
         if (kc == null) { Toasts.show("Copy keyframes first"); hap.tick(); return }
-        if (project.isLockedId(id)) { lockedToast(); return }
+        if (!keyPasteReady()) return
+        if (kc.groups.size > 1) { openKeyPaste(this); return }
+        pasteKeysOnly(null)
+    }
+    /** Syarat tempel titik key terpenuhi? (klip ada, tidak terkunci, playhead di dalam klip). Bila tidak, user diberi tahu. */
+    private fun keyPasteReady(): Boolean {
+        val id = kfModeId ?: return false; val c = clipOf(id) ?: return false
+        if (project.isLockedId(id)) { lockedToast(); return false }
         val tl = tc - c.start
-        if (tl < -.001 || tl > c.dur + .001) { Toasts.show("Move the playhead inside this clip"); hap.tick(); return }
+        if (tl < -.001 || tl > c.dur + .001) { Toasts.show("Move the playhead inside this clip"); hap.tick(); return false }
+        return true
+    }
+    /** Tempel titik key yang tersalin; [only] != null = hanya atribut itu. true bila ada yang masuk. */
+    fun pasteKeysOnly(only: Set<String>?): Boolean {
+        val id = kfModeId ?: return false; val c = clipOf(id) ?: return false
+        val kc = Pasteboard.keys ?: return false
+        if (!keyPasteReady()) return false
         if (playing) pause()
-        val r = insertKeys(c, kc, tl)
-        if (r == null) { Toasts.show("These keyframes don't fit this clip"); hap.tick(); return }
+        val r = insertKeys(c, kc, tc - c.start, only)
+        if (r == null) { Toasts.show("These keyframes don't fit this clip"); hap.tick(); return false }
         project = project.mapClip(id) { r.clip }; commit(); kfSel = r.times; hap.confirm()
-        Toasts.show((if (r.times.size == 1) "Pasted 1 keyframe" else "Pasted ${r.times.size} keyframes") + (if (r.skipped > 0) " · ${r.skipped} past the end skipped" else ""))
+        Flash.show(Sym.ContentPaste, if (r.times.size == 1) "Pasted 1 keyframe" else "Pasted ${r.times.size} keyframes")
+        if (r.skipped > 0) Toasts.show(if (r.skipped == 1) "1 keyframe past the end was skipped" else "${r.skipped} keyframes past the end were skipped")
+        return true
     }
     /** titik yang ikut bergeser saat satu titik ditahan: bila titik itu terpilih di mode Keys, semua titik terpilih ikut (yang ditahan di depan) */
     fun kfDragSet(id: String, t: Double): List<Double> =

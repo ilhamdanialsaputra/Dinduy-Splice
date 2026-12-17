@@ -1,3 +1,27 @@
+# Paste atribut ditata ulang: atribut per properti, sheet lega, pilih klip sumber, umpan balik besar
+
+Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. File baru: `Flash.kt`. Diubah: `Clipboard.kt`, `ClipboardUI.kt`, `Editor.kt`, `Rail.kt`, `MainActivity.kt`, `ClipboardTest.kt`.
+
+## Logika: atribut membawa nilai + keyframe-nya
+- **Tiga kategori lama (Effects / Transform / Keyframes) dibongkar.** "Keyframes" menimpa Transform (ikut menempel key posisi, skala, dst.), sedangkan "Transform" hanya menempel NILAI satu waktu (animasi kanan ke kiri jadi "kanan saja"). Sekarang satu properti hanya milik satu atribut dan atribut itu membawa nilai DAN animasinya.
+- **15 atribut**: Transform (Position, Size, Rotation, Skew, Opacity, Anchor point), Look (Effects, Blend mode, Mask, Color key, Warp, Crop), Content (Text style, Shape style, Audio). Mask / Color key / Warp dulu ikut Effects; Blend dulu ikut Effects juga.
+- **Chip "Keyframes / Values only"** (hanya tampil bila sumber beranimasi atau tujuan beranimasi): Keyframes = atribut jadi SAMA dengan sumber (keyframe ikut, menggantikan keyframe atribut itu di tujuan; sumber diam = tujuan ikut diam). Values only = nilai saat disalin lewat jalur ubah-nilai biasa (`setPropAt`: klip beranimasi mendapat auto-keyframe di playhead; ditolak bila playhead di luar klip).
+- Text style tidak menimpa isi teks; Shape style hanya fill / stroke (titik vektor dan jenis bentuk tidak ikut); Audio hanya untuk klip bersuara.
+- **Salin lebih dari satu klip**: sheet induk memilih KLIP SUMBER, ketuk satu membuka sheet anak daftar atribut (Back kembali ke pilihan sumber). Satu klip: langsung daftar atribut.
+- **Paste titik keyframe**: tiap key tahu atributnya. Bila salinan memuat > 1 atribut (mis. Position + Opacity) sheet "Paste" menanyakan atribut mana yang ikut, jadi key Transform tidak lagi ikut diam-diam.
+- Label sumber jadi "From Text (isi teks)" / "Video (nama file)" (`clipLabel`), bukan sekadar "Text".
+
+## Tampilan
+- Sheet Attributes: daftar datar (lingkaran centang + judul + satu baris keterangan, keterangan berwarna bila beranimasi) dengan judul kelompok kecil, tanpa kartu bertumpuk. Atribut yang tidak dimiliki sumber / tidak cocok untuk klip tujuan DISEMBUNYIKAN, bukan diredupkan. Tombol Paste besar di dasar (mati sampai ada yang dicentang), "Select all / Clear" di atas. Pilihan terakhir diingat sampai Copy baru. Sheet menutup sendiri setelah Paste (`SheetDims.ATTR` = TOOL + 100 dp, lebih tinggi dari sheet alat biasa supaya lega).
+- **Umpan balik besar** (`Flash.kt`): cakram ikon 88 dp membal di tengah layar + cincin melebar + label, memudar sendiri, tidak menangkap sentuhan. Dipakai untuk Copy / Paste klip, Paste atribut, Copy / Paste titik keyframe (toast kecil tinggal untuk pesan tambahan dan galat).
+- Getaran: Copy / Paste = `confirm`; pilih baris, Select all, chip Keyframes, pilih klip sumber, keluar mode Keys = `click`; penolakan / galat = `tick`.
+
+## Cek di perangkat
+- Salin satu klip beranimasi (posisi kanan ke kiri) lalu Attributes > Position: animasinya ikut; matikan chip: hanya nilai.
+- Salin dua klip: Attributes menampilkan pilihan sumber; Back dari daftar atribut kembali ke pilihan sumber.
+- Mode Keys: salin titik yang memuat posisi + opacity, Paste: sheet pilihan muncul; salin titik satu atribut: langsung tertempel.
+- Tinggi sheet (`SheetDims.ATTR`), ukuran Flash (88 dp, naik 96 dp dari dasar), dan bobot baris mungkin perlu disetel.
+
 # Preview terkunci selagi editor menutup
 
 Belum dikompilasi dan belum diuji di perangkat. File: `Editor.kt`, `MainActivity.kt`.

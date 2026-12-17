@@ -192,6 +192,7 @@ private fun Root() {
             }
             if (restoring) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
             ToastOverlay()
+            FlashOverlay()
             crash?.let { txt ->
                 AlertDialog(onDismissRequest = {}, title = { Text("Last crash") },
                     text = { Box(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(txt.take(6000), fontSize = 10.sp) } },

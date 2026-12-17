@@ -124,88 +124,128 @@ class ClipboardTest {
     /* ---------------- atribut ---------------- */
 
     private fun video(id: String, dur: Double = 4.0) = T.media(id, 0.0, dur, "video")
+    private fun txt(id: String, text: String, size: Double = 120.0) = Clip(id, "text", id, 0.0, 2.0, tx = TextSpec(text, size = size))
 
-    @Test fun effectsReplaceStackWithFreshIdsAndKeyframesFollow() {
+    @Test fun positionCarriesItsKeyframesTogetherWithItsValue() {
+        val src = T.shape("S", 0.0, 4.0, y = 7.0).copy(kf = mapOf("x" to listOf(Kf(0.0, 0.0), Kf(2.0, 100.0))))
+        val r = pasteAttrs(T.shape("D", 0.0, 4.0), src, 1.0, 0.0, setOf(AT_POS), true)!!
+        assertEquals(listOf(AT_POS), r.done)
+        assertEquals(listOf(0.0, 2.0), r.clip.kf["x"]!!.map { it.t })      // animasi ikut, tanpa kategori "Keyframes" terpisah
+        assertEquals(7.0, r.clip.base.y, 1e-9); assertNull(r.clip.kf["y"])   // y diam di sumber: tujuan ikut diam
+    }
+
+    @Test fun staticSourceMakesAnimatedDestStaticOnThatAttribute() {
+        val src = T.shape("S", 0.0, 4.0, x = 50.0)
+        val dest = T.shape("D", 0.0, 4.0).copy(kf = mapOf("x" to listOf(Kf(0.0, 0.0), Kf(1.0, 10.0))))
+        val out = pasteAttrs(dest, src, 0.0, 0.0, setOf(AT_POS), true)!!.clip
+        assertNull(out.kf["x"]); assertEquals(50.0, out.base.x, 1e-9)
+    }
+
+    @Test fun valuesOnlyKeepsDestAnimationAndKeysAtPlayhead() {
+        val src = T.shape("S", 0.0, 4.0, x = 120.0)
+        val dest = T.shape("D", 2.0, 4.0).copy(kf = mapOf("x" to listOf(Kf(0.0, 0.0), Kf(1.0, 10.0))))
+        val out = pasteAttrs(dest, src, 0.0, 3.0, setOf(AT_POS), false)!!.clip
+        assertEquals(120.0, out.kf["x"]!!.single { Math.abs(it.t - 1.0) < 1e-6 }.v, 1e-9)
+        assertEquals(0.0, out.base.x, 1e-9)                                    // klip beranimasi: key yang berubah, bukan nilai dasar
+        val blocked = pasteAttrs(dest, src, 0.0, 20.0, setOf(AT_POS), false)!!
+        assertEquals(listOf(AT_POS), blocked.blocked); assertTrue(blocked.done.isEmpty())
+        val free = pasteAttrs(T.shape("U", 2.0, 4.0), src, 0.0, 20.0, setOf(AT_POS), false)!!   // klip tanpa key tidak pernah diblokir
+        assertEquals(listOf(AT_POS), free.done); assertEquals(120.0, free.clip.base.x, 1e-9)
+    }
+
+    @Test fun onlyTheChosenAttributeIsTouched() {
+        val src = T.shape("S", 0.0, 4.0).copy(kf = mapOf("x" to listOf(Kf(0.0, 0.0), Kf(2.0, 50.0)), "o" to listOf(Kf(0.0, 1.0), Kf(2.0, 0.0))))
+        val out = pasteAttrs(T.shape("D", 0.0, 4.0), src, 0.0, 0.0, setOf(AT_OPA), true)!!.clip
+        assertEquals(setOf("o"), out.kf.keys)
+    }
+
+    @Test fun keysPastTheEndAreSkippedAndCounted() {
+        val src = T.shape("S", 0.0, 8.0).copy(kf = mapOf("x" to listOf(Kf(0.0, 0.0), Kf(2.0, 50.0), Kf(6.0, 90.0))))
+        val r = pasteAttrs(T.shape("D", 0.0, 3.0), src, 0.0, 0.0, setOf(AT_POS), true)!!
+        assertEquals(listOf(0.0, 2.0), r.clip.kf["x"]!!.map { it.t }); assertEquals(1, r.skipped)
+    }
+
+    @Test fun effectsReplaceStackWithFreshIdsAndOnlyTheirKeyframesFollow() {
         val src = video("S").copy(
             efx = listOf(Effect("e1", EFX_BLUR, true, mapOf("rad" to 20.0))), bm = "multiply",
             kf = mapOf("e:e1:rad" to listOf(Kf(0.0, 0.0), Kf(1.0, 20.0))),
         )
         val dest = video("D").copy(efx = listOf(Effect("old", EFX_BC)), kf = mapOf("e:old:ex" to listOf(Kf(0.0, 0.0)), "x" to listOf(Kf(0.0, 5.0))))
-        val out = pasteEffects(dest, src)!!
+        val out = pasteAttrs(dest, src, 0.0, 0.0, setOf(AT_EFX), true)!!.clip
         val nid = out.efx.single().id
         assertNotEquals("e1", nid); assertEquals(EFX_BLUR, out.efx.single().type)
-        assertEquals(setOf("x", "e:$nid:rad"), out.kf.keys)    // key efek lama hilang, key efek baru ikut, key lain utuh
-        assertEquals("multiply", out.bm)
-        assertEquals(1, src.efx.size); assertEquals("e1", src.efx[0].id)   // sumber tidak berubah
+        assertEquals(setOf("x", "e:$nid:rad"), out.kf.keys)     // key efek lama hilang, key efek baru ikut, key lain utuh
+        assertEquals("normal", out.bm)                          // Blend atribut sendiri: tidak ikut
+        assertEquals("e1", src.efx[0].id)                       // sumber tidak berubah
     }
 
-    @Test fun effectsCopyMaskOnlyBetweenPictureClips() {
-        val mask = FxSpec(mk = MaskSpec(kind = "rect"))
-        val src = video("S").copy(fx = mask, efx = listOf(Effect("e1", EFX_BLUR)))
-        assertEquals(mask, pasteEffects(video("D"), src)!!.fx)
-        val txt = Clip("T", "text", "T", 0.0, 2.0, tx = TextSpec("hi"))
-        val out = pasteEffects(txt, src)!!
-        assertNull(out.fx); assertEquals(1, out.efx.size)       // teks tidak bisa punya mask: hanya tumpukan efek
-        assertNull(pasteEffects(T.media("AU", 0.0, 2.0, "audio"), src))
-        assertNull(pasteEffects(video("D"), T.media("AU", 0.0, 2.0, "audio")))
+    @Test fun blendIsItsOwnAttribute() {
+        val src = video("S").copy(bm = "multiply", efx = listOf(Effect("e1", EFX_BLUR)))
+        val out = pasteAttrs(video("D"), src, 0.0, 0.0, setOf(AT_BLEND), true)!!.clip
+        assertEquals("multiply", out.bm); assertTrue(out.efx.isEmpty())
     }
 
-    @Test fun effectNamesListWhatWillBePasted() {
-        assertTrue(effectNames(video("S")).isEmpty())
-        val c = video("S").copy(efx = listOf(Effect("a", EFX_BLUR), Effect("b", EFX_BLUR)), bm = "screen", fx = FxSpec(ky = KeySpec(mode = "luma")))
-        assertEquals(listOf("Blur", "Key", "Blend"), effectNames(c))
-        assertTrue(effectNames(T.media("AU", 0.0, 2.0, "audio").copy(bm = "screen")).isEmpty())
+    @Test fun maskKeyAndWarpAreIndependent() {
+        val src = video("S").copy(fx = FxSpec(mk = MaskSpec(kind = "rect"), ky = KeySpec(mode = "luma")))
+        val dest = video("D").copy(fx = FxSpec(ky = KeySpec(mode = "chroma")))
+        val m = pasteAttrs(dest, src, 0.0, 0.0, setOf(AT_MASK), true)!!.clip
+        assertEquals("rect", m.fx!!.mk.kind); assertEquals("chroma", m.fx!!.ky.mode)     // key tujuan tidak tersentuh
+        val k = pasteAttrs(dest, src, 0.0, 0.0, setOf(AT_KEY), true)!!.clip
+        assertEquals("luma", k.fx!!.ky.mode); assertEquals("none", k.fx!!.mk.kind)
+        assertNull(pasteAttrs(T.shape("X", 0.0, 1.0), src, 0.0, 0.0, setOf(AT_MASK), true))   // shape tidak bisa punya mask
     }
 
-    @Test fun transformCopiesPoseValuesAndAnchor() {
-        val src = T.shape("S", 0.0, 4.0).copy(base = Base(x = 120.0, y = -40.0, s = 2.0, r = 30.0, o = .5), ax = 10.0, ay = 5.0)
-        val out = pasteTransform(T.shape("D", 2.0, 4.0), src, 1.0, 3.0)!!
-        assertEquals(120.0, out.base.x, 1e-9); assertEquals(-40.0, out.base.y, 1e-9); assertEquals(2.0, out.base.s, 1e-9)
-        assertEquals(30.0, out.base.r, 1e-9); assertEquals(.5, out.base.o, 1e-9)
-        assertEquals(10.0, out.ax, 1e-9); assertEquals(5.0, out.ay, 1e-9)
-        assertTrue(out.kf.isEmpty())                            // dest belum beranimasi: tidak ada key baru
+    @Test fun textStyleKeepsTheDestText() {
+        val out = pasteAttrs(txt("D", "world", 10.0), txt("S", "hello", 50.0), 0.0, 0.0, setOf(AT_TEXT), true)!!.clip
+        assertEquals("world", out.tx!!.text); assertEquals(50.0, out.tx!!.size, 1e-9)
     }
 
-    @Test fun transformTakesSourceValueAtCopyTimeWhenSourceIsAnimated() {
-        val src = T.shape("S", 0.0, 4.0).copy(kf = mapOf("x" to listOf(Kf(0.0, 0.0), Kf(2.0, 100.0))))
-        val out = pasteTransform(T.shape("D", 0.0, 4.0), src, 1.0, 0.0)!!
-        assertEquals(evalProp(src, "x", 1.0), out.base.x, 1e-9)
+    @Test fun shapeStyleCopiesPaintNotGeometry() {
+        val src = T.shape("S", 0.0, 2.0).let { it.copy(sh = it.sh!!.copy(fill = 0x112233)) }
+        val out = pasteAttrs(T.shape("D", 0.0, 2.0), src, 0.0, 0.0, setOf(AT_SHAPE), true)!!.clip
+        assertEquals(0x112233, out.sh!!.ext!!.fills.single().color)
+        assertEquals("circle", out.sh!!.shape)
     }
 
-    @Test fun transformOnAnimatedDestKeysAtPlayheadAndIsBlockedOutside() {
-        val src = T.shape("S", 0.0, 4.0).copy(base = Base(x = 120.0))
-        val dest = T.shape("D", 2.0, 4.0).copy(kf = mapOf("x" to listOf(Kf(0.0, 0.0), Kf(1.0, 10.0))))
-        assertFalse(transformBlocked(dest, 3.0)); assertTrue(transformBlocked(dest, 20.0))
-        val out = pasteTransform(dest, src, 0.0, 3.0)!!
-        assertEquals(120.0, out.kf["x"]!!.single { Math.abs(it.t - 1.0) < 1e-6 }.v, 1e-9)
-        assertEquals(0.0, out.base.x, 1e-9)                     // klip beranimasi: nilai dasar tidak berubah, key yang berubah
-        assertFalse(transformBlocked(T.shape("U", 2.0, 4.0), 20.0))   // klip tanpa key tidak pernah diblokir
+    @Test fun audioAttributeNeedsSoundOnBothSides() {
+        val src = video("S").copy(au = AudioSpec(vol = .5, mute = true))
+        val out = pasteAttrs(video("D"), src, 0.0, 0.0, setOf(AT_AUDIO), true)!!.clip
+        assertEquals(.5, out.au.vol, 1e-9); assertTrue(out.au.mute)
+        assertNull(pasteAttrs(T.shape("X", 0.0, 1.0), src, 0.0, 0.0, setOf(AT_AUDIO), true))
+        assertTrue(attrFits(T.media("AU", 0.0, 2.0, "audio"), AT_AUDIO)); assertFalse(attrFits(T.media("AU", 0.0, 2.0, "audio"), AT_POS))
     }
 
-    @Test fun transformNeedsPictureClips() {
-        val au = T.media("AU", 0.0, 2.0, "audio")
-        assertNull(pasteTransform(au, T.shape("S", 0.0, 1.0), 0.0, 0.0))
-        assertNull(pasteTransform(T.shape("S", 0.0, 1.0), au, 0.0, 0.0))
+    @Test fun rowsShowOnlyWhatTheSourceHas() {
+        assertEquals(listOf(AT_POS, AT_SIZE, AT_ROT, AT_SKEW, AT_OPA, AT_ANCHOR, AT_CROP, AT_AUDIO), attrRows(video("S")).map { it.def.id })
+        assertEquals(listOf(AT_POS, AT_SIZE, AT_ROT, AT_SKEW, AT_OPA, AT_ANCHOR, AT_TEXT), attrRows(txt("T", "hi")).map { it.def.id })
+        assertEquals(listOf(AT_AUDIO), attrRows(T.media("AU", 0.0, 2.0, "audio")).map { it.def.id })
+        val withFx = video("S").copy(efx = listOf(Effect("a", EFX_BLUR)), bm = "screen", fx = FxSpec(ky = KeySpec(mode = "luma")))
+        val ids = attrRows(withFx).map { it.def.id }
+        assertTrue(AT_EFX in ids && AT_BLEND in ids && AT_KEY in ids && AT_MASK !in ids && AT_WARP !in ids)
     }
 
-    @Test fun keyframesReplaceSameTracksAndSkipPastTheEnd() {
-        val src = T.shape("S", 0.0, 8.0).copy(kf = mapOf(
-            "x" to listOf(Kf(0.0, 0.0), Kf(2.0, 50.0), Kf(6.0, 90.0)),
-            "e:zz:rad" to listOf(Kf(0.0, 1.0)),
-        ))
-        val dest = T.shape("D", 0.0, 3.0).copy(kf = mapOf("y" to listOf(Kf(1.0, 7.0))))
-        assertEquals(3, keyframeCount(src))                     // 0, 2, 6 terlihat di klip 8 dtk; key efek tidak dihitung
-        val r = pasteKeyframes(dest, src)!!
-        assertEquals(listOf(0.0, 2.0), r.clip.kf["x"]!!.map { it.t })
-        assertEquals(2, r.times); assertEquals(1, r.skipped)
-        assertEquals(7.0, r.clip.kf["y"]!!.single().v, 1e-9)    // animasi dest yang tidak ada di sumber dibiarkan
-        assertFalse(r.clip.kf.keys.any { isEfxKey(it) })
-        assertNull(pasteKeyframes(dest, T.shape("N", 0.0, 3.0)))
+    @Test fun rowHintShowsAnimationOrValue() {
+        val still = attrRows(T.shape("S", 0.0, 4.0, x = 120.0, y = -40.0)).first { it.def.id == AT_POS }
+        assertEquals("X 120 · Y -40", still.hint); assertFalse(still.animated)
+        val moving = attrRows(T.shape("S", 0.0, 4.0).copy(kf = mapOf("x" to listOf(Kf(0.0, 0.0), Kf(2.0, 9.0))))).first { it.def.id == AT_POS }
+        assertEquals("Animated · 2 keyframes", moving.hint); assertTrue(moving.animated)
     }
 
-    @Test fun keyframesSkipPropertiesTheDestCannotAnimate() {
-        val src = T.shape("S", 0.0, 4.0).copy(kf = mapOf("ss" to listOf(Kf(0.0, 10.0), Kf(1.0, 20.0))))   // ukuran shape
-        assertNull(pasteKeyframes(video("D"), src))
+    @Test fun everyKeyBelongsToExactlyOneAttribute() {
+        val s = T.shape("S", 0.0, 1.0); val t = txt("T", "x")
+        assertEquals(AT_POS, attrOf("x", s)); assertEquals(AT_SIZE, attrOf("ar", s)); assertEquals(AT_OPA, attrOf("o", s))
+        assertEquals(AT_EFX, attrOf("e:a:rad", s)); assertEquals(AT_MASK, attrOf("mx", s)); assertEquals(AT_KEY, attrOf("kt", s))
+        assertEquals(AT_WARP, attrOf("w0x", s)); assertEquals(AT_CROP, attrOf("cl", s)); assertEquals(AT_AUDIO, attrOf("v", s))
+        assertEquals(AT_TEXT, attrOf("ts", t)); assertEquals(AT_TEXT, attrOf("f:a:r", t)); assertEquals(AT_SHAPE, attrOf("f:a:r", s))
+        assertNull(attrOf("n:p:x", s))                                          // titik vektor = bentuk, bukan gaya
+    }
+
+    @Test fun sourceLabelNamesTheClip() {
+        assertEquals("Text (blabla)", clipLabel(cText("blabla", 0.0, 2.0)))
+        assertEquals("Text (abcdefghijklmnopqrstu…)", clipLabel(cText("abcdefghijklmnopqrstuvwxyz", 0.0, 2.0)))
+        assertEquals("Text (a b)", clipLabel(cText("a\n b", 0.0, 2.0)))
+        assertEquals("Video (clip.mp4)", clipLabel(T.media("clip.mp4", 0.0, 2.0, "video")))
+        assertEquals("Text", clipLabel(cText("", 0.0, 2.0)))
     }
 
     /* ---------------- titik keyframe ---------------- */
@@ -254,6 +294,18 @@ class ClipboardTest {
         assertEquals(listOf(5.0), r.times); assertEquals(1, r.skipped)
         val onlyShapeSize = captureKeys(T.shape("S", 0.0, 4.0).copy(kf = mapOf("ss" to listOf(Kf(0.0, 1.0)))), listOf(0.0))!!
         assertNull(insertKeys(video("D"), onlyShapeSize, 0.0))
+    }
+
+    @Test fun capturedKeysKnowTheirAttributeAndCanBeFiltered() {
+        val src = T.shape("S", 0.0, 10.0).copy(kf = mapOf(
+            "x" to listOf(Kf(1.0, 10.0), Kf(2.0, 20.0)), "o" to listOf(Kf(1.0, 1.0), Kf(2.0, 0.0)),
+        ))
+        val kc = captureKeys(src, listOf(1.0, 2.0))!!
+        assertEquals(listOf(AT_POS, AT_OPA), kc.groups); assertEquals(2, kc.times(AT_POS))
+        val onlyOpacity = insertKeys(T.shape("D", 0.0, 10.0), kc, 5.0, setOf(AT_OPA))!!
+        assertEquals(setOf("o"), onlyOpacity.clip.kf.keys)
+        assertEquals(setOf("x", "o"), insertKeys(T.shape("D", 0.0, 10.0), kc, 5.0)!!.clip.kf.keys)
+        assertEquals("Shape (S)", kc.from)
     }
 
     @Test fun keyNearFindsKeyUnderPlayhead() {
