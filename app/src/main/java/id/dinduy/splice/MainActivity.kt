@@ -179,7 +179,7 @@ private fun Root() {
                             // FAB -> pemilih media Android -> layar optimize -> editor. Layar optimize TETAP ada di bawah sampai editor selesai tampil (lihat onHandoff)
                             is Page.New -> PrepareScreen(app, page.uris, { page.closing }, { close(page) }) { np -> open(Page.Edit(np, null, null, true)) }
                             is Page.Edit -> {
-                                val ed = remember(page) { EditorState(app, page.project) }
+                                val ed = remember(page) { EditorState(app, page.project).also { it.closing = { page.closing } } }
                                 DisposableEffect(ed) { editor = ed; onDispose { ed.dispose() } }
                                 EditorScreen(ed, { close(page) }, { page.stage = it }) { open(Page.Pick(null)) }
                             }
@@ -492,6 +492,8 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
             // gambar terbang menempel DI DALAM wadah: dipotong bentuk wadah itu sendiri (tidak pernah keluar dari wadah, sinkron dengan sisinya yang melar, apa pun rasionya)
             if (thumb != null && nm == null) FlyPreview(page, thumb, { morph }, { local.value }, liveFrame, xf)
         }
+        // selagi menutup: lapisan penelan sentuhan di ATAS isi editor, jadi preview / tombol di bawahnya tidak menerima sentuhan baru sama sekali
+        if (page.closing) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
         // New project -> editor: kotak stage, kotak rasio & tombol Start melar jadi stage, kanvas & dock
         if (nm != null && MorphHub.nm === nm && thumb != null) NewMorphOverlay(nm, thumb.frames)
         // badge durasi: lapisan paling atas (di atas preview yang terbang), menempel di kartu yang tumbuh lalu memudar bersama ghost

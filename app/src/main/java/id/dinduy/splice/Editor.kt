@@ -197,6 +197,8 @@ class EditorState(val app: AppState, first: Project) {
     var stageGest by mutableIntStateOf(0)
     /** ada jari yang sedang menyentuh stage (sejak sentuh pertama, sebelum touch slop): timeline mengabaikan sentuhan baru selama ini */
     var stageDown = false
+    /** halaman editor sedang menutup (animasi jalan): preview terkunci. Membaca state halaman, jadi komposisi ikut bereaksi. */
+    var closing: () -> Boolean = { false }
     var pvTick by mutableIntStateOf(0)
     var pvVel = 0f
     val pvGeo = PvGeo()
@@ -1752,7 +1754,9 @@ internal fun findComponentActivity(c: android.content.Context): androidx.activit
     }
 }
 
-fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.IntSize): Modifier = pointerInput(ed) {
+fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.IntSize): Modifier = pointerInput(ed, ed.closing()) {
+    // kunci berganti begitu menutup mulai: gestur yang sedang berjalan (geser, cubit, crop, mask) langsung dibatalkan, dan tidak ada gestur baru
+    if (ed.closing()) return@pointerInput
     var lastTapId: String? = null; var lastTapMs = 0L
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -1952,7 +1956,11 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 "bg" -> if (hypot(dx, dy) > 6f * dn) moved = true
             }
         }
-        } finally { ed.stageGest = 0; ed.stageDown = false }
+        } finally {
+            // dibatalkan karena menutup di tengah geseran: posisi terakhir disimpan (sebelum daftar beranda dirapikan), bukan hilang
+            if (ed.closing() && (moved || gestOn)) { ed.guideV = false; ed.guideH = false; ed.commit() }
+            ed.stageGest = 0; ed.stageDown = false
+        }
     }
 }
 

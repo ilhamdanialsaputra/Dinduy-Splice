@@ -1,3 +1,10 @@
+# Preview terkunci selagi editor menutup
+
+Belum dikompilasi dan belum diuji di perangkat. File: `Editor.kt`, `MainActivity.kt`.
+
+- Sentuhan baru ditelan lapisan di atas isi editor begitu halaman menutup.
+- Gestur preview yang sedang berjalan dibatalkan (`pointerInput` berkunci `ed.closing()`); hasil geser sampai titik itu tetap disimpan.
+
 # Kedip kartu "Other projects" saat menutup + FAB lebih besar
 
 Belum dikompilasi dan belum diuji di perangkat: kirim log `e:` bila build gagal. File: `Screens.kt`.
