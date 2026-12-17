@@ -28,6 +28,25 @@ Belum dikompilasi (tidak ada toolchain Android di sini; hanya dibaca ulang): kir
 - **Sudut thumbnail "Other projects" siku sekejap saat mendarat**: preview terbang hanya dipotong sudut wadah (kartu utuh), bukan sudut well-nya, jadi sudut bawah gambar siku lalu membundar saat kartu asli tampil. `FlyPreview` kini memotong gambarnya dengan radius well kartu (`ThumbSpec.corner` -> `CardInfo.thumbR`), meluruh jadi siku saat membesar ke editor (memakai `cornerR` yang sama dengan wadah). Carousel (cover) tidak dipotong tambahan. Radius well kartu list dikoreksi 22 -> 24 dp.
 - **Preview editor tampak ketimpa thumbnail saat menciut**: peleburan gambar kartu (80 ms) berjalan bersamaan dengan pegas menutup yang kencang, sehingga stage editor hampir diam sementara gambar kartu sudah menciut di atasnya. Sekarang peleburan berjalan DI TEMPAT lebih dulu (rect preview terbang = rect stage), baru wadah menciut. Lama peleburan: `CLOSE_DISSOLVE_MS` (56 ms) di `MainActivity.kt`; kecilkan kalau menutup terasa menunggu.
 
+# Fase 5: copy / paste klip, paste atribut, copy / paste keyframe
+
+Belum dikompilasi (tidak ada toolchain Android / Kotlin di sini; kurung, nama, dan tipe diperiksa dengan membaca kode): kirim log `e:` bila build gagal. File baru: `Clipboard.kt` (logika murni + wadah), `ClipboardUI.kt` (sheet Attributes), `ClipboardTest.kt`. Diubah: `Editor.kt`, `Symbols.kt`, `Model.kt` (`seedKeys` jadi `internal`).
+
+## Keputusan desain (mengikuti pola yang sudah ada)
+- **Satu clipboard, tiga kegunaan** (`Pasteboard`): klip yang disalin dipakai untuk Paste klip DAN sebagai sumber Paste attributes (klip pertama yang dipilih). Titik keyframe punya clipboard sendiri.
+- **Dock, bukan menu tersembunyi**: urutan klip = Transform, Split, Copy, Paste (alur salin-tempel berdampingan, tetap di empat slot pertama), lalu Attributes, Delete, Duplicate. Tanpa seleksi, Paste muncul paling depan di dock idle setelah Copy. Group dan multi mendapat Copy / Paste / Attributes / Duplicate juga. Tombol lama "Copy" (menggandakan klip) diganti nama **Duplicate** dengan ikon sendiri (`Sym.LibraryAdd`); ikon baru `Sym.ContentPaste` dan `Sym.Keyframe` digambar dengan gaya Symbols Rounded yang sama.
+- **Paste di playhead, baris lain = pilih klip di baris itu**: tanpa kontrol tambahan. Aturan tunggal di `insertClips` (dipakai satu klip maupun banyak): baris pilihan muat -> di situ; tidak muat -> baris baru TEPAT di depannya (sama seperti hasil duplikat objek); tanpa pilihan -> baris depan pertama yang muat (sama dengan `placeNew`), audio ke baris audio / baris bawah baru (sama dengan `placeAudio`).
+- **Paste attributes = sheet wizard**: sheet induk morph (`SheetHeader` + `MorphPart "rail"`), kartu lebar ikon-cakram + judul + keterangan seperti `WizardHub`, tinggi `SHEET_TOOL_DP`. Beda satu hal: kartu menempel langsung (tidak membuka sheet anak), sheet tetap terbuka, kartu yang sudah ditempel berubah warna dan bercentang (bahasa "sudah diubah" kartu wizard). Judul sheet = label tombol dock (pasangan morph "title").
+- **Tiga kategori tidak tumpang tindih**: Effects = `efx` + `bm` + `fx` (+ key milik efek, id efek diganti baru). Transform = nilai pose + anchor, TANPA key. Keyframes = key properti non-efek yang bisa dianimasikan klip tujuan. Tujuan audio ditolak untuk Effects / Transform; sumber audio hanya menyumbang Keyframes (volume).
+- **Transform lewat `setPropAt`**: klip tujuan yang sudah beranimasi mendapat auto-keyframe di playhead (ditolak dengan toast yang sama bila playhead di luar klip, `autoKeyBlocked`), jadi tidak ada jalur ubah-nilai baru.
+- **Mode Keys = pola Multi**: `kfModeId` + `kfSel` di `EditorState`, bilah dock s == 8, hidup hanya selama klip itu terpilih (setter `sel` membersihkannya), Back keluar dari mode. Ketuk titik = pilih (playhead diam supaya jadi tujuan Paste), tahan = drag; drag titik terpilih membawa semua titik terpilih (`kfDragSet`) dan pilihan ikut bergeser (`kfEnd`).
+
+## Cek di perangkat
+- Copy lalu Paste: playhead di dalam klip asal (baris baru di depan), di ruang kosong (baris yang sama), klip dipilih di baris lain, multi-copy dua baris, group, klip audio, tempel lintas proyek.
+- Sheet Attributes: kartu redup bila sumber tidak punya isi (mis. sumber tanpa efek), toast jumlah klip, undo per kategori, klip beranimasi + playhead di luar klip.
+- Mode Keys: masuk saat playhead di titik (langsung terpilih), ketuk beberapa titik, All, Copy / Paste di klip lain, tahan titik terpilih dan geser, Back.
+- Bila perlu disetel: penempatan ikon `ContentPaste` / `LibraryAdd` (digambar tangan), urutan alat dock.
+
 # Undo / redo sheet anak (akar masalah), seleksi Warp, transisi sheet titik, zoom edit titik
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya keseimbangan kurung yang dicek): kirim log `e:` bila build gagal. File: `Editor.kt`, `CurveTemplates.kt`, `PointEdit.kt`, `PointZoom.kt`, `EnginePreview.kt`, `GlCompositor.kt`, `FxUI.kt`, `Inspector.kt`, `EffectsUI.kt`.

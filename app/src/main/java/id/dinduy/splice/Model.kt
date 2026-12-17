@@ -363,7 +363,7 @@ fun setPropAt(c: Clip, k: String, v: Double, tNow: Double): Clip {
  * Klip armed (mis. proyek lama, atau properti baru seperti crop) yang properti `k`-nya belum punya key sama sekali: pasang key bernilai base di
  * SEMUA waktu key yang sudah ada, supaya perubahan pertama di playhead menjadi animasi yang benar (bukan nilai tetap sejak detik 0).
  */
-private fun seedKeys(c0: Clip, k: String): Clip {
+internal fun seedKeys(c0: Clip, k: String): Clip {
     if (!c0.kf[k].isNullOrEmpty()) return c0
     val b = baseOf(c0, k); var c = c0
     for (t in kfTimes(c0)) c = upsertKf(c, k, t, b)

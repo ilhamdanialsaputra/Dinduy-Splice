@@ -203,7 +203,13 @@ class EditorState(val app: AppState, first: Project) {
     var pvVel = 0f
     val pvGeo = PvGeo()
     var pvCtx: PvCtx = PvCtx.NONE
-    var sel by mutableStateOf<Sel?>(null)
+    /** mode Keys (Fase 5): id klip yang titik keyframe-nya sedang dipilih + waktu LOKAL titik terpilih. Mode hanya hidup selama klip itu tetap terpilih. */
+    var kfModeId by mutableStateOf<String?>(null)
+    var kfSel by mutableStateOf<List<Double>>(emptyList())
+    private var selRaw by mutableStateOf<Sel?>(null)
+    var sel: Sel?
+        get() = selRaw
+        set(v) { selRaw = v; if (kfModeId != null && (v as? ClipSel)?.id != kfModeId) { kfModeId = null; kfSel = emptyList() } }
     /** id klip yang sedang di-inspeksi. Selama non-null, stage & timeline hanya boleh menyentuh klip ini (fokus). */
     var lockId by mutableStateOf<String?>(null)
     /** mode pilih-banyak: ketukan di stage / timeline menambah / mengurangi objek dari pilihan */
@@ -931,6 +937,100 @@ class EditorState(val app: AppState, first: Project) {
         val locked = ids.filter { project.isLockedId(it) }; if (locked.isNotEmpty()) { lockedToast(); return }
         project = deleteObjects(project, ids); sel = if (multiMode) MultiSel(emptyList()) else null; commit(); hap.heavy()
     }
+    /* ---------- copy / paste klip, paste atribut (Clipboard.kt) ---------- */
+    val canPaste: Boolean get() = Pasteboard.clips.isNotEmpty()
+    /** klip pertama di clipboard = sumber atribut (Effects / Transform / Keyframes) */
+    val attrSource: Clip? get() = Pasteboard.clips.firstOrNull()?.clip
+    /** Salin klip terpilih (satu atau banyak, group ikut isinya). Klip terkunci pun boleh disalin. */
+    fun copySel() {
+        val items = captureClips(project, selIds.filter { exists(it) }, tc, scope); if (items.isEmpty()) return
+        Pasteboard.clips = items; hap.confirm()
+        Toasts.show(if (items.size == 1) "Copied" else "Copied ${items.size} clips")
+    }
+    /**
+     * Tempel di playhead. Ada klip terpilih = masuk ke barisnya (tidak muat = baris baru tepat di depannya); tanpa seleksi = baris depan pertama yang muat.
+     * Hasilnya terpilih dan timeline meluncur menampilkannya (seperti duplikat).
+     */
+    fun paste() {
+        val items = Pasteboard.clips
+        if (items.isEmpty()) { Toasts.show("Nothing copied yet"); hap.tick(); return }
+        if (pasteTooDeep(items, scope)) { Toasts.show("Too many groups inside each other"); hap.tick(); return }
+        if (playing) pause()
+        val prefer = selIds.firstNotNullOfOrNull { id -> rows.indexOfFirst { r -> r.clips.any { it.id == id } }.takeIf { it >= 0 } }
+        val r = insertClips(project, items, tc, scope, prefer) ?: return
+        project = r.project; commit(); selectIds(r.ids); hap.confirm(); revealObjects(r.ids)
+    }
+    /** Tempel satu kategori atribut dari klip di clipboard ke semua klip terpilih (satu langkah undo). true bila ada yang berubah. */
+    fun pasteAttr(kind: String): Boolean {
+        val src = Pasteboard.clips.firstOrNull() ?: return false
+        val ids = selIds.filter { exists(it) }; if (ids.isEmpty()) return false
+        val free = ids.filter { !project.isLockedId(it) }
+        if (free.isEmpty()) { lockedToast(); return false }
+        var p = project; var done = 0; var blocked = 0; var skipped = 0
+        for (id in free) {
+            val c = p.find(id)?.c ?: continue
+            val out: Clip? = when (kind) {
+                ATTR_EFFECTS -> pasteEffects(c, src.clip)
+                ATTR_TRANSFORM -> if (transformBlocked(c, tc)) { blocked++; null } else pasteTransform(c, src.clip, src.tl, tc)
+                else -> pasteKeyframes(c, src.clip)?.let { skipped += it.skipped; it.clip }
+            }
+            if (out != null) { p = p.mapClip(id) { out }; done++ }
+        }
+        if (done == 0) { Toasts.show(if (blocked > 0) "Move the playhead inside this clip" else "Nothing to paste here"); hap.tick(); return false }
+        project = p; commit(); hap.confirm()
+        val what = when (kind) { ATTR_EFFECTS -> "Effects"; ATTR_TRANSFORM -> "Transform"; else -> "Keyframes" }
+        Toasts.show(what + " pasted" + (if (free.size > 1) " on $done clips" else "") + (if (skipped > 0) " · $skipped past the end skipped" else ""))
+        return true
+    }
+
+    /* ---------- mode Keys: pilih titik keyframe, salin, tempel ---------- */
+    val keysActive: Boolean get() = kfModeId != null && (sel as? ClipSel)?.id == kfModeId
+    /** titik terpilih di klip mode Keys yang ada di waktu lokal t */
+    fun isKeyPicked(id: String, t: Double): Boolean = kfModeId == id && kfSel.any { abs(it - t) < .0015 }
+    fun enterKeys() {
+        val id = (sel as? ClipSel)?.id ?: return; val c = clipOf(id) ?: return
+        if (kfTimesVisible(c).isEmpty()) { Toasts.show("This clip has no keyframes yet"); hap.tick(); return }
+        if (playing) pause()
+        kfModeId = id; kfSel = keyNear(c, tc - c.start)?.let { listOf(it) } ?: emptyList(); hap.heavy()
+    }
+    fun exitKeys() { kfModeId = null; kfSel = emptyList() }
+    /** ketuk titik: tambah / kurangi dari pilihan */
+    fun toggleKey(t: Double) {
+        if (!keysActive) return
+        val cur = kfSel; val i = cur.indexOfFirst { abs(it - t) < .0015 }
+        kfSel = if (i >= 0) cur.filterIndexed { j, _ -> j != i } else (cur + t).sorted(); hap.click()
+    }
+    fun selectAllKeys() {
+        val c = clipOf(kfModeId) ?: return
+        val all = kfTimesVisible(c); kfSel = if (kfSel.size >= all.size) emptyList() else all; hap.click()
+    }
+    /** Salin titik terpilih; belum ada pilihan = titik di bawah playhead (satu titik). */
+    fun copyKeySel() {
+        val c = clipOf(kfModeId) ?: return
+        val ts = kfSel.ifEmpty { listOfNotNull(keyNear(c, tc - c.start)) }
+        val kc = captureKeys(c, ts)
+        if (kc == null) { Toasts.show("Tap keyframes to select them first"); hap.tick(); return }
+        Pasteboard.keys = kc; kfSel = ts; hap.confirm()
+        Toasts.show(if (kc.count == 1) "Copied 1 keyframe" else "Copied ${kc.count} keyframes")
+    }
+    /** Tempel di playhead (key pertama tepat di playhead, jarak antar key terjaga). Hasilnya terpilih supaya bisa langsung digeser. */
+    fun pasteKeySel() {
+        val id = kfModeId ?: return; val c = clipOf(id) ?: return
+        val kc = Pasteboard.keys
+        if (kc == null) { Toasts.show("Copy keyframes first"); hap.tick(); return }
+        if (project.isLockedId(id)) { lockedToast(); return }
+        val tl = tc - c.start
+        if (tl < -.001 || tl > c.dur + .001) { Toasts.show("Move the playhead inside this clip"); hap.tick(); return }
+        if (playing) pause()
+        val r = insertKeys(c, kc, tl)
+        if (r == null) { Toasts.show("These keyframes don't fit this clip"); hap.tick(); return }
+        project = project.mapClip(id) { r.clip }; commit(); kfSel = r.times; hap.confirm()
+        Toasts.show((if (r.times.size == 1) "Pasted 1 keyframe" else "Pasted ${r.times.size} keyframes") + (if (r.skipped > 0) " · ${r.skipped} past the end skipped" else ""))
+    }
+    /** titik yang ikut bergeser saat satu titik ditahan: bila titik itu terpilih di mode Keys, semua titik terpilih ikut (yang ditahan di depan) */
+    fun kfDragSet(id: String, t: Double): List<Double> =
+        if (isKeyPicked(id, t)) listOf(t) + kfSel.filter { abs(it - t) >= .0015 } else listOf(t)
+
     fun removeTransition() { val id = sel?.id ?: return; project = project.mapClip(id) { it.copy(trans = null) }; commit() }
     fun rename(n: String) { project = project.copy(name = n.trim().ifBlank { "Untitled" }); commit() }
 
@@ -954,7 +1054,7 @@ class EditorState(val app: AppState, first: Project) {
     /** Pengaman isi sheet yang tiba-tiba kosong (klip / efek hilang): naik satu tingkat HANYA bila sheet masih terbuka.
      *  Saat sheet sudah menutup (isinya masih tampil selama animasi), [back] biasa jatuh ke cabang "batal pilih" dan klip malah kehilangan seleksinya. */
     fun sheetBack() { if (panel != null) back() }
-    fun back(): Boolean { if (rec != null) { stopRec(); return true }; if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel?.parent != null) { popChild(); return true }; if (panel != null) { closePanel(); return true }; if (sel != null) { sel = null; return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
+    fun back(): Boolean { if (rec != null) { stopRec(); return true }; if (menu) { menu = false; return true }; if (panel == null && multiActive) { exitMulti(); return true }; if (panel == null && keysActive) { exitKeys(); return true }; if (subs.isNotEmpty()) { panelBack(); return true }; if (panel?.parent != null) { popChild(); return true }; if (panel != null) { closePanel(); return true }; if (sel != null) { sel = null; return true }; if (scope.isNotEmpty()) { exit(); return true }; return false }
 
     /* ---------- penanda (marker) ---------- */
     /** penanda dalam waktu container (scope aktif); di scope kosong sama dengan waktu global. Selisih container-global itu konstan. */
@@ -1187,7 +1287,11 @@ class EditorState(val app: AppState, first: Project) {
                 if (mk != null) hap.click()
                 animT(mk ?: tx)
             }
-            HitKind.Kd -> { if (!multiActive) sel = ClipSel(h.clip!!.id); animC(h.clip!!.start + h.kfT) }
+            HitKind.Kd -> {
+                // mode Keys: ketuk titik = pilih / batal pilih (playhead diam, dipakai sebagai tujuan Paste); selain itu: pilih klip + meluncur ke titik
+                if (keysActive && h.clip!!.id == kfModeId) toggleKey(h.kfT)
+                else { if (!multiActive) sel = ClipSel(h.clip!!.id); animC(h.clip!!.start + h.kfT) }
+            }
             HitKind.Open -> enter(h.clip!!.id)
             HitKind.Join -> { hap.click(); openTransition(this, h.clip!!.id) }   // langsung sheet transisi (tanpa kapsul dock)
             HitKind.Clip, HitKind.Handle -> {
@@ -1301,7 +1405,12 @@ class EditorState(val app: AppState, first: Project) {
         project = project.mapClip(b.id) { moveKfGroup(b, ts, delta) }
         kd = KdUi(b.id, ts, delta); showSnap(line)
     }
-    fun kfEnd() { if (kd == null) return; kd = null; kdBase = null; snapLine = null; commit(); hap.confirm() }
+    fun kfEnd() {
+        val u = kd ?: return
+        // titik terpilih ikut pindah bersama yang digeser
+        if (kfModeId == u.id && kfSel.isNotEmpty() && abs(u.delta) > 1e-9) kfSel = kfSel.map { s -> if (u.ts.any { abs(it - s) < .0015 }) r3(s + u.delta) else s }
+        kd = null; kdBase = null; snapLine = null; commit(); hap.confirm()
+    }
     fun kfAbort() { val b = kdBase; kd = null; kdBase = null; snapLine = null; if (b != null) project = project.mapClip(b.id) { b } }
 
     /* ---------- trim ---------- */
@@ -2295,8 +2404,10 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
                 if (kt < 0 || kt > c.dur) continue
                 val x = (kt / c.dur).toFloat() * fullPx - winOff; if (x < -30f || x > size.width + 30f) continue
                 val isDrag = u != null && u.id == c.id && u.ts.any { abs(it + u.delta - kt) < .0015 }
-                val morph = if (isDrag) 1f else kfProximity(x, phx, reach)
-                drawKfMarker(Offset(x, cy), r, morph, if (isDrag) kLift else 0f, if (isDrag) cs.tertiary else kc, kRing, kCore)
+                // mode Keys: titik terpilih = cookie penuh, terangkat dengan halo, warna tertiary (bahasa yang sama dengan titik yang sedang digeser)
+                val picked = !isDrag && ed.isKeyPicked(c.id, kt)
+                val morph = if (isDrag || picked) 1f else kfProximity(x, phx, reach)
+                drawKfMarker(Offset(x, cy), r, morph, if (isDrag) kLift else if (picked) .6f else 0f, if (isDrag || picked) cs.tertiary else kc, kRing, kCore)
             }
         }
         if (hw > 0.5.dp) {
@@ -2865,7 +2976,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                 val ev = if (waiting) { if (rem <= 0L) null else withTimeoutOrNull(rem) { awaitPointerEvent() } } else awaitPointerEvent()
                 if (ev == null) {
                     if (mode == "nav") { navLong = true; ed.navEdge(navDir); continue }
-                    if (hit.kind == HitKind.Kd) { ed.kfBegin(hit.clip!!.id, listOf(hit.kfT), x0, w, dn); mode = if (ed.kd != null) "kd" else "none" }
+                    if (hit.kind == HitKind.Kd) { ed.kfBegin(hit.clip!!.id, ed.kfDragSet(hit.clip!!.id, hit.kfT), x0, w, dn); mode = if (ed.kd != null) "kd" else "none" }
                     else {
                         // tahan di area luar gagang yang menimpa klip tetangga = angkat tetangganya
                         val under = if (hit.kind == HitKind.Handle) ed.hit(x0, y0, w, dn, handles = false) else hit
@@ -2987,13 +3098,13 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val sw = LocalConfiguration.current.screenWidthDp.dp
     val selIsGroup = (ed.sel as? ClipSel)?.let { ed.clipOf(it.id)?.isGroup == true } == true
-    val s = if (ed.rec != null) 6 else if (curve != null) 7 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
+    val s = if (ed.rec != null) 6 else if (curve != null) 7 else if (ed.keysActive) 8 else if (selIsGroup) 4 else if (ed.sel is ClipSel) 2 else if (ed.sel is JoinSel) 3 else if (ed.sel is MultiSel) 5 else 0
     val tool = true   // tidak ada lagi pil / menu Add: bilah selalu berisi alat (idle = alat tambah: Media, Audio, Text, Shape, Record)
     // Alat klip / grup / multi = BILAH penuh selebar layar yang menempel ke dasar layar (sampai ke bawah inset navigasi), tanpa sudut;
     // pil Add tetap kapsul dan melebar / merata jadi bilah ini (morph). 4 alat terlihat dengan jarak sama, sisanya digeser.
-    val bar = s == 0 || s == 2 || s == 4 || s == 5
+    val bar = s == 0 || s == 2 || s == 4 || s == 5 || s == 8
     val nav = navBottom()
-    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 0, 2, 4, 5 -> sw; 6 -> minOf(sw - 24.dp, 480.dp); 7 -> sw; 3 -> minOf(sw - 32.dp, 300.dp); else -> sw }
+    val tw = when (s) { 1 -> minOf(sw - 32.dp, 292.dp); 0, 2, 4, 5, 8 -> sw; 6 -> minOf(sw - 24.dp, 480.dp); 7 -> sw; 3 -> minOf(sw - 32.dp, 300.dp); else -> sw }
     val th = if (s == 1) 262.dp else if (bar) DOCK_H + nav else DOCK_H
     val radT = if (bar) 0.dp else if (s == 1) 30.dp else 32.dp
     val bpT = if (bar) 0.dp else 14.dp + nav
@@ -3047,11 +3158,14 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
                                     // "Edit" dipecah per urusan: tiap tombol membuka satu sheet kecil yang fokus (urutan = alur kerja ngedit)
                                     val isTxt = sc?.type == "text"; val isShp = sc?.type == "shape"
-                                    // urutan terawal: Transform, Split, Copy, Delete. Freeze dan Reverse paling akhir.
+                                    // urutan terawal: Transform, Split, Copy, Paste (alur salin-tempel berdampingan), lalu Attributes, Delete, Duplicate. Freeze dan Reverse paling akhir.
                                     if (!isAud) DockTool(Sym.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
                                     DockTool(Sym.ContentCut, "Split", enabled = ed.canSplit) { ed.split() }
-                                    DockTool(Sym.ContentCopy, "Copy") { ed.duplicate() }
+                                    DockTool(Sym.ContentCopy, "Copy") { ed.copySel() }
+                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { ed.paste() }
+                                    DockTool(Sym.Tune, "Attributes", enabled = ed.canPaste) { openAttrPaste(ed) }
                                     DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
+                                    DockTool(Sym.LibraryAdd, "Duplicate") { ed.duplicate() }
                                     if (isTxt) {
                                         DockTool(Sym.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
                                         DockTool(Sym.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
@@ -3081,11 +3195,14 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                         DockTool(Sym.GridOn, "Warp", enabled = fxOk) { ed.selClip?.let { openFx(ed, it.id, "warp") } }
                                     }
                                     if (isVid) DockTool(AIcons.Wave, "Extract") { ed.extractSelAudio() }
+                                    DockTool(Sym.Keyframe, "Keys", enabled = sc?.let { kfTimesVisible(it).isNotEmpty() } == true) { ed.enterKeys() }
                                     DockTool(Sym.SelectAll, "Multi") { ed.enterMulti() }
                                     if (isVid) DockTool(Sym.AcUnit, "Freeze", enabled = ed.canFreeze) { ed.freeze() }
                                     if (isVid || isAud) DockTool(Sym.FastRewind, if (sc?.isReversed == true) "Forward" else "Reverse") { ed.selClip?.let { ed.toggleReverse(it.id) } }
                                 }
                                 0 -> ToolRow {
+                                    // setelah Copy, Paste muncul paling depan (tanpa seleksi: baris depan pertama yang muat di playhead)
+                                    if (ed.canPaste) DockTool(Sym.ContentPaste, "Paste") { ed.menu = false; ed.paste() }
                                     DockTool(Sym.Movie, "Media") { ed.menu = false; onMedia() }
                                     DockTool(AIcons.Library, "Audio") { ed.menu = false; onAudio() }
                                     DockTool(Sym.Title, "Text") { ed.menu = false; ed.addText() }
@@ -3102,8 +3219,12 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Sym.AutoAwesome, "Effects") { ed.selIds.singleOrNull()?.let { openEffects(ed, it) } }
                                     DockTool(Sym.Tonality, "Blend") { ed.selIds.singleOrNull()?.let { openBlend(ed, it) } }
                                     DockTool(Sym.LayersClear, "Ungroup") { ed.ungroupSel() }
-                                    DockTool(Sym.ContentCopy, "Copy") { ed.duplicate() }
+                                    DockTool(Sym.ContentCopy, "Copy") { ed.copySel() }
+                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { ed.paste() }
+                                    DockTool(Sym.Tune, "Attributes", enabled = ed.canPaste) { openAttrPaste(ed) }
+                                    DockTool(Sym.LibraryAdd, "Duplicate") { ed.duplicate() }
                                     DockTool(Sym.FlipToFront, "Layer") { ed.layer("forward") }
+                                    DockTool(Sym.Keyframe, "Keys", enabled = ed.selClip?.let { kfTimesVisible(it).isNotEmpty() } == true) { ed.enterKeys() }
                                     DockTool(Sym.SelectAll, "Multi") { ed.enterMulti() }
                                     DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
                                 }
@@ -3112,8 +3233,18 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Sym.Layers, "Group", enabled = nSel > 1) { ed.groupSel() }
                                     DockTool(Sym.OpenInFull, "Transform", enabled = nSel > 0) { openObjectPanel(ed, "xform") }
                                     DockTool(Sym.Layers, "Arrange", enabled = nSel > 0) { openObjectPanel(ed, "arrange") }
-                                    DockTool(Sym.ContentCopy, "Copy", enabled = nSel > 0) { ed.duplicate() }
+                                    DockTool(Sym.ContentCopy, "Copy", enabled = nSel > 0) { ed.copySel() }
+                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { ed.paste() }
+                                    DockTool(Sym.Tune, "Attributes", enabled = nSel > 0 && ed.canPaste) { openAttrPaste(ed) }
+                                    DockTool(Sym.LibraryAdd, "Duplicate", enabled = nSel > 0) { ed.duplicate() }
                                     DockTool(Sym.Delete, "Delete", danger = true, enabled = nSel > 0) { ed.deleteSel() }
+                                }
+                                // mode Keys: bilah mode seperti Multi. Ketuk titik di timeline = pilih; Copy menyalin pilihan (atau titik di playhead), Paste menempel di playhead
+                                8 -> ToolRow {
+                                    DockTool(Sym.Check, "Done") { ed.exitKeys() }
+                                    DockTool(Sym.SelectAll, "All") { ed.selectAllKeys() }
+                                    DockTool(Sym.ContentCopy, "Copy", enabled = ed.kfSel.isNotEmpty() || ed.selClip?.let { keyNear(it, ed.tc - it.start) } != null) { ed.copyKeySel() }
+                                    DockTool(Sym.ContentPaste, "Paste", enabled = Pasteboard.keys != null) { ed.pasteKeySel() }
                                 }
                                 else -> ToolRow(even = false) {
                                     DockTool(Sym.Animation, "Transition") { ed.sel?.id?.let { openTransition(ed, it) } }
