@@ -164,7 +164,14 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
     var undoKey: Any? = null
     /** true = undo / redo tampil juga di sheet induk (bukan hanya sheet anak) */
     var undoAlways = false
+    /** tombol utama bilah bawah: menggantikan "Selesai" selama sheet ini tampil (mis. "Paste"). null = "Selesai" biasa. */
+    var action: SheetAction? = null
+    /** true = bilah bawah tanpa tombol kanan sama sekali (sheet yang hanya pintu ke sheet anak) */
+    var bare = false
 }
+
+/** Tombol utama di bilah bawah sheet. [label] / [enabled] dibaca saat komposisi, jadi ikut berubah bersama state yang dibacanya. */
+class SheetAction(val label: () -> String, val enabled: () -> Boolean, val onClick: () -> Unit)
 
 /** Tombol dock yang baru dipencet (labelnya): ikon + labelnya menjadi PASANGAN morph cincin ikon + judul sheet. Dibersihkan saat sheet selesai menutup. */
 object DockPress { var key by mutableStateOf<String?>(null); var panelOpen: () -> Boolean = { false } }
@@ -945,7 +952,7 @@ class EditorState(val app: AppState, first: Project) {
     /** Salin klip terpilih (satu atau banyak, group ikut isinya). Klip terkunci pun boleh disalin. */
     fun copySel() {
         val items = captureClips(project, selIds.filter { exists(it) }, tc, scope); if (items.isEmpty()) return
-        Pasteboard.clips = items; Pasteboard.src = 0; Pasteboard.attrPick = emptySet(); Pasteboard.anim = true
+        Pasteboard.clips = items; Pasteboard.src = 0; Pasteboard.attrPick = emptySet()
         hap.confirm()
         Flash.show(Sym.ContentCopy, if (items.size == 1) "Copied" else "Copied ${items.size} clips")
     }
@@ -3210,12 +3217,11 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     val sc = ed.selClip; val isAud = sc?.isAudioOnly == true; val isVid = sc?.type == "media" && sc.m?.kind == "video"
                                     // "Edit" dipecah per urusan: tiap tombol membuka satu sheet kecil yang fokus (urutan = alur kerja ngedit)
                                     val isTxt = sc?.type == "text"; val isShp = sc?.type == "shape"
-                                    // urutan terawal: Transform, Split, Copy, Paste (alur salin-tempel berdampingan), lalu Attributes, Delete, Duplicate. Freeze dan Reverse paling akhir.
+                                    // urutan terawal: Transform, Split, Copy, Paste (satu tombol: Paste membuka pilihan Clip / Attributes), lalu Delete, Duplicate. Freeze dan Reverse paling akhir.
                                     if (!isAud) DockTool(Sym.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
                                     DockTool(Sym.ContentCut, "Split", enabled = ed.canSplit) { ed.split() }
                                     DockTool(Sym.ContentCopy, "Copy") { ed.copySel() }
-                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { ed.paste() }
-                                    DockTool(Sym.Tune, "Attributes", enabled = ed.canPaste) { openAttrPaste(ed) }
+                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { openPaste(ed) }
                                     DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
                                     DockTool(Sym.LibraryAdd, "Duplicate") { ed.duplicate() }
                                     if (isTxt) {
@@ -3272,8 +3278,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Sym.Tonality, "Blend") { ed.selIds.singleOrNull()?.let { openBlend(ed, it) } }
                                     DockTool(Sym.LayersClear, "Ungroup") { ed.ungroupSel() }
                                     DockTool(Sym.ContentCopy, "Copy") { ed.copySel() }
-                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { ed.paste() }
-                                    DockTool(Sym.Tune, "Attributes", enabled = ed.canPaste) { openAttrPaste(ed) }
+                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { openPaste(ed) }
                                     DockTool(Sym.LibraryAdd, "Duplicate") { ed.duplicate() }
                                     DockTool(Sym.FlipToFront, "Layer") { ed.layer("forward") }
                                     DockTool(Sym.Keyframe, "Keys", enabled = ed.selClip?.let { kfTimesVisible(it).isNotEmpty() } == true) { ed.enterKeys() }
@@ -3286,8 +3291,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Sym.OpenInFull, "Transform", enabled = nSel > 0) { openObjectPanel(ed, "xform") }
                                     DockTool(Sym.Layers, "Arrange", enabled = nSel > 0) { openObjectPanel(ed, "arrange") }
                                     DockTool(Sym.ContentCopy, "Copy", enabled = nSel > 0) { ed.copySel() }
-                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { ed.paste() }
-                                    DockTool(Sym.Tune, "Attributes", enabled = nSel > 0 && ed.canPaste) { openAttrPaste(ed) }
+                                    DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { openPaste(ed) }
                                     DockTool(Sym.LibraryAdd, "Duplicate", enabled = nSel > 0) { ed.duplicate() }
                                     DockTool(Sym.Delete, "Delete", danger = true, enabled = nSel > 0) { ed.deleteSel() }
                                 }
@@ -3750,7 +3754,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             // SATU bilah bawah untuk seluruh rantai sheet: Batal -> Back, Selesai menyusut, undo / redo tumbuh (tidak diganti, tidak diulang animasinya)
                             if (!spec.page) {
                                 val cur = shownSp
-                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways)
+                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways, cur.action, cur.bare)
                             }
                         }
                     }
@@ -3877,7 +3881,7 @@ private fun MiniSeek(ed: EditorState, modifier: Modifier = Modifier) {
  * Pasangan morph \"dock\" (wadah kiri <-> kapsul dock) dan \"done\" (tombol kanan <-> tombol centang dock) tetap, jadi saat sheet menutup bilah ini mengecil kembali ke dock.
  */
 @Composable
-private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false) {
+private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false, action: SheetAction? = null, bare: Boolean = false) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val mo = LocalMotion.current
     // s: 0 = sheet induk, 1 = sheet anak (pegas cepat, hampir kritis: berbobot tapi tidak goyang)
     val s by animateFloatAsState(if (solo) 1f else 0f, if (mo.reduced) tween(120) else spring(.86f, 620f), label = "bar-solo")
@@ -3889,6 +3893,14 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
     val showUndo = solo && ed.histNet > base && ed.canUndo
     val showRedo = solo && undone && ed.canRedo
     val sc = s.coerceIn(0f, 1f)
+    // tombol kanan: "Selesai" di sheet induk biasa, tombol AKSI (mis. Paste) selama sheet punya [action] (induk maupun anak), hilang di sheet [bare] / anak biasa
+    val actK by animateFloatAsState(if (action != null) 1f else 0f, if (mo.reduced) tween(120) else spring(.86f, 620f), label = "bar-act")
+    val bareK by animateFloatAsState(if (bare) 1f else 0f, if (mo.reduced) tween(120) else spring(.86f, 620f), label = "bar-bare")
+    val rk: () -> Float = { ((1f - s.coerceIn(0f, 1f) * (1f - actK.coerceIn(0f, 1f))) * (1f - bareK.coerceIn(0f, 1f))).coerceIn(0f, 1f) }
+    val lastAct = remember { arrayOfNulls<SheetAction>(1) }; if (action != null) lastAct[0] = action
+    val shownAct = if (action != null || actK > .02f) lastAct[0] else null
+    val actOn = action?.enabled?.invoke() ?: true
+    val actA by animateFloatAsState(if (actOn) 1f else .4f, tween(120), label = "bar-act-a")
     Row(Modifier.fillMaxWidth().padding(start = (16f - 6f * sc).dp, end = (16f - 4f * sc).dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar(), bg = { cs.surfaceContainerHighest.copy(alpha = 1f - s.coerceIn(0f, 1f)) }, radius = 24.dp) {
@@ -3908,13 +3920,14 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
             // clickable(enabled = false) TETAP menjadi node pointer-input yang kena hit-test, jadi ia menelan sentuhan tanpa melakukan apa-apa.
             // Perbaikan: tombol Selesai hanya punya penanganan sentuh selama benar-benar hidup (bukan solo dan sudah hampir selebar penuh);
             // selain itu tidak ada node pointer sama sekali, jadi tidak bisa menelan apa pun.
-            val doneLive = !solo && s < .3f
-            MorphPart(sch, "done", true, (if (doneLive) Modifier.melar() else Modifier).shrinkW { 1f - s }) {
-                Box(Modifier.graphicsLayer { val q = s.coerceIn(0f, 1f); alpha = 1f - sstep(0f, .6f, q); val k = 1f - .2f * q; scaleX = k; scaleY = k }
-                    .height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface)
-                    .then(if (doneLive) Modifier.clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); onDone() } else Modifier)
-                    .padding(horizontal = 30.dp), Alignment.Center) {
-                    Text("Selesai", color = cs.surface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+            val doneLive = rk() > .6f
+            MorphPart(sch, "done", true, (if (doneLive) Modifier.melar() else Modifier).shrinkW(rk)) {
+                val act = actK.coerceIn(0f, 1f)
+                Box(Modifier.graphicsLayer { val q = 1f - rk(); alpha = (1f - sstep(0f, .6f, q)) * (1f - act + act * actA); val k = 1f - .2f * q; scaleX = k; scaleY = k }
+                    .height(48.dp).clip(RoundedCornerShape(24.dp)).background(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, act))
+                    .then(if (doneLive) Modifier.clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); if (action != null) action.onClick() else onDone() } else Modifier)
+                    .padding(horizontal = 28.dp), Alignment.Center) {
+                    Text(shownAct?.label?.invoke() ?: "Selesai", color = androidx.compose.ui.graphics.lerp(cs.surface, cs.onPrimary, act), fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
                 }
             }
         }

@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,19 +16,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /* =====================================================================================
- * Flash.kt — umpan balik BESAR untuk aksi yang hasilnya tidak terlihat sendiri (Copy, Paste, ...).
+ * Flash.kt — umpan balik untuk aksi yang hasilnya tidak terlihat sendiri (Copy, Paste, ...).
  *
- * Toast kecil di atas layar terlalu mudah terlewat; aksi salin / tempel butuh konfirmasi yang jelas. Flash = cakram ikon besar
- * (88 dp) membal di tengah layar + cincin yang melebar + label pendek, lalu memudar sendiri (~0,9 dtk). Tidak menangkap sentuhan,
- * jadi tidak pernah menghalangi kerja berikutnya. Getaran (Haptics) dipanggil oleh aksinya, bukan di sini.
- * Aturan proyek: tanpa gradient / blur / bayangan / emoji.
+ * SATU kapsul padat (ikon dalam cakram + satu label pendek): naik dari bawah dengan pegas yang sedikit membal, cakram ikon menyusul
+ * dengan putaran kecil + membal sendiri, bertahan sebentar, lalu mengecil dan lenyap. Tanpa cincin / lapisan tambahan. Tidak menangkap
+ * sentuhan. Getaran dipanggil oleh aksinya, bukan di sini. Aturan proyek: tanpa gradient / blur / bayangan / emoji.
  * ===================================================================================== */
 object Flash {
     var icon by mutableStateOf<ImageVector?>(null)
@@ -41,33 +38,31 @@ object Flash {
 @Composable
 fun FlashOverlay(modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val pop = remember { Animatable(0f) }    // 0 = tersembunyi, 1 = penuh (pegas sedikit melewati 1 = membal)
-    val ring = remember { Animatable(0f) }   // 0..1: cincin melebar lalu hilang
+    val pop = remember { Animatable(0f) }     // kapsul: 0 = tersembunyi, 1 = penuh (pegas melewati 1 = membal)
+    val badge = remember { Animatable(0f) }   // cakram ikon, menyusul sedikit di belakang kapsul
     var live by remember { mutableStateOf(false) }
     LaunchedEffect(Flash.seq) {
         if (Flash.seq == 0) return@LaunchedEffect
         live = true
-        pop.snapTo(0f); ring.snapTo(0f)
-        launch { ring.animateTo(1f, tween(520)) }
-        pop.animateTo(1f, spring(.5f, 520f))
-        delay(560)
-        pop.animateTo(0f, tween(220))
+        pop.snapTo(0f); badge.snapTo(0f)
+        launch { delay(70); badge.animateTo(1f, spring(.36f, 520f)) }
+        pop.animateTo(1f, spring(.58f, 460f))
+        delay(760)
+        pop.animateTo(0f, tween(180))
         live = false
     }
     if (!live) return
-    Box(modifier.fillMaxSize().padding(bottom = 96.dp), Alignment.Center) {
-        Column(Modifier.graphicsLayer { val p = pop.value; alpha = p.coerceIn(0f, 1f); val k = .55f + .45f * p; scaleX = k; scaleY = k }, horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(88.dp), Alignment.Center) {
-                Box(Modifier.matchParentSize().graphicsLayer { val r = ring.value; val k = 1f + .6f * r; scaleX = k; scaleY = k; alpha = (1f - r) * .6f }.border(3.dp, cs.primary, CircleShape))
-                Box(Modifier.matchParentSize().clip(CircleShape).background(cs.primaryContainer), Alignment.Center) {
-                    Flash.icon?.let { Ic(it, tint = cs.onPrimaryContainer, size = 42.dp) }
-                }
+    Box(modifier.fillMaxSize().padding(bottom = 120.dp), Alignment.Center) {
+        Row(
+            Modifier.graphicsLayer { val p = pop.value; alpha = p.coerceIn(0f, 1f); val k = .72f + .28f * p; scaleX = k; scaleY = k; translationY = (1f - p) * 22.dp.toPx() }
+                .clip(RoundedCornerShape(32.dp)).background(cs.inverseSurface).padding(start = 10.dp, end = 22.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(44.dp).graphicsLayer { val b = badge.value; scaleX = b; scaleY = b; rotationZ = (1f - b) * -40f }.clip(CircleShape).background(cs.primary), Alignment.Center) {
+                Flash.icon?.let { Ic(it, tint = cs.onPrimary, size = 24.dp) }
             }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                Flash.text, Modifier.background(cs.surfaceContainerHighest, RoundedCornerShape(22.dp)).padding(horizontal = 18.dp, vertical = 9.dp),
-                color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), textAlign = TextAlign.Center, maxLines = 2,
-            )
+            Spacer(Modifier.width(12.dp))
+            Text(Flash.text, color = cs.inverseOnSurface, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1)
         }
     }
 }

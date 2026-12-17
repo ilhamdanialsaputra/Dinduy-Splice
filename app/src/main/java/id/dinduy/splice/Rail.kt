@@ -118,6 +118,7 @@ internal object SheetDims {
     const val POINT_MORE = HEAD_C + DIAL_C + STAGE_C + BAR_H
     const val TOOL = HEAD + DIAL_H + STAGE_H + BAR_H
     const val EFFECTS = TOOL + EFFECT_ROW
+    const val PASTE = HEAD + 150f + BAR_H   // sheet pintu Paste: dua kartu besar (Clip / Attributes) + bilah bawah
     const val ATTR = TOOL + 100f   // sheet Attributes / Paste: daftar pilihan yang lega + tombol Paste besar (lihat ClipboardUI.kt)
 }
 /** Seberapa menggepeng (+) / memanjang (-) sheet (EditorState.sv). Lambda: hanya dibaca di fase layout / gambar, tidak merekomposisi tiap frame saat pegangan ditarik. */
@@ -127,6 +128,7 @@ internal const val SHEET_POINT_DP = SheetDims.POINT
 internal const val SHEET_POINT_MORE_DP = SheetDims.POINT_MORE
 internal const val SHEET_EFFECTS_DP = SheetDims.EFFECTS
 internal const val SHEET_ATTR_DP = SheetDims.ATTR
+internal const val SHEET_PASTE_DP = SheetDims.PASTE
 /** Isi sheet berada di atas SheetBar (yang sudah memegang jarak bawah + bilah navigasi), jadi tidak ada jarak bawah tambahan. */
 internal const val SHEET_BOTTOM_DP = 0f
 

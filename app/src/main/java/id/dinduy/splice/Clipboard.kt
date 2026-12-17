@@ -40,15 +40,14 @@ class KeyCopy(val items: List<KeyItem>, val count: Int, val from: String) {
 
 /**
  * Clipboard editor (satu untuk seluruh aplikasi, jadi bisa tempel lintas proyek). Hanya di memori: hilang saat proses mati.
- * [src] = indeks klip sumber atribut di [clips] (dipilih user bila yang disalin lebih dari satu), [attrPick] = atribut yang tercentang,
- * [anim] = ikut bawa keyframe, [keyPick] = atribut yang ikut ditempel pada paste titik key (null = semua). Semua dikembalikan ke awal tiap Copy baru.
+ * [src] = indeks klip sumber atribut di [clips] (dipilih lewat chip sumber bila yang disalin lebih dari satu), [attrPick] = atribut yang tercentang,
+ * [keyPick] = atribut yang ikut ditempel pada paste titik key (null = semua). Semua dikembalikan ke awal tiap Copy baru.
  */
 object Pasteboard {
     var clips by mutableStateOf<List<ClipCopy>>(emptyList())
     var keys by mutableStateOf<KeyCopy?>(null)
     var src by mutableIntStateOf(0)
     var attrPick by mutableStateOf<Set<String>>(emptySet())
-    var anim by mutableStateOf(true)
     var keyPick by mutableStateOf<Set<String>?>(null)
 }
 
@@ -187,18 +186,18 @@ class AttrDef(val id: String, val section: String, val title: String)
 val ATTR_DEFS: List<AttrDef> = listOf(
     AttrDef(AT_POS, "Transform", "Position"),
     AttrDef(AT_SIZE, "Transform", "Size"),
-    AttrDef(AT_ROT, "Transform", "Rotation"),
+    AttrDef(AT_ROT, "Transform", "Rotate"),
     AttrDef(AT_SKEW, "Transform", "Skew"),
     AttrDef(AT_OPA, "Transform", "Opacity"),
-    AttrDef(AT_ANCHOR, "Transform", "Anchor point"),
+    AttrDef(AT_ANCHOR, "Transform", "Anchor"),
     AttrDef(AT_EFX, "Look", "Effects"),
-    AttrDef(AT_BLEND, "Look", "Blend mode"),
+    AttrDef(AT_BLEND, "Look", "Blend"),
     AttrDef(AT_MASK, "Look", "Mask"),
-    AttrDef(AT_KEY, "Look", "Color key"),
+    AttrDef(AT_KEY, "Look", "Key"),
     AttrDef(AT_WARP, "Look", "Warp"),
     AttrDef(AT_CROP, "Look", "Crop"),
-    AttrDef(AT_TEXT, "Content", "Text style"),
-    AttrDef(AT_SHAPE, "Content", "Shape style"),
+    AttrDef(AT_TEXT, "Content", "Text"),
+    AttrDef(AT_SHAPE, "Content", "Shape"),
     AttrDef(AT_AUDIO, "Content", "Audio"),
 )
 

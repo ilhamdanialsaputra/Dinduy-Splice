@@ -1,3 +1,25 @@
+# Paste jadi satu tombol bercabang; sheet atribut dirapikan; "values only" dibuang
+
+Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. Diubah: `ClipboardUI.kt` (ditulis ulang), `Flash.kt` (ditulis ulang), `Editor.kt`, `Clipboard.kt`, `Rail.kt`.
+
+## Alur
+- **Satu tombol Paste di dock** (tombol Attributes dibuang dari klip / group / multi). Tanpa klip tujuan: langsung tempel klip baru. Ada klip tujuan: sheet **Paste** dengan dua kartu besar, **Clip** (klip baru di playhead, langsung menutup) dan **Attributes** (sheet anak). Kartu Attributes mati bila tidak ada atribut sumber yang cocok.
+- **Mode "Keyframes / Values only" dibuang.** Nilai dari keyframe MANA yang dipakai tidak pernah jelas. Aturan tunggal: atribut yang ditempel menjadi SAMA dengan sumber (beranimasi tetap beranimasi). Untuk menempel keyframe tertentu: mode Keys (pilih titik, Copy, Paste di playhead). `pasteAttrs(..., anim)` tetap ada (dipakai tes); UI selalu `anim = true`. `Pasteboard.anim` dihapus.
+- **Pilih klip sumber** tidak lagi satu sheet sendiri: bila yang disalin > 1 klip, chip sumber ("Text 1", "Video") tampil di atas ubin atribut.
+- **Tombol aksi di bilah bawah**: `PanelSpec.action` (`SheetAction`) menggantikan "Selesai" selama sheet itu tampil ("Paste" / "Paste 3", redup bila belum ada yang dipilih). `PanelSpec.bare` = tanpa tombol kanan (sheet pintu). Tidak ada lagi tombol Paste ganda di atas Batal / Selesai.
+
+## Tampilan
+- Ubin 3 kolom: ikon + SATU kata (Position, Size, Rotate, Skew, Opacity, Anchor, Effects, Blend, Mask, Key, Warp, Crop, Text, Shape, Audio). Tanpa keterangan nilai, tanpa judul kelompok, tanpa lingkaran centang. Berlian kecil = beranimasi.
+- Gerak: terpilih = warna penuh + sudut mengeras dari ~lingkaran ke persegi lembut (morph, pegas membal) + denyut; masuk bertingkat; kartu pintu menciut sudutnya saat ditekan; judul kartu "Attributes" terbang jadi judul sheet anak (`wizIdx = 0`, pasangan `wt0`).
+- `Flash`: satu kapsul (cakram ikon + label) naik dengan pegas, ikon menyusul berputar kecil; cincin dan kartu label terpisah dibuang.
+- Judul atribut dipendekkan di `ATTR_DEFS`. `SheetDims.PASTE` baru (`SHEET_PASTE_DP`).
+
+## Cek di perangkat
+- Tinggi sheet pintu (`SheetDims.PASTE`) dan tinggi ubin (84 dp) mungkin perlu disetel.
+- Tombol kanan bilah bawah berganti Selesai <-> Paste <-> hilang saat pindah induk / anak: periksa morph-nya dan bahwa Batal / Back tetap bisa ditekan.
+- Salin 2+ klip: chip sumber mengganti daftar ubin; pilihan yang tidak berlaku untuk sumber baru ikut tersaring.
+- Mode Keys: salin titik berisi posisi + opacity lalu Paste: sheet ubin muncul dengan lencana jumlah titik dan semua atribut tercentang.
+
 # Paste atribut ditata ulang: atribut per properti, sheet lega, pilih klip sumber, umpan balik besar
 
 Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. File baru: `Flash.kt`. Diubah: `Clipboard.kt`, `ClipboardUI.kt`, `Editor.kt`, `Rail.kt`, `MainActivity.kt`, `ClipboardTest.kt`.
