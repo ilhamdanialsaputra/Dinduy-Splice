@@ -40,13 +40,13 @@ import kotlin.math.*
 private fun pct(v: Double) = (v * 100).roundToInt().toString() + "%"
 
 internal val FX_PROPS: List<PropDef> = listOf(
-    PropDef("mx", "Mask left–right", -.8, .8, .005, Sym.ArrowRange) { pct(it) },
-    PropDef("my", "Mask up–down", -.8, .8, .005, Sym.ArrowsOutput) { pct(it) },
-    PropDef("mw", "Mask width", .02, 1.8, .01, Sym.Width) { pct(it) },
-    PropDef("mh", "Mask height", .02, 1.8, .01, Sym.Height) { pct(it) },
-    PropDef("mr", "Mask rotate", -360.0, 360.0, 1.0, Sym.RotateRight) { it.roundToInt().toString() + "°" },
-    PropDef("mq", "Mask corners", 0.0, 1.0, .01, Sym.RoundedCorner) { pct(it) },
-    PropDef("mo", "Mask opacity", 0.0, 1.0, .01, Sym.Opacity) { pct(it) },
+    PropDef("mx", "Mask X", -.8, .8, .005, Sym.ArrowRange) { pct(it) },
+    PropDef("my", "Mask Y", -.8, .8, .005, Sym.ArrowsOutput) { pct(it) },
+    PropDef("mw", "Width", .02, 1.8, .01, Sym.Width) { pct(it) },
+    PropDef("mh", "Height", .02, 1.8, .01, Sym.Height) { pct(it) },
+    PropDef("mr", "Rotate", -360.0, 360.0, 1.0, Sym.RotateRight) { it.roundToInt().toString() + "°" },
+    PropDef("mq", "Corners", 0.0, 1.0, .01, Sym.RoundedCorner) { pct(it) },
+    PropDef("mo", "Opacity", 0.0, 1.0, .01, Sym.Opacity) { pct(it) },
     PropDef("mf", "Feather", 0.0, 1.0, .01, Sym.BlurCircular) { pct(it) },
     PropDef("kt", "Tolerance", 0.0, 1.0, .01, Sym.Target) { pct(it) },
     PropDef("ks", "Softness", 0.0, 1.0, .01, Sym.Deblur) { pct(it) },
@@ -321,7 +321,7 @@ private fun maskItems(ed: EditorState, id: String, c: Clip): List<RailItem> {
                 if (fx.more.isNotEmpty()) Chip("Delete", { go { l, i -> l.removeAt(i); i - 1 } }, icon = Sym.Delete)
             }
         }
-        items += slider(ed, id, c, "mw", if (mk.kind == "pen") "Mask size" else "Mask width")
+        items += slider(ed, id, c, "mw", if (mk.kind == "pen") "Size" else "Width")
         if (mk.kind != "pen") items += slider(ed, id, c, "mh")
         items += slider(ed, id, c, "mr")
         if (mk.kind == "rect") items += slider(ed, id, c, "mq")

@@ -142,7 +142,7 @@ internal fun HistBtn(redo: Boolean, enabled: Boolean, onTap: () -> Unit, modifie
     val scope = rememberCoroutineScope()
     val press = remember { Animatable(1f) }; val kick = remember { Animatable(0f) }
     val en by animateFloatAsState(if (enabled) 1f else 0f, if (m.reduced) tween(110) else spring<Float>(.5f, 420f), label = "hist-en")
-    val on = c.onSurface; val off = c.onSurfaceVariant.copy(alpha = .38f)
+    val on = c.onSurface; val off = androidx.compose.ui.graphics.lerp(c.surface, c.onSurface, .3f)
     val dir = if (redo) 1f else -1f
     Box(modifier.size(54.dp).tapDown(enabled, { p ->
         scope.launch(start = CoroutineStart.UNDISPATCHED) { press.animateTo(if (p) .72f else 1f, if (p) spring<Float>(.6f, 1100f) else spring<Float>(.3f, 480f)) }
@@ -162,7 +162,7 @@ internal fun HistBtn(redo: Boolean, enabled: Boolean, onTap: () -> Unit, modifie
                 lineTo(px(8f), py(18.5f))
             }
             val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            drawPath(head, col, style = st); drawPath(body, col, style = st)
+            body.addPath(head); drawPath(body, col, style = st)
         }
     }
 }

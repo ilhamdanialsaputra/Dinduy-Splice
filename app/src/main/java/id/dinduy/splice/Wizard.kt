@@ -40,11 +40,11 @@ internal val WIZ_SECTIONS = setOf("xform", "text", "audio", "time")
 
 /** Judul tema, dicari lewat kunci alat PERTAMA di grup (grup kosong dilewati [grouped], jadi indeks tidak bisa dipakai). Tak ada = label alat pertama. */
 private val WIZ_TITLES = mapOf(
-    "x" to "Position & size", "r" to "Rotate & skew", "o" to "Opacity", "ax" to "Anchor point", "pivx" to "Pivot point",
-    "ts" to "Size & font", "align" to "Layout", "curve" to "Curve on a path",
-    "v" to "Volume", "pitch" to "Pitch", "fin" to "Fade in & out", "mute" to "Sound on / off",
-    "speed" to "Speed", "time" to "Duration", "reverse" to "Reverse & freeze", "ramp" to "Speed curve", "unfreeze" to "Frozen frame",
-    "layer" to "Layer & visibility", "name" to "Name",
+    "x" to "Transform", "r" to "Angle", "o" to "Opacity", "ax" to "Anchor point", "pivx" to "Pivot point",
+    "ts" to "Font", "align" to "Layout", "curve" to "Curve",
+    "v" to "Volume", "pitch" to "Pitch", "fin" to "Fade", "mute" to "Mute",
+    "speed" to "Speed", "time" to "Duration", "reverse" to "Playback", "ramp" to "Speed curve", "unfreeze" to "Frozen frame",
+    "layer" to "Layer", "name" to "Name",
 )
 
 internal fun wizGroups(items: List<RailItem>, cuts: List<Int>, titles: List<String>? = null): List<WizGroup> {
@@ -112,7 +112,7 @@ private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOp
         }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             PagePart("wt${g.index}") { Text(g.title, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Text(g.hint, Modifier.pageContent(), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (g.items.first().key !in setOf("ts", "align", "curve")) Text(g.hint, Modifier.pageContent(), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(600), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (changed) Box(Modifier.pageContent().size(8.dp).clip(CircleShape).background(cs.primary))
         Ic(Sym.ChevronRight, Modifier.pageContent(), tint = cs.onSurfaceVariant, size = 22.dp)

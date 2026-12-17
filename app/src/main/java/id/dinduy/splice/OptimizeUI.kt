@@ -193,11 +193,11 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
         ) {
             // ---- Hero: spinning shapes + morphing loader ----
             Stagger(0) {
-                Box(Modifier.size(190.dp), Alignment.Center) {
-                    ShapeIcon("cookie", c.primaryContainer, Modifier.size(168.dp), rotation = spin)
-                    ShapeIcon("flower", c.tertiaryContainer, Modifier.size(64.dp).align(Alignment.TopEnd), rotation = -spin * 1.5f)
-                    ShapeIcon("sunny", c.secondaryContainer, Modifier.size(48.dp).align(Alignment.BottomStart), rotation = spin * 2f)
-                    Loader(Modifier.size(76.dp), c.onPrimaryContainer)
+                Box(Modifier.size(136.dp), Alignment.Center) {
+                    ShapeIcon("cookie", c.primaryContainer, Modifier.size(120.dp), rotation = spin)
+                    ShapeIcon("flower", c.tertiaryContainer, Modifier.size(46.dp).align(Alignment.TopEnd), rotation = -spin * 1.5f)
+                    ShapeIcon("sunny", c.secondaryContainer, Modifier.size(34.dp).align(Alignment.BottomStart), rotation = spin * 2f)
+                    Loader(Modifier.size(56.dp), c.onPrimaryContainer)
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -205,15 +205,10 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (importing != null) "IMPORTING MEDIA" else "OPTIMIZING MEDIA", color = c.primary, fontSize = 12.sp, fontWeight = FontWeight(750), letterSpacing = 1.2.sp)
                     Spacer(Modifier.height(6.dp))
-                    Text("Getting your media ready", fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight(800), letterSpacing = (-.8).sp, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Large videos can make playback stutter, so we create a lightweight copy just for previewing. Editing stays smooth.",
-                        color = c.onSurfaceVariant, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
-                    )
+                    Text(if (anyFail) "Something went wrong" else "Almost ready", fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight(850), textAlign = TextAlign.Center)
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(18.dp))
 
             // ---- Big progress card ----
             Stagger(2) {
@@ -231,34 +226,6 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
             }
             Spacer(Modifier.height(10.dp))
 
-            // ---- Reassurance: originals are safe ----
-            Stagger(3) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (anyFail) c.errorContainer else c.tertiaryContainer).padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val fg = if (anyFail) c.onErrorContainer else c.onTertiaryContainer
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(fg.copy(alpha = .12f)), Alignment.Center) {
-                        Ic(if (anyFail) Sym.Warning else Sym.Info, tint = fg)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(if (anyFail) "Something didn't go smoothly" else "Your originals are safe", color = fg, fontSize = 15.sp, fontWeight = FontWeight(700))
-                        Text(
-                            if (anyFail) "Tap \"$skipLabel\" to keep editing. Playback may be less smooth."
-                            else "This copy is only used for previewing. Exports always use your original files at full quality.",
-                            color = fg, fontSize = 13.sp, lineHeight = 18.sp,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-
-            // ---- File list ----
-            if (importing != null || infos.isNotEmpty()) Text(
-                if (importing != null) "Importing ${importing.second} ${if (importing.second == 1) "file" else "files"}"
-                else if (infos.size == 1) "1 file is being prepared" else "${infos.size} files are being prepared",
-                Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 8.dp), color = c.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(700), letterSpacing = .3.sp,
-            )
             val shapes = listOf("cookie", "flower", "sunny", "heart")
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for ((idx, pair) in infos.withIndex()) {
@@ -285,8 +252,6 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
                                         Box(Modifier.fillMaxWidth(own).height(6.dp).clip(RoundedCornerShape(50)).background(c.primary))
                                     }
                                 }
-                                val why = friendlyReasons(need?.reasons?.get(path))
-                                if (why != null && !done) Text(why, color = c.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -298,12 +263,8 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
             Stagger(6) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (canCancel) Btn("Cancel", onCancel, Modifier.weight(1f), kind = BK.Tonal)
-                        if (importing == null) Btn(skipLabel, onSkip, Modifier.weight(1f), kind = if (anyFail) BK.Primary else BK.Pc)
-                    }
-                    if (!anyFail && importing == null && infos.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        Text("Don't want to wait? \"$skipLabel\" works, but playback may stutter until this finishes.", color = c.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+                        Btn("Cancel", if (canCancel) onCancel else onSkip, Modifier.weight(1f), kind = BK.Tonal)
+                        if (anyFail && importing == null) Btn("Continue", onSkip, Modifier.weight(1f), kind = BK.Primary)
                     }
                 }
             }
