@@ -272,7 +272,8 @@ private fun FlyPreview(page: Page, thumb: ThumbSpec, morph: () -> Boolean, local
         val qq = q()
         // tiap tepi gambar (kiri / atas / kanan) menumpang pegas tepi wadah yang SAMA, bukan satu progres umum: sisi wadah punya pegas sendiri-sendiri, jadi dengan progres umum tepi gambar
         // sempat terpotong / berjarak beberapa px dari tepi wadah (mis. tepi kanan gambar 16:9 terpotong ~5 px). Skala tetap seragam (tinggi dihitung dari lebar).
-        val mo = morph()
+        // HANYA saat menutup: saat membuka, sisi wadah yang jauh dari tepi layar (kartu Other projects di luar tengah) memakai pegas lembek, jadi gambar yang menumpangnya tiba lebih lambat dari editor
+        val mo = morph() && page.closing
         val ql = if (mo) rb.l.value else qq; val qt = if (mo) rb.t.value else qq; val qr = if (mo) rb.r.value else qq
         out[0] = from.left + (to.left - from.left) * ql; out[1] = from.top + (to.top - from.top) * qt; out[2] = from.right + (to.right - from.right) * qr
         return true
