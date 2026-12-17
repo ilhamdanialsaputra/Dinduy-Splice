@@ -251,6 +251,8 @@ class CardInfo {
     var ghost: @Composable () -> Unit = {}
     /** ghost untuk menutup: sama persis, tapi thumbnail kartu ikut digambar, jadi kartu tidak pernah kosong selama wadah mendarat */
     var ghostT: @Composable () -> Unit = {}
+    /** menutup: HANYA well kartu (latar abu + thumbnail), tanpa teks. Dilebur masuk paling akhir, saat preview terbang sudah hampir tiba, supaya tidak ada thumbnail kedua yang mengintip di tepi preview. */
+    var ghostW: @Composable () -> Unit = {}
     var thumb: () -> Rect? = { null }
     /** rect well preview di kartu (tanpa skala tekan): asal & tujuan preview terbang. Radius & warna well ikut dipakai supaya preview terasa bagian dari kartu. */
     var well: () -> Rect? = { null }
@@ -315,12 +317,12 @@ class Rubber {
 
 /** Isi sumber (kartu / FAB) menempel di pusat wadah yang tumbuh, lalu memudar sambil sedikit membesar. */
 @Composable
-fun MorphGhost(src: Rect, center: () -> Offset, p: () -> Float, content: @Composable () -> Unit) {
+fun MorphGhost(src: Rect, center: () -> Offset, p: () -> Float, content: @Composable () -> Unit, fade: (Float) -> Float = { q -> 1f - sstep(.02f, .4f, q) }) {
     val d = LocalDensity.current
     Box(Modifier.size(with(d) { src.width.toDp() }, with(d) { src.height.toDp() })
         .graphicsLayer {
             val c = center(); translationX = c.x - src.width / 2f; translationY = c.y - src.height / 2f
-            val q = p(); alpha = 1f - sstep(.02f, .4f, q); val k = 1f + .08f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k
+            val q = p(); alpha = fade(q); val k = 1f + .08f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k
         }) { content() }
 }
 
@@ -897,6 +899,7 @@ fun ProjectCard(app: AppState, p: Project, selected: Boolean, kind: CardKind, se
     // ghost = hanya "chrome" kartu (teks, tombol): well & preview digambar oleh lapisan preview terbang, jadi tidak ada dua lapisan yang bertumpuk
     info.ghost = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false, ghost = true) {} }
     info.ghostT = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false) { ProjectThumb(app, p, Modifier.fillMaxSize(), cover) } }
+    info.ghostW = { CardBody(kind, p, CardTone(bg, on), 0f, { cardRatio(p, kind) }, Modifier, Modifier, false, text = false) { ProjectThumb(app, p, Modifier.fillMaxSize(), cover) } }
     info.thumb = { unp(thumbRect(thumbH[0], p, 0f, cover)) }
     info.clip = { if (cover) unp(thumbH[0]?.takeIf { it.isAttached }?.boundsInRoot()) else null }
     androidx.compose.runtime.DisposableEffect(p.id) { MorphHub.cards[p.id] = info; onDispose { if (MorphHub.cards[p.id] === info) { MorphHub.cards.remove(p.id); MorphHub.live.remove(p.id) } } }
@@ -961,7 +964,7 @@ private fun ChipPill(text: String, modifier: Modifier, bg: Color, fg: Color) =
 
 /** Isi kartu. Dipakai kartu asli dan "ghost" morph (tata letak identik, thumbnail diganti kosong). */
 @Composable
-fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -> Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, ghost: Boolean = false, thumb: @Composable BoxScope.() -> Unit) {
+fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -> Float, wellMod: Modifier, badgeMod: Modifier, showBadge: Boolean, ghost: Boolean = false, text: Boolean = true, thumb: @Composable BoxScope.() -> Unit) {
     val c = MaterialTheme.colorScheme
     val subC = tone.on.copy(alpha = .72f)
     val wellC = c.surfaceContainerHigh
@@ -992,14 +995,14 @@ fun CardBody(kind: CardKind, p: Project, tone: CardTone, chk: Float, ratio: () -
         CardKind.Pager -> Well(Modifier.fillMaxSize(), 0.dp, 32.dp, false)
         CardKind.Grid -> Column {
             Well(Modifier.fillMaxWidth().wellRatio(ratio), 22.dp, 30.dp, true)
-            Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp)) {
+            if (text) Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp)) {
                 Text(p.name, color = tone.on, fontWeight = FontWeight(700), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(rel(p.ts), Modifier.padding(top = 1.dp), color = subC, fontSize = 12.5.sp, fontWeight = FontWeight(500), maxLines = 1)
             }
         }
         CardKind.Row -> Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Well(Modifier.size(96.dp), 24.dp, 28.dp, false)
-            Column(Modifier.weight(1f)) {
+            if (text) Column(Modifier.weight(1f)) {
                 Text(p.name, color = tone.on, fontWeight = FontWeight(750), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.padding(top = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChipPill(fmtS(p.dur()), Modifier, tone.on.copy(alpha = .12f), tone.on)
