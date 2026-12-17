@@ -45,6 +45,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
@@ -1861,7 +1862,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             } }
             .pointerInput(ed) {
                 var sum = 0f
-                androidx.compose.foundation.gestures.detectVerticalDragGestures(onDragStart = { sum = 0f }, onDragEnd = { if (sum < -60.dp.toPx()) { ed.hap.click(); ed.stageBig = false } }) { _, d -> sum += d }
+                detectVerticalDragGestures(onDragStart = { sum = 0f }, onDragEnd = { if (sum < -60.dp.toPx()) { ed.hap.click(); ed.stageBig = false } }) { _, d -> sum += d }
             })
         if (ed.fxId != null && zoomedIn) {
             Box(Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
