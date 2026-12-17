@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import kotlinx.coroutines.Job
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -223,8 +224,12 @@ object MorphHub {
     var reveal: (suspend (String, Boolean) -> Boolean)? = null
     /** editor sedang menutup: pre-warm beranda berhenti (urusan menutup yang memegang beranda) */
     var closing by mutableStateOf(false)
+    /** tepi kiri FAB (koordinat root, tanpa skala); 0 = belum diketahui */
+    var fabLeft = 0f
+    /** batas bawah untuk kartu [b]: batas FAB hanya berlaku bagi kartu yang memang berada di bawah FAB (kolom kiri tidak ikut tergeser) */
+    fun bottomFor(b: Rect?) = if (b != null && fabLeft > 0f && b.right <= fabLeft) safeBottom else safeBottomFab
     fun inSafe(b: Rect?, strict: Boolean = false): Boolean {
-        val sb = if (strict) safeBottomFab else safeBottom
+        val sb = if (strict) bottomFor(b) else safeBottom
         return b == null || sb <= safeTop || (if (b.height >= sb - safeTop) b.top >= safeTop - 1f && b.top <= safeTop + 1f else b.top >= safeTop - 1f && b.bottom <= sb + 1f)
     }
     suspend fun reset() { fabOpen = false; rubber.snap(0f) }
@@ -362,14 +367,14 @@ class ThumbStore(private val scope: CoroutineScope) : FrameProvider {
 fun Fab(icon: ImageVector, label: String, visible: Boolean, minimized: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val m = LocalMotion.current; val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val sc by animateFloatAsState(if (visible) 1f else 0f, m.bounce(2), label = "fabs")
-    val rad by animateDpAsState(if (minimized) 32.dp else 22.dp, m.bounce(2), label = "fabr")
+    val rad by animateDpAsState(if (minimized) 38.dp else 26.dp, m.bounce(2), label = "fabr")
     CompositionLocalProvider(LocalContentColor provides c.onPrimaryContainer) {
-        MorphSurface({ hap.click(); onClick() }, modifier.graphicsLayer { val z = sc.coerceAtLeast(0f); scaleX = z; scaleY = z; translationY = (1f - z) * 28.dp.toPx() }.height(64.dp).defaultMinSize(minWidth = 64.dp),
-            rest = rad, pressed = 32.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
-            Row(Modifier.animateContentSize(m.spatial(2)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                AnimatedContent(icon, transitionSpec = { scaleIn(m.bounce(2), .2f) togetherWith scaleOut(m.spatial(2), .2f) }, label = "fabi") { ic -> Ic(ic, size = 28.dp) }
+        MorphSurface({ hap.click(); onClick() }, modifier.onGloballyPositioned { MorphHub.fabLeft = it.positionInRoot().x }.graphicsLayer { val z = sc.coerceAtLeast(0f); scaleX = z; scaleY = z; translationY = (1f - z) * 28.dp.toPx() }.height(76.dp).defaultMinSize(minWidth = 76.dp),
+            rest = rad, pressed = 38.dp, scale = .94f, color = c.primaryContainer, enabled = visible) {
+            Row(Modifier.animateContentSize(m.spatial(2)).padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                AnimatedContent(icon, transitionSpec = { scaleIn(m.bounce(2), .2f) togetherWith scaleOut(m.spatial(2), .2f) }, label = "fabi") { ic -> Ic(ic, size = 32.dp) }
                 if (!minimized) AnimatedContent(label, transitionSpec = { slideInVertically(m.bounce(2)) { it } togetherWith slideOutVertically(m.spatial(2)) { -it } }, label = "fabl") { tx ->
-                    Text(tx, Modifier.padding(start = 12.dp), fontWeight = FontWeight(700), fontSize = 17.sp, maxLines = 1)
+                    Text(tx, Modifier.padding(start = 12.dp), fontWeight = FontWeight(700), fontSize = 19.sp, maxLines = 1)
                 }
             }
         }
@@ -413,7 +418,7 @@ private fun BoxScope.HomeFab(app: AppState, fabMin: State<Boolean>, onNew: () ->
     val open = MorphHub.openId != null
     LaunchedEffect(open) { if (open) settled = false else { delay(160); settled = true } }
     Fab(Sym.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && !open && settled, fabMin.value,
-        Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp + navBottom())) { onNew() }
+        Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 40.dp + navBottom())) { onNew() }
 }
 
 /* ---------- panel samping (hamburger) ---------- */
@@ -535,7 +540,7 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
                 }
                 fun bounds() = MorphHub.cards[id]?.bounds?.invoke()?.takeIf { it.width > 1f && it.height > 1f }
                 var b = bounds()
-                val sb = MorphHub.safeBottomFab   // tujuan: bebas FAB. Saat membuka (terlihat) pemicunya lebih longgar supaya kartu yang sudah jelas terlihat tidak ikut tergeser.
+                val sb = MorphHub.bottomFor(b)   // tujuan: bebas FAB. Saat membuka (terlihat) pemicunya lebih longgar supaya kartu yang sudah jelas terlihat tidak ikut tergeser.
                 if (b != null && (b.bottom < MorphHub.safeTop || b.top > MorphHub.safeBottom)) jumped = true   // sepenuhnya di luar zona aman -> taruh di tengah
                 if (b != null && sb > MorphHub.safeTop && (jumped || !MorphHub.inSafe(b, strict = true))) {
                     val zoneH = sb - MorphHub.safeTop
@@ -582,11 +587,11 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
         val bb = it.boundsInRoot()
         MorphHub.safeTop = bb.top + (topInset + 80.dp).value * dnH
         MorphHub.safeBottom = bb.bottom - (botInset + 16.dp).value * dnH
-        MorphHub.safeBottomFab = bb.bottom - (botInset + 100.dp).value * dnH
+        MorphHub.safeBottomFab = bb.bottom - (botInset + 128.dp).value * dnH
     }) {
         // 2 kolom = staggered: tinggi kartu mengikuti rasio video, susunannya jadi dinamis / organik
         LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(if (list) 1 else 2), Modifier.fillMaxSize(), st,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop() + 80.dp, bottom = 160.dp + navBottom()),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop() + 80.dp, bottom = 184.dp + navBottom()),
             verticalItemSpacing = 12.dp, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!searching) {
                 if (app.loaded && all.isEmpty()) item(key = "empty", span = StaggeredGridItemSpan.FullLine) {
@@ -619,10 +624,14 @@ fun HomeTab(app: AppState, openEditor: (Project, Rect?) -> Unit, onNew: () -> Un
     }
 }
 
-/** Selama ada halaman terbuka (editor) susunan daftar berubah TANPA animasi: kartu lama langsung hilang (tidak ada "arwah" fade-out di posisi lama) dan semua kartu langsung di tempat finalnya. */
+/**
+ * Animasi susunan daftar "Other projects". Elemen animateItem HARUS tetap terpasang dengan bentuk yang sama sebelum, selama, dan sesudah editor:
+ * dulu semua spec-nya di-null-kan selagi editor terbuka lalu dipasang lagi (dengan fade) tepat saat halaman dilepas. Tanpa fade masuk sama sekali,
+ * dan fade keluar instan, kartu tidak pernah bisa jadi transparan sekejap. Hanya pegas pindah posisi yang dimatikan selagi ada halaman.
+ */
 @Composable
 private fun LazyStaggeredGridItemScope.listAnim(mo: Motion): Modifier =
-    if (MorphHub.pagesOpen > 0) Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null) else Modifier.animateItem(placementSpec = mo.spatial(2))
+    Modifier.animateItem(fadeInSpec = null, placementSpec = if (MorphHub.pagesOpen > 0) null else mo.spatial(2), fadeOutSpec = androidx.compose.animation.core.snap())
 
 @Composable
 private fun HomeCard(app: AppState, p: Project, kind: CardKind, mod: Modifier, openEditor: (Project, Rect?) -> Unit) {

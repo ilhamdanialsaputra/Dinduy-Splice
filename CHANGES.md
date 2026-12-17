@@ -1,3 +1,11 @@
+# Kedip kartu "Other projects" saat menutup + FAB lebih besar
+
+Belum dikompilasi dan belum diuji di perangkat: kirim log `e:` bila build gagal. File: `Screens.kt`.
+
+- **Kedip (dugaan akar masalah, belum terbukti)**: `listAnim` hanya dipakai kartu Other projects, dan bentuk `animateItem`-nya berganti saat halaman editor dibuka / dilepas. Kini elemennya selalu terpasang, tanpa fade masuk, fade keluar instan. Akibatnya kartu yang dihapus hilang tanpa memudar.
+- **Auto-scroll lebih jarang**: batas FAB hanya berlaku untuk kartu yang memang berada di bawah FAB (`MorphHub.bottomFor`).
+- **FAB**: 64 -> 76 dp, naik 16 dp; batas aman FAB 100 -> 128 dp, padding bawah daftar 160 -> 184 dp.
+
 # Tahap 2 transisi menutup: thumbnail ganda & tepi gambar vs wadah
 
 Belum dikompilasi (tidak ada toolchain Android di sini; hanya dibaca ulang dan kurung diseimbangkan): kirim log `e:` bila build gagal. File: `Screens.kt`, `MainActivity.kt`.
