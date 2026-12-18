@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,12 +45,33 @@ object FilmStrip {
     class Want(val path: String, val ms: Long, val w: Int, val h: Int, val tolMs: Long)
 
     private const val LONG_SIDE = 256
-    private val cache = object : LruCache<String, ImageBitmap>(32 * 1024 * 1024) {
+    private val cache = object : LruCache<String, ImageBitmap>(40 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().byteCount
+        /**
+         * Frame yang terbuang dari cache WAJIB ikut keluar dari indeks `have`. Dulu indeks menyebut frame yang sudah tidak ada: `want()` mengira tile sudah
+         * tersedia (tidak diminta), `get()` tidak menemukannya (tile kosong), dan tidak ada yang memicu gambar ulang -> tile baru muncul setelah klip diketuk.
+         */
+        override fun entryRemoved(evicted: Boolean, key: String, oldValue: ImageBitmap, newValue: ImageBitmap?) {
+            if (newValue != null) return
+            val at = key.lastIndexOf('@'); if (at <= 0) return
+            val ms = key.substring(at + 1).toLongOrNull() ?: return
+            have[key.substring(0, at)]?.remove(ms)
+        }
     }
-    private val have = ConcurrentHashMap<String, ConcurrentSkipListSet<Long>>()   // path -> waktu (ms) yang pernah masuk cache
+    private val have = ConcurrentHashMap<String, ConcurrentSkipListSet<Long>>()   // path -> waktu (ms) yang ada di cache memori
     private val pending = ConcurrentHashMap<String, List<Want>>()                 // pemilik -> daftar minta terbaru
-    private val bad = ConcurrentHashMap.newKeySet<String>()
+    /** path yang baru saja gagal didekode -> boleh dicoba lagi setelah waktu ini (ms uptime). Dulu permanen: satu kegagalan sesaat (decoder HW penuh) membuat klip tanpa tile selamanya. */
+    private val badUntil = ConcurrentHashMap<String, Long>()
+    private val ui = Handler(Looper.getMainLooper())
+    private fun isBad(path: String): Boolean {
+        val u = badUntil[path] ?: return false
+        if (SystemClock.elapsedRealtime() >= u) { badUntil.remove(path); return false }
+        return true
+    }
+    private fun markBad(path: String) {
+        badUntil[path] = SystemClock.elapsedRealtime() + 4_000L
+        ui.postDelayed({ version.intValue++ }, 4_200L)   // gambar ulang setelah masa tunggu habis, jadi tile diminta lagi tanpa menunggu sentuhan
+    }
     private val rets = LinkedHashMap<String, MediaMetadataRetriever>()            // hanya diakses dari thread filmstrip
     private val exec = Executors.newSingleThreadExecutor { Thread(it, "filmstrip").apply { priority = Thread.MIN_PRIORITY } }
     private val running = AtomicBoolean(false)
@@ -72,7 +95,7 @@ object FilmStrip {
 
     /** Daftar frame yang diperlukan pemilik (satu klip / satu strip). Mengganti daftar lama (latest-wins). */
     fun want(owner: String, list: List<Want>) {
-        val need = list.filter { it.path !in bad && cache.get(key(it.path, it.ms)) == null && !nearHave(it.path, it.ms, it.tolMs) }
+        val need = list.filter { !isBad(it.path) && cache.get(key(it.path, it.ms)) == null && !nearHave(it.path, it.ms, it.tolMs) }
         if (need.isEmpty()) { pending.remove(owner); return }
         pending[owner] = need
         kick()
@@ -175,7 +198,7 @@ object FilmStrip {
             pending.remove(owner, list)
             // lintasan 1: alas instan dari cache disk (frame terdekat), supaya tile tidak kosong sambil menunggu frame persis
             for (w in list) {
-                if (w.path in bad || cache.get(key(w.path, w.ms)) != null) continue
+                if (isBad(w.path) || cache.get(key(w.path, w.ms)) != null) continue
                 try {
                     val idx = diskIdx(w.path) ?: continue
                     val g = nearestDisk(idx, w.ms) ?: continue
@@ -188,14 +211,15 @@ object FilmStrip {
             }
             // lintasan 2: frame persis lewat retriever, hanya yang belum tercakup frame terdekat dalam toleransi
             var first = true
-            for (w in list) {
+            for ((wi, w) in list.withIndex()) {
                 if (!first) {   // daftar baru yang beda sasaran menggantikan / mulai play
-                    if (Perf.playing || Perf.exporting) break
+                    // play / export menyela: sisa daftar dikembalikan ke antrean (dulu hilang, tile sisanya tak pernah diminta lagi)
+                    if (Perf.playing || Perf.exporting) { pending.putIfAbsent(owner, list.subList(wi, list.size)); break }
                     val np = pending[owner]
                     if (np != null && np.firstOrNull()?.let { h -> list.none { it.path == h.path && it.ms == h.ms } } == true) break
                     if (Perf.hot()) Thread.sleep(40)
                 }
-                if (w.path in bad || cache.get(key(w.path, w.ms)) != null || nearHave(w.path, w.ms, w.tolMs)) continue
+                if (isBad(w.path) || cache.get(key(w.path, w.ms)) != null || nearHave(w.path, w.ms, w.tolMs)) continue
                 first = false
                 try {
                     val src = srcOf(w.path)
@@ -209,7 +233,7 @@ object FilmStrip {
                         version.intValue++
                     }
                 } catch (t: Throwable) {
-                    bad.add(w.path); rets.remove(srcOf(w.path).path)?.let { runCatching { it.release() } }; rets.remove(w.path)?.let { runCatching { it.release() } }
+                    markBad(w.path); rets.remove(srcOf(w.path).path)?.let { runCatching { it.release() } }; rets.remove(w.path)?.let { runCatching { it.release() } }
                     Diag.warn("FilmStrip dekode gagal: ${w.path}", t)
                 }
             }
@@ -227,7 +251,7 @@ object FilmStrip {
     /** Dipanggil saat editor ditutup. */
     fun release() {
         pending.clear()
-        exec.execute { disk.clear(); rets.values.forEach { runCatching { it.release() } }; rets.clear(); cache.evictAll(); have.clear(); bad.clear() }
+        exec.execute { disk.clear(); rets.values.forEach { runCatching { it.release() } }; rets.clear(); cache.evictAll(); have.clear(); badUntil.clear() }
     }
 }
 
@@ -240,7 +264,7 @@ object FilmStrip {
  * @param visL/R   batas yang terlihat di canvas (px); hanya tile di irisan ini yang digambar / diminta
  */
 internal fun DrawScope.drawFilmStrip(owner: String, m: MediaRef, inn: Double, speed: Double, x0: Float, th: Float, pxPerSec: Float, clipL: Float, clipR: Float, visL: Float, visR: Float, srcOf: ((Double) -> Double)? = null) {
-    FilmStrip.version.intValue   // baca state: frame baru siap -> gambar ulang
+    if (FilmStrip.version.intValue < 0) return   // baca state (nilai dipakai, tidak bisa dibuang optimizer): frame baru siap -> gambar ulang
     val path = m.path ?: return
     if (pxPerSec <= 0f || th <= 1f) return
     val asp = if (m.w > 0 && m.h > 0) m.w.toFloat() / m.h else 16f / 9f

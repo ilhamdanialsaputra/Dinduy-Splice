@@ -365,6 +365,9 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     private var hotSkip = false
     @Volatile private var spinUpAvg = 300.0
     private var hint: PerfHint? = null
+    // cache hasil renderFrame untuk frame diam (hanya thread GL)
+    private var lsCache: List<Layer>? = null; private var lsP: Project? = null; private var lsT = Double.NaN
+    private var lsCe: String? = null; private var lsFid: String? = null; private var lsFm = ""
     private val imgExec = Executors.newSingleThreadExecutor { r -> Thread(r, "SpliceImg").also { it.priority = Thread.MIN_PRIORITY + 1 } }
 
     // ---- prime-then-play (thread GL) ----
@@ -819,17 +822,22 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         val w = win
         if (w == null || vw <= 0 || vh <= 0) return
         if (p != null) {
-            val ls = renderFrame(p, t)
+            val ce = cropEdit; val fid = fxEditId; val fmode = fxEditMode
+            // Saat jeda, frame yang sama (proyek sama, waktu sama, mode edit sama) tidak dievaluasi ulang: zoom / geser stage, overlay titik, dan
+            // pergantian seleksi memicu puluhan redraw per detik, dan renderFrame membuat ulang semua Layer + efek + gaya + cakupan mask tiap kali.
+            val cached = lsCache
+            val ls: List<Layer> = if (!running && cached != null && p === lsP && t == lsT && ce == lsCe && fid == lsFid && fmode == lsFm) cached
+            else renderFrame(p, t).also { lsCache = it; lsP = p; lsT = t; lsCe = ce; lsFid = fid; lsFm = fmode }
             // mode edit crop: layer yang sedang di-crop digambar UTUH (overlay UI menggelapkan bagian di luar bingkai)
-            val ce = cropEdit; if (ce != null) for (l in ls) if (l.c.id == ce) l.cp = null
-            val fid = fxEditId; val fmode = fxEditMode
+            if (ce != null) for (l in ls) if (l.c.id == ce) l.cp = null
             // edit mask: warp dimatikan (overlay mask menggambar di ruang gambar asli); hantu menunjukkan bagian yang terpotong
             if (fid != null && fmode == "mask") for (l in ls) if (l.c.id == fid) l.fx?.warp = null
             comp.ghostId = if (fid != null && fmode == "mask") fid else null
             comp.checker = fid != null && fmode == "key" && fxChecker
             val pq = pickReq
             if (pq != null) { pickReq = null; val argb = runCatching { doPick(p, ls, pq) }.getOrNull(); mainH.post { pq.cb(argb) } }
-            comp.render(p, ls, stage, vw, vh)
+            // gambar gagal di tengah jalan bisa meninggalkan Layer yang termutasi (opacity / mask sementara): buang cache supaya tidak ikut ke frame berikutnya
+            try { comp.render(p, ls, stage, vw, vh) } catch (t2: Throwable) { lsCache = null; throw t2 }
         }
         else { GLES20.glViewport(0, 0, vw, vh); GLES20.glDisable(GLES20.GL_SCISSOR_TEST); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT) }
         if (!e.swap(w)) {

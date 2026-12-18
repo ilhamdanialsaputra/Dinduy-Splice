@@ -294,12 +294,22 @@ fun r3(v: Double) = (v * 1000).roundToInt() / 1000.0
 
 /**
  * Toleransi "satu keyframe" (detik): dua waktu yang selisihnya di bawah ini dianggap key yang sama (tambah/hapus/perbarui di playhead,
- * indikator "playhead di atas key", deteksi segmen kurva). Default .04; MENGECIL mengikuti zoom timeline (lihat forPps), jadi saat
- * zoom-in key yang sangat berdekatan tetap terpisah dan playhead hanya dianggap "di atas key" bila benar-benar menempel.
+ * indikator "playhead di atas key", deteksi segmen kurva). Sama dengan SETENGAH FRAME proyek (setFps), tidak bergantung pada zoom timeline:
+ * satu frame = satu key, jadi key yang berdekatan tetap terpisah di zoom berapa pun dan hasil edit selalu sama.
  */
 object KfTol {
     @JvmField var eps = .04
-    fun forPps(ppsDp: Float) { eps = (6.0 / ppsDp.coerceAtLeast(1f)).coerceIn(.004, .04) }
+    /** fps proyek yang sedang dibuka. Satuan "key yang sama" = satu frame, jadi hasil edit IDENTIK di semua zoom. */
+    @JvmField var fps = 30
+    /** jarak minimal antar-key (dtk) = satu frame (dulu .05 dtk tetap: key tidak bisa dirapatkan, drag terpental dari grid frame) */
+    @JvmField var gap = 1.0 / 30
+    /** Setengah frame: dua waktu dalam satu frame = key yang sama. Dua key yang berjarak >= 1 frame selalu terpisah (gap > 2 * eps tidak diperlukan: gap = 2 * eps). */
+    fun setFps(f: Int) { val v = f.coerceIn(1, 240); fps = v; eps = (0.5 / v).coerceIn(.002, .04); gap = 1.0 / v }
+    /**
+     * Dulu eps mengecil/membesar mengikuti zoom (6 px): zoom-out membuat key sejauh 40 ms (1-2 frame) dianggap key yang sama, sehingga auto-keyframe
+     * memperbarui key lama alih-alih membuat key di playhead (animasi "melenceng"), dan hasil yang sama berbeda tergantung zoom. Sekarang zoom tidak berpengaruh.
+     */
+    @Suppress("UNUSED_PARAMETER") fun forPps(ppsDp: Float) { }
 }
 
 fun upsertKf(c: Clip, k: String, t: Double, v: Double): Clip {
@@ -404,15 +414,30 @@ fun shiftKf(kf: Map<String, List<Kf>>, d: Double): Map<String, List<Kf>> =
 
 /**
  * Batas geser aman untuk sekelompok key (waktu `ts`): tetap di dalam klip dan TIDAK melewati / menimpa key lain
- * (jarak minimal .05 dtk), jadi urutan key di semua properti selalu terjaga.
+ * (jarak minimal = satu frame, KfTol.gap), jadi urutan key di semua properti selalu terjaga.
  */
 fun clampKfDelta(c: Clip, ts: List<Double>, d: Double): Double {
     if (ts.isEmpty()) return 0.0
     val a = ts.min(); val z = ts.max()
     val others = kfTimesVisible(c).filter { o -> ts.none { abs(it - o) < .0015 } }
     val prev = others.lastOrNull { it < a - .0015 }; val next = others.firstOrNull { it > z + .0015 }
-    val lo = (prev?.let { it + .05 } ?: 0.0) - a; val hi = (next?.let { it - .05 } ?: c.dur) - z
+    val g = KfTol.gap
+    val lo = (prev?.let { it + g } ?: 0.0) - a; val hi = (next?.let { it - g } ?: c.dur) - z
     return if (lo > hi) 0.0 else d.coerceIn(lo, hi)
+}
+
+/**
+ * Geser `d` yang membuat key pertama (`ts.first()`) mendarat TEPAT di grid frame dan tetap di dalam batas aman [clampKfDelta].
+ * Dulu pembulatan ke grid dikerjakan sebelum clamp, jadi clamp (jarak .05 dtk dari key tetangga) memindahkan key keluar dari grid frame.
+ */
+fun snapKfDeltaToFrame(c: Clip, ts: List<Double>, d: Double, fps: Int): Double {
+    if (ts.isEmpty()) return 0.0
+    val f = fps.coerceAtLeast(1).toDouble(); val k0 = ts.first()
+    val lo = clampKfDelta(c, ts, -1e9); val hi = clampKfDelta(c, ts, 1e9)
+    var s = Math.round((k0 + clampKfDelta(c, ts, d)) * f) / f - k0
+    if (s < lo - 1e-9) s += Math.ceil((lo - s) * f - 1e-9) / f      // pembulatan keluar batas bawah: maju ke frame berikutnya
+    if (s > hi + 1e-9) s -= Math.ceil((s - hi) * f - 1e-9) / f      // keluar batas atas: mundur ke frame sebelumnya
+    return if (lo > hi) 0.0 else s.coerceIn(lo, hi)
 }
 
 /** Geser semua key yang waktunya ada di `ts` (di semua properti) sebesar `d` detik. Nilai & easing key ikut pindah apa adanya. */

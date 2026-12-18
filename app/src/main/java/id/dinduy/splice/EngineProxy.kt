@@ -453,6 +453,9 @@ object ProxyStore {
             val r = nextJob()
             if (r == null) { wake.poll(500, TimeUnit.MILLISECONDS); continue }
             val d = dir ?: continue
+            // Pekerjaan yang ditunggu pengguna (gerbang "Optimizing media", boost) jalan di prioritas normal; kelompok BACKGROUND dijatah CPU sangat kecil
+            // (sering terkurung di inti kecil), padahal thread inilah yang menyuapi decoder, menggambar GL, dan mengisi encoder.
+            try { android.os.Process.setThreadPriority(if (r.boost) android.os.Process.THREAD_PRIORITY_FOREGROUND else android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (e: Throwable) { }
             // jeda: bukan boost -> tunggu sampai play/export/panas selesai
             var waited = false
             while (Perf.backgroundPaused() && !r.boost && !r.abort) { waited = true; if (r.msg != "Paused while playing, exporting or hot") { r.msg = "Paused while playing, exporting or hot"; publish() }; Thread.sleep(250) }
@@ -643,8 +646,17 @@ object ProxyStore {
             ef.setInteger(MediaFormat.KEY_BIT_RATE, bitrate.toInt()); ef.setInteger(MediaFormat.KEY_FRAME_RATE, fps.roundToInt())
             ef.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 0)
             ef.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-            val e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC); enc = e
-            e.configure(ef, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            // non-realtime: encoder berjalan secepat mungkin; ditolak -> konfigurasi lama persis
+            var e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC); enc = e
+            try {
+                val ef2 = MediaFormat(ef)
+                ef2.setInteger(MediaFormat.KEY_PRIORITY, 1); ef2.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                e.configure(ef2, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            } catch (t: Throwable) {
+                runCatching { e.release() }
+                e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC); enc = e
+                e.configure(ef, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
             val inSurf = e.createInputSurface(); e.start()
             val m = MediaMuxer(tmp.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4); mux = m
             val pm = ProxyMux(e, m)
@@ -659,7 +671,7 @@ object ProxyStore {
             // listener di thread latar sendiri (bukan main looper)
             s0.setOnFrameAvailableListener(SurfaceTexture.OnFrameAvailableListener { sem.release() }, Handler(cbThread.looper))
             val gl = ProxyGl(c0, ws, pg, qd, ids[0], s0, ow, oh)
-            val dc = openDecoder(mime, fmt, sf); dec = dc
+            val dc = openDecoder(mime, fmt, sf, fast = true); dec = dc
             ext.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             val dInfo = MediaCodec.BufferInfo()

@@ -1212,14 +1212,21 @@ class EglCore(recordable: Boolean = false) {
     }
 }
 
-/** Decoder ke Surface; HDR diminta SDR. Dipakai preview dan proxy. */
-internal fun openDecoder(mime: String, fmt: MediaFormat, surf: Surface): MediaCodec {
+/**
+ * Decoder ke Surface; HDR diminta SDR. Dipakai preview, proxy, dan export. Buka decoder HW ke Surface. `fast` = pekerjaan non-realtime (export / proxy): minta codec berjalan secepat mungkin (prioritas best-effort + operating rate
+ * maksimum, resep transcode Android). Bila codec menolak format itu, dicoba lagi tanpa petunjuk, jadi tidak pernah lebih buruk dari sebelumnya.
+ * Preview TIDAK memakai fast (butuh prioritas realtime).
+ */
+internal fun openDecoder(mime: String, fmt: MediaFormat, surf: Surface, fast: Boolean = false): MediaCodec {
     val hdr = runCatching { val tr = fmt.getInteger(MediaFormat.KEY_COLOR_TRANSFER); tr == MediaFormat.COLOR_TRANSFER_ST2084 || tr == MediaFormat.COLOR_TRANSFER_HLG }.getOrDefault(false)
-    if (hdr) {
+    fun hint(f: MediaFormat): MediaFormat = MediaFormat(f).also { it.setInteger(MediaFormat.KEY_PRIORITY, 1); it.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt()) }
+    val tries = ArrayList<MediaFormat>(4)
+    if (hdr) { val f2 = MediaFormat(fmt); f2.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO); if (fast) tries.add(hint(f2)); tries.add(f2) }
+    if (fast) tries.add(hint(fmt))
+    for (f in tries) {
         try {
-            val f2 = MediaFormat(fmt); f2.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
             val c = MediaCodec.createDecoderByType(mime)
-            try { c.configure(f2, surf, null, 0); c.start(); return c } catch (e: Throwable) { runCatching { c.release() } }
+            try { c.configure(f, surf, null, 0); c.start(); return c } catch (e: Throwable) { runCatching { c.release() } }
         } catch (e: Throwable) { }
     }
     val c = MediaCodec.createDecoderByType(mime)

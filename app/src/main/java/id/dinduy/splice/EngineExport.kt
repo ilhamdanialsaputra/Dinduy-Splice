@@ -104,6 +104,8 @@ private class ExpSource(val chain: PvChain, private val path: String, private va
     private var inEos = false; private var outEos = false; private var started = false
     private var shownPts = Long.MIN_VALUE; private var frontier = -1L
     private var fd = 33_333L
+    /** pts frame terakhir yang keluar dari decoder: selisih antar-frame dipelajari (sama dengan preview), supaya video VFR / tanpa KEY_FRAME_RATE tidak salah pilih frame */
+    private var lastDq = -1L
 
     init {
         System.arraycopy(GL_ID4, 0, texM, 0, 16)
@@ -122,13 +124,13 @@ private class ExpSource(val chain: PvChain, private val path: String, private va
             dispW = if (rot == 90 || rot == 270) h else w; dispH = if (rot == 90 || rot == 270) w else h
             val fr = runCatching { fmt.getFloat(MediaFormat.KEY_FRAME_RATE) }.getOrNull() ?: runCatching { fmt.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }.getOrNull() ?: 0f
             if (fr in 1f..240f) fd = (1_000_000f / fr).toLong()
-            codec = openDecoder(fmt.getString(MediaFormat.KEY_MIME) ?: "video/avc", fmt, surface)
+            codec = openDecoder(fmt.getString(MediaFormat.KEY_MIME) ?: "video/avc", fmt, surface, fast = true)
         } catch (e: Throwable) { release(); throw e }
     }
 
     private fun seek(us: Long) {
         ext.seekTo(max(0L, us), MediaExtractor.SEEK_TO_PREVIOUS_SYNC); codec!!.flush()
-        hN = 0; inEos = false; outEos = false; started = true; frontier = -1L
+        hN = 0; inEos = false; outEos = false; started = true; frontier = -1L; lastDq = -1L
     }
 
     private fun feed() {
@@ -151,7 +153,12 @@ private class ExpSource(val chain: PvChain, private val path: String, private va
             if (oi >= 0) {
                 spins = 0
                 if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outEos = true
-                if (info.size > 0) { hIdx[hN] = oi; hPts[hN] = info.presentationTimeUs; frontier = max(frontier, info.presentationTimeUs); hN++ }
+                if (info.size > 0) {
+                    val pts = info.presentationTimeUs
+                    if (lastDq >= 0) { val d = pts - lastDq; if (d in 4_000L..250_000L) fd = (fd * 3 + d) / 4 }
+                    lastDq = pts
+                    hIdx[hN] = oi; hPts[hN] = pts; frontier = max(frontier, pts); hN++
+                }
                 else c.releaseOutputBuffer(oi, false)
             } else if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) {
                 chk()
@@ -443,7 +450,17 @@ private class ExportSession(
             val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H)
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate); f.setInteger(MediaFormat.KEY_FRAME_RATE, fps); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            if (extras) f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+            if (extras) {
+                f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                // Warna eksplisit (BT.709, rentang terbatas, SDR): tanpa tag ini pemutar menebak (sering BT.601) sehingga warna hasil export beda dari preview.
+                f.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                f.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+                f.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                // VBR: adegan motion graphic berganti-ganti rumit / sederhana; bitrate tetap membuat gerak cepat berbalok dan terasa patah.
+                f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                // non-realtime: encoder boleh berjalan secepat mungkin (ditolak -> mk(false) di bawah)
+                f.setInteger(MediaFormat.KEY_PRIORITY, 1); f.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            }
             return f
         }
         fun mk(extras: Boolean): MediaCodec {

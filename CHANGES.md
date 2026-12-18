@@ -1,3 +1,39 @@
+# Engine: tile klip, keyframe deterministik, mask cepat, efek gabungan, export & optimize
+
+Belum dikompilasi (tidak ada toolchain Kotlin / Android di sini): kirim log `e:` bila ada. Algoritma SDF / cakupan mask diuji dulu di Java terhadap implementasi lama (selisih maksimum 0.0 pada 60 poligon acak). File: `FilmStrip.kt`, `Model.kt`, `Editor.kt`, `Fx.kt`, `MaskStack.kt`, `GlCompositor.kt`, `GlEffects.kt`, `EnginePreview.kt`, `EngineExport.kt`, `EngineProxy.kt`, `Engine.kt`, tes `KfAccuracyTest.kt`, `MaskFastTest.kt`, `SetPropAtTest.kt`.
+
+## Tile klip tidak ter-render sampai diketuk
+- Akar masalah: indeks `have` (frame yang dianggap sudah ada) tidak ikut dibersihkan saat LruCache membuang frame. `want()` mengira tile ada (tidak diminta), `get()` tidak menemukannya (kosong), dan tidak ada yang memicu gambar ulang; ketukan klip memicu gambar ulang dan baru saat itu tile diminta. Kini `entryRemoved` menyinkronkan indeks.
+- Kegagalan decode (`bad`) tidak lagi permanen: boleh dicoba lagi setelah 4 dtk, dan layar digambar ulang otomatis.
+- Sisa daftar yang terpotong karena play / export dikembalikan ke antrean (dulu hilang). Cache 32 -> 40 MB.
+
+## Keyframe akurat di zoom berapa pun
+- `KfTol.eps` dulu mengikuti zoom (sampai 40 ms): di zoom-out, key 1-2 frame dari playhead dianggap key yang sama dan auto-keyframe memperbarui key lama alih-alih membuat key baru. Kini eps = setengah frame proyek (`KfTol.setFps`), tidak bergantung zoom.
+- Jarak minimal antar-key .05 dtk -> 1 frame; drag mendarat di grid frame DI DALAM batas aman (`snapKfDeltaToFrame`), tidak ada clamp susulan yang memindahkannya.
+- Posisi titik key di timeline memakai koordinat kontinu yang sama dengan playhead (dulu diproporsikan ke lebar klip yang dibulatkan ke piksel).
+
+## Mask / pen (patah di preview)
+- `buildPenSdf` / `buildCoverage`: jarak hanya dihitung di pita sekitar tiap segmen (di luar itu hasilnya jenuh), sisi dalam / luar dari garis pindai, sisi lurus satu titik. Hasil sama, kira-kira 9x lebih cepat pada mask bertumpuk.
+- Unggah tekstur SDF: satu buffer native dipakai ulang + `glTexSubImage2D` (dulu `allocateDirect` baru tiap frame).
+- `renderFrame` tidak diulang untuk frame diam (zoom / geser stage, overlay titik).
+
+## Efek menumpuk
+- Program shader kedua (opsional, fallback otomatis ke yang lama bila gagal kompilasi): efek warna berturutan (Light / Color / Curves / LUT, sampai 4) jadi SATU pass; blur Gaussian dengan tap bilinear berpasangan (setengah fetch, hasil sama).
+- Semua pass efek di-scissor ke kotak kanvas (preview: kanvas biasanya lebih kecil dari layar).
+
+## Export & Optimize
+- Export: selisih antar-frame decoder dipelajari (video VFR / tanpa KEY_FRAME_RATE tidak lagi salah pilih frame), tag warna BT.709 terbatas SDR, VBR, hint non-realtime (ditolak -> konfigurasi lama).
+- Optimize (proxy): thread kerja tidak lagi BACKGROUND saat dikerjakan di gerbang "Optimizing media"; decoder + encoder diberi hint operating-rate maksimum (ditolak -> konfigurasi lama).
+
+## Cek di perangkat
+- Tile klip muncul sendiri tanpa ketuk (zoom timeline, gulir, banyak klip).
+- Tambah / seret key di zoom jauh dan dekat: hasil sama, jatuh di grid frame.
+- Mask pen / bertumpuk dengan titik dianimasikan: mulus; bandingkan tepi mask dengan versi lama.
+- Efek warna ditumpuk 3-4 + blur: tampilan sama dengan sebelumnya; cek log `shader efek gabungan gagal` (bila ada, jalur lama dipakai).
+- Warna hasil export vs preview; durasi Optimize dibanding sebelumnya.
+
+---
+
 # Halaman export: preview dinamis semua rasio, live preview, outline halus menempel, persen lebih besar, animasi tutup menyambung ke editor
 
 Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. Diubah: `ExportPage.kt`, `Motion.kt`, `CodecBudget.kt`, `Editor.kt` (hanya `EditorState.stageCanvas`).

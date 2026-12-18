@@ -55,6 +55,8 @@ internal class GlCompositor(private val env: CompEnv) {
     private lateinit var quad: GlQuad
     private lateinit var mesh: GlMesh
     private val pens = HashMap<String, PvPen>()
+    /** buffer native untuk unggah SDF / cakupan mask (dipakai ulang antar rebuild) */
+    private var penBuf: java.nio.FloatBuffer? = null
     /** mode edit preview: id klip yang digambar dengan 'hantu' (versi tanpa mask, samar) di belakangnya, dan latar kotak-kotak untuk melihat transparansi */
     @Volatile var ghostId: String? = null
     @Volatile var checker = false
@@ -270,7 +272,7 @@ internal class GlCompositor(private val env: CompEnv) {
         val fxr = effects
         if (passes == null || fxr == null) return src
         val bounds = floatArrayOf((sc[0] + .5f) / vw, (sc[1] + .5f) / vh, (sc[0] + sc[2] - .5f) / vw, (sc[1] + sc[3] - .5f) / vh)
-        val out = fxr.apply(src, vw, vh, bounds, passes, st.k)
+        val out = fxr.apply(src, vw, vh, bounds, passes, st.k, sc)
         bindFbo(curFbo)
         GLES20.glViewport(0, 0, vw, vh)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -389,12 +391,23 @@ internal class GlCompositor(private val env: CompEnv) {
             var e = pens[id]; if (e == null) { e = PvPen(); pens[id] = e }
             if (e.tex == 0 || e.sig != sig) {
                 val data = if (st != null) buildCoverage(st, dims[0], dims[1], bw, bh) else buildPenSdf(nodes, dims[0], dims[1])
-                if (e.tex == 0) { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); e.tex = ids[0] }
+                val fresh = e.tex == 0
+                if (fresh) { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); e.tex = ids[0] }
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.tex); glTexInit(GLES20.GL_TEXTURE_2D)
-                val fb = java.nio.ByteBuffer.allocateDirect(data.size * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
-                fb.put(data); fb.position(0)
-                GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_R16F, dims[0], dims[1], 0, GLES30.GL_RED, GLES20.GL_FLOAT, fb)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.tex)
+                // satu buffer native dipakai ulang (dulu allocateDirect BARU tiap rebuild: tekanan memori native + GC saat titik pen dianimasikan)
+                var fb = penBuf
+                if (fb == null || fb.capacity() < data.size) {
+                    fb = java.nio.ByteBuffer.allocateDirect(data.size * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer(); penBuf = fb
+                }
+                fb!!.clear(); fb.put(data); fb.flip()
+                if (fresh || e.tw != dims[0] || e.th != dims[1]) {
+                    glTexInit(GLES20.GL_TEXTURE_2D)
+                    GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_R16F, dims[0], dims[1], 0, GLES30.GL_RED, GLES20.GL_FLOAT, fb)
+                } else {
+                    // ukuran sama: isi ulang tanpa mengalokasi ulang penyimpanan tekstur (jauh lebih murah di GPU tile-based)
+                    GLES30.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, dims[0], dims[1], GLES30.GL_RED, GLES20.GL_FLOAT, fb)
+                }
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                 e.sig = sig; e.tw = dims[0]; e.th = dims[1]
             }

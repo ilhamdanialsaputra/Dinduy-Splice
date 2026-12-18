@@ -330,6 +330,7 @@ class EditorState(val app: AppState, first: Project) {
     private var playJob: Job? = null; private var animJob: Job? = null; private var flingJob: Job? = null
 
     init {
+        KfTol.setFps(first.fps)   // toleransi keyframe = setengah frame proyek (tidak lagi bergantung zoom)
         engine.onFail = { android.os.Handler(android.os.Looper.getMainLooper()).post { glFailed = true; warnBasicPreview() } }
         engine.onFirstFrame = { stageLive = true }
         engine.onPreparing = { b -> preparing = b }
@@ -1448,8 +1449,8 @@ class EditorState(val app: AppState, first: Project) {
             val pts = (listOf(tc - b.start, 0.0, b.dur) + markersLocal.map { it - b.start }).toDoubleArray(); var bd = th
             for (k in ts) for (p in pts) { val dd = abs(k + delta - p); if (dd < bd) { bd = dd; delta = p - k; line = b.start + p } }
         }
-        if (line == null) { val f = project.fps.coerceAtLeast(1).toDouble(); val k0 = ts.first(); delta = Math.round((k0 + delta) * f) / f - k0 }
-        delta = clampKfDelta(b, ts, delta)
+        // grid frame DI DALAM batas aman (satu langkah: tidak ada clamp susulan yang memindahkan key dari grid)
+        if (line == null) delta = snapKfDeltaToFrame(b, ts, delta, project.fps) else delta = clampKfDelta(b, ts, delta)
         project = project.mapClip(b.id) { moveKfGroup(b, ts, delta) }
         kd = KdUi(b.id, ts, delta); showSnap(line)
     }
@@ -2458,12 +2459,13 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             val r = kdS.toPx() * ks; val cy = size.height - 14.dp.toPx() * ks; val reach = 22.dp.toPx()
             val phx = (ed.tc * ed.pps * dn - leftPx - winOff).toFloat(); val u = ed.kd
             val xs = ArrayList<Float>(kfs.size)
-            for (kt in kfs) { if (kt < 0 || kt > c.dur) continue; val x = (kt / c.dur).toFloat() * fullPx - winOff; if (x < -30f || x > size.width + 30f) continue; xs.add(x) }
+            // posisi titik = koordinat KONTINU yang sama dengan playhead (phx): tidak lagi diproporsikan ke lebar klip yang sudah dibulatkan ke piksel utuh
+            for (kt in kfs) { if (kt < 0 || kt > c.dur) continue; val x = ((c.start + kt) * ed.pps * dn - leftPx - winOff).toFloat(); if (x < -30f || x > size.width + 30f) continue; xs.add(x) }
             // garis penghubung antar-key: memperlihatkan rentang animasi
             for (i in 0 until xs.size - 1) drawLine(kc.copy(alpha = .45f), Offset(xs[i], cy), Offset(xs[i + 1], cy), 2.5.dp.toPx(), StrokeCap.Round)
             for (kt in kfs) {
                 if (kt < 0 || kt > c.dur) continue
-                val x = (kt / c.dur).toFloat() * fullPx - winOff; if (x < -30f || x > size.width + 30f) continue
+                val x = ((c.start + kt) * ed.pps * dn - leftPx - winOff).toFloat(); if (x < -30f || x > size.width + 30f) continue
                 val isDrag = u != null && u.id == c.id && u.ts.any { abs(it + u.delta - kt) < .0015 }
                 // mode Keys: titik terpilih = cookie penuh, terangkat dengan halo, warna tertiary (bahasa yang sama dengan titik yang sedang digeser)
                 val picked = !isDrag && ed.isKeyPicked(c.id, kt)

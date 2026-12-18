@@ -90,6 +90,6 @@ class SetPropAtTest {
     @Test fun clampKfDeltaKeepsOrderAndBounds() {
         val c = armed()
         assertEquals(0.0, clampKfDelta(c, listOf(0.0), -1.0), 1e-9)
-        assertTrue(clampKfDelta(c, listOf(0.0), 5.0) <= 2.0 - 0.05 + 1e-9)
+        assertTrue(clampKfDelta(c, listOf(0.0), 5.0) <= 2.0 - KfTol.gap + 1e-9)   // jarak minimal antar-key = satu frame
     }
 }
