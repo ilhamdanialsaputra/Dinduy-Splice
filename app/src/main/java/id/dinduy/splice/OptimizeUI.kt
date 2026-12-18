@@ -54,7 +54,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.io.File
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 /** Teks fase export: "Rendering · about 12 s left". */
 fun exportPhaseText(r: ExportState.Run?): String {
@@ -134,6 +142,29 @@ fun OptimizingOverlay(ed: EditorState) {
 }
 
 /**
+ * Cookie 9 lobus untuk bentuk besar di halaman ini. Bentuk "cookie" milik editor hanya 110 titik (cukup untuk ikon kecil, tapi pada ukuran
+ * layar penuh sisinya terlihat bersegi), jadi di sini permukaannya dibuat dari 720 titik: mulus.
+ */
+@Composable
+private fun SmoothCookie(color: Color, modifier: Modifier, rotation: Float) {
+    val path = remember {
+        androidx.compose.ui.graphics.Path().apply {
+            val n = 720
+            for (i in 0 until n) {
+                val a = i.toDouble() / n * PI * 2; val r = 38.0 + 5.0 * cos(9 * a)
+                val x = (cos(a) * r).toFloat(); val y = (sin(a) * r).toFloat()
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+        }
+    }
+    androidx.compose.foundation.Canvas(modifier) {
+        val k = size.minDimension / 100f
+        translate(size.width / 2, size.height / 2) { rotate(rotation, Offset.Zero) { scale(k, k, Offset.Zero) { drawPath(path, color) } } }
+    }
+}
+
+/**
  * The optimize screen. [importing] = (done, total) while the picked files are still being copied (new project flow),
  * null once only the lightweight-copy work is left. Progress is real: copy phase fills the first 30 %, proxies the rest.
  *
@@ -145,16 +176,21 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current
     val tick by ProxyStore.tick.collectAsState()
     val paths = need?.all ?: emptyList()
-    // tick is read so we recompose whenever progress changes
-    val infos = remember(tick, paths) { paths.map { it to ProxyStore.infoOf(it) } }
+    // Total tetap: ProxyNeed hanya berisi file yang BELUM siap, jadi tiap file selesai ia hilang dari daftar. Kalau persen dihitung dari
+    // daftar itu saja, angkanya mulai dari 0 lagi untuk video berikutnya. Maka semua file yang pernah terlihat dihitung, yang sudah hilang = selesai.
+    val seen = remember { LinkedHashSet<String>() }
+    seen.addAll(paths)
+    val pending = paths.toHashSet()
+    tick // dibaca supaya recompose tiap progres berubah
     var sum = 0f; var eta = 0L; var anyFail = false
-    for ((_, i) in infos) {
-        if (i == null) continue
+    for (path in seen) {
+        if (path !in pending) { sum += 1f; continue }
+        val i = ProxyStore.infoOf(path) ?: continue
         sum += if (i.allDone) 1f else i.progress
         if (i.etaMs > 0) eta += i.etaMs
         if (i.v == ProxyStore.VSt.FAILED || i.a == ProxyStore.ASt.FAILED) anyFail = true
     }
-    val optFrac = if (infos.isEmpty()) 1f else (sum / infos.size).coerceIn(0f, 1f)
+    val optFrac = if (seen.isEmpty()) 1f else (sum / seen.size).coerceIn(0f, 1f)
     val frac = if (importing != null) .3f * importing.first / importing.second.coerceAtLeast(1) else if (!copyPhase) optFrac else if (need == null) .3f else .3f + .7f * optFrac
     val shown by animateFloatAsState(frac, m.spatial(), label = "frac")
     val none = remember { MutableInteractionSource() }
@@ -165,7 +201,7 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
         anyFail -> "Some files couldn't be optimized. You can still preview them, but playback may be less smooth."
         importing != null -> "${importing.first} of ${importing.second} files"
         eta > 0 -> etaText(eta)
-        infos.isEmpty() -> "Opening the editor…"
+        seen.isEmpty() -> "Opening the editor…"
         else -> "Estimating time…"
     }
     val ui = remember { TextStyle(fontFamily = UiFont) }
@@ -177,7 +213,7 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
 
         // ---- bentuk besar terpotong di pojok kanan atas ----
         Box(Modifier.align(Alignment.TopEnd).offset(x = 140.dp, y = (-96).dp)) {
-            Stagger(0) { ShapeIcon("cookie", c.primary, Modifier.size(380.dp), rotation = spin) }
+            Stagger(0) { SmoothCookie(c.primary, Modifier.size(380.dp), spin) }
         }
 
         Column(Modifier.fillMaxSize().padding(horizontal = 28.dp).padding(bottom = 28.dp + navBottom())) {

@@ -7,6 +7,9 @@ Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / And
 - Daftar progres per file / per video dibuang; progres tunggal tetap dihitung dari semua file (copy 30 % + proxy 70 %). Baris kecil di bawah persen: sisa waktu / jumlah file, atau pesan bila ada file gagal. Tombol Cancel / Continue tetap ada di bawah gelombang.
 - `Wavy` punya parameter baru `stroke`, `amplitude`, `wavelength` (bawaan sama dengan sebelumnya, jadi panel Export tidak berubah).
 
+- **Persen gabungan, tidak mengulang per video.** `ProxyNeed` hanya berisi file yang belum siap, jadi tiap video selesai ia hilang dari daftar dan rata-rata mulai dari 0 lagi untuk video berikutnya. Sekarang semua file yang pernah muncul dihitung; yang sudah hilang dihitung selesai (100 %), jadi angkanya naik terus dari 0 sampai 100 untuk semuanya.
+- **Bentuk cookie halus.** `SmoothCookie` (720 titik) menggantikan `ShapeIcon("cookie")` di halaman ini; bentuk editor hanya 110 titik sehingga sisinya bersegi pada ukuran besar.
+
 ## Panel angka gestur (Position X / Y, Scale, Rotation)
 - Judul 13 -> 16 sp, angka 32 / 24 -> 40 sp. Ukuran SATU untuk semua nilai (dulu mengecil ke 24 sp bila teks > 5 karakter, itu yang terlihat loncat).
 - Dibuang: skala saat nilai berubah (pop), skala sel saat sumbu menyala, dan skala .94 -> 1 saat pergantian pasangan. Pergantian pasangan sekarang hanya alpha; sumbu aktif hanya berganti warna.
