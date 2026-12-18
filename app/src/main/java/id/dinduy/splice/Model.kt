@@ -21,7 +21,12 @@ import kotlin.math.*
 val E_STD = listOf(.4, 0.0, .2, 1.0)
 
 @Serializable data class Ease(val t: String = "bezier", val p: List<Double> = E_STD, val z: Double = .45)
-@Serializable data class Kf(val t: Double, val v: Double, val ease: Ease = Ease())
+/**
+ * Easing bawaan TIDAK ditulis ke JSON (decode mengembalikannya dari default). Tiap key dulu membawa objek ease lengkap (~80 byte), dan proyek dengan
+ * ribuan key (gerakan rapat, titik mask beranimasi, klip disalin berkali-kali) membengkak sampai melewati batas 2 MB CursorWindow SQLite.
+ */
+@kotlin.OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@Serializable data class Kf(val t: Double, val v: Double, @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val ease: Ease = Ease())
 /** Transform dasar. `s` = skala X; skala Y = s · ar (ar = rasio, 1 = proporsional); skx/sky = skew (derajat). Field baru punya default, proyek lama tetap terbaca. */
 @Serializable data class Base(val x: Double = 0.0, val y: Double = 0.0, val s: Double = 1.0, val r: Double = 0.0, val o: Double = 1.0, val ar: Double = 1.0, val skx: Double = 0.0, val sky: Double = 0.0)
 @Serializable data class Trans(val type: String, val dur: Double)
@@ -908,9 +913,14 @@ class History(first: Project) {
 @Entity(tableName = "projects") data class ProjectEntity(@PrimaryKey val id: String, val json: String, val ts: Long)
 @Entity(tableName = "assets") data class AssetEntity(@PrimaryKey val id: String, val json: String, val ts: Long)
 
+/** Kunci ringan proyek (tanpa JSON): daftar proyek tidak pernah membaca kolom JSON lewat Cursor, jadi tidak terkena batas CursorWindow. */
+data class ProjKey(val id: String, val ts: Long)
+
 @androidx.room.Dao interface AppDao {
-    @Query("SELECT * FROM projects ORDER BY ts DESC") fun projects(): Flow<List<ProjectEntity>>
-    @Query("SELECT * FROM projects WHERE id = :id") suspend fun project(id: String): ProjectEntity?
+    @Query("SELECT id, ts FROM projects ORDER BY ts DESC") fun projectKeys(): Flow<List<ProjKey>>
+    /** JSON proyek dibaca per potongan: satu baris > 2 MB (SQLiteBlobTooBigException) tidak bisa dimuat sekaligus ke CursorWindow. */
+    @Query("SELECT length(json) FROM projects WHERE id = :id") suspend fun projectJsonLen(id: String): Int?
+    @Query("SELECT substr(json, :pos, :n) FROM projects WHERE id = :id") suspend fun projectJsonChunk(id: String, pos: Int, n: Int): String?
     @Upsert suspend fun upsert(e: ProjectEntity)
     @Query("DELETE FROM projects WHERE id IN (:ids)") suspend fun deleteProjects(ids: List<String>)
     @Query("DELETE FROM projects") suspend fun clearProjects()
@@ -924,17 +934,40 @@ abstract class Db : RoomDatabase() { abstract fun dao(): AppDao }
 
 val Context.dataStore by preferencesDataStore("settings")
 
+/** panjang potongan JSON (karakter). Terburuk 4 byte / karakter = 1 MB per baris, aman di bawah CursorWindow 2 MB. */
+private const val JSON_CHUNK = 262_144
+
 class Repo(val ctx: Context) {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val db = Room.databaseBuilder(ctx, Db::class.java, "ds.db").build()
     private val dao = db.dao()
 
-    val projects: Flow<List<Project>> = dao.projects().map { l -> l.mapNotNull { runCatching { migrateMediaNative(migrateLegacyGroups(json.decodeFromString<Project>(it.json))) }.getOrNull() } }.flowOn(Dispatchers.Default)
+    /**
+     * JSON satu proyek, dibaca per potongan di dalam satu transaksi (gambaran konsisten). `SELECT *` dulu memuat seluruh kolom lewat CursorWindow (2 MB):
+     * proyek dengan banyak key / klip salinan melewati batas itu, daftar proyek melempar SQLiteBlobTooBigException, dan aplikasi crash TIAP dibuka.
+     */
+    private suspend fun readJson(id: String): String? = db.withTransaction {
+        val n = dao.projectJsonLen(id) ?: return@withTransaction null
+        if (n <= 0) return@withTransaction ""
+        val sb = StringBuilder(n)
+        var pos = 1
+        while (pos <= n) {
+            val part = dao.projectJsonChunk(id, pos, JSON_CHUNK)
+            if (part.isNullOrEmpty()) break
+            sb.append(part); pos += JSON_CHUNK
+        }
+        sb.toString()
+    }
+
+    val projects: Flow<List<Project>> = dao.projectKeys().map { keys ->
+        // satu proyek yang gagal dibaca / didekode dilewati, tidak menjatuhkan seluruh daftar (dan aplikasi)
+        keys.mapNotNull { k -> runCatching { readJson(k.id)?.let { migrateMediaNative(migrateLegacyGroups(json.decodeFromString<Project>(it))) } }.getOrNull() }
+    }.flowOn(Dispatchers.Default)
     val assets: Flow<List<Asset>> = dao.assets().map { l -> l.mapNotNull { runCatching { json.decodeFromString<Asset>(it.json) }.getOrNull() } }.flowOn(Dispatchers.Default)
 
     /** Muat proyek. Proyek format lama (Grp + gid) dimigrasi SEKALI ke klip group, diverifikasi lewat renderFrame, lalu disimpan dalam format baru. */
     suspend fun load(id: String): Project? {
-        val p = dao.project(id)?.let { runCatching { json.decodeFromString<Project>(it.json) }.getOrNull() } ?: return null
+        val p = runCatching { readJson(id)?.let { json.decodeFromString<Project>(it) } }.getOrNull() ?: return null
         if (!needsMigration(p) && !needsMediaMigration(p)) return p
         val g = withContext(Dispatchers.Default) { migrateLegacyGroups(p) }
         if (needsMigration(p)) {

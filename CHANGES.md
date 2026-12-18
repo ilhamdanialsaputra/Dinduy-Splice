@@ -1,3 +1,11 @@
+# Crash terus-menerus: SQLiteBlobTooBigException (proyek besar)
+
+- Akar masalah: daftar proyek memakai `SELECT * FROM projects`, jadi kolom JSON seluruh proyek dimuat lewat CursorWindow (batas 2 MB per baris). Proyek dengan banyak keyframe (titik mask beranimasi) dan beberapa klip salinan melewati batas itu; setelah simpan, query daftar melempar `SQLiteBlobTooBigException` dan aplikasi crash tiap dibuka.
+- Perbaikan: daftar proyek hanya membaca `id, ts`; JSON dibaca per potongan 262.144 karakter (`substr`) dalam satu transaksi, juga di `Repo.load`. Satu proyek yang gagal dibaca dilewati, tidak menjatuhkan aplikasi. Proyek yang sudah terlanjur besar terbaca lagi tanpa hapus data.
+- Ukuran: easing bawaan tidak lagi ditulis di tiap `Kf` (`@EncodeDefault(NEVER)`): sekitar 4x lebih kecil untuk key rapat. Data lama tetap terbaca (`KfJsonTest`).
+
+---
+
 # Engine: tile klip, keyframe deterministik, mask cepat, efek gabungan, export & optimize
 
 Belum dikompilasi (tidak ada toolchain Kotlin / Android di sini): kirim log `e:` bila ada. Algoritma SDF / cakupan mask diuji dulu di Java terhadap implementasi lama (selisih maksimum 0.0 pada 60 poligon acak). File: `FilmStrip.kt`, `Model.kt`, `Editor.kt`, `Fx.kt`, `MaskStack.kt`, `GlCompositor.kt`, `GlEffects.kt`, `EnginePreview.kt`, `EngineExport.kt`, `EngineProxy.kt`, `Engine.kt`, tes `KfAccuracyTest.kt`, `MaskFastTest.kt`, `SetPropAtTest.kt`.
