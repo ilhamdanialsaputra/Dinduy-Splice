@@ -313,6 +313,8 @@ class EditorState(val app: AppState, first: Project) {
     var gateShow by mutableStateOf(false)
     /** halaman export penuh ([ExportPage]): non-null = tampil. [ExportReq.from] = kotak tombol Export di bilah sheet, asal morph */
     var exportReq by mutableStateOf<ExportReq?>(null)
+    /** kotak kanvas di stage editor (koordinat root), selalu yang terbaru; halaman export mendarat ke sini saat ditutup */
+    var stageCanvas: androidx.compose.ui.geometry.Rect? = null
     /** kotak (koordinat root) tombol aksi bilah sheet terakhir yang tampil; dibaca saat Export ditekan */
     var actBounds: androidx.compose.ui.geometry.Rect? = null
     /** diisi ExportPanel selama sheet Export terbuka; dipanggil tombol aksi bilah sheet */
@@ -3493,6 +3495,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                     val b = lc.boundsInRoot(); stageB = b; val pr = ed.project; val g = stageGeo(pr, b.width, b.height, stagePad(dnS))
                     val cw = pr.canvas.w * g.k; val chh = pr.canvas.h * g.k
                     val cvr = androidx.compose.ui.geometry.Rect(b.left + g.cx - cw / 2, b.top + g.cy - chh / 2, b.left + g.cx + cw / 2, b.top + g.cy + chh / 2)
+                    ed.stageCanvas = cvr
                     onStage(cvr)
                     MorphHub.nm?.let {
                         it.stageBox = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom); it.canvasRect = cvr

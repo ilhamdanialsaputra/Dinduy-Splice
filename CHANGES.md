@@ -1,3 +1,28 @@
+# Halaman export: preview dinamis semua rasio, live preview, outline halus menempel, persen lebih besar, animasi tutup menyambung ke editor
+
+Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. Diubah: `ExportPage.kt`, `Motion.kt`, `CodecBudget.kt`, `Editor.kt` (hanya `EditorState.stageCanvas`).
+
+## Preview tidak gepeng lagi
+- Penyebab: rasio kanvas dijepit ke 0,8..1,8 (9:16 = 0,56 jadi 0,8), tapi pemutar video dipasang dengan rasio terjepit itu juga, jadi hasil export tampak gepeng. Sekarang rasio ASLI dipakai (hanya dijaga 0,2..5 supaya tidak degenerate).
+- Kotak preview dinamis: mengisi SISA ruang di atas teks (`weight(1f)`), muat utuh untuk rasio apa pun. Ruang untuk kapsul Share selalu disediakan supaya ukuran preview tidak melompat saat export selesai.
+- Pemutar hasil memakai rasio video sebenarnya (`onVideoSizeChanged`), tombol putar mengecil mengikuti ukuran kotak.
+
+## Live preview (sama dengan kartu Continue)
+- Dulu halaman export hanya memakai `ProjectThumb` (bingkai pertama, diam). Sekarang memakai `rememberMotion` / `MotionStore` yang sama dengan carousel Continue.
+- Penyebab kedua kalau dipasang begitu saja: `Perf.backgroundPaused()` menghentikan render klip selama export. Ditambah mode `eager` (hanya halaman export): render tetap jalan selama export, jeda 24 ms per frame supaya encoder tidak tercekik; play & panas tetap menghentikan. Decoder prioritas PROXY, jadi export tetap boleh merebutnya; kalau gagal, preview tetap tampil sebagai gambar diam.
+
+## Outline bergelombang
+- Garis kini menempel: jaraknya ke tepi preview 5,2 dp (dulu 11 dp), selalu konsentris dengan sudut preview, jadi rapat di rasio apa pun. Gelombang lebih halus: amplitudo 1,7 dp, panjang 30 dp, tebal 3,5 dp, bergerak lebih tenang (2,4 dtk / siklus). Lembah gelombang tidak pernah menyentuh preview.
+- Titik & normal jalur dihitung sekali per ukuran; tiap frame hanya `sin()`.
+
+## Teks lebih besar
+- Persen ~ (lebar - 48) / 1,75, maksimum 210 sp (dulu maks 150), dibatasi juga oleh tinggi layar. Label fase 24..32 sp (dulu 18), catatan 16..20 sp (dulu 15). "Done" mengikuti lebar persen.
+
+## Animasi Back / Cancel
+- Dulu halaman menyusut ke kotak tombol Export, padahal sheet sudah tertutup sehingga menyusut ke tempat kosong. Sekarang: latar memudar (editor tampak), tombol & teks memudar berurutan, dan kotak preview TERBANG mendarat tepat di kanvas editor (`EditorState.stageCanvas`), lalu memudar ke kanvas yang identik. Kalau ditutup selagi masih tumbuh, tetap menyusut ke asalnya.
+
+---
+
 # Menu titik tiga dipecah jadi 4; sheet Ratio / Background / Export disederhanakan; halaman export penuh
 
 Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. Diubah: `Editor.kt`, `Inspector.kt`, `OptimizeUI.kt` (`etaText` jadi internal). Baru: `ExportPage.kt`.

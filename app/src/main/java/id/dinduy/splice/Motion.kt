@@ -42,6 +42,7 @@ object MotionStore {
     const val FRAME_MS = 1000L / FPS
     /** frame minimal yang harus siap sebelum kartu mulai bergerak (~0,3 dtk): cukup untuk tidak langsung tersendat, tetap terasa instan */
     const val BUFFER = 5
+    private const val EXPORT_YIELD_MS = 24L
     private val exec = Executors.newFixedThreadPool(3) { Thread(it, "motion-thumb").apply { priority = Thread.NORM_PRIORITY - 1 } }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + exec)
     private val clips = HashMap<String, Clip>()
@@ -51,6 +52,8 @@ object MotionStore {
         val ready = MutableStateFlow(0)
         @Volatile var done = false
         internal var refs = 0
+        /** jumlah pemakai "eager" (halaman export): render boleh jalan walau export sedang berlangsung */
+        @Volatile internal var eager = 0
         internal var job: Job? = null
         fun file(i: Int) = File(dir, "f%04d.jpg".format(java.util.Locale.US, i))
     }
@@ -62,7 +65,7 @@ object MotionStore {
     }
 
     /** Ambil (dan mulai render kalau perlu) klip bergerak proyek ini. Wajib dipasangkan dengan [release]. Null = tidak ada yang bisa diputar. */
-    suspend fun acquire(ctx: Context, p: Project): Clip? {
+    suspend fun acquire(ctx: Context, p: Project, eager: Boolean = false): Clip? {
         val dur = min(p.dur(), SECONDS)
         if (dur <= 0.0 || p.canvas.w <= 0 || p.canvas.h <= 0) return null
         val key = withContext(Dispatchers.Default) { Json.encodeToString(p.copy(name = "", ts = 0L)).hashCode() }
@@ -72,13 +75,15 @@ object MotionStore {
         return synchronized(clips) {
             val c = clips.getOrPut(dir.name) { Clip(dir, total) }
             c.refs++
+            if (eager) c.eager++
             if (!c.done && c.job?.isActive != true) start(app, p, c)
             c
         }
     }
 
-    fun release(c: Clip) = synchronized(clips) {
+    fun release(c: Clip, eager: Boolean = false) = synchronized(clips) {
         c.refs = (c.refs - 1).coerceAtLeast(0)
+        if (eager) c.eager = (c.eager - 1).coerceAtLeast(0)
         // tidak ada kartu yang menonton: hentikan render (decoder dilepas), frame yang sudah jadi tetap tersimpan untuk dilanjutkan
         if (c.refs == 0) { c.job?.cancel(); c.job = null }
     }
@@ -103,6 +108,9 @@ object MotionStore {
             catch (e: Throwable) { Diag.warn("motion thumbnail gagal", e); c.ready.value = -1 }
         }
     }
+
+    /** pengguna "eager" (halaman export) mengabaikan jeda karena export; play & panas tetap menghentikan */
+    private fun paused(c: Clip) = Perf.backgroundPaused(allowExport = c.eager > 0)
 
     private suspend fun render(p: Project, c: Clip, from: Int) {
         val W = p.canvas.w; val H = p.canvas.h
@@ -133,12 +141,14 @@ object MotionStore {
             for (i in from until c.total) {
                 currentCoroutineContext().ensureActive()
                 // editor memutar / export / panas: lepas decoder dan tunggu, lalu lanjut dari frame ini
-                if (Perf.backgroundPaused()) { pool.close(); while (Perf.backgroundPaused()) delay(300) }
+                if (paused(c)) { pool.close(); while (paused(c)) delay(300) }
                 painter.draw(cv, p, i.toDouble() / FPS, frames, effects = true)
                 val f = c.file(i); val tmp = File(c.dir, f.name + ".part")
                 tmp.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 84, it) }
                 if (!tmp.renameTo(f)) error("rename")
                 c.ready.value = i + 1
+                // halaman export memakai klip ini selagi encoder bekerja: beri encoder ruang napas (pemutaran hanya butuh 15 fps, render tetap di depan)
+                if (c.eager > 0 && Perf.exporting) delay(EXPORT_YIELD_MS)
             }
         } finally { pool.close() }
     }
@@ -157,21 +167,22 @@ class MotionPlayer {
 
 /**
  * [warm] = kartu terlihat di home (render boleh jalan), [play] = boleh bergerak.
+ * [eager] = dipakai halaman export: render tetap jalan selama export, dan tidak ikut di-reset oleh morph kartu.
  * Ketiga kartu Continue memakai ini bersamaan; masing-masing punya jam sendiri.
  */
 @Composable
-fun rememberMotion(p: Project, play: Boolean, warm: Boolean = play): MotionPlayer {
+fun rememberMotion(p: Project, play: Boolean, warm: Boolean = play, eager: Boolean = false): MotionPlayer {
     val ctx = LocalContext.current
     val player = remember(p.id, p.tracks, p.canvas) { MotionPlayer() }
     val pr = rememberUpdatedState(p)
     // kartu jadi sumber morph: kembali ke gambar diam, sama persis dengan preview yang terbang
     val source = MorphHub.openId == p.id
-    LaunchedEffect(player, source) { if (source) player.reset() }
+    LaunchedEffect(player, source) { if (source && !eager) player.reset() }
     LaunchedEffect(player, play, warm) {
         if (!warm || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         val lifecycle = findComponentActivity(ctx)?.lifecycle ?: return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val clip = MotionStore.acquire(ctx, pr.value) ?: return@repeatOnLifecycle
+            val clip = MotionStore.acquire(ctx, pr.value, eager) ?: return@repeatOnLifecycle
             try {
                 if (!play) awaitCancellation()   // hanya menyiapkan frame (kartu terlihat tetapi sedang memilih / dll.)
                 var tries = 0
@@ -206,7 +217,7 @@ fun rememberMotion(p: Project, play: Boolean, warm: Boolean = play): MotionPlaye
                     val wait = (next - System.nanoTime()) / 1_000_000L
                     if (wait > 0) delay(wait) else next = System.nanoTime()
                 }
-            } finally { MotionStore.release(clip) }
+            } finally { MotionStore.release(clip, eager) }
         }
     }
     return player

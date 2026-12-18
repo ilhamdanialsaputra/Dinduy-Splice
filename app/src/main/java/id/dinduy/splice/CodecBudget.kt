@@ -283,8 +283,11 @@ object Perf {
         } catch (e: Throwable) { Diag.warn("thermal listener gagal", e) }
     }
 
-    /** Pekerjaan latar (proxy) harus berhenti: play / export / panas. */
-    fun backgroundPaused(): Boolean = playing || exporting || thermal >= PowerManager.THERMAL_STATUS_MODERATE
+    /**
+     * Pekerjaan latar (proxy) harus berhenti: play / export / panas.
+     * [allowExport] = pekerjaan ini boleh tetap jalan selama export (mis. preview bergerak di halaman export); play & panas tetap menghentikannya.
+     */
+    fun backgroundPaused(allowExport: Boolean = false): Boolean = playing || (exporting && !allowExport) || thermal >= PowerManager.THERMAL_STATUS_MODERATE
 
     /** Preview diminta menurunkan beban (bukan audio). */
     fun hot(): Boolean = thermal >= PowerManager.THERMAL_STATUS_SEVERE
