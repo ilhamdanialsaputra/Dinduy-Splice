@@ -1,3 +1,24 @@
+# Menu titik tiga dipecah jadi 4; sheet Ratio / Background / Export disederhanakan; halaman export penuh
+
+Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. Diubah: `Editor.kt`, `Inspector.kt`, `OptimizeUI.kt` (`etaText` jadi internal). Baru: `ExportPage.kt`.
+
+## Menu titik tiga
+- Empat item: **Canvas ratio**, **Canvas background**, **Export**, **Rename** (dulu satu item "Aspect ratio" yang membuka sheet Canvas berisi rasio + latar).
+
+## Sheet
+- **Ratio** dan **Background** = sheet bergaya sheet alat lain (header seekbar + judul, satu rel ubin yang menggulir ke ubin terpilih, bilah Batal / Selesai). Ratio: ubin bingkai rasio + Custom (dua stepper). Background: ubin warna bernama.
+- **Export** = dua pilihan saja (Resolution, Frame rate) dengan ukuran piksel + perkiraan MB di sisi kanan judul pilihan, dan tombol **Export** di bilah bawah sheet (`PanelSpec.action`). Pilihan diingat selama editor terbuka (`exportRes` / `exportFps`).
+- `CanvasPanel`, `openCanvasPanel`, dan kartu progres export di dalam sheet dihapus.
+
+## Halaman export penuh (`ExportPage.kt`)
+- Menekan Export memulai worker, menutup sheet, dan halaman TUMBUH dari kotak tombol Export (posisi, ukuran, sudut, warna berinterpolasi dengan satu pegas; isi diukur sekali pada ukuran layar penuh lalu muncul berurutan).
+- Tata letak mengikuti halaman Optimizing media: label fase, persen raksasa, catatan (sisa waktu), kapsul di bawah. Di atasnya satu kotak: selama render menampilkan thumbnail proyek dengan garis tepi bergelombang M3 Expressive yang mengisi mengelilingi kotak sesuai progres (mulai dari tengah sisi atas, searah jarum jam, gelombang bergerak, ujung depan meruncing). Selesai: gelombang merata, garis memudar, kotak jadi pemutar video hasil (ketuk = putar / jeda, bar progres tipis).
+- Persen berubah jadi **Done** (digit menggulir keluar, kata Done masuk dengan pegas). Video sudah otomatis tersimpan di galeri (Movies/DinduySplice).
+- Kapsul bawah: **Cancel** selama render; setelah selesai Cancel berubah jadi **Back** dan kapsul **Share** tumbuh di atasnya. Share membuka chooser Android (ACTION_SEND, video/mp4) ke aplikasi lain.
+- Tombol back sistem diabaikan selama render (toast: ketuk Cancel); setelah selesai = Back. Gagal = toast + halaman menutup. Dibatalkan dari notifikasi = halaman menutup sendiri.
+
+---
+
 # Layar Optimizing media ala tipografi + panel angka gestur lebih besar
 
 Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini; kurung, nama, dan tipe dibaca ulang): kirim log `e:` bila build gagal. Diubah: `OptimizeUI.kt`, `Components.kt`, `Editor.kt`.

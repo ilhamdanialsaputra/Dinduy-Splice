@@ -116,7 +116,7 @@ private fun friendlyReasons(raw: String?): String? {
     return "Why it's heavy: " + out.joinToString(" · ")
 }
 
-private fun etaText(ms: Long): String {
+internal fun etaText(ms: Long): String {
     val s = max(1L, (ms + 500L) / 1000L)
     return when { s <= 5L -> "Just a few seconds left"; s < 90L -> "About $s seconds left"; else -> "About ${(s + 30L) / 60L} minutes left" }
 }

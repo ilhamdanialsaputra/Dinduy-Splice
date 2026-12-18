@@ -311,6 +311,15 @@ class EditorState(val app: AppState, first: Project) {
     /** gerbang "Optimizing media": media berat yang belum punya proxy */
     var gate by mutableStateOf<ProxyNeed?>(null)
     var gateShow by mutableStateOf(false)
+    /** halaman export penuh ([ExportPage]): non-null = tampil. [ExportReq.from] = kotak tombol Export di bilah sheet, asal morph */
+    var exportReq by mutableStateOf<ExportReq?>(null)
+    /** kotak (koordinat root) tombol aksi bilah sheet terakhir yang tampil; dibaca saat Export ditekan */
+    var actBounds: androidx.compose.ui.geometry.Rect? = null
+    /** diisi ExportPanel selama sheet Export terbuka; dipanggil tombol aksi bilah sheet */
+    var exportTrigger: (() -> Unit)? = null
+    /** pilihan sheet Export diingat selama editor terbuka. exportFps 0 = ikut fps proyek */
+    var exportRes by mutableIntStateOf(1080)
+    var exportFps by mutableIntStateOf(0)
     var gateForPlay by mutableStateOf(false)
     private val anyway = HashSet<String>()
     private var stackJob: Job? = null
@@ -3635,6 +3644,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         EditorTop(ed, { bleedT.coerceIn(0f, 1f) }, zoom, { MorphHub.barsIn() }, onBack)
         PreparingPill(ed, Modifier.align(Alignment.TopCenter).padding(top = statusTop() + 62.dp))
         OptimizingOverlay(ed)
+        ExportPage(ed)
     }
 }
 
@@ -3924,7 +3934,7 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
             MorphPart(sch, "done", true, (if (doneLive) Modifier.melar() else Modifier).shrinkW(rk)) {
                 val act = actK.coerceIn(0f, 1f)
                 Box(Modifier.graphicsLayer { val q = 1f - rk(); alpha = (1f - sstep(0f, .6f, q)) * (1f - act + act * actA); val k = 1f - .2f * q; scaleX = k; scaleY = k }
-                    .height(48.dp).clip(RoundedCornerShape(24.dp)).background(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, act))
+                    .height(48.dp).onGloballyPositioned { if (action != null) ed.actBounds = it.boundsInRoot() }.clip(RoundedCornerShape(24.dp)).background(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, act))
                     .then(if (doneLive) Modifier.clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); if (action != null) action.onClick() else onDone() } else Modifier)
                     .padding(horizontal = 28.dp), Alignment.Center) {
                     Text(shownAct?.label?.invoke() ?: "Selesai", color = androidx.compose.ui.graphics.lerp(cs.surface, cs.onPrimary, act), fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
@@ -3995,7 +4005,7 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
     LaunchedEffect(open) { mp.animateTo(if (open) 1f else 0f, if (m.reduced) tween<Float>(160) else spring<Float>(.78f, 420f, .0005f)) }
     BackHandler(enabled = open) { open = false }
     val top = statusTop() + 6.dp
-    val cardW = 212.dp; val cardH = 40.dp + 48.dp * 3 + 8.dp
+    val cardW = 232.dp; val cardH = 40.dp + 48.dp * 4 + 8.dp
     Box(Modifier.fillMaxSize().onGloballyPositioned { org = it.boundsInRoot().topLeft }) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val e = intro(); val z = zoom()
@@ -4020,9 +4030,10 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
                     layout(w, h) { p.place(w - fw, 0) }
                 }) {
                 Column(Modifier.align(Alignment.TopStart).padding(top = 40.dp).width(cardW)) {
-                    HeaderMenuItem(0, Sym.AspectRatio, "Aspect ratio", null, open, { mp.value }) { hap.tick(); open = false; openCanvasPanel(ed) }
-                    HeaderMenuItem(1, Sym.FileUpload, "Export", null, open, { mp.value }) { hap.tick(); open = false; openExportPanel(ed) }
-                    HeaderMenuItem(2, Sym.Edit, "Rename", null, open, { mp.value },
+                    HeaderMenuItem(0, Sym.AspectRatio, "Canvas ratio", null, open, { mp.value }) { hap.tick(); open = false; openRatioPanel(ed) }
+                    HeaderMenuItem(1, Sym.Palette, "Canvas background", null, open, { mp.value }) { hap.tick(); open = false; openBackgroundPanel(ed) }
+                    HeaderMenuItem(2, Sym.FileUpload, "Export", null, open, { mp.value }) { hap.tick(); open = false; openExportPanel(ed) }
+                    HeaderMenuItem(3, Sym.Edit, "Rename", null, open, { mp.value },
                         Modifier.onGloballyPositioned { if (open) renameFrom = it.boundsInRoot() }) { hap.tick(); open = false; renaming = true }
                 }
                 Box(Modifier.align(Alignment.TopEnd).size(40.dp)) {
@@ -4229,7 +4240,7 @@ private fun GestureReadout(ed: EditorState) {
 }
 
 /** Ukuran TETAP (tidak bergantung panjang nilai, tidak dianimasikan): angka & judul tidak boleh terlihat loncat. */
-private const val RD_VALUE_SP = 40f
+private const val RD_VALUE_SP = 34f
 private const val RD_LABEL_SP = 16f
 
 @Composable

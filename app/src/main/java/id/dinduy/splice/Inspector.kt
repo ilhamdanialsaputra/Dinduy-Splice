@@ -1507,97 +1507,190 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
     }
 }
 
-/* ================= canvas panel ================= */
+/* ================= canvas sheets: ratio / background ================= */
 
-fun openCanvasPanel(ed: EditorState) {
-    val orig = ed.project.canvas
-    ed.openPanel(PanelSpec(.54f, onClose = { ed.commit() }) { CanvasPanel(ed, orig) })
+/**
+ * Menu titik tiga dulu punya satu sheet "Canvas" yang memuat rasio + latar. Sekarang dipecah jadi dua sheet bergaya sama dengan sheet alat lain
+ * (header seekbar + judul, satu rel ubin yang menggulir, bilah Batal / Selesai): [openRatioPanel] dan [openBackgroundPanel].
+ */
+fun openRatioPanel(ed: EditorState) {
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.commit() }, fromDock = false, dp = SHEET_TOOL_DP, flat = true, morph = true) { RatioPanel(ed) })
+}
+
+fun openBackgroundPanel(ed: EditorState) {
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.commit() }, fromDock = false, dp = SHEET_TOOL_DP, flat = true, morph = true) { BackgroundPanel(ed) })
+}
+
+/** Rel ubin yang menggulir; ubin terpilih digeser ke tengah (pertama kali langsung, berikutnya dengan pegas). Isi menerima ScrollState untuk ketukan saat rel masih meluncur. */
+@Composable
+private fun SheetTileRail(selected: Int, cellDp: Float, content: @Composable RowScope.(ScrollState) -> Unit) {
+    val sc = rememberScrollState(); val first = remember { BooleanArray(1) { true } }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val dn = LocalDensity.current.density; val vw = constraints.maxWidth.toFloat()
+        val cellW = cellDp * LocalSheetScale.current * dn; val gap = 6f * dn; val lead = 12f * dn
+        RegisterRailSwipe(sc)
+        LaunchedEffect(selected, vw) {
+            val t = (lead + selected * (cellW + gap) + cellW / 2f - vw / 2f).roundToInt().coerceAtLeast(0)
+            if (first[0]) { first[0] = false; sc.scrollTo(t) } else sc.animateScrollTo(t, spring(1f, 320f))
+        }
+        Row(Modifier.horizontalScroll(sc).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { content(sc) }
+    }
+}
+
+/** Satu ubin rasio: bingkai rasio digambar di dalam ubin; terpilih = membulat penuh + warna utama (sama dengan ubin transisi / filter). */
+@Composable
+private fun RatioTile(r: Ratio?, selected: Boolean, mod: Modifier = Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+    val round = sdp(35f)
+    val rad by animateDpAsState(if (pr && !selected) 12.dp else if (selected) round else 18.dp, spring(.7f, 520f), label = "rt-r")
+    val bg by animateColorAsState(if (selected) cs.primary else cs.surfaceContainerHigh, tween(220), label = "rt-b")
+    val fg = if (selected) cs.onPrimary else cs.onSurface
+    val side = sdp(34f).value
+    Column(mod.width(sdp(78f)).melar().clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(sdp(70f)).clip(RoundedCornerShape(rad.coerceAtLeast(0.dp))).background(bg), Alignment.Center) {
+            if (r != null) {
+                val k = side / max(r.w, r.h)
+                Box(Modifier.size((r.w * k).dp, (r.h * k).dp).border(2.5.dp, fg, RoundedCornerShape(if (selected) 8.dp else 4.dp)))
+            } else Ic(Sym.Tune, tint = fg, size = sicon(28f))
+        }
+        Text(r?.id ?: "Custom", Modifier.padding(top = 6.dp).fillMaxWidth(), fontSize = ssp(12f), fontWeight = FontWeight(if (selected) 800 else 600),
+            color = if (selected) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
 }
 
 @Composable
-fun CanvasPanel(ed: EditorState, orig: CanvasSpec) {
-    val cv = ed.project.canvas; val cs = MaterialTheme.colorScheme
-    fun upd(rid: String, rw: Int, rh: Int, bg: Int) { val (w, h) = canvasSize(rw, rh); ed.live(ed.project.copy(canvas = CanvasSpec(w, h, rid, rw, rh, bg))) }
+fun RatioPanel(ed: EditorState) {
+    val cv = ed.project.canvas; val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    // "Custom" hanya mode tampilan: rasio proyek tetap sampai angka diubah
+    var custom by remember { mutableStateOf(RATIOS.none { it.id == cv.rid }) }
+    fun upd(rid: String, rw: Int, rh: Int) { val (w, h) = canvasSize(rw, rh); ed.live(ed.project.copy(canvas = CanvasSpec(w, h, rid, rw, rh, ed.project.canvas.bg))) }
+    fun pick(r: Ratio) { hap.click(); custom = false; upd(r.id, r.w, r.h) }
+    val idx = if (custom) RATIOS.size else RATIOS.indexOfFirst { it.id == cv.rid }.coerceAtLeast(0)
     val d = pxDims(cv.rw, cv.rh)
     Column(Modifier.fillMaxSize()) {
-        PanelPageHead(ed, "Canvas", "${cv.rw}:${cv.rh} · ${d.first} × ${d.second}", onCancel = { ed.live(ed.project.copy(canvas = orig)); ed.closePanel() })
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 24.dp + navBottom())) {
-            RatioPicker(RatioSel(cv.rid, cv.rw, cv.rh), { s -> upd(s.rid, s.rw, s.rh, ed.project.canvas.bg) }, showStage = false)
-            MiniCap("Background")
-            SwatchRow(cv.bg, { col -> if (col != null) upd(cv.rid, cv.rw, cv.rh, col) }, list = listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF141414.toInt()) + PAL.take(8), border = true)
+        SheetHeader(ed, "Ratio") {}
+        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
+                    SheetTileRail(idx, 78f) { sc ->
+                        RATIOS.forEach { r -> key(r.id) { RatioTile(r, !custom && cv.rid == r.id, Modifier.tapWhileScrolling(sc) { pick(r) }) { pick(r) } } }
+                        key("custom") { RatioTile(null, custom, Modifier.tapWhileScrolling(sc) { hap.click(); custom = true }) { hap.click(); custom = true } }
+                    }
+                    Box(Modifier.fillMaxWidth().height(sdp(54f)).padding(top = 6.dp, start = 16.dp, end = 16.dp), Alignment.Center) {
+                        AnimatedContent(custom, transitionSpec = { (fadeIn(tween(160, 60)) + scaleIn(spring(.8f, 520f), .94f)) togetherWith fadeOut(tween(90)) }, label = "rt-info") { c ->
+                            if (c) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Stepper(cv.rw, Modifier.weight(1f)) { upd("$it:${cv.rh}", it, cv.rh) }
+                                Ic(Sym.Close, tint = cs.onSurfaceVariant, size = 18.dp)
+                                Stepper(cv.rh, Modifier.weight(1f)) { upd("${cv.rw}:$it", cv.rw, it) }
+                            } else Text("${cv.rw}:${cv.rh}  ·  ${d.first} × ${d.second}", fontSize = ssp(14f), fontWeight = FontWeight(700), color = cs.onSurfaceVariant, maxLines = 1,
+                                style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"))
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-/* ================= export panel ================= */
+private val BG_COLORS: List<Int> = listOf(0xFF000000.toInt(), 0xFF101010.toInt(), 0xFFFFFFFF.toInt()) + PAL.take(8)
+private val BG_NAMES = listOf("Black", "Charcoal", "White", "Red", "Amber", "Lime", "Green", "Cyan", "Blue", "Violet", "Pink")
 
+/** Satu ubin warna latar: kotak warna (membulat penuh + centang bila terpilih) dengan nama di bawahnya. */
+@Composable
+private fun BgTile(col: Int, name: String, selected: Boolean, mod: Modifier = Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
+    val round = sdp(35f)
+    val rad by animateDpAsState(if (pr && !selected) 12.dp else if (selected) round else 18.dp, spring(.7f, 520f), label = "bt-r")
+    val ck by animateFloatAsState(if (selected) 1f else 0f, spring(.6f, 520f), label = "bt-c")
+    val c = Color(col)
+    val lum = c.red * .299f + c.green * .587f + c.blue * .114f
+    Column(mod.width(sdp(78f)).melar().clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(sdp(70f)).clip(RoundedCornerShape(rad.coerceAtLeast(0.dp))).background(c).border(2.dp, cs.outlineVariant, RoundedCornerShape(rad.coerceAtLeast(0.dp))), Alignment.Center) {
+            Ic(Sym.Check, Modifier.graphicsLayer { scaleX = ck; scaleY = ck }, tint = if (lum > .55f) Color(0xFF111111) else Color.White, size = sicon(28f))
+        }
+        Text(name, Modifier.padding(top = 6.dp).fillMaxWidth(), fontSize = ssp(12f), fontWeight = FontWeight(if (selected) 800 else 600),
+            color = if (selected) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun BackgroundPanel(ed: EditorState) {
+    val cv = ed.project.canvas; val hap = LocalHaptics.current
+    fun pick(col: Int) { hap.click(); ed.live(ed.project.copy(canvas = ed.project.canvas.copy(bg = col))) }
+    val idx = BG_COLORS.indexOf(cv.bg).coerceAtLeast(0)
+    Column(Modifier.fillMaxSize()) {
+        SheetHeader(ed, "Background") {}
+        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxWidth()) {
+                SheetTileRail(idx, 78f) { sc ->
+                    BG_COLORS.forEachIndexed { i, col -> key(col) { BgTile(col, BG_NAMES.getOrElse(i) { "Color" }, cv.bg == col, Modifier.tapWhileScrolling(sc) { pick(col) }) { pick(col) } } }
+                }
+            }
+        }
+    }
+}
+
+/* ================= export sheet ================= */
+
+/**
+ * Sheet Export sengaja minimal (gaya Google Foto): dua pilihan (Resolution, Frame rate) + tombol "Export" di bilah bawah sheet.
+ * Menekan Export memulai worker, menutup sheet, dan membuka halaman penuh ([ExportPage]) yang tumbuh dari tombol itu.
+ */
 fun openExportPanel(ed: EditorState) {
-    if (ExportBus.state.value !is ExportState.Run) ExportBus.state.value = ExportState.Idle
-    ed.openPanel(PanelSpec(.6f) { ExportPanel(ed) })
+    // export masih berjalan / baru selesai (mis. editor dibuka ulang): langsung ke halaman, bukan sheet pilihan
+    if (ExportBus.state.value is ExportState.Run || ExportBus.state.value is ExportState.Done) { ed.exportReq = ExportReq(null); return }
+    ExportBus.state.value = ExportState.Idle
+    ed.openPanel(PanelSpec(.40f, fromDock = false, dp = SHEET_TOOL_DP, flat = true, morph = true) { ExportPanel(ed) }.also {
+        it.action = SheetAction({ "Export" }, { ed.project.dur() > 0.0 }, { ed.exportTrigger?.invoke() })
+    })
+}
+
+@Composable
+private fun ExportCap(label: String, info: String) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label.uppercase(), color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight(700), letterSpacing = .44.sp, maxLines = 1)
+        Spacer(Modifier.weight(1f))
+        Text(info, color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(700), maxLines = 1, style = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum"))
+    }
 }
 
 @Composable
 fun ExportPanel(ed: EditorState) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val ctx = LocalContext.current; val hap = LocalHaptics.current; val scope = rememberCoroutineScope()
-    val p = ed.project; var res by remember { mutableIntStateOf(1080) }; var fps by remember { mutableIntStateOf(p.fps) }
-    val st by ExportBus.state.collectAsState()
+    val ctx = LocalContext.current; val hap = LocalHaptics.current
+    val p = ed.project
+    val res = ed.exportRes; val fps = if (ed.exportFps > 0) ed.exportFps else p.fps
     val dims = pxDims(p.canvas.rw, p.canvas.rh, res); val mb = max(.3, p.dur() * (res / 1080.0).pow(2) * (fps / 30.0) * .9 * 1.1)
-    LaunchedEffect(st) { if (st is ExportState.Fail) { Toasts.show((st as ExportState.Fail).msg); ExportBus.state.value = ExportState.Idle } }
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
-    fun start() {
-        if (p.dur() <= 0.0) { Toasts.show("Add something to the timeline first"); return }
-        if (Build.VERSION.SDK_INT >= 33) notif.launch(Manifest.permission.POST_NOTIFICATIONS)
-        hap.heavy()
-        ed.beforeExport()
-        scope.launch { ed.app.repo.save(ed.project); ExportWorker.start(ctx, ed.project.id, res, fps) }
+    DisposableEffect(ed) {
+        ed.exportTrigger = trigger@{
+            val pr = ed.project
+            if (pr.dur() <= 0.0) { Toasts.show("Add something to the timeline first"); return@trigger }
+            if (Build.VERSION.SDK_INT >= 33) notif.launch(Manifest.permission.POST_NOTIFICATIONS)
+            hap.heavy()
+            ed.beforeExport()
+            val rs = ed.exportRes; val fp = if (ed.exportFps > 0) ed.exportFps else pr.fps
+            val app = ctx.applicationContext
+            // status langsung "Run" supaya halaman export tidak melihat Idle di antara tekan tombol dan worker mulai
+            ExportBus.cancelFlag = false
+            ExportBus.state.value = ExportState.Run(0f, ExportPhase.Queued, -1L, null, 0L)
+            ed.app.scope.launch { ed.app.repo.save(pr); ExportWorker.start(app, pr.id, rs, fp) }
+            ed.exportReq = ExportReq(ed.actBounds)
+            ed.closePanel()
+        }
+        onDispose { ed.exportTrigger = null }
     }
-    val s = if (st is ExportState.Run) 1 else if (st is ExportState.Done) 2 else 0
-    val warnH = (st as? ExportState.Done)?.warn != null
-    val h by animateDpAsState(if (s == 0) 88.dp else if (warnH) 260.dp else 200.dp, m.spatial(3), label = "xh"); val r by animateDpAsState(if (s == 0) 44.dp else 36.dp, m.spatial(3), label = "xr")
-    val bg by animateColorAsState(when (s) { 0 -> cs.primary; 1 -> cs.surfaceContainerHigh; else -> cs.primaryContainer }, tween(400), label = "xb")
-    val fg = when (s) { 0 -> cs.onPrimary; 1 -> cs.onSurface; else -> cs.onPrimaryContainer }
     Column(Modifier.fillMaxSize()) {
-        PanelPageHead(ed, "Export", "${dims.first} × ${dims.second} · about ${String.format("%.1f", mb)} MB")
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 24.dp + navBottom())) {
-            MiniCap("Resolution"); Seg(listOf(SegOpt(720, "720p"), SegOpt(1080, "1080p"), SegOpt(1440, "2K"), SegOpt(2160, "4K")), res, { res = it })
-            MiniCap("Frame rate"); Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), fps, { fps = it })
-            Spacer(Modifier.height(16.dp))
-            CompositionLocalProvider(LocalContentColor provides fg) {
-                Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(r)).background(bg)) {
-                    AnimatedContent(s, transitionSpec = { (slideInVertically(m.spatial(3)) { it } + fadeIn()) togetherWith (slideOutVertically(m.spatial(3)) { -it } + fadeOut()) }, label = "xs") { n ->
-                        when (n) {
-                            0 -> Box(Modifier.fillMaxSize().clickable { start() }, Alignment.Center) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Ic(Sym.Movie, size = 28.dp); Text("Export video", fontSize = 22.sp, fontWeight = FontWeight(750)) }
-                            }
-                            1 -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center) {
-                                val run = st as? ExportState.Run
-                                val pr = run?.p ?: 0f
-                                Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Loader(Modifier.size(48.dp)); Text((pr * 100).roundToInt().toString() + "%", Modifier.weight(1f), fontSize = 40.sp, fontWeight = FontWeight(800), letterSpacing = (-1.2).sp)
-                                    Btn("Cancel", { ExportWorker.cancel(ctx) }, kind = BK.Tonal, size = BS.Sm)
-                                }
-                                Text(exportPhaseText(run), Modifier.padding(bottom = 2.dp), fontSize = 14.sp, fontWeight = FontWeight(650))
-                                run?.note?.let { Text(it, Modifier.padding(bottom = 6.dp), fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                Wavy({ (st as? ExportState.Run)?.p ?: pr })
-                            }
-                            else -> Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center) {
-                                val dn = st as? ExportState.Done
-                                Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Ic(Sym.CheckCircle, size = 36.dp); Text(((dn?.name ?: p.name)) + ".mp4", Modifier.weight(1f), fontWeight = FontWeight(700), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                dn?.warn?.let { Text(it, Modifier.padding(bottom = 12.dp), fontSize = 13.sp, fontWeight = FontWeight(600), color = cs.onPrimaryContainer) }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Btn("Save", { Toasts.show("Saved to Movies/DinduySplice") }, Modifier.weight(1f), icon = Sym.Download)
-                                    Btn("Share", {
-                                        dn?.let { d ->
-                                            val i = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, Uri.parse(d.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            runCatching { ctx.startActivity(Intent.createChooser(i, "Share video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { Toasts.show("Nothing to share with") }
-                                        }
-                                    }, Modifier.weight(1f), icon = Sym.Share, kind = BK.Tonal)
-                                }
-                            }
-                        }
-                    }
+        SheetHeader(ed, "Export") {}
+        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    ExportCap("Resolution", "${dims.first} × ${dims.second}")
+                    Seg(listOf(SegOpt(720, "720p"), SegOpt(1080, "1080p"), SegOpt(1440, "2K"), SegOpt(2160, "4K")), res, { ed.exportRes = it }, height = 44.dp)
+                    ExportCap("Frame rate", "About ${String.format(java.util.Locale.US, "%.1f", mb)} MB")
+                    Seg(listOf(SegOpt(24, "24"), SegOpt(30, "30"), SegOpt(60, "60")), fps, { ed.exportFps = it }, height = 44.dp)
                 }
             }
         }
