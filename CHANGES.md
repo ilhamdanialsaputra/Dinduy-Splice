@@ -10,7 +10,7 @@ Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / And
 ## Panel angka gestur (Position X / Y, Scale, Rotation)
 - Judul 13 -> 16 sp, angka 32 / 24 -> 40 sp. Ukuran SATU untuk semua nilai (dulu mengecil ke 24 sp bila teks > 5 karakter, itu yang terlihat loncat).
 - Dibuang: skala saat nilai berubah (pop), skala sel saat sumbu menyala, dan skala .94 -> 1 saat pergantian pasangan. Pergantian pasangan sekarang hanya alpha; sumbu aktif hanya berganti warna.
-- Angka yang berubah bergulir per karakter (odometer, `RollingValue`): naik = masuk dari bawah, turun = dari atas, pegas cepat. "Center" <-> angka bergulir sebagai satu kata.
+- Angka tampil biasa tanpa animasi (gulungan odometer sempat dicoba lalu dibuang karena bikin pusing).
 - Sel **Scale** dipertahankan: tetap memakai animasi pop nilainya yang lama (hanya ikut membesar ukurannya).
 
 ---

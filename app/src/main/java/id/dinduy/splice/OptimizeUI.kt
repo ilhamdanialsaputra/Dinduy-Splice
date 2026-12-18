@@ -176,34 +176,31 @@ fun OptimizingPage(need: ProxyNeed?, canCancel: Boolean, importing: Pair<Int, In
         val headSp = (maxWidth.value * .105f).coerceIn(34f, 46f)
 
         // ---- bentuk besar terpotong di pojok kanan atas ----
-        Box(Modifier.align(Alignment.TopEnd).offset(x = 64.dp, y = (-56).dp)) {
-            Stagger(0) { ShapeIcon("cookie", c.primary, Modifier.size(340.dp), rotation = spin) }
+        Box(Modifier.align(Alignment.TopEnd).offset(x = 140.dp, y = (-96).dp)) {
+            Stagger(0) { ShapeIcon("cookie", c.primary, Modifier.size(380.dp), rotation = spin) }
         }
 
         Column(Modifier.fillMaxSize().padding(horizontal = 28.dp).padding(bottom = 28.dp + navBottom())) {
-            Spacer(Modifier.weight(.62f))
+            Spacer(Modifier.weight(.8f))
             Stagger(1) {
                 Column {
                     Text(if (importing != null) "Importing media" else "Optimizing media", style = ui, color = c.onSurfaceVariant, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight(500))
-                    Spacer(Modifier.height(6.dp))
                     Text(if (anyFail) "Something went wrong" else "Getting your media ready", style = ui, color = c.onSurface, fontSize = headSp.sp, lineHeight = (headSp * 1.14f).sp, letterSpacing = (-.4).sp, fontWeight = FontWeight(600))
                 }
             }
-            Spacer(Modifier.height(18.dp))
             Stagger(2) {
                 Row {
                     Text(
                         (shown * 100).toInt().toString(), Modifier.alignByBaseline(), style = ui, color = c.onSurface,
-                        fontSize = bigSp.sp, lineHeight = (bigSp * 1.05f).sp, letterSpacing = (-bigSp * .02f).sp, fontWeight = FontWeight(600),
+                        fontSize = bigSp.sp, lineHeight = (bigSp * .95f).sp, letterSpacing = (-bigSp * .02f).sp, fontWeight = FontWeight(600),
                         softWrap = false, maxLines = 1,
                     )
                     Text("%", Modifier.alignByBaseline().padding(start = 4.dp), style = ui, color = c.onSurface, fontSize = (bigSp * .45f).sp, fontWeight = FontWeight(600), softWrap = false, maxLines = 1)
                 }
             }
-            Spacer(Modifier.height(8.dp))
             Stagger(3) { Text(note, style = ui, color = if (anyFail) c.error else c.onSurfaceVariant, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight(500)) }
 
-            Spacer(Modifier.weight(.38f))
+            Spacer(Modifier.weight(.2f))
             // ---- satu gelombang loading untuk semua file ----
             Stagger(4) { Wavy({ shown }, Modifier.fillMaxWidth().height(36.dp), stroke = 8.dp, amplitude = 10.dp, wavelength = 36.dp) }
             Spacer(Modifier.height(20.dp))

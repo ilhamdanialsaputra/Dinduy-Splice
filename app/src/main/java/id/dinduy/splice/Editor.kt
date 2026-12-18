@@ -32,9 +32,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -4239,7 +4236,7 @@ private const val RD_LABEL_SP = 16f
 private fun ReadPair(la: String, va: String, lb: String, vb: String, plus: Boolean, hotX: () -> Float, hotY: () -> Float, rotDeg: Float, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     Row(modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-        // sel "Scale" tetap memakai animasi nilai lamanya (pop); sel lain memakai gulungan angka
+        // sel "Scale" tetap memakai animasi nilai lamanya (pop); sel lain: angka biasa, tanpa animasi
         ReadCell(la, va, hotX, Modifier.weight(1f), keepPop = la == "Scale")
         Canvas(Modifier.padding(horizontal = 6.dp).size(40.dp)) {
             val w = size.width; val h = size.height; val sw = 6.dp.toPx()
@@ -4256,8 +4253,6 @@ private fun ReadPair(la: String, va: String, lb: String, vb: String, plus: Boole
 }
 
 private fun rdValueStyle() = TextStyle(fontFamily = UiFont, fontFeatureSettings = "tnum")
-private val RD_INT = Regex("-?\\d+")
-private fun rdNum(s: String): Double = if (s == "Center") 0.0 else RD_INT.find(s)?.value?.toDoubleOrNull() ?: 0.0
 
 @Composable
 private fun ReadCell(label: String, value: String, hot: () -> Float, modifier: Modifier, keepPop: Boolean) {
@@ -4272,35 +4267,7 @@ private fun ReadCell(label: String, value: String, hot: () -> Float, modifier: M
             LaunchedEffect(value) { pop.snapTo(1.12f); pop.animateTo(1f, spring(.4f, 600f)) }
             Text(value, Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }, color = ink, fontSize = RD_VALUE_SP.sp, lineHeight = (RD_VALUE_SP * 1.2f).sp,
                 fontWeight = FontWeight(850), style = rdValueStyle(), maxLines = 1, softWrap = false)
-        } else RollingValue(value, ink)
-    }
-}
-
-private class RdHold(var prev: String, var dir: Int = 1)
-
-private fun <T> rdRoll(dir: Int): AnimatedContentTransitionScope<T>.() -> ContentTransform = {
-    (slideInVertically(spring(.72f, 650f)) { it * dir } + fadeIn(tween(120))) togetherWith
-        (slideOutVertically(spring(.72f, 650f)) { -it * dir } + fadeOut(tween(90))) using SizeTransform(clip = true) { _, _ -> snap() }
-}
-
-/**
- * Nilai yang berubah tampil sebagai gulungan per karakter (odometer): angka naik -> karakter baru masuk dari bawah dan yang lama keluar ke atas,
- * angka turun -> sebaliknya. Ukuran huruf TETAP (tabular figures, slot per karakter dari kanan), yang bergerak hanya karakter yang berubah.
- * "Center" <-> angka bergulir sebagai satu kata utuh.
- */
-@Composable
-private fun RollingValue(value: String, color: Color) {
-    val hold = remember { RdHold(value) }
-    if (hold.prev != value) { hold.dir = if (rdNum(value) >= rdNum(hold.prev)) 1 else -1; hold.prev = value }
-    val dir = hold.dir
-    AnimatedContent(value, transitionSpec = rdRoll<String>(dir), contentKey = { it == "Center" }, label = "rd-kind") { s ->
-        if (s == "Center") RdText("Center", color)
-        else Row {
-            val n = s.length
-            for (i in 0 until n) key(n - 1 - i) {
-                AnimatedContent(s[i], transitionSpec = rdRoll<Char>(dir), label = "rd-ch") { ch -> RdText(ch.toString(), color) }
-            }
-        }
+        } else RdText(value, ink)
     }
 }
 
