@@ -1062,7 +1062,9 @@ internal fun audioItems(ed: EditorState, id: String, c: Clip, withVolume: Boolea
 private class KGroup(var x: Float, val ts: MutableList<Double>)
 private fun kGroups(c: Clip, cur: Double, w: Float, span: Float, dn: Float): List<KGroup> {
     val p = w / span; val half = w / 2; val gs = ArrayList<KGroup>()
-    for (t in kfTimesVisible(c)) {
+    // hanya key di jendela yang terlihat (pencarian biner), bukan semua key klip
+    val lo = if (p > 0f) cur + (-24 * dn - half) / p else -1e9; val hi = if (p > 0f) cur + (w + 24 * dn - half) / p else 1e9
+    for (t in kfTimesBetween(c, max(lo, -.0015), min(hi, c.dur + .0015))) {
         val x = half + ((t - cur) * p).toFloat(); if (x < -24 * dn || x > w + 24 * dn) continue
         val g = gs.lastOrNull()
         if (g != null && x - g.x < 26 * dn) { g.ts.add(t); g.x = (g.x * (g.ts.size - 1) + x) / g.ts.size } else gs.add(KGroup(x, mutableListOf(t)))

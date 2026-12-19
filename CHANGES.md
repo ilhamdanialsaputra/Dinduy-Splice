@@ -1,3 +1,27 @@
+# Performa proyek berat: decoder bersama, mask bersama + paralel, daftar key cepat
+
+Sasaran: preview tetap lancar untuk klip kembar yang bertumpuk, banyak keyframe / mask beranimasi / efek, dan proyek motion graphic yang berat.
+
+## Engine
+- **Satu decoder untuk klip kembar.** Klip hasil duplikat / salin-tempel yang memetakan waktu timeline -> waktu sumber PERSIS sama (file, posisi, inn, kecepatan, panjang, time-map identik) memakai SATU decoder (`PvChain.canon`, `buildChains`). Dulu tiap klip punya decoder sendiri: 4 salinan = 4 decoder hardware untuk frame yang identik, dan bila jatah codec habis `sourceFor` jatuh ke `RetSource` (MediaMetadataRetriever perangkat lunak, sangat lambat). Sekarang 4 salinan = 1 decoder, dan jatah codec tersisa untuk klip lain. Berlaku di preview (`EnginePreview`) dan export (`EngineExport`, yang juga bisa gagal "can't decode that many video layers" pada tumpukan salinan). Klip yang pemetaan waktunya berbeda sedikit pun TIDAK berbagi.
+- **Mask bersama antar layer kembar.** Layer dengan mask identik dalam satu frame membangun dan mengunggah cakupan / SDF sekali (`GlCompositor.penTex`); yang lain memakai tekstur yang sama. Kunci kesamaan = isi mask persis (bukan hanya hash).
+- **Mask berbeda dibangun paralel.** Sebelum menggambar (`prewarmMasks`), mask yang harus dibangun ulang frame ini dan berbeda satu sama lain dihitung di beberapa core (thread GL ikut bekerja). Dulu satu per satu di jalur gambar: 4 klip bermask beranimasi = 4x biaya CPU di thread GL. Gagal / core sedikit: kembali ke jalur lama (bangun di tempat). Hasil piksel sama persis.
+- **Layer tak terlihat dilewati.** Opacity ~0 dengan blend Normal tidak mengubah piksel apa pun, jadi seluruh kerja GPU-nya (efek, mask, FBO) dilewati. Decoder tetap dihangatkan supaya fade-in tidak menunggu spin-up.
+
+## Editor
+- `kfTimes` (daftar waktu key) dulu dibangun ulang dengan flatten + distinct + sort kotak tiap dock / navigasi / hit-test dirender; pada rekaman gerak itu puluhan ribu key per klip. Sekarang: urut dengan array primitif, di-cache per identitas peta `kf` (klip yang tidak berubah tidak dihitung ulang), dan `kfTimesBetween` memakai pencarian biner. `kGroups` (strip scrub key) hanya memproses key di jendela yang terlihat.
+
+## Tes
+- `ChainShareTest` (kapan decoder boleh / tidak boleh dibagi), `KfTimesTest` (sama dengan implementasi lama pada data acak).
+
+## Cek manual
+1. Satu video 30 dtk, auto keyframe + gerak liar + keyframe mask / filter, duplikat jadi 4: preview harus jauh lebih ringan; layar Optimizing / Diag menunjukkan `dec=1` (bukan 4) dan tidak ada `ret`.
+2. Export proyek yang sama: lolos tanpa "can't decode that many video layers", hasil identik dengan sebelumnya.
+3. Geser satu salinan di timeline (atau ubah trim / kecepatan): salinan itu mendapat decoder sendiri dan tetap benar.
+4. Fade klip dari opacity 0: tidak ada tersendat di awal fade.
+
+---
+
 # Editor titik mulai tanpa alat aktif & multiselect yang jelas
 
 ## Edit titik (pen / mask / garis teks)

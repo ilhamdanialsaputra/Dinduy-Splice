@@ -41,6 +41,25 @@ internal class PvSeg(val s: Double, val e: Double, val c: Clip, val srcDur: Doub
 internal class PvChain(val head: String, val path: String, val segs: Array<PvSeg>) {
     var mw = 0
     var mh = 0
+    /** Kunci decoder bersama. Klip kembar (duplikat / salin-tempel) yang memetakan waktu timeline -> waktu sumber PERSIS sama berbagi SATU decoder: = head klip pertama dengan pemetaan itu. */
+    var canon: String = head
+    /** Hash pemetaan waktu (untuk bucket); kesamaan pasti diputuskan [sameMapping]. */
+    fun mapHash(): Int {
+        var h = path.hashCode(); h = h * 31 + segs.size
+        for (g in segs) { h = h * 31 + g.s.hashCode(); h = h * 31 + g.c.inn.hashCode(); h = h * 31 + g.c.speed.hashCode() }
+        return h
+    }
+    /** true bila [o] membutuhkan frame sumber yang sama di SETIAP waktu timeline (file, posisi, inn, kecepatan, panjang, time-map identik): satu decoder cukup untuk keduanya. */
+    fun sameMapping(o: PvChain): Boolean {
+        if (path != o.path || segs.size != o.segs.size) return false
+        for (i in segs.indices) {
+            val a = segs[i]; val b = o.segs[i]
+            if (a.s != b.s || a.e != b.e || a.srcDur != b.srcDur) return false
+            val x = a.c; val y = b.c
+            if (x.inn != y.inn || x.speed != y.speed || x.dur != y.dur || x.tm != y.tm) return false
+        }
+        return true
+    }
     /** Waktu sumber (detik) untuk waktu timeline t; identik dengan renderFrame. */
     fun srcAt(t: Double): Double {
         var sg = segs[0]
@@ -88,6 +107,16 @@ internal fun buildChains(p: Project): HashMap<String, PvChain> {
             cur.add(c)
         }
         flush()
+    }
+    // klip kembar memakai SATU decoder. Tanpa ini 4 salinan satu video = 4 decoder hardware untuk frame yang identik (jatah codec habis -> jatuh ke retriever lambat).
+    val buckets = HashMap<Int, ArrayList<PvChain>>()
+    val seen = java.util.IdentityHashMap<PvChain, Boolean>()
+    for (rowClips in p.leafRows()) for (c in rowClips) {
+        val ch = out[c.id] ?: continue
+        if (seen.put(ch, true) != null) continue
+        val bucket = buckets.getOrPut(ch.mapHash()) { ArrayList(2) }
+        val twin = bucket.firstOrNull { it.sameMapping(ch) }
+        if (twin != null) ch.canon = twin.canon else bucket.add(ch)
     }
     return out
 }
@@ -730,7 +759,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     }
 
     private fun register(s: PvSource, ch: PvChain, now: Long): PvSource {
-        s.key = ch.head; s.lastUse = now; srcs[ch.head] = s; srcList.add(s); liveSrc++
+        s.key = ch.canon; s.lastUse = now; srcs[ch.canon] = s; srcList.add(s); liveSrc++
         Diag.log("sumber ${s.label} dibuat ${ch.head}: aktif=${hwCount()}")
         return s
     }
@@ -758,7 +787,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     private fun sourceFor(ch: PvChain, now: Long, allowRet: Boolean): PvSource? {
         if (suspended) return null
-        val ex = srcs[ch.head]
+        val ex = srcs[ch.canon]
         if (ex != null) {
             if (!ex.failed) { ex.chain = ch; ex.lastUse = now; return ex }
             if (ex.isHw) badPaths[ch.path] = now + 5_000L // sementara: coba lagi 5 dtk lagi, bukan permanen

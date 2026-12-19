@@ -108,6 +108,7 @@ internal class GlCompositor(private val env: CompEnv) {
     }
 
     fun release() {
+        runCatching { maskPool?.shutdownNow() }; maskPool = null
         if (!ready) return
         runCatching { clearCaches() }
         runCatching { releaseFbos() }
@@ -117,7 +118,7 @@ internal class GlCompositor(private val env: CompEnv) {
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; blender = null; curFbo = 0; curProg = null }
+    fun resetState() { shN = 0; shFrame = -1L; prebuilt.clear(); rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; blender = null; curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -151,6 +152,7 @@ internal class GlCompositor(private val env: CompEnv) {
                 patOn = false
             }
             val ordered = if (layers.size > 1) layers.sortedWith(zCmp) else layers
+            prewarmMasks(ordered, W, H)
             drawSeq(ordered, 0, W, H, st)
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         }
@@ -302,6 +304,7 @@ internal class GlCompositor(private val env: CompEnv) {
 
 
     fun clearCaches() {
+        shN = 0; shFrame = -1L; prebuilt.clear()
         for (r in rasters.values) { r.bmp?.recycle(); r.bmp = null; r.valid = false; if (r.tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(r.tex), 0); r.tex = 0 } }
         rasters.clear()
         for (pn in pens.values) { if (pn.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(pn.tex), 0) }
@@ -334,6 +337,13 @@ internal class GlCompositor(private val env: CompEnv) {
     }
 
     private fun drawLayer(l: Layer, W: Float, H: Float, st: GlStage) {
+        // opacity ~0 + blend Normal = tidak ada piksel yang berubah: lewati seluruh pekerjaan GPU (efek, mask, FBO). Hasil sama persis.
+        // Sumber video tetap diminta supaya decoder tetap hangat (fade-in tidak menunggu spin-up).
+        if (l.o < 1e-4 && l.bm == BM_NORMAL && l.c.id != ghostId) {
+            val m0 = l.c.m
+            if (l.c.type == "media" && m0 != null && m0.kind == "video" && m0.path != null && !env.isMissingPath(m0.path)) env.videoFor(l)
+            return
+        }
         val gid = ghostId; val fxl = l.fx
         if (gid != null && fxl != null && fxl.mt != 0 && l.c.id == gid) {
             // hantu: bagian yang tertutup mask tetap terlihat samar supaya jelas apa yang dipotong
@@ -385,12 +395,87 @@ internal class GlCompositor(private val env: CompEnv) {
         else { GLES20.glUniform1i(pr.warpOn, 0); quad.draw() }
     }
 
+    /** Ukuran tekstur mask: SDF pen tunggal, atau cakupan mask bertumpuk (1,6x lebih rapat). */
+    private fun penDims(aspect: Float, stacked: Boolean): IntArray {
+        val d = penSdfDims(aspect)
+        return if (!stacked) d else intArrayOf(d[0] * 8 / 5, d[1] * 8 / 5)
+    }
+    private fun penSig(nodes: List<PenNode>, st: List<Triple<MaskNow, String, Float>>?, bw: Float, dims: IntArray): Int =
+        (st?.let { it.hashCode() + bw.hashCode() } ?: nodes.hashCode()) * 31 + dims[0] * 1000 + dims[1]
+
+    // ---- berbagi + pra-bangun mask ----
+    // Layer kembar (duplikat) dengan mask identik dalam SATU frame membangun & mengunggah cakupan sekali: yang lain memakai tekstur yang sama.
+    // Mask yang BERBEDA dibangun paralel di beberapa core sebelum menggambar (dulu satu per satu di thread GL, jadi 4 klip bermask beranimasi = 4x biaya CPU di jalur gambar).
+    private class PreKey(val key: Any, val bw: Float, val bh: Float, val w: Int, val h: Int) {
+        override fun equals(other: Any?): Boolean = other is PreKey && bw == other.bw && bh == other.bh && w == other.w && h == other.h && (key === other.key || key == other.key)
+        override fun hashCode(): Int = (key.hashCode() * 31 + bw.hashCode()) * 31 + w * 1000 + h
+    }
+    private val prebuilt = HashMap<PreKey, FloatArray>()
+    private val shKey = arrayOfNulls<Any>(8); private val shBw = FloatArray(8); private val shBh = FloatArray(8); private val shEnt = arrayOfNulls<PvPen>(8)
+    private var shN = 0; private var shFrame = -1L
+    private var maskPool: java.util.concurrent.ThreadPoolExecutor? = null
+    private fun maskExec(): java.util.concurrent.ThreadPoolExecutor? {
+        maskPool?.let { return it }
+        val helpers = min(3, Runtime.getRuntime().availableProcessors() - 2)
+        if (helpers < 1) return null
+        val ex = java.util.concurrent.ThreadPoolExecutor(helpers, helpers, 3L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue<Runnable>()) { r ->
+            Thread(r, "SpliceMask").also { it.isDaemon = true; it.priority = Thread.NORM_PRIORITY }
+        }
+        ex.allowCoreThreadTimeOut(true)
+        maskPool = ex
+        return ex
+    }
+
+    private class PreJob(val key: PreKey, val st: List<Triple<MaskNow, String, Float>>?, val nodes: List<PenNode>?) {
+        fun run(): FloatArray = if (st != null) buildCoverage(st, key.w, key.h, key.bw, key.bh) else buildPenSdf(nodes!!, key.w, key.h)
+    }
+
+    /** Sebelum menggambar: kumpulkan mask yang HARUS dibangun ulang frame ini (bentuknya berubah), bangun paralel bila ada >= 2 yang berbeda. */
+    private fun prewarmMasks(ls: List<Layer>, W: Float, H: Float) {
+        prebuilt.clear()
+        if (ls.size < 2) return
+        var jobs: LinkedHashMap<PreKey, PreJob>? = null
+        for (l in ls) {
+            val fx = l.fx ?: continue; val c = l.c; val m = c.m ?: continue
+            if (c.type != "media" || (m.kind != "video" && m.kind != "image")) continue
+            val st = if (fx.mt == 6) fx.stack else null
+            val nodes = if (fx.mt == 5) fx.pen else null
+            if (st == null && nodes == null) continue
+            val (bw, bh) = mediaBox(m, W, H)
+            val dims = penDims(bw / max(bh, 1f), st != null)
+            val sig = penSig(nodes ?: emptyList(), st, bw, dims)
+            val e = pens[c.id]
+            if (e != null && e.tex != 0 && e.sig == sig && e.tw == dims[0] && e.th == dims[1]) continue
+            // kunci yang sama dengan yang dipakai penTex: pen tunggal tidak membawa bw / bh
+            val pk = PreKey(st ?: nodes!!, if (st != null) bw else 0f, if (st != null) bh else 0f, dims[0], dims[1])
+            val js = jobs ?: LinkedHashMap<PreKey, PreJob>().also { jobs = it }
+            if (!js.containsKey(pk)) js[pk] = PreJob(pk, st, nodes)
+        }
+        val js = jobs ?: return
+        if (js.size < 2) return
+        val ex = maskExec() ?: return
+        val list = ArrayList(js.values)
+        try {
+            val futs = ArrayList<java.util.concurrent.Future<FloatArray>>(list.size - 1)
+            for (i in 1 until list.size) { val jb = list[i]; futs.add(ex.submit(java.util.concurrent.Callable { jb.run() })) }
+            prebuilt[list[0].key] = list[0].run()   // thread GL ikut bekerja, bukan menunggu
+            for (i in 1 until list.size) prebuilt[list[i].key] = futs[i - 1].get()
+        } catch (t: Throwable) { prebuilt.clear() }   // gagal: penTex membangun di tempat seperti dulu
+    }
+
     private fun penTex(id: String, nodes: List<PenNode>, aspect: Float, st: List<Triple<MaskNow, String, Float>>? = null, bw: Float = 0f, bh: Float = 0f): PvPen? {
         return try {
-            val dims = penSdfDims(aspect).let { d -> if (st == null) d else intArrayOf(d[0] * 8 / 5, d[1] * 8 / 5) }; val sig = (st?.let { it.hashCode() + bw.hashCode() } ?: nodes.hashCode()) * 31 + dims[0] * 1000 + dims[1]
+            val dims = penDims(aspect, st != null); val sig = penSig(nodes, st, bw, dims)
+            val key: Any = st ?: nodes
+            if (shFrame != frameNo) { shFrame = frameNo; shN = 0 }
+            for (q in 0 until shN) {
+                val o = shEnt[q]!!
+                val k = shKey[q]
+                if (o.tex != 0 && o.tw == dims[0] && o.th == dims[1] && shBw[q] == bw && shBh[q] == bh && (k === key || k == key)) return o
+            }
             var e = pens[id]; if (e == null) { e = PvPen(); pens[id] = e }
             if (e.tex == 0 || e.sig != sig) {
-                val data = if (st != null) buildCoverage(st, dims[0], dims[1], bw, bh) else buildPenSdf(nodes, dims[0], dims[1])
+                val data = prebuilt.remove(PreKey(key, bw, bh, dims[0], dims[1])) ?: if (st != null) buildCoverage(st, dims[0], dims[1], bw, bh) else buildPenSdf(nodes, dims[0], dims[1])
                 val fresh = e.tex == 0
                 if (fresh) { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); e.tex = ids[0] }
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
@@ -411,6 +496,7 @@ internal class GlCompositor(private val env: CompEnv) {
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                 e.sig = sig; e.tw = dims[0]; e.th = dims[1]
             }
+            if (shN < shEnt.size) { shKey[shN] = key; shBw[shN] = bw; shBh[shN] = bh; shEnt[shN] = e; shN++ }
             e
         } catch (t: Throwable) { GLES20.glActiveTexture(GLES20.GL_TEXTURE0); null }
     }

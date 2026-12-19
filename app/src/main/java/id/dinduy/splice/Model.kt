@@ -485,11 +485,43 @@ fun keyHere(c0: Clip, tNow: Double): Clip {
     return keyAll(c0, t)
 }
 
-/** Semua waktu key (lokal klip), TERMASUK key yang jatuh di luar 0..dur (tersimpan setelah trim; muncul lagi bila klip dipanjangkan). */
-fun kfTimes(c: Clip): List<Double> = c.kf.values.flatten().map { r3(it.t) }.distinct().sorted()
+/** Cache hasil [kfTimes] per IDENTITAS peta `kf` (Clip.copy yang tidak menyentuh kf memakai peta yang sama). Rekaman gerak = puluhan ribu key per klip; dulu daftar waktu
+ *  dibangun ulang (flatten + distinct + sort kotak) tiap dock / navigasi / hit-test dirender. */
+private class KfTimesEntry(val kf: Map<String, List<Kf>>, val ts: List<Double>)
+private val kfTimesCache = arrayOfNulls<KfTimesEntry>(8)
+private var kfTimesNext = 0
+
+/** Semua waktu key (lokal klip), urut & unik, TERMASUK key yang jatuh di luar 0..dur (tersimpan setelah trim; muncul lagi bila klip dipanjangkan). Hasilnya dipakai bersama: jangan diubah. */
+fun kfTimes(c: Clip): List<Double> {
+    val kf = c.kf
+    if (kf.isEmpty()) return emptyList()
+    synchronized(kfTimesCache) { for (e in kfTimesCache) if (e != null && e.kf === kf) return e.ts }
+    var n = 0
+    for (l in kf.values) n += l.size
+    val arr = DoubleArray(n); var i = 0
+    for (l in kf.values) for (k in l) arr[i++] = r3(k.t)
+    java.util.Arrays.sort(arr)   // primitif: jauh lebih cepat dari mengurutkan List<Double>
+    var m = 0
+    for (j in 0 until n) if (m == 0 || arr[j] != arr[m - 1]) arr[m++] = arr[j]
+    val out = ArrayList<Double>(m)
+    for (j in 0 until m) out.add(arr[j])
+    synchronized(kfTimesCache) { kfTimesCache[kfTimesNext] = KfTimesEntry(kf, out); kfTimesNext = (kfTimesNext + 1) and 7 }
+    return out
+}
+
+/** Waktu key dalam [lo, hi] (inklusif). Pencarian biner pada daftar urut: murah untuk jendela kecil walau key-nya puluhan ribu. */
+fun kfTimesBetween(c: Clip, lo: Double, hi: Double): List<Double> {
+    val ts = kfTimes(c)
+    var a = 0; var b = ts.size
+    while (a < b) { val mid = (a + b) ushr 1; if (ts[mid] < lo) a = mid + 1 else b = mid }
+    val from = a
+    b = ts.size
+    while (a < b) { val mid = (a + b) ushr 1; if (ts[mid] <= hi) a = mid + 1 else b = mid }
+    return if (from == 0 && a == ts.size) ts else if (from >= a) emptyList() else ts.subList(from, a)
+}
 
 /** Hanya key yang terlihat (0..dur): untuk tampilan, hit-test, navigasi prev/next, dan drag. */
-fun kfTimesVisible(c: Clip): List<Double> = kfTimes(c).filter { it >= -.0015 && it <= c.dur + .0015 }
+fun kfTimesVisible(c: Clip): List<Double> = kfTimesBetween(c, -.0015, c.dur + .0015)
 
 /** Geser waktu lokal semua key sebesar d detik (urutan terjaga). Dipakai trim kiri: d = startLama - startBaru -> waktu ABSOLUT key tidak berubah. */
 fun shiftKf(kf: Map<String, List<Kf>>, d: Double): Map<String, List<Kf>> =
