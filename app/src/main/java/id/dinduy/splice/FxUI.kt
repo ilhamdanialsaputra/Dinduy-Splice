@@ -193,7 +193,7 @@ fun openFx(ed: EditorState, id: String, mode: String) {
     ed.inspSel.remove("$id#$mode")
     ed.penSel = -1; ed.warpSel = -1; ed.pickMode = false; ed.fxActive = false; ed.fxSnap = 0
     if (mode == "warp") ed.modify(id) { initWarp(it) }
-    PointView.newSession()
+    PointView.newSession(if (mode == "warp") PtTool.Move else PtTool.Idle)   // warp hanya punya alat Move; pen/mask mulai tanpa alat aktif
     val close = {
         ed.fxId = null; ed.fxMode = ""; ed.fxActive = false; ed.fxSnap = 0; ed.pickMode = false; ed.lockId = null
         if (mode == "warp") ed.modify(id) { cleanWarp(it) }

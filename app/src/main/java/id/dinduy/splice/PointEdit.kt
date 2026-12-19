@@ -200,6 +200,8 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
     if (ops == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val sch = LocalSheetMorph.current
     val tool = PointView.tool
+    // editor dengan satu alat (warp) tidak menampilkan pilihan alat, jadi alatnya selalu aktif; editor titik biasa mulai dari Idle (user memilih sendiri)
+    LaunchedEffect(ops.tools.size, tool) { if (ops.tools.size == 1 && tool != ops.tools[0]) PointView.tool = ops.tools[0] }
     val has = ops.sel in 0 until ops.count
     val lockOn = PointView.locked && tool == PtTool.Move && has
     // pilihan basi (habis undo / hapus) dirapikan; gembok ikut lepas bila tidak ada titik terpilih
@@ -245,7 +247,7 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
                                 IBtn(Sym.ChevronRight, { step(1) }, size = 42.dp)
                             }
                             PtTool.Add -> Text(ops.addHint, Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
-                            PtTool.Idle -> Text("Pinch to zoom, drag to pan", Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, color = cs.onSurfaceVariant)
+                            PtTool.Idle -> Text("Pick a tool to edit points", Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
                             PtTool.Delete -> Text("Tap a point to remove it", Modifier.weight(1f).padding(horizontal = 14.dp), textAlign = TextAlign.Center, fontSize = 14.sp, fontWeight = FontWeight(650), color = cs.onSurfaceVariant, maxLines = 1)
                         }
                     }

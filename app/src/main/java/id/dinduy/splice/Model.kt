@@ -91,7 +91,7 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 
 data class Settings(
     val theme: String = "system", val motion: String = "expressive", val snap: Boolean = true,
-    val guides: Boolean = true, val haptics: Boolean = true, val fps: Int = 30, val loop: Boolean = false,
+    val guides: Boolean = true, val haptics: Boolean = true, val fps: Int = 60, val loop: Boolean = false,
 )
 
 fun uid(p: String) = p + UUID.randomUUID().toString().take(6)
@@ -261,8 +261,10 @@ fun evalProp(c: Clip, k: String, tl: Double): Double {
     val a = c.kf[k]; if (a.isNullOrEmpty()) return if (isPenKey(k)) penBase(c, k) else baseOf(c, k)
     if (tl <= a[0].t) return a[0].v
     val last = a.last(); if (tl >= last.t) return last.v
-    var i = 0; while (i < a.size - 2 && tl >= a[i + 1].t) i++
-    val p = a[i]; val q = a[i + 1]; val u = (tl - p.t) / (q.t - p.t)
+    // key terakhir dengan t <= tl (pencarian biner): rekaman gerak bisa menghasilkan ribuan key per properti, dan ini dipanggil tiap properti tiap frame
+    var lo = 0; var hi = a.size - 2
+    while (lo < hi) { val mid = (lo + hi + 1) ushr 1; if (tl >= a[mid].t) lo = mid else hi = mid - 1 }
+    val p = a[lo]; val q = a[lo + 1]; val u = (tl - p.t) / (q.t - p.t)
     return p.v + (q.v - p.v) * evalEase(p.ease, u)
 }
 
@@ -327,6 +329,11 @@ object KfTol {
 val LIVE_EASE = Ease("bezier", listOf(0.0, 0.0, 1.0, 1.0))
 /** key rekaman dianggap satu rangkaian bila berjarak <= ini (dtk) */
 const val LIVE_GAP = 0.2
+/**
+ * Resolusi waktu keyframe (grid, toleransi, rekam gerak) tidak pernah lebih kasar dari ini, berapa pun fps proyek. Render & export memakai waktu kontinu,
+ * jadi fps proyek hanya grid penyuntingan: proyek 30 fps yang diekspor 60 fps dulu bergerak dengan langkah 33 ms (terasa patah); sekarang 16,7 ms.
+ */
+const val KEY_GRID_MIN_FPS = 60
 
 /** waktu key rekaman: titik terdekat di grid frame PROYEK (global, bukan relatif klip), lalu relatif ke klip. */
 fun liveKeyTime(tNow: Double, start: Double, dur: Double): Double {
@@ -1064,7 +1071,7 @@ class Repo(val ctx: Context) {
     val settings: Flow<Settings> = ctx.dataStore.data.map { p ->
         Settings(p[stringPreferencesKey("theme")] ?: "system", p[stringPreferencesKey("motion")] ?: "expressive",
             p[booleanPreferencesKey("snap")] ?: true, p[booleanPreferencesKey("guides")] ?: true,
-            p[booleanPreferencesKey("haptics")] ?: true, p[intPreferencesKey("fps")] ?: 30, p[booleanPreferencesKey("loop")] ?: false)
+            p[booleanPreferencesKey("haptics")] ?: true, p[intPreferencesKey("fps")] ?: 60, p[booleanPreferencesKey("loop")] ?: false)
     }
     suspend fun setSettings(s: Settings) = ctx.dataStore.edit {
         it[stringPreferencesKey("theme")] = s.theme; it[stringPreferencesKey("motion")] = s.motion

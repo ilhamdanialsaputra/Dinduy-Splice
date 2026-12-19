@@ -334,7 +334,7 @@ class EditorState(val app: AppState, first: Project) {
     private var playJob: Job? = null; private var animJob: Job? = null; private var flingJob: Job? = null
 
     init {
-        KfTol.setFps(first.fps)   // toleransi keyframe = setengah frame proyek (tidak lagi bergantung zoom)
+        KfTol.setFps(max(first.fps, KEY_GRID_MIN_FPS))   // grid keyframe >= 60 fps: proyek 30 fps tetap menganimasikan gerak dengan resolusi 60 Hz
         KfTol.live = false; KfTol.touched.clear()
         engine.onFail = { android.os.Handler(android.os.Looper.getMainLooper()).post { glFailed = true; warnBasicPreview() } }
         engine.onFirstFrame = { stageLive = true }
@@ -1364,7 +1364,7 @@ class EditorState(val app: AppState, first: Project) {
                     else { sel = ClipSel(hc.id); hap.click(); lastTapId = hc.id; lastTapMs = now; magnet(hc) }
                 }
             }
-            HitKind.None -> if (!multiActive) sel = null
+            HitKind.None -> if (multiActive) { exitMulti(); hap.click() } else sel = null   // ketuk di luar klip: batal multiselect (sama seperti batal pilih biasa)
             HitKind.Nav -> {}   // ditangani langsung oleh gestur (timelineInput): ketuk / tahan
         }
     }
@@ -1464,7 +1464,7 @@ class EditorState(val app: AppState, first: Project) {
             for (k in ts) for (p in pts) { val dd = abs(k + delta - p); if (dd < bd) { bd = dd; delta = p - k; line = b.start + p } }
         }
         // grid frame DI DALAM batas aman (satu langkah: tidak ada clamp susulan yang memindahkan key dari grid)
-        if (line == null) delta = snapKfDeltaToFrame(b, ts, delta, project.fps) else delta = clampKfDelta(b, ts, delta)
+        if (line == null) delta = snapKfDeltaToFrame(b, ts, delta, KfTol.fps) else delta = clampKfDelta(b, ts, delta)
         project = project.mapClip(b.id) { moveKfGroup(b, ts, delta) }
         kd = KdUi(b.id, ts, delta); showSnap(line)
     }
@@ -1724,7 +1724,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     LaunchedEffect(ed) {
         launch { snapshotFlow { ed.renderProject }.distinctUntilChanged().collect { ed.engine.setProject(it) } }
         launch { snapshotFlow { ed.t }.collect { ed.engine.setPausedT(it) } }
-        launch { snapshotFlow { ed.fxId to ed.fxMode }.collect { PointView.newSession() } }
+        launch { snapshotFlow { ed.fxId to ed.fxMode }.collect { PointView.newSession(if (ed.fxMode == "warp") PtTool.Move else PtTool.Idle) } }
         launch { snapshotFlow { ed.cropId }.collect { ed.engine.setCropEdit(it) } }
         launch { snapshotFlow { Triple(ed.fxId, ed.fxMode, ed.fxChecker) }.collect { ed.engine.setFxEdit(it.first, it.second, it.third) } }
         launch {
@@ -2075,7 +2075,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 if (gestOn) ed.hap.confirm()
                 when (mode) {
                     "mv" -> if (moved) ed.commit()
-                            else if (ed.multiActive) { if (toggleId != null) ed.toggleSel(toggleId!!) }
+                            else if (ed.multiActive) { if (toggleId != null) ed.toggleSel(toggleId!!) else { ed.exitMulti(); ed.hap.click() } }   // ketuk area kosong = batal multiselect
                             else if (lock != null && ed.clipOf(cid ?: "")?.type == "text") ed.textEditId = cid
                             else if (lock == null) {
                                 val tc = tapId
@@ -2327,16 +2327,21 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
     val kdMine by remember(c.id) { derivedStateOf { ed.kd?.id == c.id } }
 
     // ---- gerak: semuanya pegas, tidak ada yang patah ----
-    val ring by animateDpAsState(if (selected) 3.dp else if (member) 2.dp else 0.dp, m.bounce(1), label = "ring")
+    // mode multiselect: klip terpilih = cincin tebal + tint + badge centang; yang belum = diredupkan + lingkaran kosong (jelas bahwa ketukan memilih / membatalkan)
+    val multiOn = ed.multiActive
+    val multiPicked = multiOn && (selected || member)
+    val ring by animateDpAsState(if (multiPicked) 4.dp else if (selected) 3.dp else if (member) 2.dp else 0.dp, m.bounce(1), label = "ring")
+    val dimA by animateFloatAsState(if (multiOn && !multiPicked) .55f else 1f, m.bounce(2), label = "mdim")
+    val tintA by animateFloatAsState(if (multiPicked) .22f else 0f, m.bounce(2), label = "mtint")
+    val badgeA by animateFloatAsState(if (multiOn) 1f else 0f, m.bounce(2), label = "mbadge")
     val hw by animateDpAsState(if (trimmingMe) 30.dp else if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
     val gripH by animateDpAsState(if (trimmingMe) 26.dp else 16.dp, m.bounce(1), label = "gh")
     val gripW by animateDpAsState(if (trimmingMe) 5.dp else 3.dp, m.bounce(1), label = "gw")
     val kdS by animateDpAsState(if (selected) 7.5.dp else 5.5.dp, m.bounce(1), label = "kd")
     // radius ikut "morph": diam 12, terpilih 9 (lebih tegas), diangkat 20 (membulat)
     val rad by animateDpAsState(if (dragging) 20.dp else if (selected) 9.dp else 12.dp, m.bounce(1), label = "rad")
-    val inMulti = selected && ed.multiMode
     val multiPop = remember { Animatable(1f) }
-    LaunchedEffect(inMulti) { if (inMulti) { multiPop.snapTo(.82f); multiPop.animateTo(1f, spring(.32f, 480f)) } else multiPop.snapTo(1f) }
+    LaunchedEffect(multiPicked) { if (multiPicked) { multiPop.snapTo(.94f); multiPop.animateTo(1f, spring(.32f, 480f)) } else multiPop.snapTo(1f) }
     val lift by animateFloatAsState(if (dragging) 1f else 0f, m.bounce(2), label = "lift")
     val kLift by animateFloatAsState(if (kdMine) 1f else 0f, m.bounce(2), label = "klift")
     val tInA by animateFloatAsState(inD.toFloat() / 2f, m.bounce(1), label = "tin")
@@ -2388,7 +2393,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         // tanpa bayangan saat diangkat (cukup membesar sedikit + miring)
         shadowElevation = 0f
         this.shape = clipShape; clip = false
-        alpha = ((pop.value - .88f) / .06f).coerceIn(0f, 1f) * (if (c.hidden) .42f else 1f)
+        alpha = ((pop.value - .88f) / .06f).coerceIn(0f, 1f) * (if (c.hidden) .42f else 1f) * dimA
     }.clip(clipShape).background(bg)) {
         val mr = c.m
         if (mr != null && mr.kind == "sample") Box(Modifier.fillMaxSize().background(Color(oklch(.8, .09, mr.hue.toDouble()))))
@@ -2492,6 +2497,17 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             if (winOff == 0) Box(Modifier.align(Alignment.CenterStart).width(hw).fillMaxHeight().clip(RoundedCornerShape(rad, 0.dp, 0.dp, rad)).background(gripC), Alignment.Center) { Box(Modifier.size(gripW, gripH).clip(RoundedCornerShape(3.dp)).background(gripOn)) }
             if (winOff + wPx >= fullPx) Box(Modifier.align(Alignment.CenterEnd).width(hw).fillMaxHeight().clip(RoundedCornerShape(0.dp, rad, rad, 0.dp)).background(gripC), Alignment.Center) { Box(Modifier.size(gripW, gripH).clip(RoundedCornerShape(3.dp)).background(gripOn)) }
         }
+        if (tintA > .004f) Box(Modifier.fillMaxSize().background(cs.tertiary.copy(alpha = tintA)))
+        // badge pilihan: menempel di tepi kanan bagian klip yang terlihat (tidak hilang di klip panjang); centang = terpilih, lingkaran kosong = belum
+        if (badgeA > .01f && wPx > 40 * dn) Box(Modifier.layout { mea, _ ->
+                val pl = mea.measure(androidx.compose.ui.unit.Constraints.fixed((24 * dn).roundToInt(), (24 * dn).roundToInt()))
+                val viewR = (ed.tc * ed.pps * dn + ed.tlWpx / 2.0 - leftPx - winOff).toFloat()
+                val px = (min(wPx.toFloat(), viewR) - 6 * dn - pl.width).roundToInt().coerceAtLeast(0)
+                layout(pl.width, pl.height) { pl.place(px, (6 * dn).roundToInt()) }
+            }.graphicsLayer { scaleX = badgeA; scaleY = badgeA }.clip(CircleShape)
+            .then(if (multiPicked) Modifier.background(cs.tertiary) else Modifier.background(cs.surface.copy(alpha = .6f)).border(2.dp, cs.onSurface.copy(alpha = .75f), CircleShape)), Alignment.Center) {
+            if (multiPicked) Ic(Sym.Check, tint = cs.onTertiary, size = 16.dp)
+        }
         if (ring > 0.dp) Box(Modifier.fillMaxSize().border(ring, if (selected) cs.primary else cs.tertiary, clipShape))
     }
 }
@@ -2577,11 +2593,15 @@ private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boole
     val inD = if (prev != null && ct != null && ct.type != "none" && adj(prev, c)) ct.dur else 0.0
     val outD = if (next != null && nt != null && nt.type != "none" && adj(c, next)) nt.dur else 0.0
     val rowLift by animateFloatAsState(if (myRow) 1f else 0f, spring(.55f, 520f), label = "rlift")
-    Box(Modifier.zIndex(if (raised || rowLift > .02f) 1f else 0f).offset { IntOffset((xs.value * ed.pps * density).roundToInt(), ((RT.value + rs.value * RH.value) * density - ed.sy).roundToInt()) }
+    // Posisi tampil. Saat snap (drop, trim, drag baris) pakai TARGET langsung di frame yang sama. Dulu xs / rs baru di-snap oleh LaunchedEffect SETELAH frame pertama,
+    // jadi satu frame klip tergambar di baris LAMA (rs belum berpindah) ditambah offset settle yang dihitung untuk baris baru: kedip "ghost" di baris sebelumnya.
+    val xNow: () -> Float = { if (snapNow) c.start.toFloat() else xs.value }
+    val rNow: () -> Float = { if (snapNow) rowT else rs.value }
+    Box(Modifier.zIndex(if (raised || rowLift > .02f) 1f else 0f).offset { IntOffset((xNow() * ed.pps * density).roundToInt(), ((RT.value + rNow() * RH.value) * density - ed.sy).roundToInt()) }
         .graphicsLayer { scaleY = 1f + .12f * rowLift }) {
         ClipView(ed, c, selected, c.id in ed.missing, inD, outD, member)
     }
-    if (prev != null && adj(prev, c)) JoinChip(ed, c, selJoin, { xs.value }, { rs.value })
+    if (prev != null && adj(prev, c)) JoinChip(ed, c, selJoin, xNow, rNow)
 }
 
 /** Warna bingkai timeline: sengaja beberapa tingkat dari latar halaman; jalurnya "cekung" memakai warna surface. */

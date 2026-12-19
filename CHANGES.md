@@ -1,3 +1,32 @@
+# Editor titik mulai tanpa alat aktif & multiselect yang jelas
+
+## Edit titik (pen / mask / garis teks)
+- Sesi baru kini mulai dengan SEMUA alat mati (`PtTool.Idle`): Move / Add / Delete tidak ada yang menyala sampai user memilih salah satunya. Petunjuk di sheet: "Pick a tool to edit points". Mengetuk alat yang sedang aktif tetap mematikannya lagi.
+- Warp hanya punya satu alat (Move) dan tidak menampilkan pilihan alat, jadi tetap mulai dengan Move (`PointView.newSession(PtTool.Move)`, plus penjaga di `PointPanel` bila alat tunggal sempat Idle).
+- Tes: `PointViewToolTest`.
+
+## Multiselect (tahan lama klip)
+- Klip terpilih: cincin tertier 4dp (sebelumnya 2dp), tint tertier 22%, dan badge centang di tepi kanan bagian klip yang terlihat (ikut menempel di klip panjang). Klip yang belum terpilih diredupkan (alpha .55) dan diberi badge lingkaran kosong, jadi langsung terlihat bahwa mode multi aktif dan ketukan memilih / membatalkan.
+- Efek "pop" kecil saat klip masuk pilihan (sebelumnya tidak pernah jalan di MultiSel karena `selected` selalu false di mode multi).
+- Ketuk area kosong di timeline atau di stage = keluar dari multiselect (sebelumnya diabaikan). Ketuk ruler / playhead tetap tidak membatalkan, supaya playhead bisa digeser saat multi.
+
+---
+
+# fps proyek, kedip klip saat pindah baris, kecepatan evaluasi key
+
+## Frame rate proyek vs export
+- Render dan export memakai waktu kontinu; fps proyek hanya grid penyuntingan (snap playhead / klip / marker, tampilan timecode) dan nilai awal export. Proyek 30 fps yang diekspor 60 fps menganimasikan gerak dengan langkah 33 ms, jadi tidak mungkin lebih halus dari 30 fps.
+- Grid keyframe (snap drag key, toleransi, rekam gerak) kini tidak pernah lebih kasar dari 60 fps (`KEY_GRID_MIN_FPS`), apa pun fps proyeknya.
+- Pengaturan "Default frame rate" bawaan 30 -> 60 (hanya untuk instalasi baru; nilai yang sudah disimpan tidak berubah).
+
+## Klip berkedip di baris sebelumnya saat dipindah antar baris
+- Akar masalah: posisi tampil klip memakai animasi `xs` / `rs` yang baru di-snap oleh `LaunchedEffect` SETELAH frame pertama. Di frame pertama setelah drop, klip tergambar di baris LAMA ditambah offset "mendarat" yang dihitung untuk baris baru. Kini saat snap (drop, trim, drag baris) posisi memakai target langsung di frame yang sama (`xNow` / `rNow`).
+
+## Kecepatan
+- `evalProp`: pencarian biner menggantikan pemindaian linear dari key pertama (rekaman gerak bisa ribuan key per properti, dipanggil tiap properti tiap frame). Hasil identik (`EvalPropSearchTest`).
+
+---
+
 # Gerak rekaman (keyframe otomatis saat play) & export patah
 
 ## Keyframe otomatis saat video diputar (mode rekam gerak)

@@ -35,11 +35,12 @@ object PointView {
     /** jari memegang zoom (true) / dilepas (false): mesin menahan raster ulang shape / teks selama true */
     var onBusy: ((Boolean) -> Unit)? = null
     /** alat aktif + gembok titik terpilih (lihat PointEdit.kt); hanya hidup selama satu sesi edit titik */
-    var tool by mutableStateOf(PtTool.Move)
+    var tool by mutableStateOf(PtTool.Idle)
     var locked by mutableStateOf(false)
     fun reset() { zoom = 1f; pan = Offset.Zero; loupe = Offset.Unspecified; onView?.invoke() }
-    /** sesi edit titik baru / berakhir: tampilan, alat, dan gembok kembali ke awal */
-    fun newSession() { reset(); tool = PtTool.Move; locked = false }
+    /** sesi edit titik baru / berakhir: tampilan, alat, dan gembok kembali ke awal. Awalnya SEMUA alat mati (Idle): user memilih sendiri Move / Add / Delete.
+     *  Editor dengan satu alat saja (warp: hanya Move) tidak punya pilihan, jadi memulai dengan alat itu. */
+    fun newSession(start: PtTool = PtTool.Idle) { reset(); tool = start; locked = false }
     /** geser tampilan sebesar [d] px (hanya bermakna saat zoom > 1) */
     fun panBy(d: Offset) {
         val mx = vw / 2 * (zoom - 1f); val my = vh / 2 * (zoom - 1f)
