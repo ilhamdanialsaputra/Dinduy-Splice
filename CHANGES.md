@@ -1,24 +1,65 @@
-# Performa proyek berat: decoder bersama, mask bersama + paralel, daftar key cepat
+# Lebih banyak ke GPU
 
-Sasaran: preview tetap lancar untuk klip kembar yang bertumpuk, banyak keyframe / mask beranimasi / efek, dan proyek motion graphic yang berat.
+Belum dikompilasi. Saklar: `USE_GPU_MASK`, `USE_INLINE_FX` (GlCompositor.kt), `USE_LAYER_BOUNDS`, `ADAPTIVE_PREVIEW_RES`. Ketiganya jatuh ke perilaku sebelumnya otomatis bila shader gagal / self-test gagal.
 
-## Engine
-- **Satu decoder untuk klip kembar.** Klip hasil duplikat / salin-tempel yang memetakan waktu timeline -> waktu sumber PERSIS sama (file, posisi, inn, kecepatan, panjang, time-map identik) memakai SATU decoder (`PvChain.canon`, `buildChains`). Dulu tiap klip punya decoder sendiri: 4 salinan = 4 decoder hardware untuk frame yang identik, dan bila jatah codec habis `sourceFor` jatuh ke `RetSource` (MediaMetadataRetriever perangkat lunak, sangat lambat). Sekarang 4 salinan = 1 decoder, dan jatah codec tersisa untuk klip lain. Berlaku di preview (`EnginePreview`) dan export (`EngineExport`, yang juga bisa gagal "can't decode that many video layers" pada tumpukan salinan). Klip yang pemetaan waktunya berbeda sedikit pun TIDAK berbagi.
-- **Mask bersama antar layer kembar.** Layer dengan mask identik dalam satu frame membangun dan mengunggah cakupan / SDF sekali (`GlCompositor.penTex`); yang lain memakai tekstur yang sama. Kunci kesamaan = isi mask persis (bukan hanya hash).
-- **Mask berbeda dibangun paralel.** Sebelum menggambar (`prewarmMasks`), mask yang harus dibangun ulang frame ini dan berbeda satu sama lain dihitung di beberapa core (thread GL ikut bekerja). Dulu satu per satu di jalur gambar: 4 klip bermask beranimasi = 4x biaya CPU di thread GL. Gagal / core sedikit: kembali ke jalur lama (bangun di tempat). Hasil piksel sama persis.
-- **Layer tak terlihat dilewati.** Opacity ~0 dengan blend Normal tidak mengubah piksel apa pun, jadi seluruh kerja GPU-nya (efek, mask, FBO) dilewati. Decoder tetap dihangatkan supaya fade-in tidak menunggu spin-up.
+## Mask di GPU (`GlMask.kt`)
+- SDF pen (tipe 5) dan cakupan mask bertumpuk (tipe 6) dihitung fragment shader ke tekstur R16F yang sama dengan jalur CPU. Titik poligon berasal dari satu sumber bersama CPU (`penSdfPoints`, `maskPolyPts`). Dikerjakan di AWAL frame (sebelum adegan) supaya tidak memecah render pass di GPU tile-based. Tanpa hitungan CPU, tanpa unggah tekstur, tanpa selisih frame, dan export juga memakainya.
+- Self-test saat init: pen melengkung dan tumpukan elips + persegi dirender GPU lalu dibandingkan dengan `buildPenSdf` / `buildCoverage` (batas selisih 0,25 texel / 0,02). Gagal, tidak ada ekstensi `EXT_color_buffer_float`, atau FBO R16F tidak lengkap: mati dan seluruh jalur CPU (SdfPool + prefetch) berjalan seperti sebelumnya. Lihat log `mask GPU: aktif (lolos self-test)` / `self-test mask GPU: selisih ...`.
 
-## Editor
-- `kfTimes` (daftar waktu key) dulu dibangun ulang dengan flatten + distinct + sort kotak tiap dock / navigasi / hit-test dirender; pada rekaman gerak itu puluhan ribu key per klip. Sekarang: urut dengan array primitif, di-cache per identitas peta `kf` (klip yang tidak berubah tidak dihitung ulang), dan `kfTimesBetween` memakai pencarian biner. `kGroups` (strip scrub key) hanya memproses key di jendela yang terlihat.
+## Efek warna inline di shader layer
+- Efek warna saja (Light / Color / Curves / LUT, sampai 4 operasi, <= 1 kurva dan <= 1 LUT berbeda) pada layer ber-blend Normal dijalankan di shader layer: satu gambar, tanpa tangkapan FBO, tanpa pass layar penuh, tanpa komposit (dulu 3 pass layar penuh per layer). Urutan sama dengan jalur tangkapan (setelah mask / key / tint, sebelum opacity). Blur dan blend tetap lewat tangkapan. Shader utama gagal dikompilasi dengan blok inline: dipakai shader lama persis. Tes: `InlineShaderTest`.
 
-## Tes
-- `ChainShareTest` (kapan decoder boleh / tidak boleh dibagi), `KfTimesTest` (sama dengan implementasi lama pada data acak).
+---
 
-## Cek manual
-1. Satu video 30 dtk, auto keyframe + gerak liar + keyframe mask / filter, duplikat jadi 4: preview harus jauh lebih ringan; layar Optimizing / Diag menunjukkan `dec=1` (bukan 4) dan tidak ada `ret`.
-2. Export proyek yang sama: lolos tanpa "can't decode that many video layers", hasil identik dengan sebelumnya.
-3. Geser satu salinan di timeline (atau ubah trim / kecepatan): salinan itu mendapat decoder sendiri dan tetap benar.
-4. Fade klip dari opacity 0: tidak ada tersendat di awal fade.
+# Proyek berat: efek / blend / mask / keyframe bertumpuk
+
+Belum dikompilasi. Tiap fitur punya saklar satu baris untuk mencari penyebab bila ada yang aneh di perangkat: `ADAPTIVE_PREVIEW_RES` (EnginePreview.kt), `USE_LAYER_BOUNDS` (GlCompositor.kt).
+
+## Mask beranimasi: tanpa selisih frame
+- Saat playback, bentuk mask 1-2 frame BERIKUTNYA dihitung di latar belakang sebelum dibutuhkan (`fxAt` murni terhadap waktu klip; `prefetchMask`). Saat frame itu tiba hasilnya sudah ada dan dipakai tepat. Hanya bila pekerja tidak sempat, thread GL memakai bentuk terbaru yang sudah selesai (selisih 1-2 frame) dan tidak pernah menunggu. Prioritas pekerja: kebutuhan sekarang > frame +1 > frame +2.
+
+## Efek, blend, komposit hanya mengolah kotak layer
+- Dulu setiap layer berefek / ber-blend memproses seluruh kanvas (pass efek, salin backdrop untuk blend, komposit). Kini `issue()` (satu-satunya penggambar) mencatat kotak layar tiap draw; area terlihat F = kotak layer + jangkauan blur, area pass G = F + jangkauan lagi (tepi G yang tercemar data basi tidak mencapai F). Blend hanya menyalin / menimpa F. Layer di luar kanvas dilewati.
+- Aman bila tidak diketahui: `warp` dan group yang bertransformasi (transisi) memakai seluruh kanvas seperti dulu. Group bersarang menggabungkan area terlihat anak ke induk (`bbPush` / `bbPop`).
+
+## Resolusi preview adaptif
+- Selama playback, bila >= 6 dari 30 vsync terlewat, preview dirender ke buffer 0,8x / 0,64x / 0,5x lalu diperbesar dengan blit linear (piksel turun kuadratnya). Naik lagi pelan-pelan saat lancar; naik lalu langsung jatuh lagi = jeda coba ulang dilipatgandakan. Jeda, scrub, dan export selalu resolusi penuh.
+- Log: `resolusi preview turun ke ...` / `naik ke ...`.
+
+## Cek di perangkat
+- Layer ber-blend / blur: tepi tidak terpotong (blur besar di dekat tepi layer), efek sama dengan sebelumnya.
+- Proyek berat: lihat log `resolusi preview ...` dan `preview fps= drops/s=`; mask beranimasi saat play sejajar dengan video.
+
+---
+
+# Proyek berat: klip duplikat bertumpuk + keyframe / mask padat
+
+- **Satu decoder untuk klip duplikat.** `buildChains` memberi SATU `PvChain` untuk klip yang pemetaan waktunya identik (file, posisi, in, speed, time map sama). Preview dan export membuka satu decoder + satu tekstur per kelompok (dulu satu per klip: 4 salinan = 4 decoder HW yang mendekode frame yang sama, jatah decoder habis, sumber turun ke jalur lambat). Klip yang digeser / beda speed tetap punya decoder sendiri. Tes: `ChainShareTest`.
+- **SDF / cakupan mask dibagi dan dibangun di latar belakang.** `SdfPool`: hasil dikunci oleh ISI mask (bukan hash), jadi klip duplikat bermask sama menghitung sekali. Saat PLAYBACK preview, bentuk baru dihitung di thread terpisah dan thread GL memakai bentuk terbaru yang sudah selesai (selisih 1-2 frame hanya pada bentuk mask yang beranimasi), jadi perhitungan mask tidak lagi menahan seluruh frame. Saat jeda / scrub / export: sinkron dan tepat seperti sebelumnya.
+- Cek di perangkat: 4 salinan klip dengan keyframe + mask berjalan lebih lancar; log `sumber HW/... dibuat` hanya sekali per kelompok; saat jeda bentuk mask tepat (bandingkan dengan export).
+
+---
+
+# Preview: batas frame ke fps proyek, sumber tetap hangat saat pause, daftar key cepat; export melaporkan penyebab asli
+
+Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / Android di sini): kirim log `e:` bila build gagal. Menyusul engine terbaru (decoder bersama, mask GPU, resolusi adaptif); bagian ini hanya yang TIDAK tumpang tindih dengannya.
+
+## Batas frame preview (`frameCapIdx`, `EnginePreview.onVsync`)
+- Diag perangkat 120 Hz: `fps=69 drops/s=50` = 119 vsync/dtk, yaitu preview digambar di SETIAP vsync walau proyek 60 / 30 fps. Kini digambar sekali per frame proyek, pada waktu frame itu (k / fps), sama dengan waktu yang dipakai export. Hanya aktif bila layar jelas lebih cepat dari fps proyek (vsync < 5/6 interval frame); layar 60 Hz + proyek 60 fps tetap tiap vsync.
+- Menggambar sedikit lebih AWAL daripada telat (`CAP_EARLY` = 0,35 frame): tahan terhadap jitter jam di batas frame, tidak melompati / mengulang frame (diuji dengan jitter +-1,2 ms di 120 Hz / 90 Hz). Seek / loop langsung ke posisi baru. Redraw karena UI (`dirty`) saat play tetap memakai waktu jam apa adanya.
+- `adaptRes` (resolusi adaptif) menilai keterlambatan terhadap interval frame yang dituju dan menghitung per frame yang digambar; tanpa ini layar 120 Hz akan salah menurunkan resolusi. `statFrames` kini = frame yang benar-benar digambar. Tes: `FrameCapTest`.
+
+## Sumber decoder tetap hangat saat pause
+- Sumber idle dibuang setelah 45 dtk saat pause (sebelumnya 5 dtk): tiap play baru tidak lagi spin-up decoder dari nol (log `sumber HW/proxy dibuat` berulang tiap play). Saat play tetap 5 dtk.
+
+## Layer tak terlihat dilewati
+- Opacity ~0 + blend Normal tidak mengubah piksel: seluruh kerja GPU-nya dilewati; decoder tetap dihangatkan supaya fade-in tidak tersendat.
+
+## Editor: daftar waktu key
+- `kfTimes` dibangun dengan array primitif, di-cache per identitas peta `kf`, `kfTimesBetween` memakai pencarian biner, `kGroups` hanya memproses key di jendela terlihat (rekaman gerak = puluhan ribu key per klip). Tes: `KfTimesTest`.
+
+## Export
+- `eglSwapBuffers failed` berarti surface encoder sudah ditinggalkan (encoder mati lebih dulu). Kini pesan memuat nomor frame + kode EGL, dan bila drain / codec punya error, itu yang dilaporkan (dicatat `penyebab asli: ...` di log export), bukan gejalanya.
 
 ---
 

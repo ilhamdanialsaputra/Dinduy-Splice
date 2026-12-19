@@ -15,6 +15,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.opengl.EGL14
 import android.opengl.EGLExt
 import android.os.Build
 import android.os.Environment
@@ -533,6 +534,9 @@ private class ExportSession(
                 ok = true
             } catch (t: Throwable) {
                 if (stalled && t !is CancellationException) throw ExportStall("stalled")
+                // eglSwapBuffers gagal = surface encoder sudah ditinggalkan, artinya ENCODER mati lebih dulu: laporkan penyebab aslinya (error codec / muxer), bukan gejalanya.
+                val root = dr.error
+                if (root != null && root !== t && t !is CancellationException) { Diag.exportLog("penyebab asli: $root"); throw root }
                 throw t
             }
             return tmp
@@ -572,7 +576,7 @@ private class ExportSession(
                 val chn = chains[l.c.id] ?: return null
                 val path = chn.path
                 if (path in bad) return null
-                var s = sources[chn.canon]   // klip kembar berbagi satu decoder (lihat PvChain.canon)
+                var s = sources[chn.head]
                 if (s == null) {
                     try {
                         var lease: CodecBudget.Lease? = null
@@ -582,11 +586,11 @@ private class ExportSession(
                             if (lease != null) break
                             // jatah penuh: lepas sumber yang paling lama tidak dipakai (bukan layer ini)
                             val victim = sources.values.filter { it.lastFrame < frameNo }.minByOrNull { it.lastFrame }
-                            if (victim != null) { sources.values.remove(victim); victim.release() } else { chk(); Thread.sleep(120) }
+                            if (victim != null) { sources.remove(victim.chain.head); victim.release() } else { chk(); Thread.sleep(120) }
                         }
                         val ls = lease ?: throw ExportException("This device can't decode that many video layers at once during export.", fatal = false)
                         s = try { ExpSource(chn, path, ls) { chk() } } catch (t: Throwable) { CodecBudget.release(ls); throw t }
-                        sources[chn.canon] = s
+                        sources[chn.head] = s
                     } catch (t: Throwable) {
                         if (t is CancellationException || t is ExportStall) throw t
                         if (t is ExportException) throw t
@@ -617,7 +621,7 @@ private class ExportSession(
                 curT = f.toDouble() / fps; frameNo = f
                 cp.render(p, renderFrame(p, curT), stage, W, H)
                 EGLExt.eglPresentationTimeANDROID(core.dpy, ws, f * 1_000_000_000L / fps)
-                if (!core.swap(ws)) throw IllegalStateException("eglSwapBuffers failed")
+                if (!core.swap(ws)) throw IllegalStateException("eglSwapBuffers failed (frame $f, EGL 0x${Integer.toHexString(EGL14.eglGetError())})")
                 // lepas decoder yang tak dipakai > 1 dtk
                 if (f % 15 == 0 && sources.isNotEmpty()) {
                     val it = sources.entries.iterator()

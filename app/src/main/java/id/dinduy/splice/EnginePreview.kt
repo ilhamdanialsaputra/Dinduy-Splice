@@ -11,6 +11,7 @@ import android.opengl.EGL14
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.opengl.GLES30
 import android.opengl.GLUtils
 import android.os.Handler
 import android.os.HandlerThread
@@ -38,28 +39,23 @@ import kotlin.math.*
 internal class PvSeg(val s: Double, val e: Double, val c: Clip, val srcDur: Double)
 
 /** Rangkaian klip bersambung (hasil split) dari file yang sama: satu decoder, tanpa seek di sambungan. */
+/** Seberapa awal (dalam frame) sebuah frame boleh digambar: gambar sedikit lebih awal daripada telat, supaya jitter jam di batas frame tidak melompati / mengulang frame. */
+internal const val CAP_EARLY = 0.35
+
+/**
+ * Batas frame preview. [x] = posisi jam dalam satuan frame proyek (t * fps), [last] = indeks frame yang terakhir digambar (Long.MIN_VALUE = belum ada).
+ * Mengembalikan indeks frame yang harus digambar sekarang, atau null bila frame berikutnya belum jatuh tempo (vsync ini dilewati).
+ * Maju selalu tepat +1 selama jam berjalan normal (tidak ada frame yang terlompati); lompat mundur / jauh (seek, loop) langsung ke posisi baru.
+ */
+internal fun frameCapIdx(x: Double, last: Long): Long? {
+    if (last == Long.MIN_VALUE || x < last - 1.0) return floor(x + CAP_EARLY).toLong()
+    if (x + CAP_EARLY < last + 1.0) return null
+    return max(last + 1, floor(x + CAP_EARLY).toLong())
+}
+
 internal class PvChain(val head: String, val path: String, val segs: Array<PvSeg>) {
     var mw = 0
     var mh = 0
-    /** Kunci decoder bersama. Klip kembar (duplikat / salin-tempel) yang memetakan waktu timeline -> waktu sumber PERSIS sama berbagi SATU decoder: = head klip pertama dengan pemetaan itu. */
-    var canon: String = head
-    /** Hash pemetaan waktu (untuk bucket); kesamaan pasti diputuskan [sameMapping]. */
-    fun mapHash(): Int {
-        var h = path.hashCode(); h = h * 31 + segs.size
-        for (g in segs) { h = h * 31 + g.s.hashCode(); h = h * 31 + g.c.inn.hashCode(); h = h * 31 + g.c.speed.hashCode() }
-        return h
-    }
-    /** true bila [o] membutuhkan frame sumber yang sama di SETIAP waktu timeline (file, posisi, inn, kecepatan, panjang, time-map identik): satu decoder cukup untuk keduanya. */
-    fun sameMapping(o: PvChain): Boolean {
-        if (path != o.path || segs.size != o.segs.size) return false
-        for (i in segs.indices) {
-            val a = segs[i]; val b = o.segs[i]
-            if (a.s != b.s || a.e != b.e || a.srcDur != b.srcDur) return false
-            val x = a.c; val y = b.c
-            if (x.inn != y.inn || x.speed != y.speed || x.dur != y.dur || x.tm != y.tm) return false
-        }
-        return true
-    }
     /** Waktu sumber (detik) untuk waktu timeline t; identik dengan renderFrame. */
     fun srcAt(t: Double): Double {
         var sg = segs[0]
@@ -108,17 +104,26 @@ internal fun buildChains(p: Project): HashMap<String, PvChain> {
         }
         flush()
     }
-    // klip kembar memakai SATU decoder. Tanpa ini 4 salinan satu video = 4 decoder hardware untuk frame yang identik (jatah codec habis -> jatuh ke retriever lambat).
-    val buckets = HashMap<Int, ArrayList<PvChain>>()
-    val seen = java.util.IdentityHashMap<PvChain, Boolean>()
-    for (rowClips in p.leafRows()) for (c in rowClips) {
-        val ch = out[c.id] ?: continue
-        if (seen.put(ch, true) != null) continue
-        val bucket = buckets.getOrPut(ch.mapHash()) { ArrayList(2) }
-        val twin = bucket.firstOrNull { it.sameMapping(ch) }
-        if (twin != null) ch.canon = twin.canon else bucket.add(ch)
+    // Chain dengan pemetaan waktu IDENTIK (klip hasil duplikat: file, posisi, in, speed, time map sama) memakai SATU PvChain, jadi satu decoder + satu tekstur untuk
+    // semuanya. Dulu empat salinan klip yang sama membuka empat decoder HW (jatah habis -> sumber lambat / patah) dan mendekode frame yang sama empat kali.
+    val canon = ArrayList<PvChain>(); val seen = java.util.IdentityHashMap<PvChain, PvChain>()
+    for (en in out.entries) {
+        val ch = en.value
+        val shared = seen[ch] ?: (canon.firstOrNull { sameMapping(it, ch) } ?: ch.also { canon.add(it) }).also { seen[ch] = it }
+        if (shared !== ch) en.setValue(shared)
     }
     return out
+}
+
+private fun sameMapping(a: PvChain, b: PvChain): Boolean {
+    if (a.path != b.path || a.segs.size != b.segs.size) return false
+    for (i in a.segs.indices) {
+        val x = a.segs[i]; val y = b.segs[i]
+        if (x.s != y.s || x.e != y.e || x.srcDur != y.srcDur) return false
+        val p = x.c; val q = y.c
+        if (p.inn != q.inn || p.speed != q.speed || p.dur != q.dur || p.tm != q.tm) return false
+    }
+    return true
 }
 
 internal abstract class PvSource(@Volatile var chain: PvChain) : VideoTex {
@@ -354,6 +359,9 @@ internal class RetSource(private val eng: PreviewEngine, chain: PvChain, private
 /* ================= PreviewEngine: renderer OpenGL ES 3.0 di thread khusus ================= */
 
 /** raw = true: aw/ah dipakai apa adanya sebagai ukuran area kanvas (preview, ikut animasi rasio); false = dibatasi ke ukuran kanvas proyek (export) */
+/** Saklar fitur: false = perilaku lama persis (bila ada yang aneh di perangkat, matikan satu per satu untuk mencari penyebabnya) */
+const val ADAPTIVE_PREVIEW_RES = true
+
 class GlStage(val k: Float, val cx: Float, val cy: Float, val aw: Float, val ah: Float, val raw: Boolean = false)
 
 class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
@@ -389,6 +397,14 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     @Volatile private var liveSrc = 0
     private var lastScan = 0L; private var scanT = -1.0
     private var lastVs = 0L; private var vsync = 16_666_667L
+    // batas frame: indeks frame proyek yang terakhir digambar & waktu terkuantisasinya (capT < 0 = pakai waktu jam apa adanya)
+    private var capIdx = Long.MIN_VALUE; private var capT = -1.0
+
+    // ---- resolusi adaptif (hanya saat playback; jeda / scrub / export selalu penuh) ----
+    private var resScale = 1f; private var resOff = !ADAPTIVE_PREVIEW_RES
+    private var resFrames = 0; private var resSlow = 0; private var resGood = 0
+    private var resLastDown = 0L; private var resLastUp = 0L; private var resUpFails = 0
+    private var sceneFbo = 0; private var sceneTex = 0; private var sceneW = 0; private var sceneH = 0
     private var statFrames = 0; private var statDrops = 0; private var statT = 0L
     private var curNow = 0L
     private var hotSkip = false
@@ -684,7 +700,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     private fun resetGl() {
         Diag.warn("EGL context hilang, membangun ulang")
         val s = curSt
-        dropAll(); comp.resetState()
+        dropAll(); comp.resetState(); sceneFbo = 0; sceneTex = 0; sceneW = 0; sceneH = 0
         runCatching { win = null; egl?.release() }; egl = null; glReady = false
         if (s != null) attach(s, vw, vh)
     }
@@ -696,22 +712,102 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         if (!cbPosted && !closing) { cbPosted = true; c.postFrameCallback(frameCb) }
     }
 
+    /**
+     * Resolusi adaptif: bila banyak vsync terlewat selama playback (proyek berat), preview dirender ke buffer lebih kecil lalu diperbesar dengan blit linear.
+     * Beban GPU (isi piksel) turun kuadratnya: 0,64x = ~41% piksel, 0,5x = 25%. Naik lagi pelan-pelan saat lancar; bila naik langsung jatuh lagi, jeda
+     * sebelum mencoba lagi dilipatgandakan. Jeda / scrub / export tidak pernah memakainya (tepat dan tajam).
+     */
+    private fun adaptRes(d: Long, pace: Long, tick: Boolean) {
+        if (resOff) return
+        if (d > pace * 3 / 2) resSlow++      // terlambat dibanding interval frame yang dituju (vsync, atau fps proyek bila dibatasi)
+        if (!tick) return                    // vsync yang sengaja dilewati pembatas frame tidak dihitung sebagai frame
+        resFrames++
+        if (resFrames < 30) return
+        val now = SystemClock.uptimeMillis()
+        val slow = resSlow; resFrames = 0; resSlow = 0
+        if (slow >= 6) {
+            resGood = 0
+            if (resScale > .5f) {
+                if (now - resLastUp < 4_000L) resUpFails = min(resUpFails + 1, 4)
+                resScale = max(.5f, resScale * .8f); resLastDown = now
+                Diag.log("resolusi preview turun ke ${"%.2f".format(resScale)} ($slow dari 30 vsync terlewat)")
+            }
+        } else if (slow == 0 && resScale < 1f) {
+            resGood++
+            if (resGood >= 4 && now - resLastDown >= (4_000L shl resUpFails)) {
+                resScale = min(1f, resScale / .8f); if (resScale > .97f) resScale = 1f
+                resLastUp = now; resGood = 0
+                Diag.log("resolusi preview naik ke ${"%.2f".format(resScale)}")
+            }
+        } else resGood = 0
+    }
+
+    private fun ensureScene(w: Int, h: Int): Boolean {
+        if (sceneFbo != 0 && sceneW == w && sceneH == h) return true
+        return try {
+            val ids = IntArray(1)
+            if (sceneTex == 0) { GLES20.glGenTextures(1, ids, 0); sceneTex = ids[0] }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, sceneTex)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR); GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE); GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            if (sceneFbo == 0) { GLES20.glGenFramebuffers(1, ids, 0); sceneFbo = ids[0] }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, sceneFbo)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, sceneTex, 0)
+            val ok = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            if (ok) { sceneW = w; sceneH = h }
+            ok
+        } catch (t: Throwable) { false }
+    }
+
+    /** Gambar frame ke buffer berukuran `s` x layar, lalu perbesar ke layar. false = tidak bisa (pemanggil menggambar penuh; fitur dimatikan). */
+    private fun renderScaled(p: Project, ls: List<Layer>, s: Float): Boolean {
+        val sw = max(16, (vw * s).toInt()); val sh = max(16, (vh * s).toInt())
+        if (!ensureScene(sw, sh)) { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0); resOff = true; resScale = 1f; Diag.warn("resolusi adaptif dimatikan: buffer adegan gagal"); return false }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, sceneFbo)
+        val st0 = stage
+        comp.render(p, ls, GlStage(st0.k * s, st0.cx * s, st0.cy * s, st0.aw, st0.ah, st0.raw), sw, sh)
+        GLES20.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, sceneFbo)
+        GLES20.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, 0)
+        GLES20.glViewport(0, 0, vw, vh); GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES30.glBlitFramebuffer(0, 0, sw, sh, 0, 0, vw, vh, GLES20.GL_COLOR_BUFFER_BIT, GLES20.GL_LINEAR)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        return true
+    }
+
     private fun onVsync(ns: Long) {
         cbPosted = false
         if (closing) return
         val running = clock.running
+        // Batas frame: layar 120 Hz + proyek 60 / 30 fps tidak perlu digambar tiap vsync. Dulu GPU bekerja 2-4x lebih banyak dari yang terlihat
+        // (diag: fps=69 drop=50 = 119 vsync/dtk di layar 120 Hz) dan ritme frame tidak rata. Sekarang digambar sekali per frame proyek, pada
+        // waktu frame itu (k / fps) = persis waktu yang dipakai export. Hanya bila layar jelas lebih cepat dari fps proyek; selain itu tiap vsync digambar.
+        val pfps = proj?.fps ?: 0
+        val capOn = running && pfps in 1..239 && vsync < 1_000_000_000L / pfps * 5 / 6
+        val pace = if (capOn) 1_000_000_000L / pfps else vsync
+        var d = -1L
         if (running && lastVs != 0L) {
-            val d = ns - lastVs; statFrames++
-            if (d > vsync * 3 / 2) statDrops += (d / vsync - 1).toInt() else if (d < vsync && d > 4_000_000L) vsync = d
+            d = ns - lastVs
+            if (d > pace * 3 / 2) statDrops += (d / pace - 1).toInt() else if (d < vsync && d > 4_000_000L) vsync = d
         }
+        if (!running) { resFrames = 0; resSlow = 0 }
         lastVs = if (running) ns else 0L
         var skip = false
         if (running && Perf.hot()) { hotSkip = !hotSkip; skip = hotSkip } // panas: turunkan beban gambar (audio tetap)
+        capT = -1.0
+        if (!running) capIdx = Long.MIN_VALUE
+        else if (capOn && !skip && !dirty) {
+            val idx = frameCapIdx(clock.now(ns) * pfps, capIdx)
+            if (idx != null) { capIdx = idx; capT = idx.toDouble() / pfps } else skip = true
+        }
+        if (d >= 0L) adaptRes(d, pace, !skip)
         if ((running || dirty) && !skip && !suspended) {
             dirty = false
             val w0 = System.nanoTime()
             try { drawFrame(ns, running) } catch (t: Throwable) { Diag.warn("draw gagal", t) }
             hint?.report(System.nanoTime() - w0)
+            if (running) statFrames++
         }
         if (running || preparing) {
             schedule()
@@ -759,7 +855,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     }
 
     private fun register(s: PvSource, ch: PvChain, now: Long): PvSource {
-        s.key = ch.canon; s.lastUse = now; srcs[ch.canon] = s; srcList.add(s); liveSrc++
+        s.key = ch.head; s.lastUse = now; srcs[ch.head] = s; srcList.add(s); liveSrc++
         Diag.log("sumber ${s.label} dibuat ${ch.head}: aktif=${hwCount()}")
         return s
     }
@@ -787,7 +883,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     private fun sourceFor(ch: PvChain, now: Long, allowRet: Boolean): PvSource? {
         if (suspended) return null
-        val ex = srcs[ch.canon]
+        val ex = srcs[ch.head]
         if (ex != null) {
             if (!ex.failed) { ex.chain = ch; ex.lastUse = now; return ex }
             if (ex.isHw) badPaths[ch.path] = now + 5_000L // sementara: coba lagi 5 dtk lagi, bukan permanen
@@ -826,7 +922,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         var i = srcList.size - 1
         while (i >= 0) {
             val s = srcList[i]
-            if (now - s.lastUse > 5000L) dropSource(s)
+            if (now - s.lastUse > (if (clock.running) 5000L else 45000L)) dropSource(s)   // saat pause tetap hangat: play berikutnya tidak spin-up decoder dari nol
             // titik aman: proxy sudah siap -> alihkan sumber yang masih memakai file asli (saat pause, atau layer sedang tak dipakai)
             else if (s.isHw && !s.isProxy && ProxyStore.lookup(s.chain.path) != null && (!clock.running || now - s.lastUse > 250L)) {
                 Diag.log("mengalihkan ${s.chain.head} ke proxy"); dropSource(s)
@@ -842,7 +938,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         if (!glReady || e == null) return
         val p = proj
         val now = SystemClock.uptimeMillis(); curNow = now
-        val t = if (running) clock.now(ns) else pausedT
+        val t = if (running) { val q = capT; if (q >= 0.0) q else clock.now(ns) } else pausedT
         if (p != null) {
             ensureChains(p)
             if (now - lastScan > 120L || (!running && t != scanT)) { scanPreroll(p, t, now); lastScan = now; scanT = t }
@@ -866,7 +962,11 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             val pq = pickReq
             if (pq != null) { pickReq = null; val argb = runCatching { doPick(p, ls, pq) }.getOrNull(); mainH.post { pq.cb(argb) } }
             // gambar gagal di tengah jalan bisa meninggalkan Layer yang termutasi (opacity / mask sementara): buang cache supaya tidak ikut ke frame berikutnya
-            try { comp.render(p, ls, stage, vw, vh) } catch (t2: Throwable) { lsCache = null; throw t2 }
+            comp.frameDt = vsync / 1_000_000_000.0
+            try {
+                val rs = if (running && !resOff) resScale else 1f
+                if (rs >= .99f || !renderScaled(p, ls, rs)) comp.render(p, ls, stage, vw, vh)
+            } catch (t2: Throwable) { lsCache = null; throw t2 }
         }
         else { GLES20.glViewport(0, 0, vw, vh); GLES20.glDisable(GLES20.GL_SCISSOR_TEST); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT) }
         if (!e.swap(w)) {

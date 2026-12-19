@@ -28,6 +28,21 @@ fun maskStack(c: Clip, tl: Double): List<Triple<MaskNow, String, Float>>? {
     }
 }
 
+/** Poligon satu mask dalam piksel kotak media (pusat = pusat kotak), x y berselang-seling. Satu sumber untuk pembangun CPU dan GPU (GlMask). */
+fun maskPolyPts(m: MaskNow, bw: Float, bh: Float): FloatArray {
+    val pen = m.kind == "pen"
+    val raw = if (pen) penPolyline(m.pen, 14, true) else maskOutline(m, bw, bh)
+    val n = raw.size / 2
+    val cs = cos(Math.toRadians(m.r.toDouble())).toFloat(); val sn = sin(Math.toRadians(m.r.toDouble())).toFloat()
+    val out = FloatArray(n * 2)
+    for (i in 0 until n) {
+        val x = if (pen) raw[2 * i] * bw * m.w else raw[2 * i]
+        val y = if (pen) raw[2 * i + 1] * bh * m.w else raw[2 * i + 1]
+        out[2 * i] = m.x * bw + x * cs - y * sn; out[2 * i + 1] = m.y * bh + x * sn + y * cs
+    }
+    return out
+}
+
 /**
  * Cakupan gabungan (0..1) pada kisi yang menutup [-0.75, 0.75] kotak media.
  * Hasil BIT-SAMA dengan versi brute force lama (diuji pada poligon acak), tapi ~10x lebih cepat: di luar jarak soft/2 dari tepi, cakupan pasti 0 / 1,
@@ -39,16 +54,8 @@ fun buildCoverage(stack: List<Triple<MaskNow, String, Float>>, tw: Int, th: Int,
     val sx = 1.5f * bw / tw; val sy = 1.5f * bh / th
     val best = FloatArray(tw * th)
     for ((m, op, o) in stack) {
-        val pen = m.kind == "pen"
-        val raw = if (pen) penPolyline(m.pen, 14, true) else maskOutline(m, bw, bh)
-        val n = raw.size / 2
-        val cs = cos(Math.toRadians(m.r.toDouble())).toFloat(); val sn = sin(Math.toRadians(m.r.toDouble())).toFloat()
-        val px = FloatArray(n); val py = FloatArray(n)
-        for (i in 0 until n) {
-            val x = if (pen) raw[2 * i] * bw * m.w else raw[2 * i]
-            val y = if (pen) raw[2 * i + 1] * bh * m.w else raw[2 * i + 1]
-            px[i] = m.x * bw + x * cs - y * sn; py[i] = m.y * bh + x * sn + y * cs
-        }
+        val pts = maskPolyPts(m, bw, bh); val n = pts.size / 2
+        val px = FloatArray(n) { pts[2 * it] }; val py = FloatArray(n) { pts[2 * it + 1] }
         val soft = max(m.f * .3f * min(bw, bh), max(sx, sy))
         // pita jarak persis: di luar soft/2 dari semua tepi, v jenuh (0 di luar, 1 di dalam)
         val mx = ceil(soft * .5f / sx).toInt() + 2; val my = ceil(soft * .5f / sy).toInt() + 2

@@ -11,7 +11,7 @@ import kotlin.math.*
  * jadi hasilnya setara di resolusi apa pun.
  * ===================================================================================== */
 
-private const val FX_VS = """#version 300 es
+internal const val FX_VS = """#version 300 es
 layout(location = 0) in vec2 aPos;
 out vec2 vUv;
 void main() { vUv = aPos; gl_Position = vec4(aPos * 2.0 - 1.0, 0.0, 1.0); }
@@ -424,6 +424,11 @@ internal class GlEffects(private val quad: GlQuad) {
         bb.position(0)
         return bb
     }
+
+    /** untuk efek warna inline di shader layer: ikat tekstur kurva (unit 2) lalu kembalikan unit aktif ke 0 */
+    fun bindCurveForInline(v: List<Float>) { bindCurve(v); GLES20.glActiveTexture(GLES20.GL_TEXTURE0) }
+    /** idem untuk LUT (unit 3); mengisi uniform program yang sedang dipakai lewat lokasi yang diberikan */
+    fun bindLutForInline(ref: String, lMin: Int, lScale: Int, lSize: Int): Boolean { val ok = bindLut(ref, lMin, lScale, lSize); GLES20.glActiveTexture(GLES20.GL_TEXTURE0); return ok }
 
     private fun bindCurve(v: List<Float>) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2)

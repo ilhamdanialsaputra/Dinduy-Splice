@@ -1090,18 +1090,95 @@ void main() {
 }
 """
 
-private fun glFs(oes: Boolean): String =
-    (if (oes) "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n" else "#version 300 es\n") +
-        "precision highp float;\n" + (if (oes) "uniform samplerExternalOES uTex;\n" else "uniform sampler2D uTex;\n") + GL_FS_BODY
+/**
+ * Efek warna (Light / Color / Curves / LUT, sampai 4) dijalankan LANGSUNG di shader layer: tanpa tangkapan FBO, tanpa pass layar penuh, tanpa komposit.
+ * Dulu satu layer bereferfek warna = tangkap + pass + tempel (3 pass layar penuh); kini satu gambar. Matematikanya salinan GlEffects (FX2): warna diolah
+ * setelah mask / key / tint dan sebelum opacity layer, sama persis dengan urutan jalur tangkapan.
+ */
+private const val FX_INLINE_DECL = """
+precision highp sampler3D;
+uniform int uFxN;
+uniform int uFxOp[4];
+uniform float uFxV[20];
+uniform float uFxAm[4];
+uniform vec3 uFxLutMin;
+uniform vec3 uFxLutScale;
+uniform float uFxLutSize;
+uniform sampler2D uFxCurve;
+uniform sampler3D uFxLut;
+float fxV[5];
+const vec3 FX_LUMA = vec3(0.2126, 0.7152, 0.0722);
+vec3 fxLight(vec3 c) {
+    c = clamp(c * exp2(fxV[0]), 0.0, 1.0);
+    float l = dot(c, FX_LUMA);
+    float ws = 1.0 - smoothstep(0.0, 0.6, l);
+    float wh = smoothstep(0.4, 1.0, l);
+    c += fxV[4] * ws * (fxV[4] > 0.0 ? 1.0 - c : c) * 0.35;
+    c += fxV[3] * wh * (fxV[3] > 0.0 ? 1.0 - c : c) * 0.35;
+    return (c - 0.5) * fxV[2] + 0.5 + fxV[1];
+}
+vec3 fxColor(vec3 c) {
+    c = clamp(c * vec3(1.0 + 0.2 * fxV[3], 1.0 - 0.2 * fxV[4], 1.0 - 0.2 * fxV[3]), 0.0, 1.0);
+    float co = cos(radians(fxV[2]));
+    float si = sin(radians(fxV[2]));
+    c = clamp(vec3(
+        dot(c, vec3(0.213 + co * 0.787 - si * 0.213, 0.715 - co * 0.715 - si * 0.715, 0.072 - co * 0.072 + si * 0.928)),
+        dot(c, vec3(0.213 - co * 0.213 + si * 0.143, 0.715 + co * 0.285 + si * 0.140, 0.072 - co * 0.072 - si * 0.283)),
+        dot(c, vec3(0.213 - co * 0.213 - si * 0.787, 0.715 - co * 0.715 + si * 0.715, 0.072 + co * 0.928 + si * 0.072))), 0.0, 1.0);
+    c = clamp(mix(vec3(dot(c, FX_LUMA)), c, fxV[0]), 0.0, 1.0);
+    float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    return mix(vec3(dot(c, FX_LUMA)), c, 1.0 + fxV[1] * (1.0 - sat));
+}
+vec3 fxCurves(vec3 c) {
+    vec3 u = c * (255.0 / 256.0) + 0.5 / 256.0;
+    return vec3(texture(uFxCurve, vec2(u.r, 0.5)).r, texture(uFxCurve, vec2(u.g, 0.5)).g, texture(uFxCurve, vec2(u.b, 0.5)).b);
+}
+vec3 fxLut(vec3 c, float amt) {
+    vec3 u = clamp((c - uFxLutMin) * uFxLutScale, 0.0, 1.0);
+    vec3 t = texture(uFxLut, u * ((uFxLutSize - 1.0) / uFxLutSize) + 0.5 / uFxLutSize).rgb;
+    return mix(c, t, amt);
+}
+"""
 
-internal class GlProg(oes: Boolean) {
+private const val FX_INLINE_APPLY = """    vec4 oc = c * uTint * cov;
+    if (uFxN > 0 && oc.a > 0.0001) {
+        vec3 rgb = clamp(oc.rgb / oc.a, 0.0, 1.0);
+        for (int o = 0; o < uFxN; o++) {
+            int m = uFxOp[o];
+            for (int k = 0; k < 5; k++) fxV[k] = uFxV[o * 5 + k];
+            if (m == 2) rgb = fxLight(rgb);
+            else if (m == 3) rgb = fxColor(rgb);
+            else if (m == 4) rgb = fxCurves(rgb);
+            else rgb = fxLut(rgb, uFxAm[o]);
+            rgb = clamp(rgb, 0.0, 1.0);
+        }
+        oc = vec4(rgb * oc.a, oc.a);
+    }
+    oColor = oc;
+}"""
+
+internal fun glFsBody(inline: Boolean): String {
+    if (!inline) return GL_FS_BODY
+    val a = "void main() {\n    vec4 c = texture(uTex, vUv);"
+    val b = "    oColor = c * uTint * cov;\n}"
+    check(GL_FS_BODY.contains(a) && GL_FS_BODY.contains(b)) { "shader utama berubah: titik sisip efek inline tidak ditemukan" }
+    return GL_FS_BODY.replace(a, FX_INLINE_DECL + a).replace(b, FX_INLINE_APPLY)
+}
+
+private fun glFs(oes: Boolean, inline: Boolean = false): String =
+    (if (oes) "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n" else "#version 300 es\n") +
+        "precision highp float;\n" + (if (oes) "uniform samplerExternalOES uTex;\n" else "uniform sampler2D uTex;\n") + glFsBody(inline)
+
+internal class GlProg(oes: Boolean, inline: Boolean = false) {
     val id: Int
+    /** efek warna inline (-1 bila program dibuat tanpa efek inline) */
+    val fxN: Int; val fxOp: Int; val fxV: Int; val fxAm: Int; val fxLutMin: Int; val fxLutScale: Int; val fxLutSize: Int
     val mvp: Int; val rect: Int; val texM: Int; val tex: Int; val tint: Int; val box: Int; val clipT: Int; val clipA: Int; val clipR: Int
     val cropOn: Int; val crop: Int; val cropRad: Int
     val maskTex: Int; val maskT: Int; val maskA: Int; val maskB: Int; val maskC: Int; val maskD: Int; val maskE: Int
     val keyT: Int; val keyAct: Int; val keyA: Int; val keyB: Int; val keyC: Int; val edit: Int; val pat: Int; val warpOn: Int
     init {
-        val vs = glShader(GLES20.GL_VERTEX_SHADER, GL_VS); val fs = glShader(GLES20.GL_FRAGMENT_SHADER, glFs(oes))
+        val vs = glShader(GLES20.GL_VERTEX_SHADER, GL_VS); val fs = glShader(GLES20.GL_FRAGMENT_SHADER, glFs(oes, inline))
         val p = GLES20.glCreateProgram(); GLES20.glAttachShader(p, vs); GLES20.glAttachShader(p, fs); GLES20.glLinkProgram(p)
         val ok = IntArray(1); GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
         if (ok[0] == 0) { val log = GLES20.glGetProgramInfoLog(p); GLES20.glDeleteProgram(p); throw IllegalStateException("link: $log") }
@@ -1113,6 +1190,10 @@ internal class GlProg(oes: Boolean) {
         cropOn = u("uCropOn"); crop = u("uCrop"); cropRad = u("uCropRad")
         maskTex = u("uMaskTex"); maskT = u("uMaskT"); maskA = u("uMaskA"); maskB = u("uMaskB"); maskC = u("uMaskC"); maskD = u("uMaskD"); maskE = u("uMaskE")
         keyT = u("uKeyT"); keyAct = u("uKeyAct"); keyA = u("uKeyA"); keyB = u("uKeyB"); keyC = u("uKeyC"); edit = u("uEdit"); pat = u("uPat"); warpOn = u("uWarpOn")
+        if (inline) {
+            fxN = u("uFxN"); fxOp = u("uFxOp"); fxV = u("uFxV"); fxAm = u("uFxAm"); fxLutMin = u("uFxLutMin"); fxLutScale = u("uFxLutScale"); fxLutSize = u("uFxLutSize")
+            GLES20.glUseProgram(p); GLES20.glUniform1i(u("uFxCurve"), 2); GLES20.glUniform1i(u("uFxLut"), 3); GLES20.glUniform1i(fxN, 0)
+        } else { fxN = -1; fxOp = -1; fxV = -1; fxAm = -1; fxLutMin = -1; fxLutScale = -1; fxLutSize = -1 }
     }
     fun delete() { GLES20.glDeleteProgram(id) }
 }

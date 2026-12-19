@@ -253,6 +253,18 @@ fun penSdfDims(aspect: Float): IntArray {
 }
 
 /**
+ * Titik poligon pen dalam koordinat texel kisi tw x th (x, y berselang-seling); sisi lurus satu titik. Kosong bila kurang dari 3 titik.
+ * Satu sumber untuk pembangun CPU (buildPenSdf) dan pembangun GPU (GlMask): keduanya menelusuri poligon yang sama persis.
+ */
+fun penSdfPoints(nodes: List<PenNode>, tw: Int, th: Int): FloatArray {
+    val poly = penPolyline(nodes, 14, true); val m = poly.size / 2
+    if (m < 3) return FloatArray(0)
+    val out = FloatArray(m * 2)
+    for (i in 0 until m) { out[2 * i] = (poly[2 * i] + .75f) / 1.5f * tw; out[2 * i + 1] = (poly[2 * i + 1] + .75f) / 1.5f * th }
+    return out
+}
+
+/**
  * Signed distance (texel; negatif = di dalam) tiap texel ke jalur pen. Jarak ke segmen persis + winding number; dijepit +-60 texel.
  * Hasilnya BIT-SAMA dengan versi brute force lama (diuji terhadap implementasi lama pada ratusan poligon acak), tapi jauh lebih cepat:
  *  - jarak dijepit lim, jadi tiap segmen hanya perlu menyentuh texel di dalam kotak segmen + lim (selebihnya tetap lim);
@@ -260,11 +272,10 @@ fun penSdfDims(aspect: Float): IntArray {
  *  - sisi lurus hanya satu titik (lihat penPolyline.trimStraight).
  */
 fun buildPenSdf(nodes: List<PenNode>, tw: Int, th: Int): FloatArray {
-    val poly = penPolyline(nodes, 14, true); val m = poly.size / 2
+    val pts = penSdfPoints(nodes, tw, th); val m = pts.size / 2
     val out = FloatArray(tw * th); val lim = 60f
     if (m < 3) { java.util.Arrays.fill(out, lim); return out }
-    val px = FloatArray(m); val py = FloatArray(m)
-    for (i in 0 until m) { px[i] = (poly[2 * i] + .75f) / 1.5f * tw; py[i] = (poly[2 * i + 1] + .75f) / 1.5f * th }
+    val px = FloatArray(m) { pts[2 * it] }; val py = FloatArray(m) { pts[2 * it + 1] }
     val best = FloatArray(tw * th); java.util.Arrays.fill(best, lim * lim)
     for (s in 0 until m) {
         val x0 = px[s]; val y0 = py[s]; val s1 = if (s + 1 == m) 0 else s + 1; val x1 = px[s1]; val y1 = py[s1]
