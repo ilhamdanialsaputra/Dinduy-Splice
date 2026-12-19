@@ -1,3 +1,18 @@
+# Gerak rekaman (keyframe otomatis saat play) & export patah
+
+## Keyframe otomatis saat video diputar (mode rekam gerak)
+- Akar masalah: key baru selalu memakai ease bawaan (in-out, kecepatan NOL di tiap key). Pada key rapat hasil gerakan jari, gerak berhenti-jalan tiap beberapa milidetik: terlihat patah, terasa tertinggal dari jari, dan di export (sampel tepat di grid waktu) pola itu berdenyut karena fasenya tidak lagi teracak seperti di preview.
+- Kini selama playback (`KfTol.live`): waktu key dikunci ke grid frame proyek (maks. satu key per frame, kejadian sentuh dalam frame yang sama memperbarui key itu), dan segmen rapat memakai kurva LINEAR (`LIVE_EASE`).
+- Begitu playback berhenti, rangkaian key linear yang rapat dirapikan (Ramer-Douglas-Peucker, toleransi 0,2% rentang nilai) sebagai satu langkah undo: gerak sama, key turun 70-95%. Key buatan tangan tidak disentuh.
+- `bez()` menghitung kurva diagonal (Linear) secara eksak dan tanpa iterasi.
+
+## Export
+- Bitrate .08 -> .12 bit/piksel/frame, mode VBR dicoba dulu secara terpisah (tidak ikut hilang bila kunci warna / prioritas ditolak): level 2 (semua) -> 1 (High + VBR) -> 0 (polos).
+- Jumlah frame yang benar-benar keluar dari encoder dibandingkan dengan jumlah yang dirender; bila > 2% hilang, dicatat di log export dan ditampilkan sebagai catatan ("encoder skipped N of M frames").
+- Tes: `LiveRecordTest`.
+
+---
+
 # Crash terus-menerus: SQLiteBlobTooBigException (proyek besar)
 
 - Akar masalah: daftar proyek memakai `SELECT * FROM projects`, jadi kolom JSON seluruh proyek dimuat lewat CursorWindow (batas 2 MB per baris). Proyek dengan banyak keyframe (titik mask beranimasi) dan beberapa klip salinan melewati batas itu; setelah simpan, query daftar melempar `SQLiteBlobTooBigException` dan aplikasi crash tiap dibuka.

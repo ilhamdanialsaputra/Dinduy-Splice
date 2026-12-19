@@ -186,7 +186,11 @@ class EditorState(val app: AppState, first: Project) {
     val hist = History(first)
     var project by mutableStateOf(first); private set
     var t by mutableDoubleStateOf(0.0); private set
-    var playing by mutableStateOf(false); private set
+    private var playingState by mutableStateOf(false)
+    /** Selama playback, mengubah properti klip armed = merekam gerak (lihat KfTol.live): key di grid frame, segmen linear. */
+    var playing: Boolean
+        get() = playingState
+        private set(v) { playingState = v; KfTol.live = v }
     /** Preview diperbesar (hampir selayar penuh): kontrol idle & header menyingkir, stage tumbuh, transport mini muncul. */
     var stageBig: Boolean
         get() = pvLvl == 2
@@ -331,6 +335,7 @@ class EditorState(val app: AppState, first: Project) {
 
     init {
         KfTol.setFps(first.fps)   // toleransi keyframe = setengah frame proyek (tidak lagi bergantung zoom)
+        KfTol.live = false; KfTol.touched.clear()
         engine.onFail = { android.os.Handler(android.os.Looper.getMainLooper()).post { glFailed = true; warnBasicPreview() } }
         engine.onFirstFrame = { stageLive = true }
         engine.onPreparing = { b -> preparing = b }
@@ -596,6 +601,15 @@ class EditorState(val app: AppState, first: Project) {
         playing = false; playJob?.cancel()
         val c = engine.pause()
         if (was && c != null) seekTo(c)
+        if (was) settleRecorded()
+    }
+    /** Selesai merekam gerak (playback berhenti): rangkaian key rapat dirapikan, satu langkah undo. */
+    private fun settleRecorded() {
+        val ids = KfTol.touched.toList(); KfTol.touched.clear()
+        if (ids.isEmpty()) return
+        var changed = false
+        for (id in ids) project = project.mapClip(id) { c0 -> val n = simplifyLive(c0); if (n != c0) changed = true; n }
+        if (changed) commit()
     }
     fun onBackground() { if (rec != null) stopRec(); if (playing) pause(); engine.hold() }
     fun onForeground() { engine.unhold() }

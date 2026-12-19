@@ -215,6 +215,8 @@ fun pxDims(rw: Int, rh: Int, s: Int = 1080): Pair<Int, Int> {
 
 fun bez(x1: Double, y1: Double, x2: Double, y2: Double, x: Double): Double {
     if (x <= 0) return 0.0; if (x >= 1) return 1.0
+    // titik kontrol di diagonal (mis. Linear 0,0,1,1) = identitas: eksak (solver di bawah berhenti di 1e-5) dan tanpa iterasi, penting untuk key rapat hasil rekaman
+    if (x1 == y1 && x2 == y2) return x
     var lo = 0.0; var hi = 1.0; var t = x
     for (i in 0 until 22) {
         val cx = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t
@@ -315,15 +317,39 @@ object KfTol {
      * memperbarui key lama alih-alih membuat key di playhead (animasi "melenceng"), dan hasil yang sama berbeda tergantung zoom. Sekarang zoom tidak berpengaruh.
      */
     @Suppress("UNUSED_PARAMETER") fun forPps(ppsDp: Float) { }
+    /** true selama playback: mengubah properti klip armed saat diputar = MEREKAM gerak (key di grid frame, segmen linear). Diatur EditorState.playing. */
+    @JvmField var live = false
+    /** klip yang disentuh saat merekam; dirapikan (simplifyLive) begitu playback berhenti */
+    @JvmField val touched = HashSet<String>()
 }
 
-fun upsertKf(c: Clip, k: String, t: Double, v: Double): Clip {
+/** Kurva antar-key hasil rekaman gerak: linear murni (bezier 0,0,1,1 = identitas). */
+val LIVE_EASE = Ease("bezier", listOf(0.0, 0.0, 1.0, 1.0))
+/** key rekaman dianggap satu rangkaian bila berjarak <= ini (dtk) */
+const val LIVE_GAP = 0.2
+
+/** waktu key rekaman: titik terdekat di grid frame PROYEK (global, bukan relatif klip), lalu relatif ke klip. */
+fun liveKeyTime(tNow: Double, start: Double, dur: Double): Double {
+    val f = KfTol.fps.coerceAtLeast(1).toDouble()
+    val g = Math.round(tNow * f) / f
+    return r3((g - start).coerceIn(0.0, dur))
+}
+
+fun upsertKf(c: Clip, k: String, t: Double, v: Double, live: Boolean = false): Clip {
     val a = (c.kf[k] ?: emptyList()).toMutableList()
     val i = a.indexOfFirst { abs(it.t - t) < KfTol.eps }
     if (i >= 0) a[i] = a[i].copy(v = v) else {
-        // key baru DI ANTARA dua key (membelah segmen) mewarisi kurva key kirinya, supaya separuh kanan tidak diam-diam kembali ke kurva bawaan
-        val eps = KfTol.eps; val left = a.lastOrNull { it.t < t - eps }; val hasRight = a.any { it.t > t + eps }
-        a.add(Kf(r3(t), v, if (left != null && hasRight) left.ease else Ease())); a.sortBy { it.t }
+        val eps = KfTol.eps; val li = a.indexOfLast { it.t < t - eps }; val left = a.getOrNull(li); val hasRight = a.any { it.t > t + eps }
+        if (live) {
+            // MEREKAM gerak: kurva bawaan (ease in-out, kecepatan nol di tiap key) pada key yang rapat membuat gerak berhenti-jalan tiap frame:
+            // terlihat patah, tertinggal dari gerakan jari, dan di export (sampel tepat di grid waktu) berpola / berdenyut. Segmen rapat dibuat linear.
+            if (left != null && t - left.t <= LIVE_GAP && left.ease != LIVE_EASE) a[li] = left.copy(ease = LIVE_EASE)
+            a.add(Kf(r3(t), v, LIVE_EASE))
+        } else {
+            // key baru DI ANTARA dua key (membelah segmen) mewarisi kurva key kirinya, supaya separuh kanan tidak diam-diam kembali ke kurva bawaan
+            a.add(Kf(r3(t), v, if (left != null && hasRight) left.ease else Ease()))
+        }
+        a.sortBy { it.t }
     }
     return c.copy(kf = c.kf + (k to a))
 }
@@ -349,9 +375,9 @@ fun autoKeyBlocked(c: Clip, k: String, tNow: Double): Boolean {
 }
 
 /** Pasang key "snapshot" di waktu lokal t untuk SEMUA properti yang belum punya key di t (nilai yang sedang berlaku). Key yang sudah ada tidak disentuh. */
-private fun snapshotKeys(c0: Clip, t: Double): Clip {
+private fun snapshotKeys(c0: Clip, t: Double, live: Boolean = false): Clip {
     var c = c0
-    for (k in keyedProps(c0)) if (kfNear(c, k, t) < 0) c = upsertKf(c, k, t, valOf(c, k, t))
+    for (k in keyedProps(c0)) if (kfNear(c, k, t) < 0) c = upsertKf(c, k, t, valOf(c, k, t), live)
     return c
 }
 
@@ -368,10 +394,12 @@ fun setPropAt(c: Clip, k: String, v: Double, tNow: Double): Clip {
     if (!isKeyable(c, k) || !isArmed(c)) return setBase(c, k, v)
     val tl = tNow - c.start
     if (tl < -.001 || tl > c.dur + .001) return c
-    val t = r3(tl.coerceIn(0.0, c.dur))
+    val live = KfTol.live
+    val t = if (live) liveKeyTime(tNow, c.start, c.dur) else r3(tl.coerceIn(0.0, c.dur))
+    if (live) KfTol.touched.add(c.id)
     val seeded = seedKeys(c, k)
-    val base = if (kfNear(seeded, k, t) >= 0) seeded else snapshotKeys(seeded, t)
-    return upsertKf(base, k, t, v)
+    val base = if (kfNear(seeded, k, t) >= 0) seeded else snapshotKeys(seeded, t, live)
+    return upsertKf(base, k, t, v, live)
 }
 
 /**
@@ -383,6 +411,49 @@ internal fun seedKeys(c0: Clip, k: String): Clip {
     val b = baseOf(c0, k); var c = c0
     for (t in kfTimes(c0)) c = upsertKf(c, k, t, b)
     return c
+}
+
+/**
+ * Rapikan hasil rekaman gerak: rangkaian key linear yang rapat (<= LIVE_GAP) dipangkas dengan Ramer-Douglas-Peucker. Segmennya linear, jadi
+ * key yang jatuh di garis (dalam toleransi 0,2% rentang nilai) tidak mengubah gerak sama sekali; data turun 70-95% (proyek kecil, tidak
+ * membengkak setiap ditempel) dan kurva lebih mudah disunting. Key buatan tangan (jarang / bukan linear) tidak disentuh.
+ */
+fun simplifyLive(c: Clip): Clip {
+    var out = c.kf
+    for ((k, a) in c.kf) {
+        if (a.size < 6) continue
+        val keep = BooleanArray(a.size) { true }
+        var i = 0
+        while (i < a.size - 1) {
+            var j = i
+            while (j < a.size - 1 && a[j].ease == LIVE_EASE && a[j + 1].t - a[j].t <= LIVE_GAP) j++
+            if (j - i >= 5) {
+                var lo = Double.MAX_VALUE; var hi = -Double.MAX_VALUE
+                for (m in i..j) { lo = min(lo, a[m].v); hi = max(hi, a[m].v) }
+                val fl = when (k) { "r" -> .02; "s" -> .0002; "o" -> .001; else -> 1e-4 }
+                rdpKeep(a, i, j, max((hi - lo) * .002, fl), keep)
+            }
+            i = if (j == i) i + 1 else j
+        }
+        if (keep.any { !it }) out = out + (k to a.filterIndexed { idx, _ -> keep[idx] })
+    }
+    return if (out === c.kf) c else c.copy(kf = out)
+}
+
+private fun rdpKeep(a: List<Kf>, lo: Int, hi: Int, tol: Double, keep: BooleanArray) {
+    for (m in lo + 1 until hi) keep[m] = false
+    val st = ArrayDeque<IntArray>(); st.addLast(intArrayOf(lo, hi))
+    while (st.isNotEmpty()) {
+        val seg = st.removeLast(); val s0 = seg[0]; val e0 = seg[1]
+        if (e0 - s0 < 2) continue
+        val p = a[s0]; val q = a[e0]; var worst = -1.0; var wi = -1
+        for (m in s0 + 1 until e0) {
+            val u = (a[m].t - p.t) / (q.t - p.t)
+            val d = abs(a[m].v - (p.v + (q.v - p.v) * u))
+            if (d > worst) { worst = d; wi = m }
+        }
+        if (worst > tol && wi >= 0) { keep[wi] = true; st.addLast(intArrayOf(s0, wi)); st.addLast(intArrayOf(wi, e0)) }
+    }
 }
 
 fun kfNear(c: Clip, k: String, tl: Double) = (c.kf[k] ?: emptyList()).indexOfFirst { abs(it.t - tl) < KfTol.eps }

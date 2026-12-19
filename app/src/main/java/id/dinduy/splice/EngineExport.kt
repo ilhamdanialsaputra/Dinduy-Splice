@@ -351,7 +351,7 @@ private class ExportSession(
         if (adj) { note = "Adjusted to ${w}x$h at $f fps (this device's encoder limit)"; Diag.exportLog(note!!) }
         W = w; H = h; fps = f
         total = ceil(p.dur() * fps).toInt().coerceAtLeast(1)
-        bitrate = (W.toLong() * H * fps * .08).toInt().coerceIn(2_000_000, 80_000_000)
+        bitrate = (W.toLong() * H * fps * .12).toInt().coerceIn(2_000_000, 80_000_000)   // .12 bit/piksel/frame: gerak cepat + tepi tajam (logo, teks) membuat rate-control .08 menjatuhkan frame
         estBytes = (bitrate.toLong() / 8) * ceil(p.dur()).toLong().coerceAtLeast(1L) + 128_000L / 8 * ceil(p.dur()).toLong().coerceAtLeast(1L)
         val need = estBytes * 12 / 10 + 32_000_000L
         val cacheFree = ctx.cacheDir.usableSpace
@@ -446,30 +446,42 @@ private class ExportSession(
         var lease: CodecBudget.Lease? = null
         for (i in 0 until 8) { lease = CodecBudget.acquire(CodecBudget.Owner.EXPORT, CodecBudget.Kind.ENC, "video/avc", W.toLong() * H, "export-enc"); if (lease != null) break; chk(); Thread.sleep(150) }
         val l = lease ?: throw ExportException("The video encoder is busy. Close other video apps and try again.")
-        fun fmt(extras: Boolean): MediaFormat {
+        /** level 2 = semua petunjuk; 1 = profil High + VBR saja; 0 = polos. Tiap tingkat dicoba bila yang di atasnya ditolak, supaya satu kunci yang tak didukung tidak menghilangkan VBR. */
+        fun fmt(level: Int): MediaFormat {
             val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H)
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate); f.setInteger(MediaFormat.KEY_FRAME_RATE, fps); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            if (extras) {
+            if (level >= 1) {
                 f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                // VBR: adegan motion graphic berganti-ganti rumit / sederhana; mode bitrate tetap (CBR) menjatuhkan frame saat gerak cepat, hasilnya patah.
+                f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+            }
+            if (level >= 2) {
                 // Warna eksplisit (BT.709, rentang terbatas, SDR): tanpa tag ini pemutar menebak (sering BT.601) sehingga warna hasil export beda dari preview.
                 f.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
                 f.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                 f.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-                // VBR: adegan motion graphic berganti-ganti rumit / sederhana; bitrate tetap membuat gerak cepat berbalok dan terasa patah.
-                f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-                // non-realtime: encoder boleh berjalan secepat mungkin (ditolak -> mk(false) di bawah)
+                // non-realtime: encoder boleh berjalan secepat mungkin
                 f.setInteger(MediaFormat.KEY_PRIORITY, 1); f.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
             }
             return f
         }
-        fun mk(extras: Boolean): MediaCodec {
+        fun mk(level: Int): MediaCodec {
             val e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            try { e.configure(fmt(extras), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); return e } catch (t: Throwable) { runCatching { e.release() }; throw t }
+            try { e.configure(fmt(level), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); return e } catch (t: Throwable) { runCatching { e.release() }; throw t }
         }
         return try {
-            val e = try { mk(true) } catch (t: Throwable) { Diag.exportLog("profil High ditolak: ${t.message}"); mk(false) }
-            e to l
+            var e: MediaCodec? = null
+            var lv = 2
+            while (e == null) {
+                try { e = mk(lv) } catch (t: Throwable) {
+                    Diag.exportLog("encoder level $lv ditolak: ${t.message}")
+                    if (lv == 0) throw t
+                    lv--
+                }
+            }
+            Diag.exportLog("encoder level $lv, ${bitrate / 1000} kbps @$fps")
+            e!! to l
         } catch (t: Throwable) { CodecBudget.release(l); throw t }
     }
 
@@ -510,6 +522,12 @@ private class ExportSession(
                 while (!dr.finished) { chk(); if (SystemClock.elapsedRealtime() > until || stalled) throw ExportStall("encoder did not finish"); Thread.sleep(20) }
                 dr.error?.let { throw it }
                 if (!dr.muxStarted || dr.frames == 0L) throw IllegalStateException("no frames were encoded")
+                val lost = total - dr.frames
+                if (lost > max(2L, total / 50L)) {
+                    // encoder menjatuhkan frame (rate-control): gerak terlihat patah walau render benar. Dicatat + diberitahukan.
+                    Diag.exportLog("PERINGATAN: encoder menjatuhkan $lost dari $total frame")
+                    note = "This device's encoder skipped $lost of $total frames, so fast motion may look choppy. Try a lower resolution or frame rate."
+                }
                 m.stop()
                 publish(ExportPhase.Finalizing, 0.92f, true)
                 ok = true
