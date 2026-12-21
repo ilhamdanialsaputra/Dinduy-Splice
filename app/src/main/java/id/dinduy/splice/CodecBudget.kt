@@ -219,6 +219,8 @@ object Diag {
     @Volatile var audioUnderruns = 0
     @Volatile var audioMode = "idle"
     @Volatile var lastPrepareMs = -1L
+    /** rincian waktu per frame preview (diisi PreviewEngine tiap detik saat play) */
+    @Volatile var frameLine = ""
     @Volatile var gateNote = ""
     private val ring = ArrayDeque<String>()
     private val exportRing = ArrayDeque<String>()
@@ -250,6 +252,7 @@ object Diag {
             .append(" audio=").append(s.audioMode).append(" clock=").append(s.clockMode).append(" underruns=").append(s.underruns)
             .append(" drift(ms)=").append(s.driftMs).append(" thermal=").append(s.thermal).append(" prepare(ms)=").append(s.prepareMs).append('\n')
         sb.append("sources: ").append(s.sources.joinToString("; ")).append('\n')
+        if (frameLine.isNotEmpty()) sb.append("frame: ").append(frameLine).append('\n')
         sb.append("-- codec budget\n"); for (l in CodecBudget.describe()) sb.append(l).append('\n')
         sb.append("-- proxy\n"); for (l in ProxyStore.describe()) sb.append(l).append('\n')
         sb.append("-- export log\n"); for (l in exportLines()) sb.append(l).append('\n')

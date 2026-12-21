@@ -437,12 +437,53 @@ fun simplifyLive(c: Clip): Clip {
             if (j - i >= 5) {
                 var lo = Double.MAX_VALUE; var hi = -Double.MAX_VALUE
                 for (m in i..j) { lo = min(lo, a[m].v); hi = max(hi, a[m].v) }
-                val fl = when (k) { "r" -> .02; "s" -> .0002; "o" -> .001; else -> 1e-4 }
+                val fl = keyFloor(k)
                 rdpKeep(a, i, j, max((hi - lo) * .002, fl), keep)
             }
             i = if (j == i) i + 1 else j
         }
         if (keep.any { !it }) out = out + (k to a.filterIndexed { idx, _ -> keep[idx] })
+    }
+    return if (out === c.kf) c else c.copy(kf = out)
+}
+
+private fun keyFloor(k: String): Double = when (k) { "r" -> .02; "s" -> .0002; "o" -> .001; else -> 1e-4 }
+
+/** Jumlah key terbanyak pada satu properti klip (untuk menampilkan aksi "Tidy keys" hanya bila perlu). */
+fun denseKeyCount(c: Clip): Int = c.kf.values.maxOfOrNull { it.size } ?: 0
+
+/**
+ * Rapikan key LAMA yang rapat dengan kurva bawaan (mis. hasil rekaman gerak sebelum key rekaman dibuat linear): tiap rangkaian rapat (jarak <= LIVE_GAP,
+ * minimal 8 key) dicuplik dari KURVA ASLINYA di grid frame, dipangkas dengan RDP (toleransi 0,2% rentang nilai), dan hasilnya key linear. Gerak hampir sama,
+ * key turun jauh, dan tidak ada lagi berhenti-jalan di tiap key. Titik awal / akhir rangkaian tetap key asli; key jarang (buatan tangan) tidak disentuh.
+ */
+fun tidyClipKeys(c: Clip): Clip {
+    var out = c.kf
+    val f = KfTol.fps.coerceAtLeast(1).toDouble()
+    for ((k, a) in c.kf) {
+        if (a.size < 8) continue
+        val res = ArrayList<Kf>(a.size)
+        var changed = false
+        var i = 0
+        while (i < a.size) {
+            var j = i
+            while (j < a.size - 1 && a[j + 1].t - a[j].t <= LIVE_GAP) j++
+            if (j - i >= 7) {
+                val t0 = a[i].t; val t1 = a[j].t
+                val n = max(2, Math.ceil((t1 - t0) * f).toInt() + 1)
+                val smp = ArrayList<Kf>(n)
+                for (q in 0 until n) { val t = if (q == n - 1) t1 else t0 + q / f; smp.add(Kf(t, evalProp(c, k, t), LIVE_EASE)) }
+                smp[0] = a[i].copy(ease = LIVE_EASE); smp[n - 1] = a[j]
+                var lo = Double.MAX_VALUE; var hi = -Double.MAX_VALUE
+                for (sm in smp) { lo = min(lo, sm.v); hi = max(hi, sm.v) }
+                val keep = BooleanArray(n) { true }
+                rdpKeep(smp, 0, n - 1, max((hi - lo) * .002, keyFloor(k)), keep)
+                for (q in 0 until n) if (keep[q]) res.add(smp[q])
+                changed = true
+            } else for (q in i..j) res.add(a[q])
+            i = j + 1
+        }
+        if (changed) out = out + (k to res)
     }
     return if (out === c.kf) c else c.copy(kf = out)
 }

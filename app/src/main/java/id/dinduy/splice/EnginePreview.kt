@@ -53,6 +53,25 @@ internal fun frameCapIdx(x: Double, last: Long): Long? {
     return max(last + 1, floor(x + CAP_EARLY).toLong())
 }
 
+/**
+ * Kebijakan thermal preview (nilai PowerManager.THERMAL_STATUS_*: MODERATE = 2, SEVERE = 3). HP yang sudah panas throttle CPU / GPU sendiri; terus menggambar
+ * 60 fps hanya membuatnya makin panas dan makin lambat. Turunkan target fps preview (audio tetap jalan, export tidak terpengaruh).
+ */
+internal fun thermalFps(pfps: Int, th: Int): Int = if (pfps <= 0) 0 else if (th >= 3) min(pfps, 24) else if (th >= 2) min(pfps, 30) else pfps
+
+/** Batas atas skala resolusi preview menurut thermal (1 = penuh). Pangkat dua dari skala = jumlah piksel yang digambar. */
+internal fun thermalResCap(th: Int): Float = if (th >= 3) .5f else if (th >= 2) .8f else 1f
+
+/**
+ * Retriever perangkat lunak ([RetSource]) hanya jalan TERAKHIR. Decoder hardware gagal dibuka ([hwFailed]) -> boleh (sementara, sampai dicoba lagi);
+ * jatah decoder penuh saat sedang main -> TIDAK: satu frame tanpa gambar jauh lebih murah daripada retriever 640 px yang menahan frame rate semua layer.
+ * Saat pause (scrub) tetap boleh: tidak ada frame rate yang dijaga dan klip tetap terlihat.
+ */
+internal fun retrieverMayStart(playing: Boolean, hwFailed: Boolean): Boolean = hwFailed || !playing
+
+/** Maksimum sumber retriever bersamaan (dulu 3: tiap sumber = decode software + bitmap CPU). */
+internal const val MAX_SOFT_SRC = 1
+
 internal class PvChain(val head: String, val path: String, val segs: Array<PvSeg>) {
     var mw = 0
     var mh = 0
@@ -399,6 +418,18 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     private var lastVs = 0L; private var vsync = 16_666_667L
     // batas frame: indeks frame proyek yang terakhir digambar & waktu terkuantisasinya (capT < 0 = pakai waktu jam apa adanya)
     private var capIdx = Long.MIN_VALUE; private var capT = -1.0
+    // interval frame yang SEBENARNYA digambar (fps proyek / target thermal bila dibatasi, selain itu vsync); dipakai prefetch mask
+    @Volatile private var paceNs = 16_666_667L
+    // thermal bertahan 10 dtk setelah level tertinggi terakhir terlihat: status HP sering berkedip 1 <-> 3, dan resolusi tak boleh ikut berkedip (realokasi buffer)
+    private var thHold = 0; private var thHoldUntil = 0L
+    private fun thermalLevel(now: Long): Int {
+        val th = Perf.thermal
+        if (th >= thHold || now > thHoldUntil) { thHold = th; thHoldUntil = now + 10_000L }
+        return thHold
+    }
+    // rincian waktu per frame (ns) selama playback, dilaporkan tiap detik di Diag: eval = persiapan + renderFrame, gl = penyerahan perintah GL, swap = menunggu antrean tampil
+    private var stN = 0; private var stEval = 0L; private var stGl = 0L; private var stSwap = 0L
+    private var stMaxEval = 0L; private var stMaxGl = 0L; private var stMaxSwap = 0L; private var stLayers = 0
 
     // ---- resolusi adaptif (hanya saat playback; jeda / scrub / export selalu penuh) ----
     private var resScale = 1f; private var resOff = !ADAPTIVE_PREVIEW_RES
@@ -717,6 +748,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
      * Beban GPU (isi piksel) turun kuadratnya: 0,64x = ~41% piksel, 0,5x = 25%. Naik lagi pelan-pelan saat lancar; bila naik langsung jatuh lagi, jeda
      * sebelum mencoba lagi dilipatgandakan. Jeda / scrub / export tidak pernah memakainya (tepat dan tajam).
      */
+    private fun resFloor(): Float = if (thHold >= 2) .4f else .5f   // saat panas, boleh lebih kasar
     private fun adaptRes(d: Long, pace: Long, tick: Boolean) {
         if (resOff) return
         if (d > pace * 3 / 2) resSlow++      // terlambat dibanding interval frame yang dituju (vsync, atau fps proyek bila dibatasi)
@@ -727,9 +759,9 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         val slow = resSlow; resFrames = 0; resSlow = 0
         if (slow >= 6) {
             resGood = 0
-            if (resScale > .5f) {
+            if (resScale > resFloor()) {
                 if (now - resLastUp < 4_000L) resUpFails = min(resUpFails + 1, 4)
-                resScale = max(.5f, resScale * .8f); resLastDown = now
+                resScale = max(resFloor(), resScale * .8f); resLastDown = now
                 Diag.log("resolusi preview turun ke ${"%.2f".format(resScale)} ($slow dari 30 vsync terlewat)")
             }
         } else if (slow == 0 && resScale < 1f) {
@@ -783,9 +815,10 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         // Batas frame: layar 120 Hz + proyek 60 / 30 fps tidak perlu digambar tiap vsync. Dulu GPU bekerja 2-4x lebih banyak dari yang terlihat
         // (diag: fps=69 drop=50 = 119 vsync/dtk di layar 120 Hz) dan ritme frame tidak rata. Sekarang digambar sekali per frame proyek, pada
         // waktu frame itu (k / fps) = persis waktu yang dipakai export. Hanya bila layar jelas lebih cepat dari fps proyek; selain itu tiap vsync digambar.
-        val pfps = proj?.fps ?: 0
+        val pfps = thermalFps(proj?.fps ?: 0, if (running) thermalLevel(SystemClock.uptimeMillis()) else 0)
         val capOn = running && pfps in 1..239 && vsync < 1_000_000_000L / pfps * 5 / 6
         val pace = if (capOn) 1_000_000_000L / pfps else vsync
+        paceNs = pace
         var d = -1L
         if (running && lastVs != 0L) {
             d = ns - lastVs
@@ -793,8 +826,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         }
         if (!running) { resFrames = 0; resSlow = 0 }
         lastVs = if (running) ns else 0L
-        var skip = false
-        if (running && Perf.hot()) { hotSkip = !hotSkip; skip = hotSkip } // panas: turunkan beban gambar (audio tetap)
+        var skip = false   // (panas: ditangani target fps thermalFps + batas resolusi thermalResCap, bukan lagi "lewati tiap vsync ganjil" yang tak berefek di layar 120 Hz)
         capT = -1.0
         if (!running) capIdx = Long.MIN_VALUE
         else if (capOn && !skip && !dirty) {
@@ -827,6 +859,12 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             if (s.presentedUs >= 0L) { val dm = (((s.chain.srcAt(ck) * 1_000_000.0).toLong() - s.presentedUs) / 1000L).toInt(); if (abs(dm) > abs(drift)) drift = dm }
         }
         Log.i(LOGT, "fps=$statFrames drop=$statDrops dec=$hw ret=$rc decPresent=$pr decDrop=$dd drift=${drift}ms audio=${Diag.audioMode} underruns=${Diag.audioUnderruns} proxy=${ProxyStore.summary()}")
+        if (stN > 0) {
+            fun ms(v: Long) = String.format("%.1f", v / 1e6)
+            Diag.frameLine = "n=$stN eval=${ms(stEval / stN)}/${ms(stMaxEval)} gl=${ms(stGl / stN)}/${ms(stMaxGl)} swap=${ms(stSwap / stN)}/${ms(stMaxSwap)} ms (rata2/maks) layers=$stLayers " +
+                "scale=${String.format("%.2f", if (resOff) 1f else min(resScale, thermalResCap(thHold)))} pace=${String.format("%.1f", paceNs / 1e6)}ms thermalHold=$thHold"
+        }
+        stN = 0; stEval = 0L; stGl = 0L; stSwap = 0L; stMaxEval = 0L; stMaxGl = 0L; stMaxSwap = 0L
         Diag.stats.value = Diag.Stats(statFrames, statDrops, hw, CodecBudget.limit(CodecBudget.Kind.DEC, "avc"), names, Diag.audioUnderruns, drift,
             Diag.audioMode, if (clock.audioDriven) "audio" else "system", Perf.thermal, Diag.lastPrepareMs)
     }
@@ -899,9 +937,10 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             if (s != null) return s
         }
         if (!allowRet) return null
+        if (!retrieverMayStart(clock.running, badPaths[orig] != null)) return null
         var rc = 0; for (i in 0 until srcList.size) if (!srcList[i].isHw) rc++
-        if (rc >= 3 && !evictOne(now, false)) return null
-        val sc = if (ch.mw > 0 && ch.mh > 0) min(1.0, 960.0 / max(ch.mw, ch.mh)) else 0.0
+        if (rc >= MAX_SOFT_SRC && !evictOne(now, false)) return null
+        val sc = if (ch.mw > 0 && ch.mh > 0) min(1.0, 640.0 / max(ch.mw, ch.mh)) else 0.0
         return try { register(RetSource(this, ch, orig, (ch.mw * sc).roundToInt(), (ch.mh * sc).roundToInt()), ch, now) }
         catch (e: Throwable) { null }
     }
@@ -936,6 +975,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     private fun drawFrame(ns: Long, running: Boolean) {
         val e = egl
         if (!glReady || e == null) return
+        val q0 = System.nanoTime(); var q1 = q0; var q2 = q0; var nLayers = 0
         val p = proj
         val now = SystemClock.uptimeMillis(); curNow = now
         val t = if (running) { val q = capT; if (q >= 0.0) q else clock.now(ns) } else pausedT
@@ -962,17 +1002,24 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             val pq = pickReq
             if (pq != null) { pickReq = null; val argb = runCatching { doPick(p, ls, pq) }.getOrNull(); mainH.post { pq.cb(argb) } }
             // gambar gagal di tengah jalan bisa meninggalkan Layer yang termutasi (opacity / mask sementara): buang cache supaya tidak ikut ke frame berikutnya
-            comp.frameDt = vsync / 1_000_000_000.0
+            comp.frameDt = paceNs / 1_000_000_000.0   // jarak ke frame BERIKUTNYA yang benar-benar digambar (prefetch mask)
+            nLayers = ls.size; q1 = System.nanoTime()
             try {
-                val rs = if (running && !resOff) resScale else 1f
+                val rs = if (running && !resOff) min(resScale, thermalResCap(thHold)) else 1f
                 if (rs >= .99f || !renderScaled(p, ls, rs)) comp.render(p, ls, stage, vw, vh)
             } catch (t2: Throwable) { lsCache = null; throw t2 }
+            q2 = System.nanoTime()
         }
         else { GLES20.glViewport(0, 0, vw, vh); GLES20.glDisable(GLES20.GL_SCISSOR_TEST); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT) }
         if (!e.swap(w)) {
             val err = EGL14.eglGetError()
             if (err == EGL14.EGL_CONTEXT_LOST) resetGl()
             else { Diag.warn("swap gagal 0x" + Integer.toHexString(err)); releaseWin() }
+        }
+        if (running) {
+            val q3 = System.nanoTime(); val a = q1 - q0; val b = q2 - q1; val c = q3 - q2
+            stN++; stEval += a; stGl += b; stSwap += c; stLayers = nLayers
+            if (a > stMaxEval) stMaxEval = a; if (b > stMaxGl) stMaxGl = b; if (c > stMaxSwap) stMaxSwap = c
         }
     }
 }

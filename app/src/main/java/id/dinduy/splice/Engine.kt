@@ -693,6 +693,8 @@ class Painter {
     }
 
     fun shapeBounds(key: String, out: RectF) { pathOf(key).computeBounds(out, true) }
+    /** Path preset (satuan path, di-cache): untuk raster GPU. Jangan diubah. */
+    fun shapePath(key: String): Path = pathOf(key)
     fun strokeW(l: Layer): Float { val sh = l.c.sh ?: return 0f; val def = SHAPES[sh.shape] ?: return 0f; return if (def.starStroke) 6f else l.sw.toFloat() }
 
     private fun drawMedia(cv: android.graphics.Canvas, l: Layer, bw: Float, bh: Float, fp: FrameProvider, thumb: Boolean) {

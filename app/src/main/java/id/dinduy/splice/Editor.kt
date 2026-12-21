@@ -523,14 +523,19 @@ class EditorState(val app: AppState, first: Project) {
             engine.play(project, t)
             val end = rg?.second ?: dur()
             val begin = rg?.first ?: 0.0
+            var lastUiNs = 0L
             while (playing) {
                 // master clock: waktu dibaca dari clock engine (jam audio), bukan diakumulasi per frame
-                val nt = androidx.compose.runtime.withFrameNanos { ns -> if (engine.clock.running) engine.clock.now(ns) else -1.0 }
+                var fns = 0L
+                val nt = androidx.compose.runtime.withFrameNanos { ns -> fns = ns; if (engine.clock.running) engine.clock.now(ns) else -1.0 }
                 if (nt < 0.0) continue
                 if (nt >= end) {
                     if ((st.loop || playLoopRange != null) && end > begin) { seekTo(begin); engine.play(project, begin); continue }
                     pause(); seekTo(end); break
                 }
+                // HP panas: playhead / timeline diperbarui paling sering ~33 fps (tiap pembaruan merekomposisi UI di layar 90-120 Hz, ikut memanaskan HP). Jam & audio tetap utuh.
+                if (Perf.thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE && fns - lastUiNs < 30_000_000L) continue
+                lastUiNs = fns
                 seekTo(nt)
                 if (glFailed) app.preview.warm(project, nt + .1)
             }
@@ -602,6 +607,13 @@ class EditorState(val app: AppState, first: Project) {
         val c = engine.pause()
         if (was && c != null) seekTo(c)
         if (was) settleRecorded()
+    }
+    /** Rapikan key rapat berkurva bawaan pada klip terpilih (aksi "Tidy keys"): gerak sama, key jauh lebih sedikit, satu langkah undo. */
+    fun tidyKeys() {
+        val id = selClip?.id ?: return
+        var changed = false
+        project = project.mapClip(id) { c0 -> val n = tidyClipKeys(c0); if (n != c0) changed = true; n }
+        if (changed) commit()
     }
     /** Selesai merekam gerak (playback berhenti): rangkaian key rapat dirapikan, satu langkah undo. */
     private fun settleRecorded() {
@@ -3271,6 +3283,8 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { openPaste(ed) }
                                     DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
                                     DockTool(Sym.LibraryAdd, "Duplicate") { ed.duplicate() }
+                                    // muncul hanya bila klip punya key sangat rapat (mis. hasil rekam gerak lama): tidak mengubah susunan dock selebihnya
+                                    if (sc != null && denseKeyCount(sc) >= 24) DockTool(Sym.CleaningServices, "Tidy keys") { ed.tidyKeys() }
                                     if (isTxt) {
                                         DockTool(Sym.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
                                         DockTool(Sym.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }

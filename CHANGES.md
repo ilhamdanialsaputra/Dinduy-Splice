@@ -1,3 +1,24 @@
+# Shape polos di GPU, retriever perangkat lunak jadi pilihan terakhir
+
+Belum dikompilasi dan belum dilihat di layar (tidak ada toolchain Kotlin / Android di sini): kirim log `e:` bila build gagal. Jalur GPU baru dijaga self-test terhadap Skia saat init; gagal -> otomatis memakai jalur lama.
+
+## Shape polos diraster di GPU (`GlVec`)
+- Preset shape (square, circle, cookie, sunny, flower, heart, star, pill) dengan fill + garis solid dan rasio 1 kini diraster di GPU ke tekstur RGBA8 premultiplied yang sama dengan jalur Skia, jadi kode penggambaran layer sesudahnya tidak berubah. Poligon dikirim sebagai deretan titik (`Path.approximate`, sudut garis lurus dipertahankan persis, galat kurva <= 0,08 px); fragment shader menghitung cakupan fill (jarak bertanda) dan garis (jarak ke poligon, sambungan bulat = `strokeJoin ROUND` di Painter). Dulu tiap perubahan ukuran / lebar garis = gambar Skia di CPU + unggah bitmap sampai 2048x2048 per frame per layer.
+- Berjalan di AWAL frame (`prepareShapes`, seperti `prepareMasks`): pergantian framebuffer di tengah adegan memecah render pass GPU tile-based. Keputusan "perlu raster ulang?" dibagi dengan jalur Skia (`rasterPlan` / `planStale` / `planCommit`), jadi kunci cache identik.
+- Tetap lewat Skia: gaya kaya (gradien, shadow, dash, titik vektor, animasi), shape berasio != 1 (garis anisotropik), teks, media, dan raster yang terlalu mahal di GPU (tekstur x titik > 40 juta iterasi).
+- Self-test (`self-test shape GPU` di log): bintang bersudut tajam (fill + garis) dan lingkaran semi-transparan dibandingkan dengan Skia; lolos bila selisih rata-rata < 3/255 dan maks < 120/255. Saklar: `USE_GPU_VEC`.
+
+## Retriever perangkat lunak (`RetSource`) = pilihan terakhir
+- Dulu dipakai bila jatah decoder penuh, hingga 3 sumber sekaligus pada 960 px. Kini: saat sedang main, jatah penuh TIDAK lagi memicu retriever (satu frame kosong lebih murah daripada retriever yang menahan frame rate semua layer); hanya bila decoder hardware benar-benar gagal dibuka, atau saat pause / scrub. Maksimum 1 sumber, 640 px. Tes: `RetrieverPolicyTest`.
+
+## Mask CPU
+- Tidak diubah: `SdfPool` hanya terpakai bila `gpuMask == null` (perangkat tanpa render target float / gagal self-test). Di perangkat dengan `mask GPU: aktif` jalur CPU dorman (tanpa thread, tanpa prefetch).
+
+## Belum dipindah: teks
+- Teks tetap diraster Skia (cache per teks / font / ukuran / bobot). Memindahkannya ke GPU berarti atlas glyph SDF / MSDF + layout teks sendiri: proyek terpisah, bukan perubahan kecil.
+
+---
+
 # Lebih banyak ke GPU
 
 Belum dikompilasi. Saklar: `USE_GPU_MASK`, `USE_INLINE_FX` (GlCompositor.kt), `USE_LAYER_BOUNDS`, `ADAPTIVE_PREVIEW_RES`. Ketiganya jatuh ke perilaku sebelumnya otomatis bila shader gagal / self-test gagal.
@@ -48,6 +69,18 @@ Belum dikompilasi dan belum diuji di perangkat (tidak ada toolchain Kotlin / And
 - Diag perangkat 120 Hz: `fps=69 drops/s=50` = 119 vsync/dtk, yaitu preview digambar di SETIAP vsync walau proyek 60 / 30 fps. Kini digambar sekali per frame proyek, pada waktu frame itu (k / fps), sama dengan waktu yang dipakai export. Hanya aktif bila layar jelas lebih cepat dari fps proyek (vsync < 5/6 interval frame); layar 60 Hz + proyek 60 fps tetap tiap vsync.
 - Menggambar sedikit lebih AWAL daripada telat (`CAP_EARLY` = 0,35 frame): tahan terhadap jitter jam di batas frame, tidak melompati / mengulang frame (diuji dengan jitter +-1,2 ms di 120 Hz / 90 Hz). Seek / loop langsung ke posisi baru. Redraw karena UI (`dirty`) saat play tetap memakai waktu jam apa adanya.
 - `adaptRes` (resolusi adaptif) menilai keterlambatan terhadap interval frame yang dituju dan menghitung per frame yang digambar; tanpa ini layar 120 Hz akan salah menurunkan resolusi. `statFrames` kini = frame yang benar-benar digambar. Tes: `FrameCapTest`.
+
+## Kebijakan thermal preview (`thermalFps`, `thermalResCap`)
+- Diag proyek terberat: `thermal=3` (SEVERE) dan `fps=7`. Dulu satu-satunya reaksi adalah "lewati tiap vsync ganjil", yang tidak berefek lagi di layar 120 Hz. Kini: MODERATE -> target preview maks 30 fps + resolusi <= 0,8x; SEVERE -> maks 24 fps + resolusi <= 0,5x (batas bawah resolusi adaptif turun ke 0,4x). Audio dan export tidak terpengaruh.
+- Status thermal HP sering berkedip 1 <-> 3 dalam hitungan detik: level tertinggi dipertahankan 10 dtk (`thermalLevel`), supaya resolusi (realokasi buffer) tidak ikut berkedip.
+- Saat MODERATE+, playhead / timeline di UI diperbarui paling sering ~33 fps (dulu tiap frame layar, merekomposisi UI di 90-120 Hz dan ikut memanaskan HP).
+- Tes: `ThermalPolicyTest`.
+
+## Prefetch mask memakai interval frame yang benar
+- `comp.frameDt` (jarak waktu ke frame BERIKUTNYA untuk prefetch mask beranimasi) dulu = interval vsync; dengan batas frame, frame berikutnya baru digambar 1/fps kemudian, jadi prefetch meleset di layar 120 Hz. Kini `paceNs` (interval frame yang sebenarnya digambar).
+
+## Rincian waktu per frame di Diag
+- Baris baru `frame:` di Diag saat play: `eval` (persiapan sumber + renderFrame), `gl` (penyerahan perintah GL), `swap` (menunggu antrean tampil), masing-masing rata-rata / maks dalam ms, jumlah layer, skala resolusi, interval frame, dan level thermal yang dipertahankan. Cara baca: `gl` tinggi = CPU / driver kewalahan (efek, mask, banyak layer); `swap` tinggi dengan `gl` rendah = GPU / layar yang tertinggal; `eval` tinggi = evaluasi keyframe / sumber. Kirim baris ini bersama `fps` / `drops` saat lag untuk menentukan bottleneck sebenarnya.
 
 ## Sumber decoder tetap hangat saat pause
 - Sumber idle dibuang setelah 45 dtk saat pause (sebelumnya 5 dtk): tiap play baru tidak lagi spin-up decoder dari nol (log `sumber HW/proxy dibuat` berulang tiap play). Saat play tetap 5 dtk.
@@ -1479,3 +1512,27 @@ Belum dikompilasi (tidak ada toolchain di sini): kirim log `e:` bila ada. File: 
 - Melar: tetangga bergeser wajar di baris yang digulir, tidak ada yang nyangkut melar setelah item hilang (mis. ketuk lalu pindah halaman).
 - Bar Kembali / Selesai saat menutup dari sheet anak, dan saat Add effect -> Selesai (slide balik ke daftar).
 - Tinggi header: seekbar handle tidak terpotong di atas.
+
+---
+
+# Shape kaya di GPU (`GlVecRich.kt`, `GlVecPaint.kt`)
+
+Melengkapi `GlVec` (shape polos). Saklar: `USE_GPU_VEC_RICH` (GlCompositor.kt). Belum dikompilasi.
+
+- Mencakup `ShapeExt`: sampai 4 fill dan 4 stroke; isi solid, gradien linear, gradien radial (sampai 8 titik warna, alpha per titik, opacity); stroke dengan lebar, cap butt / bulat / persegi, join miter (dengan batas miter) / bevel / bulat, putus-putus (dash, gap, offset); jalur titik vektor TERBUKA maupun tertutup (Bezier diratakan, galat 0,1 piksel). Warna diinterpolasi tanpa premultiply seperti Skia; fill memakai winding nonzero seperti `Path` Skia.
+- Geometri gradien diturunkan dengan rumus yang sama dengan `fillShader` (`fillToGPaint`, diuji murni di `GlVecPaintTest`), termasuk kotak batas path, skala `ss/100`, dan skala raster.
+- Self-test saat init per kelompok fitur (dasar+miter+bevel, gradien, jalur terbuka+cap, dash) terhadap Skia; kelompok yang gagal tidak dipakai dan shape yang membutuhkannya tetap lewat Skia. Log: `self-test shape kaya [...]` dan `shape kaya GPU: aktif fitur=N`.
+- Gerbang biaya: piksel x segmen x (1 + stroke / fill) <= 40 juta, selain itu Skia (shader satu-pass O(piksel x segmen) kalah dari rasterizer scanline Skia untuk shape raksasa dengan ratusan segmen). Anisotropik (`asp != 1`), lebih dari 4 cat, lebih dari 8 titik warna: Skia.
+
+---
+
+# Shape besar di GPU, kualitas raster saat playback, "Tidy keys"
+
+Belum dikompilasi. Saklar tetap: `USE_GPU_VEC_RICH`.
+
+- **Pita baris** (`GlVecRich`): raster dibagi pita 16+ baris; tiap pita hanya menelusuri segmen yang berada dalam jangkauan barisnya (daftar indeks dibangun di CPU, satu draw call ber-scissor per pita). Biaya ~ piksel x segmen per pita, bukan piksel x seluruh segmen: shape besar dengan ratusan segmen kini layak di GPU. Gerbang biaya dihitung persis dari pita (`render(maxCost)`), sebelum menyentuh state GL; self-test memakai pita (64 baris = 4 pita).
+- **Pemulihan state**: prepass mask dan shape selalu memulihkan framebuffer / blend, juga bila satu pembangunan gagal di tengah.
+- **Kualitas raster saat playback**: teks / shape yang isinya berubah tiap frame (ukuran, gaya, teks beranimasi; >= 3 frame berturut-turut) dibangun separuh resolusi (seperempat piksel, CPU maupun GPU) selama PLAYBACK; berhenti playback, scrub, atau export: penuh lagi (satu kali bangun ulang).
+- **"Tidy keys"** (dock klip, hanya muncul bila ada properti dengan >= 24 key): key lama yang rapat berkurva bawaan dicuplik dari kurva aslinya di grid frame, dipangkas (RDP 0,2%), jadi key linear; satu langkah undo. Tes: `TidyKeysTest`.
+
+- **Anggaran memori raster**: teks / shape dibatasi per BYTE (<= 256 MB heap: 96 MB, <= 512 MB: 160 MB, selain itu 256 MB), bukan hanya 24 buah (24 raster 2048x2048 = 400 MB tekstur). Yang paling lama tak dipakai dibuang lebih dulu, yang dipakai frame ini tidak pernah; dicek tiap prune dan tiap 30 frame (raster yang dibangun saat playback tidak lewat prune).

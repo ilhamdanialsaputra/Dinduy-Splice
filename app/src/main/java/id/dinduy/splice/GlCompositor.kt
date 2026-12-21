@@ -36,10 +36,13 @@ internal interface CompEnv {
 
 internal class PvRaster {
     var tex = 0; var tw = 0; var th = 0
+    var aw = 0; var ah = 0   // ukuran penyimpanan tekstur yang sudah dialokasikan (jalur Skia maupun GPU)
     var l = 0f; var t = 0f; var r = 0f; var b = 0f
     var bw = 0f; var bh = 0f
     var bmp: Bitmap? = null
     val sig = DoubleArray(10); var sigA: String? = null; var sigB: String? = null
+    /** kualitas turun selama playback bila isi berubah tiap frame: 0 penuh, 1 separuh resolusi */
+    var lod = 0; var chg = 0; var chgFrame = -10L; var planFrame = -1L
     var used = 0L; var valid = false
 }
 
@@ -53,6 +56,10 @@ const val USE_INLINE_FX = true
 
 /** Saklar fitur: false = mask dihitung di CPU (SdfPool) seperti sebelumnya */
 const val USE_GPU_MASK = true
+/** Shape polos (fill + garis solid) diraster di GPU (GlVec); dijaga self-test, jatuh ke Skia bila gagal. */
+const val USE_GPU_VEC = true
+/** Saklar fitur: false = shape bergaya kaya (gradien / stroke bercap / titik vektor) selalu lewat Skia di CPU seperti sebelumnya */
+const val USE_GPU_VEC_RICH = true
 
 /** Saklar fitur: false = efek / blend / komposit mengolah seluruh kanvas seperti dulu (untuk mencari penyebab bila ada layer yang terpotong) */
 const val USE_LAYER_BOUNDS = true
@@ -153,6 +160,10 @@ internal class GlCompositor(private val env: CompEnv) {
     private var blender: GlBlend? = null
     /** SDF pen / cakupan mask di GPU (null = tidak tersedia / gagal self-test -> jalur CPU SdfPool) */
     private var gpuMask: GlMask? = null
+    private var gpuVec: GlVec? = null
+    /** shape KAYA (gradien, stroke bercap / berjoin / putus-putus, titik vektor) di GPU; null = tidak tersedia, semuanya lewat Skia */
+    private var gpuRich: GlVecRich? = null
+    private val rPath = android.graphics.Path(); private val rBlk = RectF(); private val rDraw = RichDraw()
 
     // ---- efek warna inline ----
     private class InlineOps { val m = IntArray(4); val v = FloatArray(20); val a = FloatArray(4); var n = 0; var curve: List<Float>? = null; var lut: String? = null }
@@ -303,6 +314,8 @@ internal class GlCompositor(private val env: CompEnv) {
         effects = runCatching { GlEffects(quad) }.onFailure { Diag.warn("shader efek gagal", it) }.getOrNull()
         blender = runCatching { GlBlend(quad) }.onFailure { Diag.warn("shader blend gagal", it) }.getOrNull()
         gpuMask = if (USE_GPU_MASK) runCatching { GlMask(quad).also { it.init() } }.getOrNull()?.takeIf { it.ok } else null
+        gpuVec = if (USE_GPU_VEC) runCatching { GlVec(quad).also { it.init() } }.getOrNull()?.takeIf { it.ok } else null
+        gpuRich = if (USE_GPU_VEC_RICH) runCatching { GlVecRich(quad).also { it.init() } }.getOrNull()?.takeIf { it.feat != 0 } else null
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)   // self-test mask mengubah state
         curProg = null; ready = true
     }
@@ -314,11 +327,13 @@ internal class GlCompositor(private val env: CompEnv) {
         runCatching { effects?.release() }; effects = null
         runCatching { blender?.release() }; blender = null
         runCatching { gpuMask?.release() }; gpuMask = null
+        runCatching { gpuVec?.release() }; gpuVec = null
+        runCatching { gpuRich?.release() }; gpuRich = null
         runCatching { pOes.delete(); p2d.delete(); quad.delete(); mesh.delete() }
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; blender = null; gpuMask = null; curFbo = 0; curProg = null }
+    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; blender = null; gpuMask = null; gpuVec = null; gpuRich = null; curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -331,6 +346,7 @@ internal class GlCompositor(private val env: CompEnv) {
         curProg = null
         run { val b = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, b, 0); curFbo = b[0] }
         gpuMask?.let { prepareMasks(it, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat()) }
+        if (gpuVec != null || gpuRich != null) prepareShapes(gpuVec, gpuRich, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
         GLES20.glViewport(0, 0, vw, vh)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -355,6 +371,7 @@ internal class GlCompositor(private val env: CompEnv) {
             bbDepth = 0; bbReset(); fxVisKnown = false; for (i in 0 until 4) fxVis[i] = sc[i]
             val ordered = if (layers.size > 1) layers.sortedWith(zCmp) else layers
             drawSeq(ordered, 0, W, H, st)
+            if (frameNo % 30L == 0L) trimRasterBytes()   // raster yang dibangun saat playback tidak lewat prune(): batasi memori berkala
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         }
     }
@@ -373,7 +390,7 @@ internal class GlCompositor(private val env: CompEnv) {
             val key = maskKeyOf(fx, bw / max(bh, 1f), bw, bh) ?: continue
             var e = pens[l.c.id]; if (e == null) { e = PvPen(); pens[l.c.id] = e }
             if (e.tex != 0 && e.key == key) continue
-            if (gm.render(e, key)) did = true
+            gm.render(e, key); did = true        // gagal pun bisa sudah mengganti framebuffer / state: selalu dipulihkan
         }
         if (did) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, curFbo)
@@ -824,26 +841,27 @@ internal class GlCompositor(private val env: CompEnv) {
         issue(p2d, false, r.tex, GL_FLIP, r.l, r.t, r.r, r.b, 1f, 1f, 1f, alpha, 0f, 0f, l, r.bw, r.bh)
     }
 
-    private fun rasterFor(l: Layer, W: Float, H: Float, st: GlStage): PvRaster? {
+    // hasil rasterPlan (dipakai bersama jalur Skia di rasterFor dan jalur GPU di prepareShapes, supaya keputusan "perlu raster ulang?" identik)
+    private var planIdx = 0; private var planA: String? = null; private var planB: String? = null
+
+    /** Hitung kunci raster layer ke sigTmp / planIdx / planA / planB. false = layer tak punya konten raster. */
+    private fun rasterPlan(l: Layer, W: Float, H: Float, st: GlStage, ent: PvRaster): Boolean {
         val c = l.c
-        var ent = rasters[c.id]
-        if (ent == null) { ent = PvRaster(); rasters[c.id] = ent }
-        ent.used = frameNo
         val sg = sigTmp; java.util.Arrays.fill(sg, 0.0)
         var a: String? = null; var b: String? = null; var idx = 0
         when (c.type) {
             "text" -> {
-                val tx = c.tx ?: return null
+                val tx = c.tx ?: return false
                 idx = rsIdx(linMag(l.drawLin()) * st.k)
                 sg[0] = 1.0; sg[1] = l.ts; sg[2] = l.tw; sg[3] = tx.color.toDouble(); sg[4] = if (tx.bg) 1.0 else 0.0; a = tx.text; b = tx.font
             }
             "shape" -> {
-                val sh = c.sh ?: return null
+                val sh = c.sh ?: return false
                 idx = rsIdx(linMag(l.drawLin()) * st.k)
                 sg[0] = 2.0; sg[1] = l.ss; sg[2] = l.sw; sg[3] = sh.asp; sg[4] = sh.fill.toDouble(); sg[5] = sh.stroke?.toDouble() ?: -1e12; a = sh.shape
             }
             else -> {
-                val m = c.m ?: return null
+                val m = c.m ?: return false
                 sg[0] = 3.0; sg[1] = if (m.kind == "sample") c.inn + l.tl * c.speed else 0.0; sg[2] = m.hue.toDouble()
                 sg[3] = if (env.isMissing(l)) 1.0 else 0.0; sg[4] = if (m.kind == "audio") 1.0 else 0.0; sg[5] = W.toDouble(); sg[6] = H.toDouble(); a = m.kind
             }
@@ -854,16 +872,162 @@ internal class GlCompositor(private val env: CompEnv) {
             val prev = ent.sig[7].toInt()
             if (kotlin.math.abs(idx - prev) < 5) idx = prev
         }
-        sg[7] = idx.toDouble()
         sg[8] = (l.sty?.sig ?: 0L).toDouble()   // gaya kaya (fill / stroke / shadow / animasi / titik): berubah -> raster ulang
-        if (!ent.valid || !java.util.Arrays.equals(sg, ent.sig) || ent.sigA != a || ent.sigB != b) {
-            buildRaster(ent, l, W, H, idx)
-            System.arraycopy(sg, 0, ent.sig, 0, 10); ent.sigA = a; ent.sigB = b
+        // Isi yang berubah tiap frame (ukuran / gaya / teks beranimasi) membangun ulang bitmap sampai 2048x2048 + unggah tiap frame. Selama PLAYBACK, setelah beberapa frame
+        // berturut-turut berubah, resolusinya diturunkan separuh (seperempat piksel); berhenti playback -> kembali penuh (satu kali bangun ulang). Scrub / export tidak terpengaruh.
+        if (c.type == "shape" || c.type == "text") {
+            if (ent.planFrame != frameNo) {
+                ent.planFrame = frameNo
+                var ch = !ent.valid || ent.sigA != a || ent.sigB != b
+                if (!ch) for (k in 0 until 7) if (sg[k] != ent.sig[k]) { ch = true; break }
+                if (!ch && sg[8] != ent.sig[8]) ch = true
+                if (ch) { ent.chg = if (frameNo - ent.chgFrame <= 2) ent.chg + 1 else 1; ent.chgFrame = frameNo }
+                else if (frameNo - ent.chgFrame > 6) ent.chg = 0
+                if (!Perf.playing || Perf.exporting) ent.lod = 0 else if (ent.lod == 0 && ent.chg >= 3) ent.lod = 1 else if (ent.lod == 1 && ent.chg == 0) ent.lod = 0
+            }
+            if (ent.lod == 1) idx = max(idx - 4, -9)
         }
+        sg[7] = idx.toDouble()
+        planIdx = idx; planA = a; planB = b
+        return true
+    }
+    private fun planStale(ent: PvRaster) = !ent.valid || !java.util.Arrays.equals(sigTmp, ent.sig) || ent.sigA != planA || ent.sigB != planB
+    private fun planCommit(ent: PvRaster) { System.arraycopy(sigTmp, 0, ent.sig, 0, 10); ent.sigA = planA; ent.sigB = planB }
+
+    private fun rasterFor(l: Layer, W: Float, H: Float, st: GlStage): PvRaster? {
+        val c = l.c
+        var ent = rasters[c.id]
+        if (ent == null) { ent = PvRaster(); rasters[c.id] = ent }
+        ent.used = frameNo
+        if (!rasterPlan(l, W, H, st, ent)) return null
+        if (planStale(ent)) { buildRaster(ent, l, W, H, planIdx); planCommit(ent) }
         return if (ent.valid) ent else null
     }
 
-    private fun buildRaster(e: PvRaster, l: Layer, W: Float, H: Float, idx: Int) {
+    /** Shape yang terbukti cocok dengan jalur GPU: preset polos, fill + garis solid, tanpa gaya kaya, rasio 1 (garis anisotropik hanya benar di Skia). */
+    private fun shapeGpuEligible(l: Layer): Boolean {
+        val sh = l.c.sh ?: return false
+        return l.c.type == "shape" && l.sty?.shape == null && sh.asp == 1.0 && sh.shape != "path" && SHAPES[sh.shape] != null
+    }
+
+    /**
+     * Raster shape polos di GPU SEBELUM adegan digambar (seperti prepareMasks: pergantian framebuffer di tengah adegan memecah render pass GPU tile-based).
+     * Yang berhasil ditandai valid dengan kunci yang sama seperti jalur Skia, jadi rasterFor tidak membangun ulang; yang gagal / tak berlaku dibiarkan ke Skia.
+     */
+    private fun prepareShapes(gv: GlVec?, gr: GlVecRich?, layers: List<Layer>, W: Float, H: Float, st: GlStage) {
+        var did = false
+        for (l in layers) {
+            if (l.o < 1e-4) continue
+            val plain = gv != null && shapeGpuEligible(l)
+            val rich = !plain && gr != null && shapeRichEligible(l, gr)
+            if (!plain && !rich) continue
+            var ent = rasters[l.c.id]
+            if (ent == null) { ent = PvRaster(); rasters[l.c.id] = ent }
+            ent.used = frameNo
+            if (!rasterPlan(l, W, H, st, ent) || !planStale(ent)) continue
+            val ok = if (plain) buildShapeGpu(gv!!, ent, l, W, H, planIdx) else buildShapeRichGpu(gr!!, ent, l, W, H, planIdx)
+            did = true            // gagal pun bisa sudah mengganti framebuffer / state: selalu dipulihkan
+            if (ok) planCommit(ent)
+        }
+        if (did) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, curFbo)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glEnable(GLES20.GL_BLEND); curProg = null
+        }
+    }
+
+    /** Shape bergaya kaya (ShapeExt: banyak fill / stroke, gradien, cap / join / dash, titik vektor) yang fiturnya lolos self-test dan masih dalam batas jumlah cat. */
+    private fun shapeRichEligible(l: Layer, gr: GlVecRich): Boolean {
+        val sh = l.c.sh ?: return false
+        val ss = l.sty?.shape ?: return false
+        if (l.c.type != "shape" || sh.asp != 1.0) return false     // garis anisotropik hanya benar di Skia
+        if (ss.nodes == null && (sh.shape == "path" || SHAPES[sh.shape] == null)) return false
+        val need = richNeedBits(ss)
+        return need >= 0 && (gr.feat and need) == need
+    }
+
+    private fun buildShapeRichGpu(gr: GlVecRich, e: PvRaster, l: Layer, W: Float, H: Float, idx: Int): Boolean {
+        val sh = l.c.sh ?: return false
+        val ss = l.sty?.shape ?: return false
+        val nodes = ss.nodes
+        val path: android.graphics.Path
+        if (nodes != null) { if (nodes.size < 2) return false; penPath(nodes, ss.closed, 100.0, rPath); path = rPath }
+        else path = painter.shapePath(sh.shape)
+        rasterGeom(e, l, W, H, idx)
+        val tw = e.tw; val th = e.th; val rs = geoRs
+        val sx = l.ss / 100.0
+        if (tw < 2 || th < 2 || sx <= 0.0) return false
+        val k = (sx * rs).toFloat()                        // piksel per satuan path
+        path.computeBounds(rBlk, true)
+        var ct: GlVecRich.Contour? = null; var err = 0.1f / k
+        for (attempt in 0 until 3) { ct = GlVecRich.approxContour(path, err); if (ct != null) break; err *= 4f }
+        val c = ct ?: return false
+        if (!c.closed && (gr.feat and RF_OPEN) == 0) return false
+        val m = c.pts.size / 2
+        val nF = ss.fills.size; val nS = ss.strokes.size
+        val d = rDraw
+        if (d.pts.size < c.pts.size) d.pts = FloatArray(c.pts.size)
+        val ox = geoLeft; val oy = geoTop
+        for (i in 0 until m) { d.pts[i * 2] = ((c.pts[i * 2] * sx - ox) * rs).toFloat(); d.pts[i * 2 + 1] = ((c.pts[i * 2 + 1] * sx - oy) * rs).toFloat() }
+        d.m = m; d.closed = c.closed
+        d.nf = nF; d.ns = nS
+        for (i in 0 until nF) if (!fillToGPaint(ss.fills[i], rBlk.left, rBlk.top, rBlk.right, rBlk.bottom, sx, ox, oy, rs, d.fills[i])) return false
+        for (i in 0 until nS) {
+            val s = ss.strokes[i]; val g = d.strokes[i]
+            if (!fillToGPaint(s.fill, rBlk.left, rBlk.top, rBlk.right, rBlk.bottom, sx, ox, oy, rs, g.paint)) return false
+            g.half = s.w * k / 2f; g.cap = s.cap; g.join = s.join; g.miter = s.miter
+            g.dash = s.dash * k; g.gap = s.gap * k; g.doff = s.doff * k; g.op = s.op
+        }
+        if (e.tex == 0) e.tex = newTex2d()
+        val respec = e.aw != tw || e.ah != th
+        // gerbang biaya persis dari pita baris (piksel x segmen per pita); terlalu mahal -> Skia, sebelum menyentuh state GL
+        if (!gr.render(e.tex, tw, th, respec, d, 40_000_000L)) { e.aw = 0; e.ah = 0; return false }
+        e.aw = tw; e.ah = th
+        e.bmp?.recycle(); e.bmp = null
+        e.valid = true
+        return true
+    }
+
+    private fun premulOf(c: Int, out: FloatArray) {
+        val a = ((c ushr 24) and 0xFF) / 255f
+        out[0] = ((c shr 16) and 0xFF) / 255f * a; out[1] = ((c shr 8) and 0xFF) / 255f * a; out[2] = (c and 0xFF) / 255f * a; out[3] = a
+    }
+    private val vFill = FloatArray(4); private val vStroke = FloatArray(4)
+
+    private fun buildShapeGpu(gv: GlVec, e: PvRaster, l: Layer, W: Float, H: Float, idx: Int): Boolean {
+        val sh = l.c.sh ?: return false
+        val def = SHAPES[sh.shape] ?: return false
+        rasterGeom(e, l, W, H, idx)
+        val tw = e.tw; val th = e.th; val rs = geoRs
+        val sx = l.ss / 100.0
+        if (tw < 2 || th < 2 || sx <= 0.0) return false
+        val k = (sx * rs).toFloat()                        // piksel per satuan path
+        var raw: FloatArray? = null; var err = 0.08f / k   // galat pendekatan kurva <= 0,08 piksel
+        for (attempt in 0 until 3) { raw = GlVec.approx(painter.shapePath(sh.shape), err); if (raw != null) break; err *= 4f }
+        val src = raw ?: return false
+        val m = src.size / 2
+        if (tw.toLong() * th * m > 40_000_000L) return false   // terlalu mahal per frame di GPU: biarkan Skia
+        val px = FloatArray(src.size)
+        val ox = geoLeft; val oy = geoTop
+        for (i in 0 until m) { px[i * 2] = ((src[i * 2] * sx - ox) * rs).toFloat(); px[i * 2 + 1] = ((src[i * 2 + 1] * sx - oy) * rs).toFloat() }
+        premulOf(sh.fill, vFill)
+        val sc = sh.stroke
+        if (sc != null) premulOf(sc, vStroke) else java.util.Arrays.fill(vStroke, 0f)
+        val w = if (def.starStroke) 6f else l.sw.toFloat()
+        val half = if (sc != null && w > 0f) (w * sx * rs / 2).toFloat() else 0f
+        if (e.tex == 0) e.tex = newTex2d()
+        val respec = e.aw != tw || e.ah != th
+        if (!gv.render(e.tex, tw, th, respec, px, vFill, vStroke, half)) { e.aw = 0; e.ah = 0; return false }
+        e.aw = tw; e.ah = th
+        e.bmp?.recycle(); e.bmp = null
+        e.valid = true
+        return true
+    }
+
+    private var geoRs = 1.0; private var geoLeft = 0f; private var geoTop = 0f
+
+    /** Kotak & ukuran raster layer (sama untuk jalur Skia dan GPU): mengisi e.l/t/r/b/tw/th/bw/bh dan geoRs / geoLeft / geoTop. */
+    private fun rasterGeom(e: PvRaster, l: Layer, W: Float, H: Float, idx: Int) {
         val c = l.c
         var rs = 2.0.pow(idx / 4.0)
         var left = 0f; var top = 0f; var right = 0f; var bottom = 0f
@@ -885,6 +1049,12 @@ internal class GlCompositor(private val env: CompEnv) {
         if (maxD * rs > 2048.0) rs = 2048.0 / maxD
         val tw = ceil(ew * rs).toInt().coerceIn(1, 2048); val th = ceil(eh * rs).toInt().coerceIn(1, 2048)
         e.l = left; e.t = top; e.r = left + (tw / rs).toFloat(); e.b = top + (th / rs).toFloat(); e.tw = tw; e.th = th
+        geoRs = rs; geoLeft = left; geoTop = top
+    }
+
+    private fun buildRaster(e: PvRaster, l: Layer, W: Float, H: Float, idx: Int) {
+        rasterGeom(e, l, W, H, idx)
+        val tw = e.tw; val th = e.th; val rs = geoRs; val left = geoLeft; val top = geoTop
         val old = e.bmp
         val bmp: Bitmap
         if (old == null || old.isRecycled || old.width != tw || old.height != th) { old?.recycle(); bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888); e.bmp = bmp }
@@ -895,6 +1065,7 @@ internal class GlCompositor(private val env: CompEnv) {
         if (e.tex == 0) e.tex = newTex2d()
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.tex)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        e.aw = tw; e.ah = th
         e.valid = true
     }
 
@@ -915,5 +1086,25 @@ internal class GlCompositor(private val env: CompEnv) {
             for ((k, v) in rasters) if (v.used < ou) { ou = v.used; oldest = k }
             val ok = oldest ?: break
             rasters.remove(ok)?.let { freeRaster(it) }
+        }
+        trimRasterBytes()
+    }
+
+    /**
+     * Anggaran MEMORI raster (teks / shape): 24 raster sampai 2048x2048 bisa 400 MB tekstur, terlalu besar untuk HP RAM kecil. Anggaran mengikuti batas heap
+     * (<= 256 MB: 96 MB, <= 512 MB: 160 MB, selain itu 256 MB); yang paling lama tak dipakai dibuang lebih dulu, yang dipakai frame ini tidak pernah.
+     */
+    private val rasterBudget: Long = Runtime.getRuntime().maxMemory().let { if (it <= (256L shl 20)) 96L shl 20 else if (it <= (512L shl 20)) 160L shl 20 else 256L shl 20 }
+
+    private fun trimRasterBytes() {
+        var bytes = 0L
+        for (v in rasters.values) if (v.tex != 0) bytes += v.aw.toLong() * v.ah * 4
+        while (bytes > rasterBudget) {
+            var oldest: String? = null; var ou = Long.MAX_VALUE
+            for ((k, v) in rasters) if (v.tex != 0 && v.used != frameNo && v.used < ou) { ou = v.used; oldest = k }
+            val ok = oldest ?: break
+            val r = rasters.remove(ok) ?: break
+            bytes -= r.aw.toLong() * r.ah * 4
+            freeRaster(r)
         }
     }}
