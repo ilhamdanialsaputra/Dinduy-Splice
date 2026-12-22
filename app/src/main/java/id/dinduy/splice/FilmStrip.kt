@@ -293,5 +293,6 @@ internal fun DrawScope.drawFilmStrip(owner: String, m: MediaRef, inn: Double, sp
         }
     }
     wants.sortBy { it.first }
-    FilmStrip.want(owner, wants.map { it.second })
+    // saat playback tidak ada yang didekode (pekerja menunggu): jangan membangun daftar + membangunkan pekerja tiap frame (alokasi + kerja UI percuma); sesudah jeda digambar ulang dan diminta lagi
+    if (!Perf.playing) FilmStrip.want(owner, wants.map { it.second })
 }

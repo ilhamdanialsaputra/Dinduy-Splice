@@ -534,7 +534,8 @@ class EditorState(val app: AppState, first: Project) {
                     pause(); seekTo(end); break
                 }
                 // HP panas: playhead / timeline diperbarui paling sering ~33 fps (tiap pembaruan merekomposisi UI di layar 90-120 Hz, ikut memanaskan HP). Jam & audio tetap utuh.
-                if (Perf.thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE && fns - lastUiNs < 30_000_000L) continue
+                val uiMin = max(Perf.uiMinNs, if (Perf.thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE) 30_000_000L else 0L)
+                if (uiMin > 0L && fns - lastUiNs < uiMin) continue
                 lastUiNs = fns
                 seekTo(nt)
                 if (glFailed) app.preview.warm(project, nt + .1)

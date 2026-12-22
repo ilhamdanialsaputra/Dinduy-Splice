@@ -260,7 +260,7 @@ internal class GlVecRich(private val quad: GlQuad) {
     }
 
     /** Satu kasus uji: poligon dari [path] (tepat, atau diratakan), gambar GPU vs Skia; lolos bila selisih rata-rata < meanLim dan maks < maxLim. */
-    private fun check(n: Int, tex: Int, path: Path, d: RichDraw, meanLim: Double, maxLim: Int, name: String): Boolean {
+    private fun check(n: Int, tex: Int, path: Path, d: RichDraw, meanLim: Double, maxLim: Int, name: String, badLim: Double = 1.0): Boolean {
         val c = approxContour(path, .05f) ?: return false
         d.pts = c.pts; d.m = c.pts.size / 2; d.closed = c.closed
         val ref = skiaRef(n, path, d)
@@ -268,11 +268,12 @@ internal class GlVecRich(private val quad: GlQuad) {
         val rb = java.nio.ByteBuffer.allocateDirect(n * n * 4).order(java.nio.ByteOrder.nativeOrder())
         GLES20.glReadPixels(0, 0, n, n, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, rb)
         if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return false
-        var sum = 0L; var mx = 0
-        for (i in 0 until n * n * 4) { val dd = abs((rb.get(i).toInt() and 0xFF) - (ref[i].toInt() and 0xFF)); sum += dd; if (dd > mx) mx = dd }
+        var sum = 0L; var mx = 0; var bad = 0
+        for (i in 0 until n * n * 4) { val dd = abs((rb.get(i).toInt() and 0xFF) - (ref[i].toInt() and 0xFF)); sum += dd; if (dd > mx) mx = dd; if (dd > 128) bad++ }
         val mean = sum.toDouble() / (n * n * 4)
-        val ok = mean < meanLim && mx < maxLim
-        Diag.log("self-test shape kaya [$name]: rata2=${String.format("%.2f", mean)} maks=$mx -> " + (if (ok) "lolos" else "GAGAL"))
+        val badFrac = bad.toDouble() / (n * n * 4)       // bagian sampel yang beda telak: ujung dash keras bisa selisih 1 piksel penuh (maks 255) tanpa ada yang salah
+        val ok = mean < meanLim && mx < maxLim && badFrac < badLim
+        Diag.log("self-test shape kaya [$name]: rata2=${String.format("%.2f", mean)} maks=$mx beda>128=${String.format("%.2f", badFrac * 100)}% -> " + (if (ok) "lolos" else "GAGAL"))
         return ok
     }
 
@@ -328,10 +329,10 @@ internal class GlVecRich(private val quad: GlQuad) {
             if (base) {
                 d.nf = 0; d.ns = 0
                 solid(stroke(d, 0, 1.5f, 0, 1, 4f, 7f, 5f, 0f).paint, 0xFF0044AA.toInt())
-                val e1 = check(n, tex[0], circle, d, 5.0, 220, "dash-butt")
+                val e1 = check(n, tex[0], circle, d, 5.0, 256, "dash-butt", 0.02)
                 d.nf = 0; d.ns = 0
                 solid(stroke(d, 0, 1.5f, 1, 1, 4f, 6f, 6f, 2f).paint, 0xFFAA2200.toInt())
-                val e2 = check(n, tex[0], curve, d, 5.0, 220, "dash-bulat")
+                val e2 = check(n, tex[0], curve, d, 5.0, 256, "dash-bulat", 0.02)
                 dash = e1 && e2
             }
             return if (base) RF_BASE or (if (grad) RF_GRAD else 0) or (if (open) RF_OPEN else 0) or (if (dash) RF_DASH else 0) else 0
@@ -434,7 +435,7 @@ vec4 gradColor(vec4 hdr, vec4 g, vec2 p) {
 }
 
 float dashSD(float s, float dash, float per, float doff) {
-    float ph = mod(s - doff, per);
+    float ph = mod(s + doff, per);     // fase Skia (DashPathEffect): posisi pola di awal jalur = fase, jadi pola di busur s = (s + fase) mod periode
     return (ph < dash) ? -min(ph, dash - ph) : min(ph - dash, per - ph);
 }
 

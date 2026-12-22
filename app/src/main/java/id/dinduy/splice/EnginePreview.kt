@@ -815,10 +815,15 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         // Batas frame: layar 120 Hz + proyek 60 / 30 fps tidak perlu digambar tiap vsync. Dulu GPU bekerja 2-4x lebih banyak dari yang terlihat
         // (diag: fps=69 drop=50 = 119 vsync/dtk di layar 120 Hz) dan ritme frame tidak rata. Sekarang digambar sekali per frame proyek, pada
         // waktu frame itu (k / fps) = persis waktu yang dipakai export. Hanya bila layar jelas lebih cepat dari fps proyek; selain itu tiap vsync digambar.
-        val pfps = thermalFps(proj?.fps ?: 0, if (running) thermalLevel(SystemClock.uptimeMillis()) else 0)
+        val thl = if (running) thermalLevel(SystemClock.uptimeMillis()) else 0
+        val pfps = thermalFps(proj?.fps ?: 0, thl)
         val capOn = running && pfps in 1..239 && vsync < 1_000_000_000L / pfps * 5 / 6
         val pace = if (capOn) 1_000_000_000L / pfps else vsync
         paceNs = pace
+        // Interval pembaruan UI (playhead / timeline / inspektur) selama playback: tidak pernah lebih cepat dari frame preview yang benar-benar digambar saat HP panas,
+        // dan <= 30 fps saat preview sedang berat (resolusi adaptif turun). Tiap pembaruan merekomposisi dan menggambar ulang timeline di rendering UI yang berbagi GPU / CPU
+        // dengan preview; diag: preview layar penuh (tanpa timeline) lancar, dengan timeline patah.
+        Perf.uiMinNs = if (!running) 0L else if (thl >= 2) max(33_333_333L, pace) else if (!resOff && resScale < .99f) 33_333_333L else 0L
         var d = -1L
         if (running && lastVs != 0L) {
             d = ns - lastVs
@@ -862,7 +867,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         if (stN > 0) {
             fun ms(v: Long) = String.format("%.1f", v / 1e6)
             Diag.frameLine = "n=$stN eval=${ms(stEval / stN)}/${ms(stMaxEval)} gl=${ms(stGl / stN)}/${ms(stMaxGl)} swap=${ms(stSwap / stN)}/${ms(stMaxSwap)} ms (rata2/maks) layers=$stLayers " +
-                "scale=${String.format("%.2f", if (resOff) 1f else min(resScale, thermalResCap(thHold)))} pace=${String.format("%.1f", paceNs / 1e6)}ms thermalHold=$thHold"
+                "scale=${String.format("%.2f", if (resOff) 1f else min(resScale, thermalResCap(thHold)))} pace=${String.format("%.1f", paceNs / 1e6)}ms thermalHold=$thHold ${comp.pathStats()}"
         }
         stN = 0; stEval = 0L; stGl = 0L; stSwap = 0L; stMaxEval = 0L; stMaxGl = 0L; stMaxSwap = 0L
         Diag.stats.value = Diag.Stats(statFrames, statDrops, hw, CodecBudget.limit(CodecBudget.Kind.DEC, "avc"), names, Diag.audioUnderruns, drift,

@@ -163,6 +163,13 @@ internal class GlCompositor(private val env: CompEnv) {
     private var gpuVec: GlVec? = null
     /** shape KAYA (gradien, stroke bercap / berjoin / putus-putus, titik vektor) di GPU; null = tidak tersedia, semuanya lewat Skia */
     private var gpuRich: GlVecRich? = null
+    // ---- statistik jalur render (dibaca + direset log diagnostik tiap detik): tahu shape / mask berat jatuh ke GPU atau CPU ----
+    private var cShapeGpu = 0; private var cRichGpu = 0; private var cSkia = 0; private var cRichFail = 0; private var cRichOut = 0; private var cMaskGpu = 0; private var cMaskCpu = 0
+    fun pathStats(): String {
+        val s = "raster gpu=$cShapeGpu kaya=$cRichGpu skia=$cSkia kayaGagal=$cRichFail kayaDiluar=$cRichOut mask gpu=$cMaskGpu cpu=$cMaskCpu"
+        cShapeGpu = 0; cRichGpu = 0; cSkia = 0; cRichFail = 0; cRichOut = 0; cMaskGpu = 0; cMaskCpu = 0
+        return s
+    }
     private val rPath = android.graphics.Path(); private val rBlk = RectF(); private val rDraw = RichDraw()
 
     // ---- efek warna inline ----
@@ -390,7 +397,7 @@ internal class GlCompositor(private val env: CompEnv) {
             val key = maskKeyOf(fx, bw / max(bh, 1f), bw, bh) ?: continue
             var e = pens[l.c.id]; if (e == null) { e = PvPen(); pens[l.c.id] = e }
             if (e.tex != 0 && e.key == key) continue
-            gm.render(e, key); did = true        // gagal pun bisa sudah mengganti framebuffer / state: selalu dipulihkan
+            if (gm.render(e, key)) cMaskGpu++; did = true        // gagal pun bisa sudah mengganti framebuffer / state: selalu dipulihkan
         }
         if (did) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, curFbo)
@@ -696,10 +703,12 @@ internal class GlCompositor(private val env: CompEnv) {
                 if (ready != null) uploadSdf(e, ready, key)
                 else if (Perf.playing && !Perf.exporting && e.tex != 0) {
                     // playback: hitung di latar belakang, pakai hasil terbaru yang sudah selesai (jangan menunggu di thread GL)
+                    cMaskCpu++
                     SdfPool.request(id, key)
                     val d = SdfPool.done(id)
                     if (d != null && d.first != e.key) uploadSdf(e, d.second, d.first)
                 } else {
+                    cMaskCpu++
                     val data = SdfPool.compute(key); SdfPool.put(key, data); uploadSdf(e, data, key)
                 }
             }
@@ -900,7 +909,7 @@ internal class GlCompositor(private val env: CompEnv) {
         if (ent == null) { ent = PvRaster(); rasters[c.id] = ent }
         ent.used = frameNo
         if (!rasterPlan(l, W, H, st, ent)) return null
-        if (planStale(ent)) { buildRaster(ent, l, W, H, planIdx); planCommit(ent) }
+        if (planStale(ent)) { buildRaster(ent, l, W, H, planIdx); planCommit(ent); cSkia++ }
         return if (ent.valid) ent else null
     }
 
@@ -927,7 +936,7 @@ internal class GlCompositor(private val env: CompEnv) {
             if (!rasterPlan(l, W, H, st, ent) || !planStale(ent)) continue
             val ok = if (plain) buildShapeGpu(gv!!, ent, l, W, H, planIdx) else buildShapeRichGpu(gr!!, ent, l, W, H, planIdx)
             did = true            // gagal pun bisa sudah mengganti framebuffer / state: selalu dipulihkan
-            if (ok) planCommit(ent)
+            if (ok) { planCommit(ent); if (plain) cShapeGpu++ else cRichGpu++ } else if (rich) cRichFail++
         }
         if (did) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, curFbo)
@@ -943,7 +952,9 @@ internal class GlCompositor(private val env: CompEnv) {
         if (l.c.type != "shape" || sh.asp != 1.0) return false     // garis anisotropik hanya benar di Skia
         if (ss.nodes == null && (sh.shape == "path" || SHAPES[sh.shape] == null)) return false
         val need = richNeedBits(ss)
-        return need >= 0 && (gr.feat and need) == need
+        val ok = need >= 0 && (gr.feat and need) == need
+        if (!ok) cRichOut++
+        return ok
     }
 
     private fun buildShapeRichGpu(gr: GlVecRich, e: PvRaster, l: Layer, W: Float, H: Float, idx: Int): Boolean {

@@ -271,6 +271,8 @@ object Perf {
     @Volatile var thermal = 0
     @Volatile var playing = false
     @Volatile var exporting = false
+    /** jarak minimal (ns) antar pembaruan UI saat playback; 0 = tiap frame. Diisi PreviewEngine. */
+    @Volatile var uiMinNs = 0L
     private var inited = false
     private var appCtx: Context? = null
 

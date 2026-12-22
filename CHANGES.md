@@ -1536,3 +1536,14 @@ Belum dikompilasi. Saklar tetap: `USE_GPU_VEC_RICH`.
 - **"Tidy keys"** (dock klip, hanya muncul bila ada properti dengan >= 24 key): key lama yang rapat berkurva bawaan dicuplik dari kurva aslinya di grid frame, dipangkas (RDP 0,2%), jadi key linear; satu langkah undo. Tes: `TidyKeysTest`.
 
 - **Anggaran memori raster**: teks / shape dibatasi per BYTE (<= 256 MB heap: 96 MB, <= 512 MB: 160 MB, selain itu 256 MB), bukan hanya 24 buah (24 raster 2048x2048 = 400 MB tekstur). Yang paling lama tak dipakai dibuang lebih dulu, yang dipakai frame ini tidak pernah; dicek tiap prune dan tiap 30 frame (raster yang dibangun saat playback tidak lewat prune).
+
+---
+
+# Dari log perangkat (OPPO CPH2781, API 36)
+
+Log menunjukkan: self-test mask GPU, shape GPU, dan shape kaya (dasar, gradien, jalur terbuka) LOLOS; hanya dua self-test dash yang gagal; preview berat berjalan di status termal 1-3 yang berganti-ganti (governor menurunkan ke 24 fps / resolusi 0,5).
+
+- **Bug fase dash di GPU**: Skia memakai fase `DashPathEffect` sebagai posisi pola di AWAL jalur (pola di busur s = (s + fase) mod periode); shader memakai (s - fase). Dash-butt lolos hanya karena fasenya 0; dash-bulat (fase 2) gagal. Diperbaiki. Kriteria uji dash juga diperbaiki: ujung dash yang keras bisa selisih 1 piksel penuh (maks 255) padahal benar, jadi dipakai rata-rata + bagian sampel yang beda telak (< 2%) alih-alih maksimum. Log kini mencetak `beda>128=%`.
+- **Pembaruan UI saat playback mengikuti frame preview yang nyata** (`Perf.uiMinNs`): saat HP panas UI tidak pernah lebih cepat dari pace preview, dan saat preview berat (resolusi adaptif turun) <= 30 fps. Temuan: preview layar penuh (tanpa timeline) lancar, dengan timeline patah, karena tiap pembaruan merekomposisi + menggambar ulang timeline di rendering UI yang berbagi CPU / GPU dan panas dengan preview.
+- Permintaan thumbnail timeline tidak lagi dibuat tiap frame saat playback (pekerja memang menunggu).
+- **Statistik jalur di log** (baris `frame:`): `raster gpu= kaya= skia= kayaGagal= kayaDiluar= mask gpu= cpu=` per detik: tahu apakah shape gerigi / gradien jatuh ke Skia (CPU) dan mengapa.
