@@ -462,7 +462,8 @@ internal fun KfControls(ed: EditorState, id: String?, menu: MutableState<Boolean
     // tombol keyframe tampil hanya bila ada klip terpilih (saat Play pun tetap tampil)
     val kfOn by remember(ed, id) { derivedStateOf { id != null && ed.clipOf(id) != null } }
     val en by animateFloatAsState(if (kfOn) 1f else 0f, xSpring(m, .62f, 420f), label = "kfen")
-    val has = c != null && id != null && changedCurves(ed, id).isNotEmpty()
+    // derivedStateOf: changedCurves membaca playhead; tanpa ini seluruh komponen direkomposisi tiap frame saat play
+    val has by remember(ed, id) { derivedStateOf { id != null && changedCurves(ed, id).isNotEmpty() } }
     // daftar kurva tidak boleh menutup sendiri selama Play (playhead menyentuh ujung segmen sesaat): hanya saat berhenti
     LaunchedEffect(has, ed.playing) { if (!has && !ed.playing) menu.value = false }
     val cvs by animateFloatAsState(if (has) 1f else 0f, xSpring(m, .55f, 420f), label = "cvs")
@@ -590,8 +591,9 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
     }
     BackHandler(enabled = open.value && ed.panel == null) { open.value = false }
     val c = id?.let { ed.clipOf(it) }
+    val segs by remember(ed, id) { derivedStateOf { if (id == null) emptyList() else changedCurves(ed, id) } }
     val live: List<CRow> = if (c == null || id == null) emptyList() else {
-        val list = changedCurves(ed, id)
+        val list = segs
         val base = list.mapNotNull { (k, i) ->
             val ease = c.kf[k]?.getOrNull(i)?.ease ?: return@mapNotNull null
             val def = propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k)

@@ -1,5 +1,7 @@
 package id.dinduy.splice
 
+import kotlin.math.abs
+
 /* Bentuk pen = properti keyframe biasa ("pp<titik>_<0..5>") di c.kf, jadi otomatis ikut diamond timeline, geser, split, dan trim. */
 
 private fun PenNode.coord(j: Int) = when (j) { 0 -> x; 1 -> y; 2 -> ix; 3 -> iy; 4 -> ox; else -> oy }
@@ -28,36 +30,42 @@ fun penNow(c: Clip, tl: Double): List<PenNode> {
     }
 }
 
-/** Titik ditambah/dihapus saat beranimasi: geser nomor key supaya animasi titik lain tetap utuh. */
-private fun penRemap(c: Clip, old: List<PenNode>, new: List<PenNode>): Clip {
-    if (c.kf.keys.none(::isPenKey)) return c
-    val kf = c.kf.filterKeys { !isPenKey(it) }.toMutableMap()
+private fun penTimes(c: Clip): List<Double> = c.kf.filterKeys(::isPenKey).values.flatMap { l -> l.map { it.t } }.distinct().sorted()
+
+/** Bentuk pen di tiap key time (untuk menentukan titik yang disembunyikan). */
+fun penShapes(c: Clip): List<List<PenNode>> = penTimes(c).map { penNow(c, it) }
+
+/**
+ * Titik ditambah / dihapus saat beranimasi. Keyframe yang sedang diedit memakai [new]; keyframe lain dibelah di garisnya
+ * sendiri, jadi bentuknya TIDAK berubah.
+ */
+private fun penRestructure(c0: Clip, base: Clip, old: List<PenNode>, new: List<PenNode>, t: Double): Clip {
+    val rest = base.kf.filterKeys { !isPenKey(it) }
     val d = new.size - old.size
-    if (d != 1 && d != -1) return c.copy(kf = kf)
-    val n = minOf(old.size, new.size)
-    val at = (0 until n).firstOrNull { old[it].x != new[it].x || old[it].y != new[it].y } ?: n
-    for ((k, l) in c.kf) if (isPenKey(k)) {
-        val (i, j) = idx(k)
-        if (d < 0 && i == at) continue
-        kf["pp${if (i >= at) i + d else i}_$j"] = l
+    if (d != 1 && d != -1) return base.copy(kf = rest)
+    val at = (0 until minOf(old.size, new.size)).firstOrNull { old[it].x != new[it].x || old[it].y != new[it].y } ?: minOf(old.size, new.size)
+    val m = new.size
+    val u = if (d > 0 && m >= 3) penSplitParam(new[(at + m - 1) % m], new[at], new[(at + 1) % m]) ?: .5 else .5
+    val had = penTimes(c0)
+    val times = if (m >= 3 && had.none { abs(it - t) < KfTol.eps }) (had + r3(t)).sorted() else had
+    val kf = rest.toMutableMap()
+    val shapes = times.map { tk ->
+        val s = if (abs(tk - t) < KfTol.eps) new else penNow(c0, tk).let { p -> if (d < 0) p.filterIndexed { i, _ -> i != at } else penSplit(p, at - 1, u) }
+        if (s.size == m) s else new
     }
-    if (d > 0) for (j in 0..5) {
-        val next = "pp${at % old.size}_$j"
-        c.kf["pp${(at + old.size - 1) % old.size}_$j"]?.let { a ->
-            kf["pp${at}_$j"] = a.map { q -> q.copy(v = if (j < 2) (q.v + evalProp(c, next, q.t)) / 2 else new[at].coord(j)) }
-        }
-    }
-    return c.copy(kf = kf)
+    val eases = times.map { tk -> c0.kf["pp0_0"]?.firstOrNull { abs(it.t - tk) < KfTol.eps }?.ease ?: Ease() }
+    for (i in 0 until m) for (j in 0..5) kf["pp${i}_$j"] = times.indices.map { k -> Kf(times[k], shapes[k][i].coord(j), eases[k]) }
+    return base.copy(kf = kf)
 }
 
 /** Tulis bentuk baru. Bila klip sudah punya keyframe di timeline, perubahan direkam di playhead. */
 fun penApply(c0: Clip, nodes: List<PenNode>, tl: Double): Clip {
     val t = tl.coerceIn(0.0, c0.dur)
     val old = penNow(c0, t)
-    var c = if (nodes.size != old.size) penRemap(c0, old, nodes) else c0
-    val live = c.kf.keys.any(::isPenKey)
+    val live = c0.kf.keys.any(::isPenKey)
     val times = kfTimes(c0)
-    c = c.fxMap { it.copy(mk = it.mk.copy(kind = "pen", pen = nodes)) }
+    var c = c0.fxMap { it.copy(mk = it.mk.copy(kind = "pen", pen = nodes)) }
+    if (live && nodes.size != old.size) return penRestructure(c0, c, old, nodes, t)
     if (nodes.size < 3 || times.isEmpty() || (!live && old.size != nodes.size)) return c
     for (i in nodes.indices) for (j in 0..5) {
         val k = "pp${i}_$j"

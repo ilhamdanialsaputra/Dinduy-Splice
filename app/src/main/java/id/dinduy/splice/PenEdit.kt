@@ -29,6 +29,8 @@ internal interface PenHost {
     val closed: Boolean
     /** titik pada waktu playhead sekarang */
     fun nodes(): List<PenNode>
+    /** indeks titik yang tidak ditampilkan di keyframe ini (lihat PenShare.kt) */
+    fun hidden(): Set<Int> = emptySet()
     /** tulis nilai titik (jumlah titik sama dengan nodes()); host keyframe-aware memakai jalur setProps */
     fun set(nodes: List<PenNode>)
     /** sisipkan titik di segmen seg (parameter t) tanpa mengubah bentuk; indeks titik baru = seg + 1 */
@@ -49,7 +51,8 @@ private fun DrawScope.drawLockBadge(c: Offset, primary: Color) {
 }
 
 /** Gambar jalur + titik + gagang titik terpilih. [scr] memetakan koordinat titik (pecahan) ke layar. [locked]: titik lain diredupkan, titik terpilih diberi cincin + gembok. */
-internal fun DrawScope.drawPenOverlay(nodes: List<PenNode>, closed: Boolean, sel: Int, scr: (Double, Double) -> Offset, primary: Color, tertiary: Color, locked: Boolean = false) {
+internal fun DrawScope.drawPenOverlay(nodes: List<PenNode>, closed: Boolean, selRaw: Int, scr: (Double, Double) -> Offset, primary: Color, tertiary: Color, locked: Boolean = false, hidden: Set<Int> = emptySet()) {
+    val sel = if (selRaw in hidden) -1 else selRaw
     val dark = Color.Black.copy(alpha = .38f)
     if (nodes.size >= 2) {
         val path = Path(); val n = nodes.size; val last = if (closed && n >= 3) n else n - 1
@@ -75,7 +78,7 @@ internal fun DrawScope.drawPenOverlay(nodes: List<PenNode>, closed: Boolean, sel
     }
     val a = if (lk) .3f else 1f; val r = if (lk) 5.dp else 6.5.dp
     nodes.forEachIndexed { i, n ->
-        if (i == sel) return@forEachIndexed
+        if (i == sel || i in hidden) return@forEachIndexed
         val p = scr(n.x, n.y)
         drawCircle(Color.White.copy(alpha = a), r.toPx(), p); drawCircle((if (i == 0) tertiary else primary).copy(alpha = a), r.toPx(), p, style = Stroke(2.2.dp.toPx()))
     }
@@ -125,21 +128,22 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
     val tool = PointView.tool
     val orig = ed.project; val sel0 = ed.penSel
     val nodes = host.nodes()
+    val hid = host.hidden(); val selV = if (sel0 in hid) -1 else sel0
     val px0 = down.position.x; val py0 = down.position.y
     val slop = 8f * dn
-    val locked = tool == PtTool.Move && PointView.locked && sel0 in nodes.indices
+    val locked = tool == PtTool.Move && PointView.locked && selV in nodes.indices
 
     // ---- 1. hit-test (belum menulis apa pun) ----
     val xs = FloatArray(nodes.size); val ys = FloatArray(nodes.size)
-    nodes.forEachIndexed { i, n -> val o = scr(n.x, n.y); xs[i] = o.x; ys[i] = o.y }
+    nodes.forEachIndexed { i, n -> val o = scr(n.x, n.y); xs[i] = if (i in hid) 1e9f else o.x; ys[i] = if (i in hid) 1e9f else o.y }
     var hox = Float.NaN; var hoy = Float.NaN; var hix = Float.NaN; var hiy = Float.NaN
     // gagang hanya ada (dan hanya bisa dipegang) di alat Move
-    if (tool == PtTool.Move && sel0 in nodes.indices && penIsSmooth(nodes[sel0])) {
-        val n = nodes[sel0]
+    if (tool == PtTool.Move && selV in nodes.indices && penIsSmooth(nodes[selV])) {
+        val n = nodes[selV]
         val ho = scr(n.x + n.ox, n.y + n.oy); val hi = scr(n.x + n.ix, n.y + n.iy)
         hox = ho.x; hoy = ho.y; hix = hi.x; hiy = hi.y
     }
-    val hit = pickPoint(px0, py0, xs, ys, if (tool == PtTool.Move) sel0 else -1, hox, hoy, hix, hiy, 24f * dn, 18f * dn, locked)
+    val hit = pickPoint(px0, py0, xs, ys, if (tool == PtTool.Move) selV else -1, hox, hoy, hix, hiy, 24f * dn, 18f * dn, locked)
 
     // ---- 2. niat jari ----
     val r = awaitIntent(down, slop)

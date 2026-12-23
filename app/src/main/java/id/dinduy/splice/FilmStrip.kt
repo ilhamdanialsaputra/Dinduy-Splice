@@ -278,7 +278,7 @@ internal fun DrawScope.drawFilmStrip(owner: String, m: MediaRef, inn: Double, sp
     if (i1 <= i0 || i1 - i0 > 400) return
     val srcMax = max(0.0, m.srcDur - .05)
     val mid = (lo + hi) / 2f
-    val wants = ArrayList<Pair<Float, FilmStrip.Want>>()
+    val wants = if (Perf.playing) null else ArrayList<Pair<Float, FilmStrip.Want>>()
     val gap = (step * 8000.0).toLong().coerceAtLeast(500L)
     clipRect(lo, 0f, hi, th) {
         for (i in i0 until i1) {
@@ -286,13 +286,12 @@ internal fun DrawScope.drawFilmStrip(owner: String, m: MediaRef, inn: Double, sp
             val tlx = ((cx - x0) / pxPerSec).toDouble()
             val srcT = (if (srcOf != null) srcOf(tlx) else inn + tlx * spd).coerceIn(0.0, srcMax)
             val ms = FilmStrip.bucketMs(srcT, step)
-            wants.add(abs(cx - mid) to FilmStrip.Want(path, ms, m.w, m.h, (step * 500.0).toLong()))
+            wants?.add(abs(cx - mid) to FilmStrip.Want(path, ms, m.w, m.h, (step * 500.0).toLong()))
             val bmp = FilmStrip.get(path, ms, gap) ?: continue
             val l = floor(xl).toInt(); val r = ceil(xl + tw).toInt()
             drawImage(bmp, dstOffset = IntOffset(l, 0), dstSize = IntSize(max(1, r - l), th.toInt().coerceAtLeast(1)))
         }
     }
-    wants.sortBy { it.first }
     // saat playback tidak ada yang didekode (pekerja menunggu): jangan membangun daftar + membangunkan pekerja tiap frame (alokasi + kerja UI percuma); sesudah jeda digambar ulang dan diminta lagi
-    if (!Perf.playing) FilmStrip.want(owner, wants.map { it.second })
+    if (wants != null) { wants.sortBy { it.first }; FilmStrip.want(owner, wants.map { it.second }) }
 }

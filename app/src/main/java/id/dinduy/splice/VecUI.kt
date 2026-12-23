@@ -34,10 +34,13 @@ private fun vecOk(ed: EditorState, id: String): Boolean { if (ed.project.isLocke
 internal fun vecHost(ed: EditorState, id: String, text: Boolean): PenHost = object : PenHost {
     override val closed: Boolean get() = if (text) false else ed.clipOf(id)?.sh?.ext?.closed != false
     override fun nodes(): List<PenNode> { val c = ed.clipOf(id) ?: return emptyList(); return vecAt(c, text, (ed.tc - c.start).coerceIn(0.0, c.dur)) }
-    override fun set(nodes: List<PenNode>) {
+    private fun cuts(): List<PenCut> = ed.clipOf(id)?.let { penCuts(nodes(), vecShapes(it, text), closed) } ?: emptyList()
+    override fun hidden(): Set<Int> = cuts().mapTo(HashSet()) { it.idx }
+    override fun set(next: List<PenNode>) {
         val c = ed.clipOf(id) ?: return
         val list = vecNodes(c, text); val old = nodes()
-        if (list.size != nodes.size || old.size != nodes.size) return
+        if (list.size != next.size || old.size != next.size) return
+        val nodes = penExpand(next, cuts())
         if (text) {
             // jalur teks statis: tulis ke nilai dasar
             ed.modify(id) { cc -> setTextExt(cc) { e -> e.copy(path = e.path.mapIndexed { i, v -> val n = nodes[i]; VNode(v.id, n.x, n.y, n.ix, n.iy, n.ox, n.oy) }) } }
@@ -56,7 +59,7 @@ internal fun vecHost(ed: EditorState, id: String, text: Boolean): PenHost = obje
         if (kv.isNotEmpty()) ed.setProps(id, kv)
     }
     override fun split(seg: Int, t: Double) { ed.modify(id) { vecInsert(it, text, seg, t) } }
-    override fun append(x: Double, y: Double) { ed.modify(id) { vecAppend(it, text, x, y) } }
+    override fun append(x: Double, y: Double) { val shut = closed; ed.modify(id) { vecAppend(it, text, x, y, (ed.tc - it.start).coerceIn(0.0, it.dur), shut) } }
     override fun delete(idx: Int) { ed.modify(id) { vecDelete(it, text, idx) } }
 }
 
@@ -174,7 +177,8 @@ internal fun DrawScope.drawVecOverlay(ed: EditorState, l: Layer, c: Clip, tf: Fx
     val nodes = vecAt(c, text, tl)
     val (bw, bh) = boxFor(ed, l, text)
     val closed = if (text) false else c.sh?.ext?.closed != false
-    drawPenOverlay(nodes, closed, ed.penSel, { fx, fy -> tf.s((fx * bw).toFloat(), (fy * bh).toFloat()) }, primary, tertiary, PointView.tool == PtTool.Move && PointView.locked)
+    drawPenOverlay(nodes, closed, ed.penSel, { fx, fy -> tf.s((fx * bw).toFloat(), (fy * bh).toFloat()) }, primary, tertiary, PointView.tool == PtTool.Move && PointView.locked,
+        penCuts(nodes, vecShapes(c, text), closed).mapTo(HashSet()) { it.idx })
 }
 
 internal suspend fun AwaitPointerEventScope.vecGesture(ed: EditorState, down: PointerInputChange, g: StageGeo, dn: Float, lay: Layer, id: String) {

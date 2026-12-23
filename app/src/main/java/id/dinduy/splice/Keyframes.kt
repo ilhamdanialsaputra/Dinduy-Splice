@@ -44,11 +44,18 @@ private fun kfRadius(a: Double, morph: Float): Float {
     return (gem + (cookie - gem) * morph).toFloat()
 }
 
+private const val KF_N = 44
+private const val KF_STEPS = 24
+private val KF_COS = FloatArray(KF_N) { cos(it.toDouble() / KF_N * PI * 2).toFloat() }
+private val KF_SIN = FloatArray(KF_N) { sin(it.toDouble() / KF_N * PI * 2).toFloat() }
+/** tabel jari-jari: pow() tidak dihitung ulang per titik per frame */
+private val KF_UNIT = Array(KF_STEPS + 1) { s -> FloatArray(KF_N) { kfRadius(it.toDouble() / KF_N * PI * 2, s / KF_STEPS.toFloat()) } }
+
 private fun kfPath(c: Offset, r: Float, morph: Float): Path {
-    val p = Path(); val n = 44
-    for (i in 0 until n) {
-        val a = i.toDouble() / n * PI * 2; val rr = kfRadius(a, morph) * r
-        val x = c.x + (cos(a) * rr).toFloat(); val y = c.y + (sin(a) * rr).toFloat()
+    val p = Path(); val unit = KF_UNIT[(morph.coerceIn(0f, 1f) * KF_STEPS + .5f).toInt()]
+    for (i in 0 until KF_N) {
+        val rr = unit[i] * r
+        val x = c.x + KF_COS[i] * rr; val y = c.y + KF_SIN[i] * rr
         if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
     }
     p.close(); return p

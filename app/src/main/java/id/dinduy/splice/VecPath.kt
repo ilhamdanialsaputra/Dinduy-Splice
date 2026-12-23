@@ -66,12 +66,14 @@ private fun penVal(n: PenNode, i: Int): Double = when (i) { 0 -> n.x; 1 -> n.y; 
  * mengembalikan daftar baru yang urutannya cocok dengan `outIds` (id titik hasil; id baru untuk titik baru). Easing key dipertahankan per waktu.
  * Semua titik hasil mendapat key di semua key time (jumlah titik sama di seluruh animasi).
  */
-fun vecRewrite(c: Clip, text: Boolean, outIds: List<String>, f: (List<PenNode>) -> List<PenNode>): Clip {
+fun vecRewrite(c: Clip, text: Boolean, outIds: List<String>, at: Double? = null, atF: ((List<PenNode>) -> List<PenNode>)? = null, f: (List<PenNode>) -> List<PenNode>): Clip {
+    // [at] + [atF]: khusus di waktu yang sedang diedit dipakai atF; keyframe lain (dan selainnya) memakai f
     val old = vecNodes(c, text)
-    val times = nodeTimes(c, old.map { it.id })
-    val baseNew = f(old.map { toPen(it) })
+    val had = nodeTimes(c, old.map { it.id })
+    val times = if (at != null && had.isNotEmpty() && had.none { abs(it - at) < KfTol.eps }) (had + r3(at)).sorted() else had
+    val baseNew = (if (times.isEmpty() && atF != null) atF else f)(old.map { toPen(it) })
     if (baseNew.size != outIds.size) return c
-    val perTime = times.map { t -> f(nodesAtList(c, old, t)) }
+    val perTime = times.map { t -> (if (atF != null && at != null && abs(t - at) < KfTol.eps) atF else f)(nodesAtList(c, old, t)) }
     fun easeAt(t: Double): Ease {
         for (n in old) for (p in NODE_P) c.kf[nodeKey(n.id, p)]?.firstOrNull { abs(it.t - t) < .0015 }?.let { return it.ease }
         return Ease()
@@ -100,9 +102,22 @@ fun vecInsert(c: Clip, text: Boolean, seg: Int, t: Double): Clip {
     return vecRewrite(c, text, ids) { nodes -> penSplit(nodes, ia, t) }
 }
 
-fun vecAppend(c: Clip, text: Boolean, x: Double, y: Double): Clip {
+fun vecAppend(c: Clip, text: Boolean, x: Double, y: Double, at: Double? = null, closed: Boolean = true): Clip {
     val old = vecNodes(c, text)
-    return vecRewrite(c, text, old.map { it.id } + uid("n")) { nodes -> nodes + PenNode(x, y) }
+    val ids = old.map { it.id } + uid("n")
+    val put = { nodes: List<PenNode> -> nodes + PenNode(x, y) }
+    if (at == null || old.size < 2 || nodeTimes(c, old.map { it.id }).isEmpty()) return vecRewrite(c, text, ids, f = put)
+    // keyframe lain: titik baru ditaruh di garisnya sendiri (bentuk tidak berubah), bukan di posisi ketukan
+    return vecRewrite(c, text, ids, at, put) { n ->
+        if (closed) penSplit(n, n.size - 1, .5)
+        else n.dropLast(1) + n.last().copy(ox = 0.0, oy = 0.0) + PenNode(n.last().x, n.last().y)
+    }
+}
+
+/** Bentuk titik vektor di tiap key time. */
+fun vecShapes(c: Clip, text: Boolean): List<List<PenNode>> {
+    val list = vecNodes(c, text)
+    return nodeTimes(c, list.map { it.id }).map { nodesAtList(c, list, it) }
 }
 
 fun vecDelete(c: Clip, text: Boolean, idx: Int): Clip {

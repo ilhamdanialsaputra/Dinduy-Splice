@@ -469,7 +469,8 @@ internal fun DrawScope.drawFxOverlay(ed: EditorState, l: Layer, bw: Float, bh: F
                 fun lxF(fx: Float, fy: Float) = cx + fx * bw * s * cs - fy * bh * s * sn
                 fun lyF(fx: Float, fy: Float) = cy + fx * bw * s * sn + fy * bh * s * cs
                 fun scr(fx: Double, fy: Double) = tf.s(lxF(fx.toFloat(), fy.toFloat()), lyF(fx.toFloat(), fy.toFloat()))
-                drawPenOverlay(mn.pen, true, ed.penSel, { fx, fy -> scr(fx, fy) }, primary, tertiary, PointView.tool == PtTool.Move && PointView.locked)
+                drawPenOverlay(mn.pen, true, ed.penSel, { fx, fy -> scr(fx, fy) }, primary, tertiary, PointView.tool == PtTool.Move && PointView.locked,
+                    penCuts(mn.pen, penShapes(c), true).mapTo(HashSet()) { it.idx })
             } else {
                 val pts = maskOutline(mn, bw, bh)
                 if (pts.size >= 6) {
@@ -646,7 +647,9 @@ private suspend fun AwaitPointerEventScope.shapeGesture(
 internal fun maskPenHost(ed: EditorState, id: String): PenHost = object : PenHost {
     override val closed = true
     override fun nodes(): List<PenNode> = penNowOf(ed, id)
-    override fun set(nodes: List<PenNode>) = penWrite(ed, id, nodes)
+    private fun cuts(): List<PenCut> = ed.clipOf(id)?.let { penCuts(nodes(), penShapes(it), true) } ?: emptyList()
+    override fun hidden(): Set<Int> = cuts().mapTo(HashSet()) { it.idx }
+    override fun set(nodes: List<PenNode>) = penWrite(ed, id, if (nodes.size == this.nodes().size) penExpand(nodes, cuts()) else nodes)
     override fun split(seg: Int, t: Double) = penWrite(ed, id, penSplit(nodes(), seg, t))
     override fun append(x: Double, y: Double) = penWrite(ed, id, nodes() + PenNode(x, y))
     override fun delete(idx: Int) = penWrite(ed, id, nodes().filterIndexed { i, _ -> i != idx })

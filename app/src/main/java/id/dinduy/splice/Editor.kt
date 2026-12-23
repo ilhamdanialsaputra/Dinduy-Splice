@@ -2392,6 +2392,21 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         else if (wasDragging) { wasDragging = false; tilt.snapTo((ed.dragVel * .22f).coerceIn(-5f, 5f)); ed.dragVel = 0f; tilt.animateTo(0f, spring<Float>(.7f, 320f)) }
     }
     val kfs = remember(c.kf, c.dur) { kfTimesVisible(c) }
+    // ---- hemat gambar saat play / scrub: isi klip digeser oleh wadahnya, jadi TIDAK perlu digambar ulang tiap frame ----
+    // viewQ = tepi kiri layar di koordinat klip, dibulatkan per 256 px (klip di luar layar nilainya tetap = tidak digambar ulang sama sekali)
+    val viewQ by remember(leftPx, wPx, winOff, dn) { derivedStateOf {
+        val l = ed.tc * ed.pps * dn - ed.tlWpx / 2.0 - leftPx - winOff
+        (Math.floor(l / VIEW_STEP) * VIEW_STEP).coerceIn(-(ed.tlWpx + 2.0 * VIEW_STEP), wPx + VIEW_STEP.toDouble()).toFloat()
+    } }
+    // playhead untuk gelombang: di luar klip nilainya tetap
+    val wavePhx by remember(leftPx, wPx, winOff, dn) { derivedStateOf {
+        (ed.tc * ed.pps * dn - leftPx - winOff).toFloat().coerceIn(-30f * dn, wPx + 30f * dn)
+    } }
+    // playhead untuk titik keyframe: hanya berubah bila ada titik di dekatnya
+    val kfPhx by remember(kfs, leftPx, winOff, dn, c.start) { derivedStateOf {
+        val k = ed.pps * dn; val p = (ed.tc * k - leftPx - winOff).toFloat()
+        if (kfs.any { abs(((c.start + it) * k - leftPx - winOff).toFloat() - p) < 22f * dn }) p else -1e9f
+    } }
     Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(winOff, 0) }.width(w).rowH().graphicsLayer {
         val dg = ed.drag; val s = ed.settle; val mine = dg != null && dg.id == c.id
         var tx = 0f; var ty = 0f
@@ -2416,14 +2431,15 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
                 val ih = size.height; val isz = painter.intrinsicSize
                 val tw = (if (isz.isSpecified && isz.height > 0f) ih * isz.width / isz.height else ih).coerceAtLeast(8f)
                 // hanya gambar petak yang terlihat di layar (kunci supaya zoom-in tetap ringan)
-                val viewL = ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff; val viewR = viewL + ed.tlWpx
+                val viewL = viewQ; val viewR = viewL + ed.tlWpx + VIEW_STEP
                 var i = max(0, (viewL / tw).toInt() - 1); val last = min(((size.width / tw).toInt() + 1), (viewR / tw).toInt() + 1)
                 while (i <= last) { translate(i * tw, 0f) { with(painter) { draw(Size(tw, ih)) } }; i++ }
             }
         }
         // video: frame demi frame (tile = frame asli di waktu sumbernya; ikut zoom). Thumbnail tunggal di atas jadi alas selama frame belum siap.
         if (mr != null && mr.kind == "video" && mr.path != null) Canvas(Modifier.fillMaxSize()) {
-            val viewL = ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff; val viewR = viewL + ed.tlWpx
+            val viewL = viewQ; val viewR = viewL + ed.tlWpx + VIEW_STEP
+            ed.playing   // dibaca supaya digambar ulang sesudah jeda (tile yang belum ada baru diminta saat itu)
             drawFilmStrip(c.id, mr, c.inn, if (c.tmOn) clipAvgSpeed(c) else c.speed, -winOff.toFloat(), size.height, ed.pps * dn, 0f, size.width, viewL.toFloat(), viewR.toFloat(),
                 if (c.tmOn) ({ t0: Double -> clipSrcAt(c, t0.coerceIn(0.0, c.dur)) }) else null)
         }
@@ -2433,8 +2449,8 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             val pk = rememberPeaks(wavePath)
             val wIdle = cs.onSecondaryContainer.copy(alpha = .5f); val wPlayed = cs.onSecondaryContainer.copy(alpha = .92f); val wAccent = cs.primary
             Canvas(Modifier.fillMaxSize()) {
-                val k = ed.pps * dn; val phx = (ed.tc * ed.pps * dn - leftPx - winOff).toFloat()
-                val viewL = (ed.tc * ed.pps * dn - ed.tlWpx / 2f - leftPx - winOff).toFloat(); val viewR = viewL + ed.tlWpx
+                val k = ed.pps * dn; val phx = wavePhx
+                val viewL = viewQ; val viewR = viewL + ed.tlWpx + VIEW_STEP
                 val top = size.height * .25f; val hh = size.height * .69f
                 if (pk != null) drawWaveform(pk, c, k, -winOff.toFloat(), top, hh, viewL, viewR, phx, wIdle, wPlayed, wAccent, live = true)
                 else drawWaveSkeleton(c, k, -winOff.toFloat(), top, hh, viewL, viewR, wIdle)
@@ -2489,15 +2505,16 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(.3f, .8f, TlMetrics.compact) }) {
             val ks = (size.height / 52.dp.toPx()).coerceIn(.6f, 1.2f)
             val r = kdS.toPx() * ks; val cy = size.height - 14.dp.toPx() * ks; val reach = 22.dp.toPx()
-            val phx = (ed.tc * ed.pps * dn - leftPx - winOff).toFloat(); val u = ed.kd
+            val phx = kfPhx; val u = ed.kd
+            val visL = max(-30f, viewQ - 30f); val visR = min(size.width + 30f, viewQ + ed.tlWpx + VIEW_STEP + 30f)
             val xs = ArrayList<Float>(kfs.size)
             // posisi titik = koordinat KONTINU yang sama dengan playhead (phx): tidak lagi diproporsikan ke lebar klip yang sudah dibulatkan ke piksel utuh
-            for (kt in kfs) { if (kt < 0 || kt > c.dur) continue; val x = ((c.start + kt) * ed.pps * dn - leftPx - winOff).toFloat(); if (x < -30f || x > size.width + 30f) continue; xs.add(x) }
+            for (kt in kfs) { if (kt < 0 || kt > c.dur) continue; val x = ((c.start + kt) * ed.pps * dn - leftPx - winOff).toFloat(); xs.add(x) }
             // garis penghubung antar-key: memperlihatkan rentang animasi
-            for (i in 0 until xs.size - 1) drawLine(kc.copy(alpha = .45f), Offset(xs[i], cy), Offset(xs[i + 1], cy), 2.5.dp.toPx(), StrokeCap.Round)
+            for (i in 0 until xs.size - 1) if (xs[i + 1] >= visL && xs[i] <= visR) drawLine(kc.copy(alpha = .45f), Offset(xs[i], cy), Offset(xs[i + 1], cy), 2.5.dp.toPx(), StrokeCap.Round)
             for (kt in kfs) {
                 if (kt < 0 || kt > c.dur) continue
-                val x = ((c.start + kt) * ed.pps * dn - leftPx - winOff).toFloat(); if (x < -30f || x > size.width + 30f) continue
+                val x = ((c.start + kt) * ed.pps * dn - leftPx - winOff).toFloat(); if (x < visL || x > visR) continue
                 val isDrag = u != null && u.id == c.id && u.ts.any { abs(it + u.delta - kt) < .0015 }
                 // mode Keys: titik terpilih = cookie penuh, terangkat dengan halo, warna tertiary (bahasa yang sama dengan titik yang sedang digeser)
                 val picked = !isDrag && ed.isKeyPicked(c.id, kt)
@@ -2570,6 +2587,9 @@ private class CutShape(val r: Dp, val p: Float, val cutRight: Boolean) : android
             bottomRightCornerRadius = if (cutRight) ri else ro, bottomLeftCornerRadius = if (cutRight) ro else ri))
     }
 }
+
+/** lebar petak (px) untuk menggambar ulang isi klip saat timeline bergeser */
+private const val VIEW_STEP = 256f
 
 private class CRef(val ti: Int, val ci: Int, val tr: Track, val c: Clip)
 
