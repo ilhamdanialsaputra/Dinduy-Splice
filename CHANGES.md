@@ -1,3 +1,14 @@
+# Atlas shape, GL thread ikut meraster teks, benchmark 3 putaran (engine=v9)
+
+Belum dikompilasi (APK). File engine hanya dicek tipe terhadap android.jar; shader shape dicek di Mesa, belum di HP.
+
+- Batas fps preview tidak lagi bocor: saat playback, frame video baru tidak memicu gambar ekstra di luar fps proyek. Segmen ringan kini terbaca sekitar 30 fps, bukan 60.
+- Teks: GL thread ikut mengerjakan job raster yang belum dimulai pool (`FutureTask`).
+- Shape GPU: digambar ke satu atlas (1024, naik ke 2048 bila penuh) lewat satu FBO; shape besar tetap tekstur sendiri. Dijaga uji offset saat init; matikan lewat `USE_SHAPE_ATLAS`.
+- GlVec memakai tekstur titik bergiliran, seperti GlVecRich.
+- Benchmark: 1 putaran pemanasan + 3 putaran terukur (berulang sendiri, berhenti setelah selesai), median dan rentang, rincian ms per tahap, waktu GPU, persentase frame yang menunda raster.
+- Belum dikerjakan: glyph atlas teks dan penghapusan pembagian 2 frame; menunggu angka v9.
+
 # Raster teks berjalan bersamaan dengan shape dan mask (engine=v8)
 
 Belum dikompilasi.

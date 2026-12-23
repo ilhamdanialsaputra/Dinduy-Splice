@@ -44,6 +44,8 @@ internal class PvRaster {
     /** kualitas turun selama playback bila isi berubah tiap frame: 0 penuh, 1 separuh resolusi */
     var lod = 0; var chg = 0; var chgFrame = -10L; var planFrame = -1L
     var used = 0L; var valid = false
+    /** kotak di atlas shape (-1 = memakai tekstur sendiri) dan ukurannya dalam sel; saat di atlas, aw / ah = ukuran isi */
+    var slot = -1; var cw = 0; var ch = 0; var noAtlasFrame = -1L
 }
 
 internal class PvImg { var tex = 0; var w = 0; var h = 0; var state = 0 }
@@ -65,6 +67,8 @@ const val USE_GPU_MASK = true
 const val USE_GPU_VEC = true
 /** Saklar fitur: false = shape bergaya kaya (gradien / stroke bercap / titik vektor) selalu lewat Skia di CPU seperti sebelumnya */
 const val USE_GPU_VEC_RICH = true
+/** Saklar fitur: false = tiap shape GPU punya tekstur + pergantian attachment sendiri (perilaku v8), untuk dibandingkan */
+const val USE_SHAPE_ATLAS = true
 
 /** Saklar fitur: false = efek / blend / komposit mengolah seluruh kanvas seperti dulu (untuk mencari penyebab bila ada layer yang terpotong) */
 const val USE_LAYER_BOUNDS = true
@@ -181,6 +185,50 @@ internal class GlCompositor(private val env: CompEnv) {
         return s
     }
     private val rPath = android.graphics.Path(); private val rBlk = RectF(); private val rDraw = RichDraw()
+
+    // ---- atlas shape ----
+    private var atlas: ShapeAtlas? = null
+    private var atlasFull = false; private var atlasRepackFrame = -1000L; private var atlasBound = false
+    private val atlasM = FloatArray(16)
+    /** waktu CPU di dalam drawSeq yang dicatat di tahap lain (raster, mask, efek, blend), supaya tahap 'gambar' tidak menghitungnya dua kali */
+    private var subNs = 0L
+    private fun stageSub(stage: Int, n0: Long) { val d = System.nanoTime() - n0; subNs += d; BenchLog.stage(stage, d) }
+
+    private fun newAtlas(size: Int): ShapeAtlas? {
+        val a = ShapeAtlas(size)
+        val ok = runCatching { a.create() }.getOrDefault(false)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, curFbo)
+        if (!ok) Diag.log("atlas shape $size gagal dibuat, memakai tekstur per shape")
+        return if (ok) a else null
+    }
+
+    /** Buang semua kotak atlas; isinya dibangun ulang pada frame yang sama. */
+    private fun dropAtlasEntries() {
+        for (r in rasters.values) if (r.slot >= 0) { atlas?.free(r); r.valid = false }
+    }
+
+    /** Dipanggil di awal frame: atlas yang sempat penuh diperbesar (1024 -> 2048), atau disusun ulang paling sering tiap 120 frame. */
+    private fun maintainAtlas() {
+        val a = atlas ?: return
+        if (!atlasFull) return
+        atlasFull = false
+        if (a.size < 2048) {
+            val b = newAtlas(2048)
+            if (b != null) { dropAtlasEntries(); a.release(); atlas = b; atlasRepackFrame = frameNo; Diag.log("atlas shape diperbesar ke 2048") }
+        } else if (frameNo - atlasRepackFrame > 120L) { dropAtlasEntries(); atlasRepackFrame = frameNo }
+    }
+
+    private fun leaveAtlas(e: PvRaster) {
+        if (e.slot < 0) return
+        atlas?.free(e); e.slot = -1
+        e.valid = false; e.aw = 0; e.ah = 0      // isi di atlas tidak bisa dipakai lagi
+    }
+
+    /** Lepas tekstur / bitmap sendiri setelah entri pindah ke atlas. */
+    private fun dropOwnStore(e: PvRaster) {
+        if (e.tex != 0) { if (freeTex.size < 16) freeTex.add(e.tex) else GLES20.glDeleteTextures(1, intArrayOf(e.tex), 0); e.tex = 0 }
+        e.bmp?.recycle(); e.bmp = null
+    }
 
     // ---- efek warna inline ----
     private class InlineOps { val m = IntArray(4); val v = FloatArray(20); val a = FloatArray(4); var n = 0; var curve: List<Float>? = null; var lut: String? = null }
@@ -333,6 +381,10 @@ internal class GlCompositor(private val env: CompEnv) {
         gpuMask = if (USE_GPU_MASK) runCatching { GlMask(quad).also { it.init() } }.getOrNull()?.takeIf { it.ok } else null
         gpuVec = if (USE_GPU_VEC) runCatching { GlVec(quad).also { it.init() } }.getOrNull()?.takeIf { it.ok } else null
         gpuRich = if (USE_GPU_VEC_RICH) runCatching { GlVecRich(quad).also { it.init() } }.getOrNull()?.takeIf { it.feat != 0 } else null
+        // atlas hanya bila render dengan offset terbukti identik di kedua jalur shape
+        val atlasOk = USE_SHAPE_ATLAS && (gpuVec != null || gpuRich != null) && gpuVec?.originOk != false && gpuRich?.originOk != false
+        atlas = if (atlasOk) { curFbo = 0; newAtlas(1024) } else null
+        Diag.log("atlas shape: " + (if (atlas != null) "aktif" else "mati"))
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)   // self-test mask mengubah state
         curProg = null; ready = true
     }
@@ -340,6 +392,7 @@ internal class GlCompositor(private val env: CompEnv) {
     fun release() {
         if (!ready) return
         runCatching { clearCaches() }
+        runCatching { atlas?.release() }; atlas = null
         runCatching { releaseFbos() }
         runCatching { effects?.release() }; effects = null
         runCatching { blender?.release() }; blender = null
@@ -350,7 +403,7 @@ internal class GlCompositor(private val env: CompEnv) {
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; blender = null; gpuMask = null; gpuVec = null; gpuRich = null; curFbo = 0; curProg = null }
+    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; blender = null; gpuMask = null; gpuVec = null; gpuRich = null; atlas = null; curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -366,9 +419,14 @@ internal class GlCompositor(private val env: CompEnv) {
         curProg = null
         run { val b = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, b, 0); curFbo = b[0] }
         rootFbo = curFbo; rootOpaque = ((p.canvas.bg ushr 24) and 0xFF) == 0xFF
+        maintainAtlas()
+        BenchLog.deferred(rasterHeavy)
         startTexts(layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
+        var n0 = System.nanoTime()
         gpuMask?.let { prepareMasks(it, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat()) }
+        BenchLog.stage(ST_MASK, System.nanoTime() - n0); n0 = System.nanoTime()
         if (gpuVec != null || gpuRich != null) prepareShapes(gpuVec, gpuRich, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
+        BenchLog.stage(ST_SHAPE, System.nanoTime() - n0)
         finishTexts()
         GLES20.glViewport(0, 0, vw, vh)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -393,7 +451,10 @@ internal class GlCompositor(private val env: CompEnv) {
             }
             bbDepth = 0; bbReset(); fxVisKnown = false; for (i in 0 until 4) fxVis[i] = sc[i]
             val ordered = if (layers.size > 1) layers.sortedWith(zCmp) else layers
+            subNs = 0L
+            val d0 = System.nanoTime()
             drawSeq(ordered, 0, W, H, st)
+            BenchLog.stage(ST_DRAW, System.nanoTime() - d0 - subNs)
             if (frameNo % 30L == 0L) trimRasterBytes()   // raster yang dibangun saat playback tidak lewat prune(): batasi memori berkala
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         }
@@ -519,7 +580,9 @@ internal class GlCompositor(private val env: CompEnv) {
      */
     private fun blendTo(tex: Int, mode: Int, o: Double): Boolean {
         val b = blender ?: return false
+        val n0 = System.nanoTime()
         val ok = b.apply(tex, curFbo, vw, vh, mode, o.coerceIn(0.0, 1.0).toFloat(), fxVis)   // hanya area terlihat layer yang disalin / ditimpa
+        stageSub(ST_BLEND, n0)
         bindFbo(curFbo)
         GLES20.glViewport(0, 0, vw, vh)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -552,7 +615,9 @@ internal class GlCompositor(private val env: CompEnv) {
         var out = src
         if (run) {
             val bounds = floatArrayOf((sc[0] + .5f) / vw, (sc[1] + .5f) / vh, (sc[0] + sc[2] - .5f) / vw, (sc[1] + sc[3] - .5f) / vh)
+            val n0 = System.nanoTime()
             out = fxr!!.apply(src, vw, vh, bounds, passes!!, st.k, fxG)
+            stageSub(ST_FX, n0)
         }
         bindFbo(curFbo)
         GLES20.glViewport(0, 0, vw, vh)
@@ -601,7 +666,7 @@ internal class GlCompositor(private val env: CompEnv) {
     }
 
     fun clearCaches() {
-        for (r in rasters.values) { r.bmp?.recycle(); r.bmp = null; r.valid = false; if (r.tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(r.tex), 0); r.tex = 0 } }
+        for (r in rasters.values) { atlas?.free(r); r.bmp?.recycle(); r.bmp = null; r.valid = false; if (r.tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(r.tex), 0); r.tex = 0 } }
         rasters.clear()
         for (pn in pens.values) { if (pn.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(pn.tex), 0) }
         pens.clear()
@@ -720,6 +785,13 @@ internal class GlCompositor(private val env: CompEnv) {
     }
 
     private fun penTex(id: String, key: SdfKey): PvPen? {
+        val cur = pens[id]
+        if (cur != null && cur.tex != 0 && cur.key == key) return cur
+        val n0 = System.nanoTime()
+        try { return penTexBuild(id, key) } finally { stageSub(ST_MASK, n0) }
+    }
+
+    private fun penTexBuild(id: String, key: SdfKey): PvPen? {
         return try {
             var e = pens[id]; if (e == null) { e = PvPen(); pens[id] = e }
             if (e.tex == 0 || e.key != key) {
@@ -871,7 +943,10 @@ internal class GlCompositor(private val env: CompEnv) {
 
     private fun drawRaster(l: Layer, W: Float, H: Float, st: GlStage, alpha: Float) {
         val r = rasterFor(l, W, H, st) ?: return
-        issue(p2d, false, r.tex, GL_FLIP, r.l, r.t, r.r, r.b, 1f, 1f, 1f, alpha, 0f, 0f, l, r.bw, r.bh)
+        val a = atlas
+        var tex = r.tex; var m = GL_FLIP
+        if (r.slot >= 0 && a != null) { a.texMatrix(r, atlasM); tex = a.tex; m = atlasM }
+        issue(p2d, false, tex, m, r.l, r.t, r.r, r.b, 1f, 1f, 1f, alpha, 0f, 0f, l, r.bw, r.bh)
     }
 
     // hasil rasterPlan (dipakai bersama jalur Skia di rasterFor dan jalur GPU di prepareShapes, supaya keputusan "perlu raster ulang?" identik)
@@ -935,6 +1010,7 @@ internal class GlCompositor(private val env: CompEnv) {
         if (!rasterPlan(l, W, H, st, ent)) return null
         if (planStale(ent) && !((c.type == "text" || c.type == "shape") && deferRaster(ent, c.id))) {
             val n0 = System.nanoTime(); buildRaster(ent, l, W, H, planIdx); val dn = System.nanoTime() - n0
+            stageSub(if (c.type == "text") ST_TEXT else ST_SHAPE, n0)
             rebuildNs += dn; BenchLog.raster(l.c.type, dn); planCommit(ent); cSkia++
         }
         return if (ent.valid) ent else null
@@ -952,7 +1028,9 @@ internal class GlCompositor(private val env: CompEnv) {
      */
     private fun prepareShapes(gv: GlVec?, gr: GlVecRich?, layers: List<Layer>, W: Float, H: Float, st: GlStage) {
         var did = false
-        for (l in layers) {
+        atlasBound = false
+        // dua putaran: semua yang masuk atlas dulu (satu FBO, tanpa jeda), baru yang memakai tekstur sendiri
+        for (pass in 0..1) for (l in layers) {
             if (l.o < 1e-4) continue
             val plain = gv != null && shapeGpuEligible(l)
             val rich = !plain && gr != null && shapeRichEligible(l, gr)
@@ -961,18 +1039,46 @@ internal class GlCompositor(private val env: CompEnv) {
             if (ent == null) { ent = PvRaster(); rasters[l.c.id] = ent }
             ent.used = frameNo
             if (!rasterPlan(l, W, H, st, ent) || !planStale(ent) || deferRaster(ent, l.c.id)) continue
+            val a = atlas
+            var inAtlas = false
+            if (a != null && ent.noAtlasFrame != frameNo) {
+                rasterGeom(ent, l, W, H, planIdx)
+                inAtlas = a.fits(ent.tw, ent.th)
+            }
+            if (inAtlas != (pass == 0)) continue
+            if (inAtlas && !a!!.place(ent, ent.tw, ent.th)) {
+                // penuh: frame ini pakai tekstur sendiri (putaran 1), atlas ditata ulang di awal frame berikutnya
+                atlasFull = true; ent.noAtlasFrame = frameNo; leaveAtlas(ent)
+                continue
+            }
+            if (!inAtlas) leaveAtlas(ent)
             val n0 = System.nanoTime()
-            val ok = if (plain) buildShapeGpu(gv!!, ent, l, W, H, planIdx) else buildShapeRichGpu(gr!!, ent, l, W, H, planIdx)
+            val ok = if (plain) buildShapeGpu(gv!!, ent, l, W, H, planIdx, inAtlas) else buildShapeRichGpu(gr!!, ent, l, W, H, planIdx, inAtlas)
             val dn = System.nanoTime() - n0
+            if (!ok && inAtlas) leaveAtlas(ent)     // gagal sebelum sempat menggambar: kotaknya tidak boleh tertinggal dipakai
             rebuildNs += dn; BenchLog.raster("shape", dn)
             did = true            // gagal pun bisa sudah mengganti framebuffer / state: selalu dipulihkan
-            if (ok) { planCommit(ent); if (plain) cShapeGpu++ else cRichGpu++ } else if (rich) cRichFail++
+            if (ok) { planCommit(ent); if (inAtlas) BenchLog.atlasHit(); if (plain) cShapeGpu++ else cRichGpu++ } else if (rich) cRichFail++
         }
         if (did) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, curFbo)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glEnable(GLES20.GL_BLEND); curProg = null
         }
+    }
+
+    /** Ikat FBO atlas (sekali per frame) dan kosongkan kotak [e]. */
+    private fun beginSlot(a: ShapeAtlas, e: PvRaster) {
+        if (!atlasBound) { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, a.fbo); atlasBound = true }
+        a.clear(e)
+    }
+
+    private fun endSlot(e: PvRaster, ok: Boolean, tw: Int, th: Int): Boolean {
+        if (!ok) { leaveAtlas(e); return false }
+        dropOwnStore(e)
+        e.aw = tw; e.ah = th
+        e.valid = true
+        return true
     }
 
     /** Shape bergaya kaya (ShapeExt: banyak fill / stroke, gradien, cap / join / dash, titik vektor) yang fiturnya lolos self-test dan masih dalam batas jumlah cat. */
@@ -987,7 +1093,7 @@ internal class GlCompositor(private val env: CompEnv) {
         return ok
     }
 
-    private fun buildShapeRichGpu(gr: GlVecRich, e: PvRaster, l: Layer, W: Float, H: Float, idx: Int): Boolean {
+    private fun buildShapeRichGpu(gr: GlVecRich, e: PvRaster, l: Layer, W: Float, H: Float, idx: Int, inAtlas: Boolean): Boolean {
         val sh = l.c.sh ?: return false
         val ss = l.sty?.shape ?: return false
         val nodes = ss.nodes
@@ -1019,6 +1125,11 @@ internal class GlCompositor(private val env: CompEnv) {
             d.above[i] = ss.fillsAbove(i); g.half = s.w * k / 2f; g.cap = s.cap; g.join = s.join; g.miter = s.miter
             g.dash = s.dash * k; g.gap = s.gap * k; g.doff = s.doff * k; g.op = s.op
         }
+        if (inAtlas) {
+            val a = atlas ?: return false
+            beginSlot(a, e)
+            return endSlot(e, gr.render(0, tw, th, false, d, 40_000_000L, true, a.originX(e), a.originY(e)), tw, th)
+        }
         if (e.tex == 0) e.tex = newTex2d()
         val respec = e.aw != tw || e.ah != th
         // gerbang biaya persis dari pita baris (piksel x segmen per pita); terlalu mahal -> Skia, sebelum menyentuh state GL
@@ -1035,7 +1146,7 @@ internal class GlCompositor(private val env: CompEnv) {
     }
     private val vFill = FloatArray(4); private val vStroke = FloatArray(4)
 
-    private fun buildShapeGpu(gv: GlVec, e: PvRaster, l: Layer, W: Float, H: Float, idx: Int): Boolean {
+    private fun buildShapeGpu(gv: GlVec, e: PvRaster, l: Layer, W: Float, H: Float, idx: Int, inAtlas: Boolean): Boolean {
         val sh = l.c.sh ?: return false
         val def = SHAPES[sh.shape] ?: return false
         rasterGeom(e, l, W, H, idx)
@@ -1056,6 +1167,11 @@ internal class GlCompositor(private val env: CompEnv) {
         if (sc != null) premulOf(sc, vStroke) else java.util.Arrays.fill(vStroke, 0f)
         val w = if (def.starStroke) 6f else l.sw.toFloat()
         val half = if (sc != null && w > 0f) (w * sx * rs / 2).toFloat() else 0f
+        if (inAtlas) {
+            val a = atlas ?: return false
+            beginSlot(a, e)
+            return endSlot(e, gv.render(0, tw, th, false, px, vFill, vStroke, half, true, a.originX(e), a.originY(e)), tw, th)
+        }
         if (e.tex == 0) e.tex = newTex2d()
         val respec = e.aw != tw || e.ah != th
         if (!gv.render(e.tex, tw, th, respec, px, vFill, vStroke, half)) { e.aw = 0; e.ah = 0; return false }
@@ -1096,6 +1212,7 @@ internal class GlCompositor(private val env: CompEnv) {
     }
 
     private fun buildRaster(e: PvRaster, l: Layer, W: Float, H: Float, idx: Int) {
+        leaveAtlas(e)
         rasterGeom(e, l, W, H, idx)
         val tw = e.tw; val th = e.th; val rs = geoRs; val left = geoLeft; val top = geoTop
         val old = e.bmp
@@ -1142,7 +1259,8 @@ internal class GlCompositor(private val env: CompEnv) {
             jobs.add(TextJob(e, l, bmp, geoRs.toFloat(), geoLeft, geoTop, sigTmp.copyOf(), planA, planB))
         }
         textJobs = jobs
-        textRuns = jobs.map { j -> RASTER_POOL.submit { drawJob(j, POOL_PAINTER.get()!!) } }
+        // FutureTask: run() kedua jadi no-op, jadi GL thread boleh mengambil job yang belum dimulai pool (lihat finishTexts)
+        textRuns = jobs.map { j -> java.util.concurrent.FutureTask<Unit>({ drawJob(j, POOL_PAINTER.get()!!) }, Unit).also { RASTER_POOL.execute(it) } }
         textStartNs = System.nanoTime() - n0
     }
 
@@ -1151,6 +1269,8 @@ internal class GlCompositor(private val env: CompEnv) {
         val jobs = textJobs
         if (jobs.isEmpty()) return
         val n0 = System.nanoTime()
+        // pool mengambil antrean dari depan, GL thread dari belakang; POOL_PAINTER memberi GL thread Painter-nya sendiri
+        for (i in textRuns.indices.reversed()) textRuns[i].run()
         for (f in textRuns) runCatching { f.get() }
         textJobs = emptyList(); textRuns = emptyList()
         for (j in jobs) {
@@ -1164,14 +1284,15 @@ internal class GlCompositor(private val env: CompEnv) {
             cSkia++
         }
         val dn = textStartNs + System.nanoTime() - n0
-        rebuildNs += dn; BenchLog.raster("text", dn)
+        rebuildNs += dn; BenchLog.raster("text", dn); BenchLog.stage(ST_TEXT, dn)
     }
 
     private var textJobs: List<TextJob> = emptyList()
-    private var textRuns: List<java.util.concurrent.Future<*>> = emptyList()
+    private var textRuns: List<java.util.concurrent.FutureTask<Unit>> = emptyList()
     private var textStartNs = 0L
 
     private fun freeRaster(r: PvRaster) {
+        atlas?.free(r)
         r.bmp?.recycle(); r.bmp = null; r.valid = false
         if (r.tex != 0) { if (freeTex.size < 16) freeTex.add(r.tex) else GLES20.glDeleteTextures(1, intArrayOf(r.tex), 0); r.tex = 0 }
     }

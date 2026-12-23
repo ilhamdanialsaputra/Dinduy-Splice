@@ -43,6 +43,8 @@ private const val RICH_RING = 32
 internal class GlVecRich(private val quad: GlQuad) {
     /** bitmask RF_* fitur yang terbukti cocok dengan Skia (0 = jalur ini mati) */
     var feat = 0; private set
+    /** true bila render dengan offset (atlas) identik dengan render di (0, 0) */
+    var originOk = false; private set
 
     private var prog = 0; private var fbo = 0; private var ptsTex = 0
     private val loc = IntArray(NAMES.size)
@@ -133,9 +135,10 @@ internal class GlVecRich(private val quad: GlQuad) {
      * Gambar [d] ke [tex] (RGBA8, tw x th). [respec] = alokasi ulang penyimpanan tekstur. false = gagal / tak berlaku: pemanggil memakai Skia.
      * Mengubah: framebuffer, viewport, blend, scissor, program, unit tekstur 0; pemanggil memulihkannya.
      */
-    fun render(tex: Int, tw: Int, th: Int, respec: Boolean, d: RichDraw, maxCost: Long = Long.MAX_VALUE): Boolean {
+    fun render(tex: Int, tw: Int, th: Int, respec: Boolean, d: RichDraw, maxCost: Long = Long.MAX_VALUE,
+               atlas: Boolean = false, ox: Int = 0, oy: Int = 0): Boolean {
         if (feat == 0) return false
-        return try { draw(tex, tw, th, respec, d, maxCost) } catch (t: Throwable) { false }
+        return try { draw(tex, tw, th, respec, d, maxCost, atlas, ox, oy) } catch (t: Throwable) { false }
     }
 
     private fun packPaint(p: GPaint, hdr: FloatArray, g: FloatArray, idx: Int, base: Int): Int {
@@ -148,7 +151,8 @@ internal class GlVecRich(private val quad: GlQuad) {
     private var fboChecked = false
     // tekstur data bergiliran: menimpa tekstur yang masih dipakai draw sebelumnya memaksa driver menyalin / menunggu
     private var ringAt = 0
-    private fun draw(tex: Int, tw: Int, th: Int, respec: Boolean, d: RichDraw, maxCost: Long = Long.MAX_VALUE): Boolean {
+    private fun draw(tex: Int, tw: Int, th: Int, respec: Boolean, d: RichDraw, maxCost: Long = Long.MAX_VALUE,
+                     atlas: Boolean = false, ox: Int = 0, oy: Int = 0): Boolean {
         val m = d.m
         if (m < 2 || m > MAX_PTS || d.nf > RICH_MAX_PAINTS || d.ns > RICH_MAX_PAINTS) return false
         val total = cumLen(d.pts, m, d.closed, cum)
@@ -172,12 +176,14 @@ internal class GlVecRich(private val quad: GlQuad) {
         if (respec) richRespec++
         ringAt = (ringAt + 1) % RICH_RING; ptsTex = ptsRing[ringAt]; idxTex = idxRing[ringAt]
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
-        if (respec) GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, tw, th, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
-        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tex, 0)
-        // cek kelengkapan FBO cukup sekali: bisa membuat CPU menunggu GPU, dan shape beranimasi respec tiap frame
-        if (respec && !fboChecked) { if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) return false; fboChecked = true }
+        if (!atlas) {   // mode atlas: FBO atlas sudah diikat dan kotaknya sudah dikosongkan pemanggil
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+            if (respec) GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, tw, th, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tex, 0)
+            // cek kelengkapan FBO cukup sekali: bisa membuat CPU menunggu GPU, dan shape beranimasi respec tiap frame
+            if (respec && !fboChecked) { if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) return false; fboChecked = true }
+        }
         ptsBuf.clear()
         for (i in 0 until m) { ptsBuf.put(d.pts[2 * i]); ptsBuf.put(d.pts[2 * i + 1]); ptsBuf.put(cum[i]); ptsBuf.put(0f) }
         ptsBuf.flip()
@@ -194,13 +200,14 @@ internal class GlVecRich(private val quad: GlQuad) {
             GLES30.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, IDX_W, rowsIdx, GLES30.GL_RED, GLES20.GL_FLOAT, idxBuf)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         }
-        GLES20.glViewport(0, 0, tw, th)
+        GLES20.glViewport(ox, oy, tw, th)
         GLES20.glDisable(GLES20.GL_BLEND); GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)     // pita tanpa segmen = di luar bentuk = transparan
+        if (!atlas) { GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT) }     // pita tanpa segmen = di luar bentuk = transparan
         GLES20.glUseProgram(prog)
         GLES20.glUniform1i(loc[U_IDX], 1)
         GLES20.glUniform1i(loc[U_PTS], 0); GLES20.glUniform1i(loc[U_M], m); GLES20.glUniform1i(loc[U_CLOSED], if (d.closed) 1 else 0)
         GLES20.glUniform1f(loc[U_TOTAL], total)
+        GLES20.glUniform2f(loc[U_ORIGIN], ox.toFloat(), oy.toFloat())
         GLES20.glUniform1i(loc[U_NF], d.nf); GLES20.glUniform1i(loc[U_NS], d.ns)
         if (d.nf > 0) { GLES20.glUniform4fv(loc[U_FH], d.nf, fh, 0); GLES20.glUniform4fv(loc[U_FG], d.nf, fg, 0) }
         if (d.ns > 0) {
@@ -214,7 +221,7 @@ internal class GlVecRich(private val quad: GlQuad) {
             val y0 = b * bandH; val rows = min(bandH, th - y0)
             if (rows <= 0) break
             if (bandCnt[b] == 0) continue
-            GLES20.glScissor(0, y0, tw, rows)
+            GLES20.glScissor(ox, oy + y0, tw, rows)
             GLES20.glUniform1i(loc[U_OFF], bandOff[b]); GLES20.glUniform1i(loc[U_CNT], bandCnt[b])
             quad.draw()
         }
@@ -294,6 +301,27 @@ internal class GlVecRich(private val quad: GlQuad) {
         return ok
     }
 
+    /** Render [d] (kasus terakhir yang diuji, ukuran n) di (0, 0) lalu di offset dalam tekstur lebih besar (cara atlas) dan bandingkan. */
+    private fun originTest(n: Int, tex: Int, d: RichDraw): Boolean {
+        val big = IntArray(1)
+        GLES20.glGenTextures(1, big, 0)
+        try {
+            val a = java.nio.ByteBuffer.allocateDirect(n * n * 4); val b = java.nio.ByteBuffer.allocateDirect(n * n * 4)
+            if (!draw(tex, n, n, true, d)) return false
+            GLES20.glReadPixels(0, 0, n, n, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, a)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, big[0]); glTexInit(GLES20.GL_TEXTURE_2D)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 2 * n, 2 * n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, big[0], 0)
+            GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            if (!draw(0, n, n, false, d, Long.MAX_VALUE, true, 34, 62)) return false
+            GLES20.glReadPixels(34, 62, n, n, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, b)
+            if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return false
+            for (i in 0 until n * n * 4) if (abs((a.get(i).toInt() and 0xFF) - (b.get(i).toInt() and 0xFF)) > 2) return false
+            return true
+        } finally { GLES20.glDeleteTextures(1, big, 0) }
+    }
+
     private fun selfTest(): Int {
         val n = 64
         val tex = IntArray(1); GLES20.glGenTextures(1, tex, 0)
@@ -319,6 +347,7 @@ internal class GlVecRich(private val quad: GlQuad) {
             solid(stroke(d, 0, 3f, 0, 2, 4f, 0f, 0f, 0f).paint, 0xFF222222.toInt())
             val b = check(n, tex[0], square, d, 3.5, 150, "dasar-bevel")
             val base = a && b
+            originOk = base && originTest(n, tex[0], d)
 
             // C: gradien linear 3 titik warna (alpha beragam) + isi stroke gradien radial, join bulat
             var grad = false
@@ -379,7 +408,8 @@ internal class GlVecRich(private val quad: GlQuad) {
         private const val U_NF = 4; private const val U_FH = 5; private const val U_FG = 6
         private const val U_NS = 7; private const val U_SA = 8; private const val U_SB = 9; private const val U_SH = 10; private const val U_SG = 11
         private const val U_STOPC = 12; private const val U_STOPP = 13; private const val U_IDX = 14; private const val U_OFF = 15; private const val U_CNT = 16; private const val U_ABOVE = 17
-        private val NAMES = arrayOf("uPts", "uM", "uClosed", "uTotal", "uNF", "uFH", "uFG", "uNS", "uSA", "uSB", "uSH", "uSG", "uStopC", "uStopP", "uIdx", "uOff", "uCnt", "uAbove")
+        private const val U_ORIGIN = 18
+        private val NAMES = arrayOf("uPts", "uM", "uClosed", "uTotal", "uNF", "uFH", "uFG", "uNS", "uSA", "uSB", "uSH", "uSG", "uStopC", "uStopP", "uIdx", "uOff", "uCnt", "uAbove", "uOrigin")
 
         /**
          * Poligon pendekatan SATU kontur [path] (galat <= [err] satuan path), tertutup atau terbuka, atau null (kontur banyak / terlalu banyak titik).
@@ -421,6 +451,7 @@ uniform float uStopP[32];
 uniform sampler2D uIdx;
 uniform int uOff;
 uniform int uCnt;
+uniform vec2 uOrigin;
 out vec4 oColor;
 
 vec3 P(int i) { return texelFetch(uPts, ivec2(i, 0), 0).xyz; }
@@ -562,7 +593,7 @@ float strokeCov(vec2 p, vec4 sa, vec4 sb) {
 }
 
 void main() {
-    vec2 p = gl_FragCoord.xy;
+    vec2 p = gl_FragCoord.xy - uOrigin;
     vec4 col = vec4(0.0);
     float cf = 0.0;
     if (uNF > 0) {

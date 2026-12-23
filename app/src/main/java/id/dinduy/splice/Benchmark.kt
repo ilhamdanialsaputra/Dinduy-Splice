@@ -1,6 +1,8 @@
 package id.dinduy.splice
 
 import android.content.Context
+import android.opengl.GLES20
+import android.opengl.GLES30
 import java.io.File
 import kotlin.math.*
 import kotlinx.coroutines.Dispatchers
@@ -117,41 +119,158 @@ private fun benchProject(video: Asset): Project {
     return Project(BENCH_ID, "BENCHMARK v3", CanvasSpec(1000, 563, "16:9", 16, 9), 30, tracks, System.currentTimeMillis())
 }
 
-/** Statistik per segmen selama proyek benchmark diputar; masuk ke "Copy report". */
+/* Tahap yang diukur per frame (waktu CPU di thread GL, ms/frame). Waktu GPU diukur terpisah oleh [GpuTimer]. */
+internal const val ST_VIDEO = 0; internal const val ST_PREROLL = 1; internal const val ST_EVAL = 2; internal const val ST_TEXT = 3; internal const val ST_MASK = 4
+internal const val ST_SHAPE = 5; internal const val ST_DRAW = 6; internal const val ST_FX = 7; internal const val ST_BLEND = 8; internal const val ST_SWAP = 9
+private val ST_NAMES = arrayOf("video", "preroll", "eval", "teks", "mask", "shape", "gambar", "efek", "blend", "swap")
+
+private const val BENCH_ROUNDS = 3
+
+/** Median, terendah, tertinggi. [v] tidak boleh kosong. */
+internal fun medianRange(v: List<Double>): Triple<Double, Double, Double> {
+    val s = v.sorted(); val n = s.size
+    val med = if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2
+    return Triple(med, s.first(), s.last())
+}
+
+/**
+ * Statistik per segmen selama proyek benchmark diputar; masuk ke "Copy report".
+ * Satu sesi = 1 putaran pemanasan (dibuang: proxy, cache, self-test) + [BENCH_ROUNDS] putaran terukur. Putaran dihitung hanya bila mulai dari 0
+ * dan sampai ujung. Editor mengulang otomatis sampai [done].
+ */
 object BenchLog {
-    private class S { var n = 0; var wall = 0L; var eval = 0L; var gl = 0L; var glMax = 0L; var swap = 0L; var text = 0L; var shape = 0L; var other = 0L; var shapeN = 0; var shapeGl = 0L; var respec = 0; var layers = 0; var heat = "" }
+    private class S {
+        var frames = 0; var n = 0; var wall = 0L; var gl = 0L; var glMax = 0L; var layers = 0; var heat = 0
+        val stage = LongArray(ST_NAMES.size); var gpu = 0L; var gpuN = 0
+        var text = 0L; var shape = 0L; var shapeN = 0; var atlasN = 0; var shapeGl = 0L; var respec = 0; var deferred = 0
+    }
     private val segs by lazy { plan() }
-    private var st = HashMap<Int, S>()
-    private var cur = -1; private var lastT = 0.0; private var lastNs = 0L; private var full = ""
+    private val total by lazy { segs.sumOf { it.dur } }
+    private val results = ArrayList<Map<Int, S>>()
+    private var round = HashMap<Int, S>()
+    private var roundNo = 0; private var fromStart = false; private var closed = false
+    private var cur = -1; private var lastT = 0.0; private var lastNs = 0L
+    private var active = false; private var started = false
+    @Volatile var done = false; private set
+
+    @Synchronized fun reset() {
+        results.clear(); round = HashMap(); roundNo = 0; fromStart = false; closed = false
+        lastT = 0.0; lastNs = 0L; active = false; started = false; done = false
+    }
 
     @Synchronized fun begin(t: Double) {
-        if (t < .5 && lastT > 1.0) { if (cur == segs.lastIndex) full = table(); st = HashMap(); lastNs = 0L }
+        if (!started || (t < 1.0 && lastT > 2.0)) { round = HashMap(); lastNs = 0L; closed = false; fromStart = t < 1.0; started = true }
         lastT = t
         var end = 0.0; cur = segs.indexOfFirst { end += it.dur; t < end }
         if (cur < 0) cur = segs.lastIndex
+        active = true
     }
-    @Synchronized fun end(eval: Long, gl: Long, swap: Long, layers: Int, heat: String) {
-        val s = st.getOrPut(cur) { S() }; val now = System.nanoTime()
-        if (lastNs != 0L && now - lastNs < 2_000_000_000L) { s.wall += now - lastNs; s.n++; s.eval += eval; s.gl += gl; s.swap += swap; s.glMax = maxOf(s.glMax, gl); s.layers = layers; s.heat = heat }
-        lastNs = now
-    }
-    @Synchronized fun raster(type: String, ns: Long) { val s = st[cur] ?: return; when (type) { "text" -> s.text += ns; "shape" -> { s.shape += ns; s.shapeN++; s.shapeGl += richGlNs; richGlNs = 0L; s.respec += richRespec; richRespec = 0 }; else -> s.other += ns } }
 
-    private fun table(): String = buildString {
-        append("engine=v8\n=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
-        append("kolom: fps | gl rata2/maks ms (seluruh render, termasuk raster) | eval | swap | raster CPU ms/frame teks/shape/lain | layer | thermal\n")
-        var at = 0.0
-        segs.forEachIndexed { i, g ->
-            append("${at.toInt()}s ${g.name}: ")
-            at += g.dur
-            val s = st[i]
-            if (s == null || s.n == 0 || s.wall == 0L) append("belum diputar\n") else {
-                fun ms(v: Long) = String.format(java.util.Locale.US, "%.1f", v / 1e6 / s.n)
-                append("${String.format(java.util.Locale.US, "%.1f", s.n * 1e9 / s.wall)} | ${ms(s.gl)}/${String.format(java.util.Locale.US, "%.0f", s.glMax / 1e6)} | ${ms(s.eval)} | ${ms(s.swap)} | ${ms(s.text)}/${ms(s.shape)}/${ms(s.other)} | ${s.layers} | ${s.heat} | shape ${String.format(java.util.Locale.US, "%.1f", s.shapeN.toDouble() / s.n)}x ${String.format(java.util.Locale.US, "%.3f", s.shape / 1e6 / s.n)}ms (GL ${String.format(java.util.Locale.US, "%.3f", s.shapeGl / 1e6 / s.n)}, alokasi ${String.format(java.util.Locale.US, "%.1f", s.respec.toDouble() / s.n)}x)\n")
-            }
+    private fun seg(): S? = if (active) round.getOrPut(cur) { S() } else null
+
+    @Synchronized fun end(gl: Long, swap: Long, layers: Int, heat: Int) {
+        val s = seg() ?: return
+        val now = System.nanoTime()
+        if (lastNs != 0L && now - lastNs < 2_000_000_000L) { s.wall += now - lastNs; s.n++ }
+        lastNs = now
+        s.frames++; s.gl += gl; s.glMax = maxOf(s.glMax, gl); s.layers = layers; s.heat = maxOf(s.heat, heat); s.stage[ST_SWAP] += swap
+        active = false
+        if (!closed && fromStart && lastT >= total - .5) {
+            closed = true
+            if (roundNo > 0) { results.add(round); if (results.size > BENCH_ROUNDS) results.removeAt(0) }
+            roundNo++
+            if (results.size >= BENCH_ROUNDS) done = true
         }
     }
-    @Synchronized fun report(): String = if (st.isEmpty() && full.isEmpty()) "" else if (cur == segs.lastIndex || full.isEmpty()) table() else full
+
+    @Synchronized fun stage(id: Int, ns: Long) { val s = seg() ?: return; s.stage[id] += ns }
+    @Synchronized fun deferred(on: Boolean) { val s = seg() ?: return; if (on) s.deferred++ }
+    @Synchronized fun atlasHit() { val s = seg() ?: return; s.atlasN++ }
+    @Synchronized fun raster(type: String, ns: Long) {
+        val s = seg() ?: return
+        when (type) {
+            "text" -> s.text += ns
+            "shape" -> { s.shape += ns; s.shapeN++; s.shapeGl += richGlNs; richGlNs = 0L; s.respec += richRespec; richRespec = 0 }
+        }
+    }
+    /** Tujuan hasil timer GPU: hasilnya baru datang beberapa frame kemudian. */
+    @Synchronized fun gpuTarget(): Any? = seg()
+    @Synchronized fun gpu(target: Any?, ns: Long) { val s = target as? S ?: return; s.gpu += ns; s.gpuN++ }
+
+    private fun f(v: Double) = String.format(java.util.Locale.US, "%.1f", v)
+    private fun range(v: List<Double>): String {
+        if (v.isEmpty()) return "-"
+        val (m, lo, hi) = medianRange(v)
+        return if (v.size == 1) f(m) else "${f(m)} [${f(lo)}-${f(hi)}]"
+    }
+
+    private fun table(): String = buildString {
+        val rounds: List<Map<Int, S>> = if (results.isEmpty()) listOf(round) else results
+        append("engine=v9\n=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
+        if (results.isEmpty()) append("BELUM LENGKAP: putaran pemanasan atau belum ada putaran penuh, jangan dipakai membandingkan\n")
+        else append("putaran terukur: ${results.size}/$BENCH_ROUNDS (pemanasan dibuang). Angka = median [terendah-tertinggi]; preview dibatasi fps proyek, lihat gl / gpu untuk sisa ruang\n")
+        var at = 0.0
+        segs.forEachIndexed { i, g ->
+            append("${at.toInt()}s ${g.name}")
+            at += g.dur
+            val l = rounds.mapNotNull { it[i] }.filter { it.n > 0 && it.wall > 0L && it.frames > 0 }
+            if (l.isEmpty()) { append(": belum diputar\n"); return@forEachIndexed }
+            fun per(x: (S) -> Double) = l.map { x(it) / it.frames }
+            fun med(x: (S) -> Double) = medianRange(per(x)).first
+            val gpu = l.filter { it.gpuN > 0 }.map { it.gpu / 1e6 / it.gpuN }
+            append("\n  fps ${range(l.map { it.n * 1e9 / it.wall })} | gl ${range(per { it.gl / 1e6 })} maks ${f(l.maxOf { it.glMax } / 1e6)} | gpu ${range(gpu)} | layer ${l.maxOf { it.layers }} | thermal ${l.joinToString("/") { it.heat.toString() }}\n  ms:")
+            for (k in ST_NAMES.indices) append(" ${ST_NAMES[k]} ${f(med { it.stage[k] / 1e6 })}")
+            append("\n  raster teks ${f(med { it.text / 1e6 })} | shape ${f(med { it.shapeN.toDouble() })}x ${f(med { it.shape / 1e6 })}ms (GL ${f(med { it.shapeGl / 1e6 })}, atlas ${f(med { it.atlasN.toDouble() })}x, alokasi ${f(med { it.respec.toDouble() })}x) | tunda ${f(med { it.deferred * 100.0 })}%\n")
+        }
+    }
+
+    @Synchronized fun report(): String = if (!started) "" else table()
+}
+
+/** Waktu GPU satu frame lewat GL_EXT_disjoint_timer_query (bila perangkat punya). Semua dipanggil di thread GL; hanya dipakai saat benchmark. */
+internal class GpuTimer {
+    private var supported: Boolean? = null
+    private val ids = IntArray(SLOTS); private val target = arrayOfNulls<Any>(SLOTS); private val pending = BooleanArray(SLOTS)
+    private var head = 0; private var open = false
+    private val v = IntArray(1)
+
+    fun begin() {
+        if (supported == null) {
+            val ok = GLES20.glGetString(GLES20.GL_EXTENSIONS)?.contains("GL_EXT_disjoint_timer_query") == true
+            if (ok) GLES30.glGenQueries(SLOTS, ids, 0)
+            Diag.log("timer GPU: " + (if (ok) "tersedia" else "tidak didukung"))
+            supported = ok
+        }
+        if (supported != true) return
+        poll()
+        if (pending[head]) return      // GPU tertinggal jauh: frame ini tidak diukur
+        target[head] = BenchLog.gpuTarget()
+        GLES30.glBeginQuery(TIME_ELAPSED, ids[head]); open = true
+    }
+
+    fun end() {
+        if (!open) return
+        GLES30.glEndQuery(TIME_ELAPSED); open = false
+        pending[head] = true; head = (head + 1) % SLOTS
+    }
+
+    private fun poll() {
+        GLES20.glGetIntegerv(GPU_DISJOINT, v, 0)
+        val disjoint = v[0] != 0       // frekuensi GPU berubah di tengah ukur: hasil dibuang
+        for (i in 0 until SLOTS) {
+            if (!pending[i]) continue
+            GLES30.glGetQueryObjectuiv(ids[i], GLES30.GL_QUERY_RESULT_AVAILABLE, v, 0)
+            if (v[0] == 0) continue
+            GLES30.glGetQueryObjectuiv(ids[i], GLES30.GL_QUERY_RESULT, v, 0)
+            pending[i] = false
+            if (!disjoint) BenchLog.gpu(target[i], v[0].toLong() and 0xFFFFFFFFL)
+        }
+    }
+
+    /** konteks GL hilang: objek query ikut hilang */
+    fun reset() { supported = null; pending.fill(false); head = 0; open = false }
+
+    private companion object { const val SLOTS = 6; const val TIME_ELAPSED = 0x88BF; const val GPU_DISJOINT = 0x8FBB }
 }
 
 suspend fun installBenchmark(ctx: Context) {

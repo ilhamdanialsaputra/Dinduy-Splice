@@ -444,6 +444,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     @Volatile private var spinUpAvg = 300.0
     private var hint: PerfHint? = null
     // cache hasil renderFrame untuk frame diam (hanya thread GL)
+    private val gpuTimer = GpuTimer()
     private var lsCache: List<Layer>? = null; private var lsP: Project? = null; private var lsT = Double.NaN
     private var lsCe: String? = null; private var lsFid: String? = null; private var lsFm = ""
     private val imgExec = Executors.newSingleThreadExecutor { r -> Thread(r, "SpliceImg").also { it.priority = Thread.MIN_PRIORITY + 1 } }
@@ -733,7 +734,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     private fun resetGl() {
         Diag.warn("EGL context hilang, membangun ulang")
         val s = curSt
-        dropAll(); comp.resetState(); sceneFbo = 0; sceneTex = 0; sceneW = 0; sceneH = 0
+        dropAll(); comp.resetState(); gpuTimer.reset(); sceneFbo = 0; sceneTex = 0; sceneW = 0; sceneH = 0
         runCatching { win = null; egl?.release() }; egl = null; glReady = false
         if (s != null) attach(s, vw, vh)
     }
@@ -836,7 +837,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         var skip = false   // (panas: ditangani target fps thermalFps + batas resolusi thermalResCap, bukan lagi "lewati tiap vsync ganjil" yang tak berefek di layar 120 Hz)
         capT = -1.0
         if (!running) capIdx = Long.MIN_VALUE
-        else if (capOn && !skip && !dirty) {
+        else if (capOn && !skip) {   // dirty (frame video baru dsb.) tidak boleh menembus batas fps saat playback
             val idx = frameCapIdx(clock.now(ns) * pfps, capIdx)
             if (idx != null) { capIdx = idx; capT = idx.toDouble() / pfps } else skip = true
         }
@@ -1007,7 +1008,9 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             ensureChains(p)
             if (now - lastScan > 120L || (!running && t != scanT)) { scanPreroll(p, t, now); lastScan = now; scanT = t }
         }
+        val qv = System.nanoTime()
         for (i in 0 until srcList.size) srcList[i].prepare()
+        val qe = System.nanoTime()
         val w = win
         if (w == null || vw <= 0 || vh <= 0) return
         if (p != null) {
@@ -1027,12 +1030,19 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             if (pq != null) { pickReq = null; val argb = runCatching { doPick(p, ls, pq) }.getOrNull(); mainH.post { pq.cb(argb) } }
             // gambar gagal di tengah jalan bisa meninggalkan Layer yang termutasi (opacity / mask sementara): buang cache supaya tidak ikut ke frame berikutnya
             comp.frameDt = paceNs / 1_000_000_000.0   // jarak ke frame BERIKUTNYA yang benar-benar digambar (prefetch mask)
-            nLayers = ls.size; if (running && p.id == BENCH_ID) BenchLog.begin(t)
             q1 = System.nanoTime()
+            nLayers = ls.size
+            val bench = running && p.id == BENCH_ID
+            if (bench) {
+                BenchLog.begin(t)
+                BenchLog.stage(ST_PREROLL, qv - q0); BenchLog.stage(ST_VIDEO, qe - qv); BenchLog.stage(ST_EVAL, q1 - qe)
+                gpuTimer.begin()
+            }
             try {
                 val rs = if (running && !resOff && p.id != BENCH_ID) min(resScale, thermalResCap(thHold)) else 1f
                 if (rs >= .99f || !renderScaled(p, ls, rs)) comp.render(p, ls, stage, vw, vh)
             } catch (t2: Throwable) { lsCache = null; throw t2 }
+            finally { if (bench) gpuTimer.end() }
             q2 = System.nanoTime()
         }
         else { GLES20.glViewport(0, 0, vw, vh); GLES20.glDisable(GLES20.GL_SCISSOR_TEST); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT) }
@@ -1044,7 +1054,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         if (running) {
             val q3 = System.nanoTime(); val a = q1 - q0; val b = q2 - q1; val c = q3 - q2
             stN++; stEval += a; stGl += b; stSwap += c; stLayers = nLayers
-            if (p?.id == BENCH_ID) BenchLog.end(a, b, c, nLayers, "${Diag.stats.value.thermal}")
+            if (p?.id == BENCH_ID) BenchLog.end(b, c, nLayers, Perf.thermal)
             if (a > stMaxEval) stMaxEval = a; if (b > stMaxGl) stMaxGl = b; if (c > stMaxSwap) stMaxSwap = c
         }
     }

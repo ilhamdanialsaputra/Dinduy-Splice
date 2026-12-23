@@ -510,6 +510,7 @@ class EditorState(val app: AppState, first: Project) {
         val rg = playRange()
         // klip terpilih: kalau playhead di luar klip atau sudah di ujungnya, timeline ditarik ke awal klip dulu (spring), lalu main
         val pullTo: Double? = if (rg != null) { if (t < rg.first - .02 || t >= rg.second - .02) rg.first else null } else { if (t >= dur() - .02) t = 0.0; null }
+        if (project.id == BENCH_ID && t < .5) BenchLog.reset()   // sesi benchmark baru
         playing = true
         playJob?.cancel()
         playJob = cscope.launch {
@@ -532,7 +533,8 @@ class EditorState(val app: AppState, first: Project) {
                 prevFns = fns
                 if (nt < 0.0) continue
                 if (nt >= end) {
-                    if ((st.loop || playLoopRange != null) && end > begin) { seekTo(begin); engine.play(project, begin); continue }
+                    val benchMore = project.id == BENCH_ID && !BenchLog.done   // benchmark mengulang sendiri: pemanasan + 3 putaran
+                    if ((st.loop || playLoopRange != null || benchMore) && end > begin) { seekTo(begin); engine.play(project, begin); continue }
                     pause(); seekTo(end); break
                 }
                 // HP panas: playhead / timeline diperbarui paling sering ~33 fps (tiap pembaruan merekomposisi UI di layar 90-120 Hz, ikut memanaskan HP). Jam & audio tetap utuh.
