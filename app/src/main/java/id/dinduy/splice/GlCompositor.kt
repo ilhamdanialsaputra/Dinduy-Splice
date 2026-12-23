@@ -366,9 +366,10 @@ internal class GlCompositor(private val env: CompEnv) {
         curProg = null
         run { val b = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, b, 0); curFbo = b[0] }
         rootFbo = curFbo; rootOpaque = ((p.canvas.bg ushr 24) and 0xFF) == 0xFF
+        startTexts(layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
         gpuMask?.let { prepareMasks(it, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat()) }
         if (gpuVec != null || gpuRich != null) prepareShapes(gpuVec, gpuRich, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
-        prepareTexts(layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
+        finishTexts()
         GLES20.glViewport(0, 0, vw, vh)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -1124,7 +1125,8 @@ internal class GlCompositor(private val env: CompEnv) {
     }
 
     /** Dua teks atau lebih yang perlu raster ulang digambar paralel di beberapa core; unggah tekstur tetap di thread GL. */
-    private fun prepareTexts(layers: List<Layer>, W: Float, H: Float, st: GlStage) {
+    private fun startTexts(layers: List<Layer>, W: Float, H: Float, st: GlStage) {
+        val n0 = System.nanoTime()
         val jobs = ArrayList<TextJob>()
         val seen = HashSet<String>()
         for (l in layers) {
@@ -1139,11 +1141,18 @@ internal class GlCompositor(private val env: CompEnv) {
             } else old.apply { eraseColor(0) }
             jobs.add(TextJob(e, l, bmp, geoRs.toFloat(), geoLeft, geoTop, sigTmp.copyOf(), planA, planB))
         }
+        textJobs = jobs
+        textRuns = jobs.map { j -> RASTER_POOL.submit { drawJob(j, POOL_PAINTER.get()!!) } }
+        textStartNs = System.nanoTime() - n0
+    }
+
+    /** Tunggu raster teks yang berjalan di belakang, lalu unggah. Yang tercatat hanya waktu GL thread tertahan. */
+    private fun finishTexts() {
+        val jobs = textJobs
         if (jobs.isEmpty()) return
         val n0 = System.nanoTime()
-        val rest = jobs.drop(1).map { j -> RASTER_POOL.submit { drawJob(j, POOL_PAINTER.get()!!) } }
-        drawJob(jobs[0], painter)
-        for (f in rest) runCatching { f.get() }
+        for (f in textRuns) runCatching { f.get() }
+        textJobs = emptyList(); textRuns = emptyList()
         for (j in jobs) {
             if (!j.ok) continue        // tetap basi: rasterFor mengulang lewat jalur biasa
             val e = j.e
@@ -1154,9 +1163,13 @@ internal class GlCompositor(private val env: CompEnv) {
             System.arraycopy(j.sig, 0, e.sig, 0, 10); e.sigA = j.a; e.sigB = j.b
             cSkia++
         }
-        val dn = System.nanoTime() - n0
+        val dn = textStartNs + System.nanoTime() - n0
         rebuildNs += dn; BenchLog.raster("text", dn)
     }
+
+    private var textJobs: List<TextJob> = emptyList()
+    private var textRuns: List<java.util.concurrent.Future<*>> = emptyList()
+    private var textStartNs = 0L
 
     private fun freeRaster(r: PvRaster) {
         r.bmp?.recycle(); r.bmp = null; r.valid = false

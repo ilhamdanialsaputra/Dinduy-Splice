@@ -138,7 +138,7 @@ object BenchLog {
     @Synchronized fun raster(type: String, ns: Long) { val s = st[cur] ?: return; when (type) { "text" -> s.text += ns; "shape" -> { s.shape += ns; s.shapeN++; s.shapeGl += richGlNs; richGlNs = 0L; s.respec += richRespec; richRespec = 0 }; else -> s.other += ns } }
 
     private fun table(): String = buildString {
-        append("engine=v7\n=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
+        append("engine=v8\n=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
         append("kolom: fps | gl rata2/maks ms (seluruh render, termasuk raster) | eval | swap | raster CPU ms/frame teks/shape/lain | layer | thermal\n")
         var at = 0.0
         segs.forEachIndexed { i, g ->

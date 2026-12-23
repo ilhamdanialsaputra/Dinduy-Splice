@@ -1,3 +1,10 @@
+# Raster teks berjalan bersamaan dengan shape dan mask (engine=v8)
+
+Belum dikompilasi.
+
+- Raster teks dikirim ke thread pool di awal frame; GL thread mengerjakan mask dan shape, baru menunggu dan mengunggah teks.
+- Kolom `teks` benchmark kini berarti waktu GL thread tertahan, bukan lama raster; bandingkan fps dan gl.
+
 # Ukuran raster teks/shape dibulatkan (engine=v7)
 
 Belum dikompilasi.
