@@ -1,3 +1,10 @@
+# Tekstur data shape bergiliran (engine=v6)
+
+Belum dikompilasi.
+
+- GlVecRich memakai 32 pasang tekstur titik/indeks bergiliran, bukan menimpa satu pasang tiap shape.
+- Benchmark memisahkan waktu panggilan GL dari total raster shape.
+
 # Penanda build di diag benchmark
 
 Belum dikompilasi.

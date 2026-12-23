@@ -21,6 +21,10 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/** waktu CPU di panggilan GL raster shape kaya, dibaca BenchLog */
+@Volatile internal var richGlNs = 0L
+private const val RICH_RING = 32
+
 /**
  * Raster shape KAYA di GPU: banyak fill (solid / gradien linear / radial, dengan titik warna dan opacity), banyak stroke (isi solid / gradien, lebar, cap
  * butt / bulat / persegi, join miter / bevel / bulat dengan batas miter, putus-putus), jalur titik vektor TERBUKA maupun tertutup (kurva Bezier diratakan
@@ -45,6 +49,7 @@ internal class GlVecRich(private val quad: GlQuad) {
     private val cum = FloatArray(MAX_PTS)
     // pita baris: daftar indeks segmen per pita (texture R32F 4096 x 16)
     private var idxTex = 0
+    private val ptsRing = IntArray(RICH_RING); private val idxRing = IntArray(RICH_RING)
     private val idxBuf = java.nio.ByteBuffer.allocateDirect(MAX_IDX * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
     private val idxArr = IntArray(MAX_IDX)
     private val bandCnt = IntArray(MAX_BANDS); private val bandOff = IntArray(MAX_BANDS + 1); private val bandPtr = IntArray(MAX_BANDS)
@@ -70,17 +75,19 @@ internal class GlVecRich(private val quad: GlQuad) {
         if (st[0] == 0) { val log = GLES20.glGetProgramInfoLog(prog); GLES20.glDeleteProgram(prog); prog = 0; throw IllegalStateException("link shape kaya: $log") }
         for (i in NAMES.indices) loc[i] = GLES20.glGetUniformLocation(prog, NAMES[i])
         val ids = IntArray(1)
-        GLES20.glGenTextures(1, ids, 0); ptsTex = ids[0]
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ptsTex)
-        for ((k, v) in listOf(GLES20.GL_TEXTURE_MIN_FILTER to GLES20.GL_NEAREST, GLES20.GL_TEXTURE_MAG_FILTER to GLES20.GL_NEAREST,
-            GLES20.GL_TEXTURE_WRAP_S to GLES20.GL_CLAMP_TO_EDGE, GLES20.GL_TEXTURE_WRAP_T to GLES20.GL_CLAMP_TO_EDGE)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, k, v)
-        GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F, MAX_PTS, 1, 0, GLES20.GL_RGBA, GLES20.GL_FLOAT, null)
-        GLES20.glGenTextures(1, ids, 0); idxTex = ids[0]
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, idxTex)
-        for ((k, v) in listOf(GLES20.GL_TEXTURE_MIN_FILTER to GLES20.GL_NEAREST, GLES20.GL_TEXTURE_MAG_FILTER to GLES20.GL_NEAREST,
-            GLES20.GL_TEXTURE_WRAP_S to GLES20.GL_CLAMP_TO_EDGE, GLES20.GL_TEXTURE_WRAP_T to GLES20.GL_CLAMP_TO_EDGE)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, k, v)
-        GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_R32F, IDX_W, MAX_IDX / IDX_W, 0, GLES30.GL_RED, GLES20.GL_FLOAT, null)
+        for (r in 0 until RICH_RING) {
+            GLES20.glGenTextures(1, ids, 0); ptsTex = ids[0]; ptsRing[r] = ids[0]
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ptsTex)
+            for ((k, v) in listOf(GLES20.GL_TEXTURE_MIN_FILTER to GLES20.GL_NEAREST, GLES20.GL_TEXTURE_MAG_FILTER to GLES20.GL_NEAREST,
+                GLES20.GL_TEXTURE_WRAP_S to GLES20.GL_CLAMP_TO_EDGE, GLES20.GL_TEXTURE_WRAP_T to GLES20.GL_CLAMP_TO_EDGE)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, k, v)
+            GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F, MAX_PTS, 1, 0, GLES20.GL_RGBA, GLES20.GL_FLOAT, null)
+            GLES20.glGenTextures(1, ids, 0); idxTex = ids[0]; idxRing[r] = ids[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, idxTex)
+            for ((k, v) in listOf(GLES20.GL_TEXTURE_MIN_FILTER to GLES20.GL_NEAREST, GLES20.GL_TEXTURE_MAG_FILTER to GLES20.GL_NEAREST,
+                GLES20.GL_TEXTURE_WRAP_S to GLES20.GL_CLAMP_TO_EDGE, GLES20.GL_TEXTURE_WRAP_T to GLES20.GL_CLAMP_TO_EDGE)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, k, v)
+            GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_R32F, IDX_W, MAX_IDX / IDX_W, 0, GLES30.GL_RED, GLES20.GL_FLOAT, null)
+        }
         GLES20.glGenFramebuffers(1, ids, 0); fbo = ids[0]
         return GLES20.glGetError() == GLES20.GL_NO_ERROR
     }
@@ -138,6 +145,8 @@ internal class GlVecRich(private val quad: GlQuad) {
     }
 
     private var fboChecked = false
+    // tekstur data bergiliran: menimpa tekstur yang masih dipakai draw sebelumnya memaksa driver menyalin / menunggu
+    private var ringAt = 0
     private fun draw(tex: Int, tw: Int, th: Int, respec: Boolean, d: RichDraw, maxCost: Long = Long.MAX_VALUE): Boolean {
         val m = d.m
         if (m < 2 || m > MAX_PTS || d.nf > RICH_MAX_PAINTS || d.ns > RICH_MAX_PAINTS) return false
@@ -158,6 +167,8 @@ internal class GlVecRich(private val quad: GlQuad) {
         var iters = 0L
         for (b in 0 until nB) { val rows = min(bandH, th - b * bandH); if (rows > 0) iters += rows.toLong() * tw * bandCnt[b] }
         if (iters * (10 + 3 * d.ns + 2 * max(d.nf - 1, 0)) / 10 > maxCost) return false     // terlalu mahal: biarkan Skia (belum menyentuh state GL)
+        val glStart = System.nanoTime()
+        ringAt = (ringAt + 1) % RICH_RING; ptsTex = ptsRing[ringAt]; idxTex = idxRing[ringAt]
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
         if (respec) GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, tw, th, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
@@ -206,6 +217,7 @@ internal class GlVecRich(private val quad: GlQuad) {
             quad.draw()
         }
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        richGlNs += System.nanoTime() - glStart
         return true
     }
 
@@ -349,8 +361,8 @@ internal class GlVecRich(private val quad: GlQuad) {
         feat = 0
         if (prog != 0) { GLES20.glDeleteProgram(prog); prog = 0 }
         if (fbo != 0) { GLES20.glDeleteFramebuffers(1, intArrayOf(fbo), 0); fbo = 0 }
-        if (ptsTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(ptsTex), 0); ptsTex = 0 }
-        if (idxTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(idxTex), 0); idxTex = 0 }
+        if (ptsTex != 0) { GLES20.glDeleteTextures(RICH_RING, ptsRing, 0); ptsTex = 0 }
+        if (idxTex != 0) { GLES20.glDeleteTextures(RICH_RING, idxRing, 0); idxTex = 0 }
     }
 
     /** Satu kontur hasil perataan path: titik (x, y berselang-seling), tertutup atau terbuka. */
