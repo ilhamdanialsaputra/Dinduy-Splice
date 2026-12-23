@@ -992,7 +992,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         }
         return
     }
-    if (wizBase == "styleEdit" || section == "fillType") {
+    if (section.substringBefore('#') == "styleEdit" || section == "fillType") {
         // paint yang sedang diedit hilang (Remove / outline dihapus / undo) = otomatis kembali ke daftar paint
         val v = viewOf(c)
         val opened = remember(id) { paintSel["$id#s"] }
@@ -1037,7 +1037,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     val wGroup = if (wizIdx != null && wizBase in WIZ_SECTIONS) wizGroups(raw, rawCuts).getOrNull(wizIdx) else null
     val full = wGroup?.items ?: if (edit) raw.filter { it.key != "shape" } else if (animEdit) raw.filter { it.key != "anim" } else if (typeItem != null) raw.filter { it !== typeItem } else raw
     val typeAt = if (typeItem == null) -1 else raw.indexOf(typeItem)
-    val cuts = if (wGroup != null || group.isNotEmpty()) emptyList() else if (edit) rawCuts.map { it - 1 } else if (typeAt >= 0) rawCuts.map { if (it > typeAt) it - 1 else it } else rawCuts
+    val cuts = if (wGroup != null || section.contains('#')) emptyList() else if (edit) rawCuts.map { it - 1 } else if (typeAt >= 0) rawCuts.map { if (it > typeAt) it - 1 else it } else rawCuts
     // Shape dan fill: wizard kartu, Type jadi salah satu kartunya
     val group = section.substringAfter('#', "")
     val cards: List<HubCard> = if (edit) {
