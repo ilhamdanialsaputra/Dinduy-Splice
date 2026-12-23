@@ -523,11 +523,13 @@ class EditorState(val app: AppState, first: Project) {
             engine.play(project, t)
             val end = rg?.second ?: dur()
             val begin = rg?.first ?: 0.0
-            var lastUiNs = 0L
+            var lastUiNs = 0L; var prevFns = 0L
             while (playing) {
                 // master clock: waktu dibaca dari clock engine (jam audio), bukan diakumulasi per frame
                 var fns = 0L
                 val nt = androidx.compose.runtime.withFrameNanos { ns -> fns = ns; if (engine.clock.running) engine.clock.now(ns) else -1.0 }
+                if (prevFns > 0L) Diag.uiFrame(fns - prevFns, panel == null && pv <= .55f)
+                prevFns = fns
                 if (nt < 0.0) continue
                 if (nt >= end) {
                     if ((st.loop || playLoopRange != null) && end > begin) { seekTo(begin); engine.play(project, begin); continue }
@@ -2391,7 +2393,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         if (dragging) wasDragging = true
         else if (wasDragging) { wasDragging = false; tilt.snapTo((ed.dragVel * .22f).coerceIn(-5f, 5f)); ed.dragVel = 0f; tilt.animateTo(0f, spring<Float>(.7f, 320f)) }
     }
-    val kfs = remember(c.kf, c.dur) { kfTimesVisible(c) }
+    val kfs = remember(c.kf, c.dur) { kfTimesVisible(c).toDoubleArray().also { it.sort() } }
     // ---- hemat gambar saat play / scrub: isi klip digeser oleh wadahnya, jadi TIDAK perlu digambar ulang tiap frame ----
     // viewQ = tepi kiri layar di koordinat klip, dibulatkan per 256 px (klip di luar layar nilainya tetap = tidak digambar ulang sama sekali)
     val viewQ by remember(leftPx, wPx, winOff, dn) { derivedStateOf {
@@ -2405,7 +2407,8 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
     // playhead untuk titik keyframe: hanya berubah bila ada titik di dekatnya
     val kfPhx by remember(kfs, leftPx, winOff, dn, c.start) { derivedStateOf {
         val k = ed.pps * dn; val p = (ed.tc * k - leftPx - winOff).toFloat()
-        if (kfs.any { abs(((c.start + it) * k - leftPx - winOff).toFloat() - p) < 22f * dn }) p else -1e9f
+        val i = nearestIdx(kfs, (p + leftPx + winOff).toDouble() / k - c.start)
+        if (i >= 0 && abs(((c.start + kfs[i]) * k - leftPx - winOff).toFloat() - p) < 22f * dn) p else -1e9f
     } }
     Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(winOff, 0) }.width(w).rowH().graphicsLayer {
         val dg = ed.drag; val s = ed.settle; val mine = dg != null && dg.id == c.id
@@ -2448,7 +2451,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         if (wavePath != null) {
             val pk = rememberPeaks(wavePath)
             val wIdle = cs.onSecondaryContainer.copy(alpha = .5f); val wPlayed = cs.onSecondaryContainer.copy(alpha = .92f); val wAccent = cs.primary
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize().graphicsLayer()) {
                 val k = ed.pps * dn; val phx = wavePhx
                 val viewL = viewQ; val viewR = viewL + ed.tlWpx + VIEW_STEP
                 val top = size.height * .25f; val hh = size.height * .69f
@@ -2502,25 +2505,42 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
 
         // ---- titik keyframe: permata yang morph jadi cookie saat playhead lewat, terangkat + berhalo saat di-drag ----
         val kc = if (selected) cs.tertiary else cs.primary; val kRing = cs.surface; val kCore = cs.surface
+        // lapisan DIAM: tidak membaca playhead, jadi saat play hanya digambar ulang ketika bergeser satu petak. Titik = bitmap cache.
         Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(.3f, .8f, TlMetrics.compact) }) {
             val ks = (size.height / 52.dp.toPx()).coerceIn(.6f, 1.2f)
-            val r = kdS.toPx() * ks; val cy = size.height - 14.dp.toPx() * ks; val reach = 22.dp.toPx()
-            val phx = kfPhx; val u = ed.kd
+            val r = kdS.toPx() * ks; val cy = size.height - 14.dp.toPx() * ks; val u = ed.kd
             val visL = max(-30f, viewQ - 30f); val visR = min(size.width + 30f, viewQ + ed.tlWpx + VIEW_STEP + 30f)
-            val xs = ArrayList<Float>(kfs.size)
-            // posisi titik = koordinat KONTINU yang sama dengan playhead (phx): tidak lagi diproporsikan ke lebar klip yang sudah dibulatkan ke piksel utuh
-            for (kt in kfs) { if (kt < 0 || kt > c.dur) continue; val x = ((c.start + kt) * ed.pps * dn - leftPx - winOff).toFloat(); xs.add(x) }
-            // garis penghubung antar-key: memperlihatkan rentang animasi
-            for (i in 0 until xs.size - 1) if (xs[i + 1] >= visL && xs[i] <= visR) drawLine(kc.copy(alpha = .45f), Offset(xs[i], cy), Offset(xs[i + 1], cy), 2.5.dp.toPx(), StrokeCap.Round)
-            for (kt in kfs) {
-                if (kt < 0 || kt > c.dur) continue
-                val x = ((c.start + kt) * ed.pps * dn - leftPx - winOff).toFloat(); if (x < visL || x > visR) continue
+            val k = ed.pps * dn
+            fun xOf(kt: Double) = ((c.start + kt) * k - leftPx - winOff).toFloat()
+            var i0 = 0; while (i0 < kfs.size && kfs[i0] < 0) i0++
+            var i1 = kfs.size - 1; while (i1 >= 0 && kfs[i1] > c.dur) i1--
+            if (i1 < i0) return@Canvas
+            // garis penghubung antar-key: satu garis dari key pertama ke terakhir
+            val a = max(visL, xOf(kfs[i0])); val b = min(visR, xOf(kfs[i1]))
+            if (b > a) drawLine(kc.copy(alpha = .45f), Offset(a, cy), Offset(b, cy), 2.5.dp.toPx(), StrokeCap.Round)
+            // key yang rapat saling menutupi: cukup satu per [gap] px (yang dipilih / digeser selalu digambar)
+            val gap = r * .9f; var lastX = -1e9f
+            for (i in i0..i1) {
+                val kt = kfs[i]; val x = xOf(kt); if (x < visL || x > visR) continue
                 val isDrag = u != null && u.id == c.id && u.ts.any { abs(it + u.delta - kt) < .0015 }
                 // mode Keys: titik terpilih = cookie penuh, terangkat dengan halo, warna tertiary (bahasa yang sama dengan titik yang sedang digeser)
                 val picked = !isDrag && ed.isKeyPicked(c.id, kt)
-                val morph = if (isDrag || picked) 1f else kfProximity(x, phx, reach)
-                drawKfMarker(Offset(x, cy), r, morph, if (isDrag) kLift else if (picked) .6f else 0f, if (isDrag || picked) cs.tertiary else kc, kRing, kCore)
+                if (isDrag || picked) drawKfMarker(Offset(x, cy), r, 1f, if (isDrag) kLift else .6f, cs.tertiary, kRing, kCore)
+                else if (x - lastX >= gap) drawKfGem(Offset(x, cy), r, kc, kRing) else continue
+                lastX = x
             }
+        }
+        // lapisan PLAYHEAD: hanya SATU titik (yang terdekat) yang morph
+        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sstep(.3f, .8f, TlMetrics.compact) }) {
+            val phx = kfPhx; if (phx <= -1e8f) return@Canvas
+            val ks = (size.height / 52.dp.toPx()).coerceIn(.6f, 1.2f)
+            val k = ed.pps * dn
+            val i = nearestIdx(kfs, (phx + leftPx + winOff).toDouble() / k - c.start); if (i < 0) return@Canvas
+            val kt = kfs[i]; if (kt < 0 || kt > c.dur) return@Canvas
+            val u = ed.kd
+            if ((u != null && u.id == c.id && u.ts.any { abs(it + u.delta - kt) < .0015 }) || ed.isKeyPicked(c.id, kt)) return@Canvas
+            val x = ((c.start + kt) * k - leftPx - winOff).toFloat()
+            drawKfMarker(Offset(x, size.height - 14.dp.toPx() * ks), kdS.toPx() * ks, kfProximity(x, phx, 22.dp.toPx()), 0f, kc, kRing, kCore)
         }
         if (hw > 0.5.dp) {
             val gripC = if (trimmingMe) cs.tertiary else cs.primary; val gripOn = if (trimmingMe) cs.onTertiary else cs.onPrimary
@@ -2590,6 +2610,14 @@ private class CutShape(val r: Dp, val p: Float, val cutRight: Boolean) : android
 
 /** lebar petak (px) untuk menggambar ulang isi klip saat timeline bergeser */
 private const val VIEW_STEP = 256f
+
+/** indeks nilai terdekat di array terurut; -1 bila kosong */
+private fun nearestIdx(a: DoubleArray, t: Double): Int {
+    if (a.isEmpty()) return -1
+    var i = java.util.Arrays.binarySearch(a, t); if (i >= 0) return i
+    i = -i - 1
+    return when { i <= 0 -> 0; i >= a.size -> a.size - 1; t - a[i - 1] <= a[i] - t -> i - 1; else -> i }
+}
 
 private class CRef(val ti: Int, val ci: Int, val tr: Track, val c: Clip)
 

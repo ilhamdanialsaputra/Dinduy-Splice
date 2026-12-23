@@ -222,6 +222,14 @@ object Diag {
     /** rincian waktu per frame preview (diisi PreviewEngine tiap detik saat play) */
     @Volatile var frameLine = ""
     @Volatile var gateNote = ""
+    /** irama frame UI saat play: [0] timeline tampil, [1] timeline tersembunyi (sheet / preview penuh) */
+    private val uiN = IntArray(2); private val uiSlow = IntArray(2); private val uiNs = LongArray(2)
+    fun uiFrame(dtNs: Long, timeline: Boolean) {
+        if (dtNs > 1_000_000_000L) return
+        val i = if (timeline) 0 else 1
+        uiN[i]++; uiNs[i] += dtNs; if (dtNs > 25_000_000L) uiSlow[i]++
+    }
+    private fun uiLine(i: Int) = if (uiN[i] == 0) "-" else "n=${uiN[i]} rata2=${uiNs[i] / uiN[i] / 1_000_000}ms lambat=${uiSlow[i] * 100 / uiN[i]}%"
     private val ring = ArrayDeque<String>()
     private val exportRing = ArrayDeque<String>()
     private val t0 = SystemClock.elapsedRealtime()
@@ -252,6 +260,7 @@ object Diag {
             .append(" audio=").append(s.audioMode).append(" clock=").append(s.clockMode).append(" underruns=").append(s.underruns)
             .append(" drift(ms)=").append(s.driftMs).append(" thermal=").append(s.thermal).append(" prepare(ms)=").append(s.prepareMs).append('\n')
         sb.append("sources: ").append(s.sources.joinToString("; ")).append('\n')
+        sb.append("ui timeline: ").append(uiLine(0)).append(" | tanpa timeline: ").append(uiLine(1)).append('\n')
         if (frameLine.isNotEmpty()) sb.append("frame: ").append(frameLine).append('\n')
         sb.append("-- codec budget\n"); for (l in CodecBudget.describe()) sb.append(l).append('\n')
         sb.append("-- proxy\n"); for (l in ProxyStore.describe()) sb.append(l).append('\n')

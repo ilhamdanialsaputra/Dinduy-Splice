@@ -14,6 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import kotlin.math.ceil
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -75,6 +79,23 @@ fun DrawScope.drawKfMarker(c: Offset, r: Float, morph: Float, lift: Float, fill:
     drawPath(kfPath(c, rr, m), fill)
     // lubang kecil di tengah saat "aktif": penanda bahwa posisi playhead = key ini
     if (m > .03f) drawCircle(core, rr * .26f * m, c)
+}
+
+private val GEMS = HashMap<Triple<Int, Color, Color>, ImageBitmap>()
+
+/** Titik keyframe diam: digambar sekali ke bitmap, lalu ditempel (jauh lebih murah daripada dua Path per titik). */
+fun DrawScope.drawKfGem(c: Offset, r: Float, fill: Color, ring: Color) {
+    val half = ceil(r * 1.6f).toInt() + 1
+    val key = Triple((r * 4f).toInt(), fill, ring)
+    if (GEMS.size > 48) GEMS.clear()
+    val img = GEMS.getOrPut(key) {
+        ImageBitmap(half * 2, half * 2).also { bmp ->
+            CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(bmp), Size(half * 2f, half * 2f)) {
+                drawKfMarker(Offset(half.toFloat(), half.toFloat()), r, 0f, 0f, fill, ring, ring)
+            }
+        }
+    }
+    drawImage(img, Offset(c.x - half, c.y - half))
 }
 
 /** 0..1: seberapa dekat x ke playhead (px). Dipakai untuk morph kontinu. */
