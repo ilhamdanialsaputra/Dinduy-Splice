@@ -86,14 +86,41 @@ internal class GlBlend(private val quad: GlQuad) {
     /** tangkapan layer (tanpa efek), hasil group bertransformasi, dan salinan backdrop. Dibuat hanya saat dibutuhkan. */
     private val capBuf = Buf(); private val scratchBuf = Buf(); private val backBuf = Buf()
     private val prog: Int
+    /** true: backdrop dibaca langsung dari tile GPU (framebuffer fetch), tanpa glBlitFramebuffer per layer */
+    var fetch = false; private set
     private val uMode: Int; private val uOp: Int
 
     init {
-        val vs = glShader(GLES20.GL_VERTEX_SHADER, BL_VS); val fs = glShader(GLES20.GL_FRAGMENT_SHADER, BL_FS)
-        val p = GLES20.glCreateProgram(); GLES20.glAttachShader(p, vs); GLES20.glAttachShader(p, fs); GLES20.glLinkProgram(p)
-        val ok = IntArray(1); GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
+        val vs = glShader(GLES20.GL_VERTEX_SHADER, BL_VS); val ok = IntArray(1)
+        fun link(src: String): Int {
+            val fs = glShader(GLES20.GL_FRAGMENT_SHADER, src)
+            val pr = GLES20.glCreateProgram(); GLES20.glAttachShader(pr, vs); GLES20.glAttachShader(pr, fs); GLES20.glLinkProgram(pr)
+            GLES20.glDeleteShader(fs)
+            GLES20.glGetProgramiv(pr, GLES20.GL_LINK_STATUS, ok, 0)
+            return pr
+        }
+        val ext = GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: ""
+        val head = "#version 300 es\n"
+        val dst = "vec4 d = texelFetch(uDst, p, 0);"
+        val fetchSrc = when {
+            "GL_EXT_shader_framebuffer_fetch " in "$ext " -> BL_FS
+                .replace(head, head + "#extension GL_EXT_shader_framebuffer_fetch : require\n")
+                .replace("out vec4 oColor;", "layout(location = 0) inout vec4 oColor;")
+                .replace(dst, "vec4 d = oColor;")
+            "GL_ARM_shader_framebuffer_fetch " in "$ext " -> BL_FS
+                .replace(head, head + "#extension GL_ARM_shader_framebuffer_fetch : require\n")
+                .replace(dst, "vec4 d = gl_LastFragColorARM;")
+            else -> null
+        }
+        var p = 0
+        if (fetchSrc != null) {
+            p = runCatching { link(fetchSrc) }.getOrDefault(0)
+            if (p != 0 && ok[0] != 0) fetch = true else if (p != 0) { GLES20.glDeleteProgram(p); p = 0 }
+        }
+        if (p == 0) p = link(BL_FS)
+        Diag.log("blend GPU: " + if (fetch) "framebuffer fetch (tanpa salin backdrop)" else "salin backdrop")
         if (ok[0] == 0) { val log = GLES20.glGetProgramInfoLog(p); GLES20.glDeleteProgram(p); throw IllegalStateException("link blend: $log") }
-        GLES20.glDeleteShader(vs); GLES20.glDeleteShader(fs)
+        GLES20.glDeleteShader(vs)
         prog = p
         uMode = GLES20.glGetUniformLocation(p, "uMode"); uOp = GLES20.glGetUniformLocation(p, "uOp")
         GLES20.glUseProgram(p)
@@ -132,14 +159,16 @@ internal class GlBlend(private val quad: GlQuad) {
      * Mengubah program, viewport, blend, scissor, dan binding unit tekstur 0 dan 1: pemanggil wajib memulihkannya.
      */
     fun apply(srcTex: Int, target: Int, vw: Int, vh: Int, mode: Int, opacity: Float, scissor: IntArray): Boolean {
-        if (!ensure(backBuf, vw, vh)) return false
+        if (!fetch && !ensure(backBuf, vw, vh)) return false
         val x0 = scissor[0]; val y0 = scissor[1]; val x1 = x0 + scissor[2]; val y1 = y0 + scissor[3]
-        // 1) salin backdrop (hanya kotak kanvas)
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, target)
-        GLES20.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, backBuf.fbo)
-        GLES30.glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GLES20.GL_COLOR_BUFFER_BIT, GLES20.GL_NEAREST)
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target)
+        if (!fetch) {
+            // 1) salin backdrop (hanya kotak kanvas)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, target)
+            GLES20.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, backBuf.fbo)
+            GLES30.glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GLES20.GL_COLOR_BUFFER_BIT, GLES20.GL_NEAREST)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target)
+        } else GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target)
         // 2) satu pass: tulis hasil blend final, tanpa blending GL
         GLES20.glViewport(0, 0, vw, vh)
         GLES20.glDisable(GLES20.GL_BLEND)

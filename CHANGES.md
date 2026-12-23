@@ -1,3 +1,23 @@
+# Raster teks paralel
+
+Belum dikompilasi.
+
+- Dua teks atau lebih yang perlu raster ulang pada frame yang sama digambar paralel (maks. 3 thread tambahan, tiap thread punya Painter sendiri); unggah tekstur tetap di thread GL. Pembagian 2 frame sekali hanya aktif bila masih lewat 10 ms.
+
+# Raster teks dan shape dibagi per frame saat playback
+
+Belum dikompilasi.
+
+- Bila bangun ulang raster teks / shape (Skia maupun GPU) melewati 10 ms per frame saat playback, tiap layer dibangun ulang 2 frame sekali secara bergiliran. Jeda, scrub, dan export tetap penuh.
+
+# Blend mode lebih ringan, decoder mendahulukan layer yang tampil
+
+Belum dikompilasi.
+
+- Blend: Screen (dan Multiply di kanvas berlatar opak) tanpa efek memakai blending bawaan GPU. Mode lain memakai framebuffer fetch bila didukung (log `blend GPU: ...`), jika tidak jalur lama.
+- Decoder: saat jatah penuh, sumber preroll dilepas untuk layer yang sedang tampil; preroll mendahulukan lapisan terbawah.
+- Log penolakan budget dibatasi 1x per 2 detik per klip.
+
 # Shape polos di GPU, retriever perangkat lunak jadi pilihan terakhir
 
 Belum dikompilasi dan belum dilihat di layar (tidak ada toolchain Kotlin / Android di sini): kirim log `e:` bila build gagal. Jalur GPU baru dijaga self-test terhadap Skia saat init; gagal -> otomatis memakai jalur lama.

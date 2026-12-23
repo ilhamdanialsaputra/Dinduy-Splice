@@ -51,6 +51,11 @@ internal class PvImg { var tex = 0; var w = 0; var h = 0; var state = 0 }
 /** SDF jalur pen (tekstur R16F) untuk satu klip */
 internal class PvPen { var tex = 0; var sig = 0; var tw = 0; var th = 0; /** isi yang sedang terunggah (SdfKey) */ var key: Any? = null }
 
+private val RASTER_POOL = java.util.concurrent.Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() - 2).coerceIn(1, 3)) { r ->
+    Thread(r, "splice-raster").apply { isDaemon = true; priority = Thread.NORM_PRIORITY + 1 }
+}
+private val POOL_PAINTER: ThreadLocal<Painter> = object : ThreadLocal<Painter>() { override fun initialValue() = Painter() }
+
 /** Saklar fitur: false = efek warna selalu lewat jalur tangkapan + pass seperti sebelumnya */
 const val USE_INLINE_FX = true
 
@@ -158,6 +163,11 @@ internal class GlCompositor(private val env: CompEnv) {
     private var effects: GlEffects? = null
     /** blend mode (Blend.kt): null bila shader gagal dikompilasi -> layer ber-blend digambar sebagai Normal */
     private var blender: GlBlend? = null
+    /** waktu bangun ulang raster teks / shape frame ini; bila berat saat playback, tiap layer dibangun ulang bergiliran 2 frame sekali */
+    private var rebuildNs = 0L; private var rasterHeavy = false
+    private fun deferRaster(ent: PvRaster, id: String): Boolean =
+        rasterHeavy && ent.valid && Perf.playing && !Perf.exporting && ((frameNo + id.hashCode()) and 1L) != 0L
+    private var rootFbo = 0; private var rootOpaque = false
     /** SDF pen / cakupan mask di GPU (null = tidak tersedia / gagal self-test -> jalur CPU SdfPool) */
     private var gpuMask: GlMask? = null
     private var gpuVec: GlVec? = null
@@ -349,11 +359,16 @@ internal class GlCompositor(private val env: CompEnv) {
     fun render(p: Project, layers: List<Layer>, st: GlStage, vw: Int, vh: Int) {
         if (!ready) return
         frameNo++
+        // histeresis: nyala di atas 10 ms, mati di bawah 3 ms
+        rasterHeavy = if (rasterHeavy) rebuildNs > 3_000_000L else rebuildNs > 10_000_000L
+        rebuildNs = 0L
         this.vw = vw; this.vh = vh; curSt = st
         curProg = null
         run { val b = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, b, 0); curFbo = b[0] }
+        rootFbo = curFbo; rootOpaque = ((p.canvas.bg ushr 24) and 0xFF) == 0xFF
         gpuMask?.let { prepareMasks(it, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat()) }
         if (gpuVec != null || gpuRich != null) prepareShapes(gpuVec, gpuRich, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
+        prepareTexts(layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
         GLES20.glViewport(0, 0, vw, vh)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -553,6 +568,14 @@ internal class GlCompositor(private val env: CompEnv) {
             // efek warna saja: dijalankan di shader layer (satu gambar, tanpa tangkapan / pass / komposit)
             val ops = inlineOpsOf(l.efx)
             if (ops != null) { inl = ops; try { drawLayer0(l, W, H, st) } finally { inl = null }; return }
+        }
+        // Screen (dan Multiply di atas latar opak) bisa dihitung blending bawaan GPU: tanpa FBO tangkapan, tanpa salin backdrop, hasil sama.
+        if (l.efx == null && (bm == BM_SCREEN || bm == BM_MULTIPLY && curFbo == rootFbo && rootOpaque)) {
+            val srcF = if (bm == BM_SCREEN) GLES20.GL_ONE else GLES20.GL_DST_COLOR
+            val dstF = if (bm == BM_SCREEN) GLES20.GL_ONE_MINUS_SRC_COLOR else GLES20.GL_ONE_MINUS_SRC_ALPHA
+            GLES20.glBlendFuncSeparate(srcF, dstF, GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            try { drawLayer0(l, W, H, st) } finally { GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA) }
+            return
         }
         val cap = if (l.efx != null) effects?.capture(vw, vh) else if (bm != BM_NORMAL) blender?.capture(vw, vh) else null
         if (cap == null) { drawLayer0(l, W, H, st); return }
@@ -909,7 +932,10 @@ internal class GlCompositor(private val env: CompEnv) {
         if (ent == null) { ent = PvRaster(); rasters[c.id] = ent }
         ent.used = frameNo
         if (!rasterPlan(l, W, H, st, ent)) return null
-        if (planStale(ent)) { val n0 = System.nanoTime(); buildRaster(ent, l, W, H, planIdx); BenchLog.raster(l.c.type, System.nanoTime() - n0); planCommit(ent); cSkia++ }
+        if (planStale(ent) && !((c.type == "text" || c.type == "shape") && deferRaster(ent, c.id))) {
+            val n0 = System.nanoTime(); buildRaster(ent, l, W, H, planIdx); val dn = System.nanoTime() - n0
+            rebuildNs += dn; BenchLog.raster(l.c.type, dn); planCommit(ent); cSkia++
+        }
         return if (ent.valid) ent else null
     }
 
@@ -933,8 +959,10 @@ internal class GlCompositor(private val env: CompEnv) {
             var ent = rasters[l.c.id]
             if (ent == null) { ent = PvRaster(); rasters[l.c.id] = ent }
             ent.used = frameNo
-            if (!rasterPlan(l, W, H, st, ent) || !planStale(ent)) continue
+            if (!rasterPlan(l, W, H, st, ent) || !planStale(ent) || deferRaster(ent, l.c.id)) continue
+            val n0 = System.nanoTime()
             val ok = if (plain) buildShapeGpu(gv!!, ent, l, W, H, planIdx) else buildShapeRichGpu(gr!!, ent, l, W, H, planIdx)
+            rebuildNs += System.nanoTime() - n0
             did = true            // gagal pun bisa sudah mengganti framebuffer / state: selalu dipulihkan
             if (ok) { planCommit(ent); if (plain) cShapeGpu++ else cRichGpu++ } else if (rich) cRichFail++
         }
@@ -1078,6 +1106,53 @@ internal class GlCompositor(private val env: CompEnv) {
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
         e.aw = tw; e.ah = th
         e.valid = true
+    }
+
+    private class TextJob(val e: PvRaster, val l: Layer, val bmp: Bitmap, val rs: Float, val left: Float, val top: Float,
+                          val sig: DoubleArray, val a: String?, val b: String?) { var ok = false }
+
+    /** Satu Painter per thread: Paint / Path / cache font di Painter tidak thread-safe. */
+    private fun drawJob(j: TextJob, p: Painter) {
+        j.ok = runCatching {
+            val cv = android.graphics.Canvas(j.bmp)
+            cv.scale(j.rs, j.rs); cv.translate(-j.left, -j.top)
+            p.drawContent(cv, j.l, j.e.bw, j.e.bh, fp, false)
+        }.onFailure { Diag.warn("raster teks paralel gagal", it) }.isSuccess
+    }
+
+    /** Dua teks atau lebih yang perlu raster ulang digambar paralel di beberapa core; unggah tekstur tetap di thread GL. */
+    private fun prepareTexts(layers: List<Layer>, W: Float, H: Float, st: GlStage) {
+        val jobs = ArrayList<TextJob>()
+        val seen = HashSet<String>()
+        for (l in layers) {
+            if (l.c.type != "text" || l.o < 1e-4 || !seen.add(l.c.id)) continue
+            val e = rasters.getOrPut(l.c.id) { PvRaster() }
+            e.used = frameNo
+            if (!rasterPlan(l, W, H, st, e) || !planStale(e) || deferRaster(e, l.c.id)) continue
+            rasterGeom(e, l, W, H, planIdx)
+            val old = e.bmp
+            val bmp = if (old == null || old.isRecycled || old.width != e.tw || old.height != e.th) {
+                old?.recycle(); Bitmap.createBitmap(e.tw, e.th, Bitmap.Config.ARGB_8888).also { e.bmp = it }
+            } else old.apply { eraseColor(0) }
+            jobs.add(TextJob(e, l, bmp, geoRs.toFloat(), geoLeft, geoTop, sigTmp.copyOf(), planA, planB))
+        }
+        if (jobs.isEmpty()) return
+        val n0 = System.nanoTime()
+        val rest = jobs.drop(1).map { j -> RASTER_POOL.submit { drawJob(j, POOL_PAINTER.get()!!) } }
+        drawJob(jobs[0], painter)
+        for (f in rest) runCatching { f.get() }
+        for (j in jobs) {
+            if (!j.ok) continue        // tetap basi: rasterFor mengulang lewat jalur biasa
+            val e = j.e
+            if (e.tex == 0) e.tex = newTex2d()
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.tex)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, j.bmp, 0)
+            e.aw = e.tw; e.ah = e.th; e.valid = true
+            System.arraycopy(j.sig, 0, e.sig, 0, 10); e.sigA = j.a; e.sigB = j.b
+            cSkia++
+        }
+        val dn = System.nanoTime() - n0
+        rebuildNs += dn; BenchLog.raster("text", dn)
     }
 
     private fun freeRaster(r: PvRaster) {

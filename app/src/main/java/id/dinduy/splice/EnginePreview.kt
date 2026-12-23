@@ -148,6 +148,8 @@ private fun sameMapping(a: PvChain, b: PvChain): Boolean {
 internal abstract class PvSource(@Volatile var chain: PvChain) : VideoTex {
     var key = ""
     @Volatile var lastUse = 0L
+    /** terakhir dipakai untuk MENGGAMBAR (0 = baru sekadar preroll) */
+    var lastDraw = 0L
     @Volatile override var dispW = 0
     @Volatile override var dispH = 0
     @Volatile var failed = false
@@ -897,6 +899,20 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         dropSource(v); return true
     }
 
+    private var preEvictAt = 0L
+    /** Layer yang sedang tampil lebih penting daripada preroll: lepas sumber HW yang tidak sedang digambar. */
+    private fun evictPreroll(now: Long): Boolean {
+        var best: PvSource? = null
+        for (i in 0 until srcList.size) {
+            val s = srcList[i]
+            if (!s.isHw || now - s.lastDraw < 600L) continue
+            val b = best
+            if (b == null || s.lastDraw < b.lastDraw) best = s
+        }
+        val v = best ?: return false
+        preEvictAt = now; dropSource(v); return true
+    }
+
     private fun register(s: PvSource, ch: PvChain, now: Long): PvSource {
         s.key = ch.head; s.lastUse = now; srcs[ch.head] = s; srcList.add(s); liveSrc++
         Diag.log("sumber ${s.label} dibuat ${ch.head}: aktif=${hwCount()}")
@@ -905,7 +921,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     internal fun sourceEnded(s: PvSource) { handler.post { runCatching { s.glRelease() }; liveSrc-- } }
 
-    private fun tryHw(ch: PvChain, path: String, isProxy: Boolean, now: Long): PvSource? {
+    private fun tryHw(ch: PvChain, path: String, isProxy: Boolean, now: Long, needNow: Boolean): PvSource? {
         val mime = if (isProxy) "video/avc" else (ProxyStore.cachedProbe(ch.path)?.mime?.takeIf { it.isNotEmpty() } ?: "video/avc")
         val px = ch.mw.toLong() * ch.mh
         val holder = arrayOfNulls<PvSource>(1)
@@ -914,6 +930,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         }
         var lease = grab()
         if (lease == null && evictOne(now, true)) lease = grab()
+        if (lease == null && needNow && evictPreroll(now)) lease = grab()
         if (lease == null) return null
         return try {
             val s = HwSource(this, ch, path, lease, isProxy); holder[0] = s
@@ -928,7 +945,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         if (suspended) return null
         val ex = srcs[ch.head]
         if (ex != null) {
-            if (!ex.failed) { ex.chain = ch; ex.lastUse = now; return ex }
+            if (!ex.failed) { ex.chain = ch; ex.lastUse = now; if (allowRet) ex.lastDraw = now; return ex }
             if (ex.isHw) badPaths[ch.path] = now + 5_000L // sementara: coba lagi 5 dtk lagi, bukan permanen
             dropSource(ex)
             if (!ex.isHw) return null
@@ -938,8 +955,10 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         if (bt == null || now > bt) {
             if (bt != null) badPaths.remove(orig)
             val prox = ProxyStore.lookup(orig)
-            val s = tryHw(ch, prox ?: orig, prox != null, now)
-            if (s != null) return s
+            val s = tryHw(ch, prox ?: orig, prox != null, now, allowRet)
+            if (s != null) { if (allowRet) s.lastDraw = now; return s }
+            // slot baru saja dibebaskan dari preroll: tunggu sebentar, jangan jatuh ke decoder software
+            if (now - preEvictAt < 300L) return null
         }
         if (!allowRet) return null
         if (!retrieverMayStart(clock.running, badPaths[orig] != null)) return null
@@ -956,7 +975,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     private fun scanPreroll(p: Project, t: Double, now: Long) {
         val look = lookahead()
-        for (c in p.leafClips()) {
+        for (c in p.leafClips().asReversed()) {   // lapisan terbawah (video utama) dapat slot lebih dulu
             val m = c.m ?: continue
             if (c.type != "media" || m.kind != "video") continue
             var st = c.start; val ct = c.trans

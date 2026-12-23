@@ -161,6 +161,8 @@ object CodecBudget {
     }
 
     /** Minta slot codec. Null = tidak ada jatah (pemanggil menunggu / mencoba lagi, BUKAN gagal permanen). */
+    private val deniedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     fun acquire(owner: Owner, kind: Kind, mime: String, pixels: Long, tag: String, onRevoke: (() -> Unit)? = null): Lease? {
         val key = mimeKey(mime)
         val victims = ArrayList<Lease>()
@@ -183,7 +185,8 @@ object CodecBudget {
             Diag.log("budget: ${v.owner} ${v.tag} dicabut untuk ${owner} $tag")
             try { v.onRevoke?.invoke() } catch (e: Throwable) { Log.w(LOGT, "onRevoke gagal: ${e.message}") }
         }
-        if (got == null) Diag.log("budget: ${owner} ${kind} $key ditolak ($tag): penuh ${countLocked2(kind, key)}/${limit(kind, key)}")
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        if (got == null && nowMs - (deniedAt[tag] ?: 0L) > 2000L) { deniedAt[tag] = nowMs; Diag.log("budget: ${owner} ${kind} $key ditolak ($tag): penuh ${countLocked2(kind, key)}/${limit(kind, key)}") }
         return got
     }
 
