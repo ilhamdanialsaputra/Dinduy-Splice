@@ -165,7 +165,7 @@ internal fun pointOps(ed: EditorState, id: String, kind: String): PointOps? {
         },
         { i -> if (ok()) { host.delete(i); ed.penSel = -1; ed.commit(); ed.hap.click() } },
         if (kind == "tpath") "Tap the line to add · drag to curve" else "Tap to add · drag to curve",
-        { ed.openChild(pointMoreSpec { if (kind == "mask") FxPanel(ed, id, "mask", true) else VecPanel(ed, id, text) }) })
+        { if (kind == "mask") ed.sheetBack() else ed.openChild(pointMoreSpec { VecPanel(ed, id, text) }) })
 }
 
 /** Sheet utama editor titik: pendek (satu header baris + dua baris kontrol + bilah bawah), undo / redo satu rantai dengan halaman "More". */

@@ -200,14 +200,13 @@ fun openFx(ed: EditorState, id: String, mode: String) {
         ed.commit()
     }
     // warp = sheet titik yang pendek (alat, gembok, pencacah) + halaman anak "More" (kisi, preset, ...); mask / key tetap rel biasa
+    val mk = c.fx?.mk?.kind ?: "none"
     if (mode == "warp") ed.openPanel(pointSpec(onClose = close) { PointPanel(ed, id, "warp") })
+    else if (mode == "mask" && mk != "none") ed.openPanel(PanelSpec(.40f, onClose = close, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode, true) })
     else ed.openPanel(PanelSpec(.40f, onClose = close, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode) })
     ed.fxId = id; ed.fxMode = mode; ed.lockId = id
-    // mask sudah dipilih: langsung ke parameternya; Back = ganti jenis mask
-    val mk = c.fx?.mk?.kind ?: "none"
-    if (mode == "mask" && mk != "none") ed.openChild(
-        if (mk == "pen") pointSpec { PointPanel(ed, id, "mask") }
-        else PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode, true) })
+    // pen: langsung ke editor titik; Back jatuh ke kartu mask, bukan ke pemilih jenis
+    if (mode == "mask" && mk == "pen") ed.openChild(pointSpec { PointPanel(ed, id, "mask") })
     when (mode) {
         "mask" -> hint("mask", "Pick a shape · drag to move · pinch to resize and rotate")
         "warp" -> hint("warp", "Drag a point to bend the image · pinch to zoom · lock a point for fine control")
@@ -218,18 +217,18 @@ fun openFx(ed: EditorState, id: String, mode: String) {
 /* ---------------- panel ---------------- */
 
 @Composable
-fun FxPanel(ed: EditorState, id: String, mode: String, edit: Boolean = false) {
+fun FxPanel(ed: EditorState, id: String, mode: String, edit: Boolean = false, group: String = "", title: String? = null) {
     val exists by remember(id) { derivedStateOf { ed.clipOf(id)?.m != null } }
     val cname by remember(id) { derivedStateOf { ed.clipOf(id)?.name ?: "" } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
-        InspHeader(ed, id, "media", when (mode) { "mask" -> "Mask"; "key" -> "Key"; else -> "Warp" }, when (mode) { "mask" -> Sym.Gesture; "key" -> Sym.Colorize; else -> Sym.GridOn })
-        FxBody(ed, id, mode, edit)
+        InspHeader(ed, id, "media", title ?: when (mode) { "mask" -> "Mask"; "key" -> "Key"; else -> "Warp" }, when (mode) { "mask" -> Sym.Gesture; "key" -> Sym.Colorize; else -> Sym.GridOn })
+        FxBody(ed, id, mode, edit, group)
     }
 }
 
 @Composable
-private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: Boolean) {
+private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: Boolean, group: String) {
     val c = ed.clipOf(id) ?: return
     // Mask / Key: halaman induk = foto pilihan, halaman anak (edit) = pengaturan saja (tanpa item Shape / Method lagi)
     val off = if (mode == "mask") "none" else "off"
@@ -237,8 +236,26 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: 
     val picking = mode != "warp" && !edit
     if (edit && mode != "warp" && kind == off) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     if (picking) LaunchedEffect(Unit) { ed.pickMode = false; ed.penSel = -1; ed.railOpen = false }
-    val items = when (mode) { "mask" -> maskItems(ed, id, c).drop(1); "key" -> keyItems(ed, id, c).drop(1); else -> warpItems(ed, id, c) }
-    val ik = "$id#$mode"
+    var items = when (mode) { "mask" -> maskItems(ed, id, c).drop(1); "key" -> keyItems(ed, id, c).drop(1); else -> warpItems(ed, id, c) }
+    // Mask: wizard kartu (Type, Points, Size & position, Edge)
+    if (mode == "mask" && edit) {
+        fun groupOf(key: String) = when (key.substringAfterLast(':')) { "nodes" -> "points"; "mw", "mh", "mr", "mq", "pts", "inner", "mx", "my" -> "size"; else -> "edge" }
+        if (group.isEmpty()) {
+            val name = mapOf("rect" to "Rectangle", "ellipse" to "Ellipse", "poly" to "Polygon", "star" to "Star", "pen" to "Pen")[kind] ?: kind
+            val by = items.groupBy { groupOf(it.key) }
+            val cards = listOfNotNull(typeCard(name, false), by["points"]?.let { HubCard("points", "Points", it) },
+                by["size"]?.let { HubCard("size", "Size & position", it) }, by["edge"]?.let { HubCard("edge", "Edge & layers", it) })
+            CardHub(cards) { card, i ->
+                if (card.key == "points") { PointView.newSession(); ed.openChild(pointSpec { PointPanel(ed, id, "mask") }) }
+                else ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) {
+                    if (card.key == "type") FxPanel(ed, id, "mask", false, title = "Type") else FxPanel(ed, id, "mask", true, card.key, card.title)
+                }.also { it.wizIdx = i })
+            }
+            return
+        }
+        items = items.filter { groupOf(it.key) == group }.ifEmpty { items }
+    }
+    val ik = "$id#$mode#$group"
     var selKey by remember(id, mode) { mutableStateOf(ed.inspSel[ik] ?: items.firstOrNull()?.key.orEmpty()) }
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
@@ -251,7 +268,8 @@ private fun ColumnScope.FxBody(ed: EditorState, id: String, mode: String, edit: 
                     // ketuk yang sudah aktif = langsung edit, nilainya tidak diulang
                     if (k != kind) { if (mode == "mask") setMaskKind(ed, id, k) else setKeyMode(ed, id, k) }
                     val now = ed.clipOf(id)?.fx.let { if (mode == "mask") it?.mk?.kind else it?.ky?.mode }
-                    if (k != off && now == k) {
+                    if (mode == "mask") { if (now == k) { if (k == off) ed.closePanel() else openFx(ed, id, mode) } }
+                    else if (k != off && now == k) {
                         // mask pen: titiknya diedit di sheet titik yang pendek (rel sisanya = halaman "More"); selain itu rel biasa
                         if (mode == "mask" && k == "pen") { PointView.newSession(); ed.openChild(pointSpec { PointPanel(ed, id, "mask") }) }
                         else ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode, true) })

@@ -243,11 +243,8 @@ fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
 
 /* ================= inspector ================= */
 
-/** Shape yang sudah ada: langsung ke halaman edit. Pemilih bentuk jadi induknya (dibuka lagi lewat "Change"). */
-fun openShape(ed: EditorState, id: String) {
-    openInspector(ed, id, section = "shape")
-    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "shapeEdit", false) })
-}
+/** Shape yang sudah ada: halaman edit jadi sheet utama; pemilih bentuk hanya lewat tombol di header. */
+fun openShape(ed: EditorState, id: String) = openInspector(ed, id, section = "shapeEdit")
 
 /**
  * Buka satu BAGIAN inspektur untuk satu klip. Dulu "Edit" menumpuk semuanya di satu rel; sekarang tiap alat dock membuka bagiannya sendiri
@@ -930,7 +927,6 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
                 listOf(
                     propItem(ed, id, XPD["ss"]!!, c),
                     RailItem("asp", "Stretch", Sym.ExpandContent, slider = RailSlider({ ed.clipOf(id)?.sh?.asp ?: 1.0 }, .2, 3.0, .05, 1.0, { v -> ed.modify(id) { it.copy(sh = it.sh!!.copy(asp = v)) } }, { ed.commit() }, { String.format("%.2f", ed.clipOf(id)?.sh?.asp ?: 1.0) })) {},
-                    RailItem("swap", "Change", Sym.Category) {},
                 ),
             )
         }
@@ -968,7 +964,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
         ShapePicker(cur, Modifier.fillMaxSize()) { k ->
             if (k != cur) { ed.modify(id) { pruneStyle(it.copy(name = SHAPES[k]!!.name, sh = it.sh!!.copy(shape = k))) }; ed.commit() }
-            ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "shapeEdit", false) })
+            if (ed.panel?.parent != null) ed.sheetBack() else openShape(ed, id)
         }
         }
         return
@@ -990,13 +986,13 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
             Box(Modifier.fillMaxSize(), Alignment.Center) {
                 StylePicker(ed, id) {
                     ed.inspSel.remove("$id#insp#styleEdit")
-                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "fillType", false) })
+                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "styleEdit", false) })
                 }
             }
         }
         return
     }
-    if (section == "styleEdit" || section == "fillType") {
+    if (wizBase == "styleEdit" || section == "fillType") {
         // paint yang sedang diedit hilang (Remove / outline dihapus / undo) = otomatis kembali ke daftar paint
         val v = viewOf(c)
         val opened = remember(id) { paintSel["$id#s"] }
@@ -1029,19 +1025,45 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     }
     val animEdit = section == "animEdit"
     if (animEdit && animNow == "none") { LaunchedEffect(Unit) { ed.sheetBack() }; return }
-    val edit = section == "shapeEdit"
+    val edit = section.substringBefore('#') == "shapeEdit"
     val (raw, rawCuts) = inspItems(ed, id, c, type, if (edit) "shape" else if (animEdit) "anim" else if (section == "fillType") "styleEdit" else wizBase, tf, fr)
-    val typeItem = if (section == "fillType" || section == "styleEdit") raw.firstOrNull { it.key.startsWith("ftype") } else null
+    val typeItem = if (section == "fillType" || wizBase == "styleEdit") raw.firstOrNull { it.key.startsWith("ftype") } else null
     // fill punya jenis: pilih dulu di sini, parameternya di sheet anak. Paint tanpa jenis langsung tampil parameternya.
     if (section == "fillType" && typeItem != null) {
-        fillTypeDone = { ed.inspSel.remove("$id#insp#styleEdit"); ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "styleEdit", false) }) }
+        fillTypeDone = { ed.sheetBack() }
         Row(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = SHEET_BOTTOM_DP.dp + navBottom()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { typeItem.control?.invoke(this) }
         return
     }
     val wGroup = if (wizIdx != null && wizBase in WIZ_SECTIONS) wizGroups(raw, rawCuts).getOrNull(wizIdx) else null
-    val all = wGroup?.items ?: if (edit) raw.filter { it.key != "shape" } else if (animEdit) raw.filter { it.key != "anim" } else if (typeItem != null) raw.filter { it !== typeItem } else raw
+    val full = wGroup?.items ?: if (edit) raw.filter { it.key != "shape" } else if (animEdit) raw.filter { it.key != "anim" } else if (typeItem != null) raw.filter { it !== typeItem } else raw
     val typeAt = if (typeItem == null) -1 else raw.indexOf(typeItem)
-    val cuts = if (wGroup != null) emptyList() else if (edit) rawCuts.map { it - 1 } else if (typeAt >= 0) rawCuts.map { if (it > typeAt) it - 1 else it } else rawCuts
+    val cuts = if (wGroup != null || group.isNotEmpty()) emptyList() else if (edit) rawCuts.map { it - 1 } else if (typeAt >= 0) rawCuts.map { if (it > typeAt) it - 1 else it } else rawCuts
+    // Shape dan fill: wizard kartu, Type jadi salah satu kartunya
+    val group = section.substringAfter('#', "")
+    val cards: List<HubCard> = if (edit) {
+        val name = SHAPES[c.sh?.shape]?.name ?: "Custom"
+        listOf(typeCard(name, true), HubCard("size", "Size & stretch", full.filter { it.key != "points" }), HubCard("points", "Points", full.filter { it.key == "points" }))
+    } else if (wizBase == "styleEdit" && typeItem != null) {
+        val color = full.filter { it.key.startsWith("fcol") || it.key.startsWith("fgrad") || it.key.startsWith("fstop") }
+        val grad = full.filter { it.key.startsWith("s:f:") && !it.key.endsWith(":o") }
+        val rest = full - color.toSet() - grad.toSet()
+        val few = grad.isEmpty()
+        listOf(typeCard(typeItem.label, few), HubCard("color", "Color", color), HubCard("grad", if (typeItem.label == "Linear") "Direction" else "Center & radius", grad),
+            HubCard("more", if (rest.size == 1) rest[0].label else "Opacity & more", rest))
+    } else emptyList()
+    val shown = cards.filter { it.items.isNotEmpty() }
+    if (group.isEmpty() && shown.isNotEmpty()) {
+        CardHub(shown) { card, i ->
+            fun child(to: String, title: String) = ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, to, false, title) }.also { it.wizIdx = i })
+            when {
+                card.key == "type" -> child(if (edit) "shape" else "fillType", "Type")
+                card.key == "points" -> openVec(ed, id, false)
+                else -> child("$wizBase#${card.key}", card.title)
+            }
+        }
+        return
+    }
+    val all = shown.firstOrNull { it.key == group }?.items ?: full
     // pilihan chip diingat per bagian: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
     val ik = "$id#insp#$section"
     var selKey by remember(id, section) { mutableStateOf(ed.inspSel[ik] ?: if (section == "text" && focus) "text" else all.firstOrNull()?.key ?: "") }
@@ -1050,7 +1072,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
         val sch = LocalSheetMorph.current; val bch = LocalSubMorph.current
         MorphPart(sch, "rail", true, Modifier.fillMaxWidth()) { MorphPart(bch, "rail", false, Modifier.fillMaxWidth()) {
-            PageRailFrame("card${wizIdx ?: -1}", Modifier.fillMaxWidth()) { PropRail(all, idx, 0, ed.railOpen, { ed.railOpen = it }, cuts) { if (all[it].key == "swap") ed.sheetBack() else { selKey = all[it].key; ed.inspSel[ik] = selKey } } }
+            PageRailFrame("card${wizIdx ?: ed.panel?.wizIdx ?: -1}", Modifier.fillMaxWidth()) { PropRail(all, idx, 0, ed.railOpen, { ed.railOpen = it }, cuts) { selKey = all[it].key; ed.inspSel[ik] = selKey } }
         } }
     }
 }

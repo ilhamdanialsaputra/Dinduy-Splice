@@ -107,9 +107,9 @@ internal var fillTypeDone: () -> Unit = {}
 private fun fillItems(ed: EditorState, id: String, v: Clip, fid: String, tag: String): List<RailItem> {
     val f = findFill(v, fid) ?: return emptyList()
     val out = ArrayList<RailItem>()
-    out += RailItem("ftype$tag", "Type", Sym.Gradient, f.kind != "solid") {
+    out += RailItem("ftype$tag", f.kind.replaceFirstChar { it.uppercase() }, Sym.Gradient, f.kind != "solid") {
         listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial").forEach { (k, name) ->
-            Chip(name, { if (k != f.kind) { ensure(ed, id); ed.modify(id) { setFillKind(it, fid, k) }; ed.commit() }; fillTypeDone() }, Modifier.weight(1f), icon = if (k == f.kind) Sym.Check else Sym.Gradient, on = k == f.kind)
+            Chip(name, { if (k != f.kind) { ensure(ed, id); ed.modify(id) { setFillKind(it, fid, k) }; ed.commit() }; fillTypeDone() }, Modifier.weight(1f), icon = if (k == f.kind) Sym.Check else Sym.Gradient, on = k == f.kind, height = 88.dp)
         }
     }
     if (f.kind == "solid") {
