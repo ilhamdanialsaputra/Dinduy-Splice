@@ -23,6 +23,7 @@ import kotlin.math.sin
 
 /** waktu CPU di panggilan GL raster shape kaya, dibaca BenchLog */
 @Volatile internal var richGlNs = 0L
+@Volatile internal var richRespec = 0
 private const val RICH_RING = 32
 
 /**
@@ -168,6 +169,7 @@ internal class GlVecRich(private val quad: GlQuad) {
         for (b in 0 until nB) { val rows = min(bandH, th - b * bandH); if (rows > 0) iters += rows.toLong() * tw * bandCnt[b] }
         if (iters * (10 + 3 * d.ns + 2 * max(d.nf - 1, 0)) / 10 > maxCost) return false     // terlalu mahal: biarkan Skia (belum menyentuh state GL)
         val glStart = System.nanoTime()
+        if (respec) richRespec++
         ringAt = (ringAt + 1) % RICH_RING; ptsTex = ptsRing[ringAt]; idxTex = idxRing[ringAt]
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)

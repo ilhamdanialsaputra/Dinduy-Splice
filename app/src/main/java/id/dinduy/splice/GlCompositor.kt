@@ -1087,7 +1087,9 @@ internal class GlCompositor(private val env: CompEnv) {
         val ew = max(1e-3f, right - left); val eh = max(1e-3f, bottom - top)
         val maxD = max(ew, eh)
         if (maxD * rs > 2048.0) rs = 2048.0 / maxD
-        val tw = ceil(ew * rs).toInt().coerceIn(1, 2048); val th = ceil(eh * rs).toInt().coerceIn(1, 2048)
+        var tw = ceil(ew * rs).toInt().coerceIn(1, 2048); var th = ceil(eh * rs).toInt().coerceIn(1, 2048)
+        // teks / shape: bulatkan ke kelipatan 32 agar animasi ukuran tidak mengalokasi ulang tekstur & bitmap tiap frame (sisanya transparan)
+        if (c.type == "text" || c.type == "shape") { tw = (tw + 31 and 31.inv()).coerceAtMost(2048); th = (th + 31 and 31.inv()).coerceAtMost(2048) }
         e.l = left; e.t = top; e.r = left + (tw / rs).toFloat(); e.b = top + (th / rs).toFloat(); e.tw = tw; e.th = th
         geoRs = rs; geoLeft = left; geoTop = top
     }

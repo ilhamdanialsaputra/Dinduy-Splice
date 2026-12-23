@@ -119,7 +119,7 @@ private fun benchProject(video: Asset): Project {
 
 /** Statistik per segmen selama proyek benchmark diputar; masuk ke "Copy report". */
 object BenchLog {
-    private class S { var n = 0; var wall = 0L; var eval = 0L; var gl = 0L; var glMax = 0L; var swap = 0L; var text = 0L; var shape = 0L; var other = 0L; var shapeN = 0; var shapeGl = 0L; var layers = 0; var heat = "" }
+    private class S { var n = 0; var wall = 0L; var eval = 0L; var gl = 0L; var glMax = 0L; var swap = 0L; var text = 0L; var shape = 0L; var other = 0L; var shapeN = 0; var shapeGl = 0L; var respec = 0; var layers = 0; var heat = "" }
     private val segs by lazy { plan() }
     private var st = HashMap<Int, S>()
     private var cur = -1; private var lastT = 0.0; private var lastNs = 0L; private var full = ""
@@ -135,10 +135,10 @@ object BenchLog {
         if (lastNs != 0L && now - lastNs < 2_000_000_000L) { s.wall += now - lastNs; s.n++; s.eval += eval; s.gl += gl; s.swap += swap; s.glMax = maxOf(s.glMax, gl); s.layers = layers; s.heat = heat }
         lastNs = now
     }
-    @Synchronized fun raster(type: String, ns: Long) { val s = st[cur] ?: return; when (type) { "text" -> s.text += ns; "shape" -> { s.shape += ns; s.shapeN++; s.shapeGl += richGlNs; richGlNs = 0L }; else -> s.other += ns } }
+    @Synchronized fun raster(type: String, ns: Long) { val s = st[cur] ?: return; when (type) { "text" -> s.text += ns; "shape" -> { s.shape += ns; s.shapeN++; s.shapeGl += richGlNs; richGlNs = 0L; s.respec += richRespec; richRespec = 0 }; else -> s.other += ns } }
 
     private fun table(): String = buildString {
-        append("engine=v6\n=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
+        append("engine=v7\n=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
         append("kolom: fps | gl rata2/maks ms (seluruh render, termasuk raster) | eval | swap | raster CPU ms/frame teks/shape/lain | layer | thermal\n")
         var at = 0.0
         segs.forEachIndexed { i, g ->
@@ -147,7 +147,7 @@ object BenchLog {
             val s = st[i]
             if (s == null || s.n == 0 || s.wall == 0L) append("belum diputar\n") else {
                 fun ms(v: Long) = String.format(java.util.Locale.US, "%.1f", v / 1e6 / s.n)
-                append("${String.format(java.util.Locale.US, "%.1f", s.n * 1e9 / s.wall)} | ${ms(s.gl)}/${String.format(java.util.Locale.US, "%.0f", s.glMax / 1e6)} | ${ms(s.eval)} | ${ms(s.swap)} | ${ms(s.text)}/${ms(s.shape)}/${ms(s.other)} | ${s.layers} | ${s.heat} | shape ${String.format(java.util.Locale.US, "%.1f", s.shapeN.toDouble() / s.n)}x ${String.format(java.util.Locale.US, "%.3f", s.shape / 1e6 / s.n)}ms (GL ${String.format(java.util.Locale.US, "%.3f", s.shapeGl / 1e6 / s.n)})\n")
+                append("${String.format(java.util.Locale.US, "%.1f", s.n * 1e9 / s.wall)} | ${ms(s.gl)}/${String.format(java.util.Locale.US, "%.0f", s.glMax / 1e6)} | ${ms(s.eval)} | ${ms(s.swap)} | ${ms(s.text)}/${ms(s.shape)}/${ms(s.other)} | ${s.layers} | ${s.heat} | shape ${String.format(java.util.Locale.US, "%.1f", s.shapeN.toDouble() / s.n)}x ${String.format(java.util.Locale.US, "%.3f", s.shape / 1e6 / s.n)}ms (GL ${String.format(java.util.Locale.US, "%.3f", s.shapeGl / 1e6 / s.n)}, alokasi ${String.format(java.util.Locale.US, "%.1f", s.respec.toDouble() / s.n)}x)\n")
             }
         }
     }

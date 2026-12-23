@@ -1,3 +1,10 @@
+# Ukuran raster teks/shape dibulatkan (engine=v7)
+
+Belum dikompilasi.
+
+- Tekstur dan bitmap teks/shape memakai ukuran kelipatan 32 px.
+- Benchmark mencatat jumlah alokasi ulang tekstur shape per frame.
+
 # Tekstur data shape bergiliran (engine=v6)
 
 Belum dikompilasi.
