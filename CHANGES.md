@@ -1,3 +1,9 @@
+# Penanda build di diag benchmark
+
+Belum dikompilasi.
+
+- Tabel benchmark diawali `engine=v5`, dan tiap segmen mencatat jumlah serta waktu bangun ulang shape per frame (3 desimal).
+
 # Shape GPU: cek FBO sekali saja, waktunya masuk benchmark
 
 Belum dikompilasi.
