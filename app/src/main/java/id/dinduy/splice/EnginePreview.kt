@@ -1008,9 +1008,10 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             if (pq != null) { pickReq = null; val argb = runCatching { doPick(p, ls, pq) }.getOrNull(); mainH.post { pq.cb(argb) } }
             // gambar gagal di tengah jalan bisa meninggalkan Layer yang termutasi (opacity / mask sementara): buang cache supaya tidak ikut ke frame berikutnya
             comp.frameDt = paceNs / 1_000_000_000.0   // jarak ke frame BERIKUTNYA yang benar-benar digambar (prefetch mask)
-            nLayers = ls.size; q1 = System.nanoTime()
+            nLayers = ls.size; if (running && p.id == BENCH_ID) BenchLog.begin(t)
+            q1 = System.nanoTime()
             try {
-                val rs = if (running && !resOff) min(resScale, thermalResCap(thHold)) else 1f
+                val rs = if (running && !resOff && p.id != BENCH_ID) min(resScale, thermalResCap(thHold)) else 1f
                 if (rs >= .99f || !renderScaled(p, ls, rs)) comp.render(p, ls, stage, vw, vh)
             } catch (t2: Throwable) { lsCache = null; throw t2 }
             q2 = System.nanoTime()
@@ -1024,6 +1025,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         if (running) {
             val q3 = System.nanoTime(); val a = q1 - q0; val b = q2 - q1; val c = q3 - q2
             stN++; stEval += a; stGl += b; stSwap += c; stLayers = nLayers
+            if (p?.id == BENCH_ID) BenchLog.end(a, b, c, nLayers, "${Diag.stats.value.thermal}")
             if (a > stMaxEval) stMaxEval = a; if (b > stMaxGl) stMaxGl = b; if (c > stMaxSwap) stMaxSwap = c
         }
     }

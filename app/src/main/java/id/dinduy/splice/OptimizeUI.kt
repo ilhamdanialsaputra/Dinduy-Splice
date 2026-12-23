@@ -268,7 +268,7 @@ fun DiagnosticsPage(onClose: () -> Unit) {
         Btn("Load benchmark project", {
             benchScope.launch {
                 runCatching { installBenchmark(ctx) }
-                    .onSuccess { Toasts.show("BENCHMARK v2 is ready on Home") }
+                    .onSuccess { Toasts.show("BENCHMARK v3 is ready on Home") }
                     .onFailure { Toasts.show("Benchmark failed: ${it.message}") }
             }
         }, Modifier.fillMaxWidth(), icon = Sym.Speed)

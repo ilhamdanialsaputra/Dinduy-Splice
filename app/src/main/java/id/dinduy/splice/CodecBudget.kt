@@ -261,6 +261,7 @@ object Diag {
             .append(" drift(ms)=").append(s.driftMs).append(" thermal=").append(s.thermal).append(" prepare(ms)=").append(s.prepareMs).append('\n')
         sb.append("sources: ").append(s.sources.joinToString("; ")).append('\n')
         sb.append("ui timeline: ").append(uiLine(0)).append(" | tanpa timeline: ").append(uiLine(1)).append('\n')
+        sb.append(BenchLog.report())
         if (frameLine.isNotEmpty()) sb.append("frame: ").append(frameLine).append('\n')
         sb.append("-- codec budget\n"); for (l in CodecBudget.describe()) sb.append(l).append('\n')
         sb.append("-- proxy\n"); for (l in ProxyStore.describe()) sb.append(l).append('\n')

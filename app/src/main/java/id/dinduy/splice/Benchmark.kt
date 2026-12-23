@@ -6,8 +6,8 @@ import kotlin.math.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Proyek stress test yang SELALU sama (tanpa acak, id tetap). Muat ulang = kembali ke kondisi awal. Jangan ubah tanpa menaikkan versi. */
-private const val DUR = 30.0
+/** Proyek benchmark yang SELALU sama. Satu segmen = satu fitur di atas video dasar, lalu semuanya sekaligus. */
+const val BENCH_ID = "bench-v3"
 private val COL = intArrayOf(0xFFFF4D6D.toInt(), 0xFFFFD60A.toInt(), 0xFF00E5A8.toInt(), 0xFF3A86FF.toInt(), 0xFF9D4EDD.toInt(), 0xFFFFFFFF.toInt())
 private fun col(i: Int) = COL[i % COL.size]
 
@@ -18,68 +18,144 @@ private fun wave(dur: Double, mid: Double, amp: Double, phase: Int, step: Double
 private fun grad(id: String, i: Int, radial: Boolean = false) =
     Fill(id, if (radial) "radial" else "linear", col(i), listOf(GStop("${id}a", 0.0, col(i)), GStop("${id}b", 1.0, col(i + 2))))
 
-private fun efx(id: String) = EFX_DEFS.filter { it.type != EFX_LUT && it.type != EFX_FILTER }
-    .map { d -> Effect("$id-${d.type}", d.type, p = d.params.associate { it.k to it.init }) }
+private typealias Rows = List<List<Clip>>   // bawah -> atas, satu daftar = satu track
+private class BSeg(val name: String, val dur: Double, val build: (s: Double, d: Double, v: Asset, id: String) -> Rows)
+
+private fun vid(v: Asset, id: String, s: Double, d: Double, inn: Double = 0.0) =
+    Clip(id, "media", "Bench video", s, d, inn = inn, m = mediaOf(v), au = AudioSpec(mute = true))
+
+private fun fx(id: String, type: String): Effect {
+    val def = EFX_DEFS.first { it.type == type }
+    // nilai digeser dari netral supaya pass-nya benar-benar jalan
+    val p = def.params.mapIndexed { i, q -> q.k to if (q.init != q.def || (type == EFX_CURVE && i > 0)) q.init else q.def + (q.max - q.def) * .25 }.toMap()
+    return Effect("$id-$type", type, p = p, ref = if (type == EFX_FILTER) presetRef(COLOR_PRESETS.first().id) else "")
+}
+
+private fun texts(s: Double, d: Double, id: String): Rows = (0 until 6).map { i ->
+    val k = "$id-t$i"
+    val ext = TextExt(align = if (i == 2) "justify" else "center", fill = grad("${k}f", i, i % 3 == 0),
+        stroke = StrokeSpec("${k}k", Fill("${k}kf", "solid", 0xFF101010.toInt()), w = 5.0), shadow = ShadowSpec("${k}d", blur = 14.0),
+        anim = TextAnim(unit = listOf("char", "word", "line")[i % 3], style = listOf("pop", "slide", "fade", "type")[i % 4],
+            order = listOf("fwd", "rev", "mid", "rand")[i % 4], out = i % 2 == 1, dur = d / 2),
+        over = i % 2 == 1, onPath = i == 5,
+        path = if (i == 5) listOf(VNode("${k}p", -.4, 0.0, ox = .2, oy = -.3), VNode("${k}q", .4, 0.0, ix = -.2, iy = -.3)) else emptyList())
+    listOf(Clip(k, "text", "Text", s, d, base = Base(0.0, -210.0 + i * 84), tx = TextSpec("BENCHMARK DINDUY SPLICE ${i + 1}", size = 52.0, bg = i == 3, ext = ext),
+        kf = mapOf("x" to wave(d, 0.0, 120.0, i, .25))))
+}
+
+private fun shapes(s: Double, d: Double, id: String): Rows = (0 until 16).map { i ->
+    val k = "$id-s$i"
+    val x = -420.0 + (i % 8) * 120; val y = if (i < 8) -170.0 else 170.0
+    val kinds = SHAPES.keys.filter { it != "path" }
+    val vp = if (i == 15) listOf(VNode("${k}a", -.5, -.4), VNode("${k}b", .5, -.2, ox = .2, oy = .3), VNode("${k}c", 0.0, .5)) else emptyList()
+    val ext = ShapeExt(listOf(grad("${k}f", i), grad("${k}g", i + 1, true)), listOf(StrokeSpec("${k}k", grad("${k}p", i + 3), w = 12.0,
+        dash = if (i % 2 == 0) 18.0 else 0.0, gap = 8.0, cap = listOf("butt", "round", "square")[i % 3], join = listOf("miter", "round", "bevel")[i % 3])),
+        vp = vp, order = if (i % 2 == 0) listOf("${k}k", "${k}f", "${k}g") else emptyList())
+    listOf(Clip(k, "shape", "Shape", s, d, base = Base(x, y, .35, o = .85), sh = ShapeSpec(if (i == 15) "path" else kinds[i % kinds.size], col(i), ext = ext),
+        kf = mapOf("y" to wave(d, y, 90.0, i), "r" to wave(d, 0.0, 180.0, i), "f:${k}f:a" to wave(d, 180.0, 180.0, i), "k:${k}k:w" to wave(d, 12.0, 8.0, i))))
+}
+
+private fun pips(s: Double, d: Double, v: Asset, id: String, make: (Int, Clip) -> Clip): Rows = (0 until 4).map { i ->
+    val x = if (i % 2 == 0) -240.0 else 240.0; val y = if (i < 2) -130.0 else 130.0
+    listOf(make(i, vid(v, "$id-p$i", s, d, 4.0 + i * 3).copy(base = Base(x, y, .45))))
+}
+
+private fun masks(s: Double, d: Double, v: Asset, id: String): Rows = pips(s, d, v, id) { i, c ->
+    val pen = listOf(PenNode(0.0, -.5, -.3, 0.0, .3, 0.0), PenNode(.5, 0.0, 0.0, -.3, 0.0, .3), PenNode(0.0, .5, .3, 0.0, -.3, 0.0), PenNode(-.5, 0.0, 0.0, .3, 0.0, -.3))
+    val kind = listOf("rect", "ellipse", "star", "pen")[i]
+    val more = listOf(MaskSpec(kind = "ellipse", op = "sub", w = .3, h = .3), MaskSpec(kind = "rect", op = "int", w = .9, h = .6, f = .1), MaskSpec(kind = "poly", op = "add", x = .8, w = .3, h = .3))
+    c.copy(fx = FxSpec(MaskSpec(kind = kind, pen = if (kind == "pen") pen else emptyList(), w = .8, h = .8, inv = i == 1), more = if (i == 0) more else emptyList()),
+        kf = mapOf("mr" to wave(d, 0.0, 90.0, i, .25), "mf" to wave(d, .08, .07, i, .25), "mx" to wave(d, .5, .1, i, .25)))
+}
+
+private fun warps(s: Double, d: Double, v: Asset, id: String): Rows = pips(s, d, v, id) { i, c ->
+    c.copy(fx = FxSpec(wp = WarpSpec(3 + i % 3, List((3 + i % 3) * (3 + i % 3) * 2) { sin(it * 1.7 + i) * .05 })),
+        kf = mapOf("w0x" to wave(d, 0.0, .15, i, .25), "w3y" to wave(d, 0.0, .15, i + 1, .25)))
+}
+
+private fun plan(): List<BSeg> = buildList {
+    add(BSeg("video saja (patokan)", 3.0) { _, _, _, _ -> emptyList() })
+    add(BSeg("teks + animasi + path", 3.0) { s, d, _, id -> texts(s, d, id) })
+    add(BSeg("shape + fill/stroke", 3.0) { s, d, _, id -> shapes(s, d, id) })
+    add(BSeg("mask x4 + tumpukan", 3.0) { s, d, v, id -> masks(s, d, v, id) })
+    add(BSeg("warp x4", 3.0) { s, d, v, id -> warps(s, d, v, id) })
+    add(BSeg("chroma key x4", 3.0) { s, d, v, id -> pips(s, d, v, id) { _, c -> c.copy(fx = FxSpec(ky = KeySpec(mode = "chroma"))) } })
+    add(BSeg("semua blend mode", 3.0) { s, d, _, id -> BLEND_MODES.mapIndexed { i, b ->
+        listOf(Clip("$id-b$i", "shape", "Blend", s, d, base = Base(-420.0 + (i % 7) * 140, if (i < 7) -100.0 else 100.0, .6), sh = ShapeSpec("circle", col(i)), bm = b.id)) } })
+    add(BSeg("semua transisi", 7.0) { s, _, v, id -> listOf(TRANS.mapIndexed { i, t -> vid(v, "$id-x$i", s + i, 1.0, 2.0 + i * 4).copy(trans = Trans(t.first, .8)) }) })
+    add(BSeg("reverse, ramp, freeze, audio", 3.0) { s, d, v, id -> pips(s, d, v, id) { i, c -> when (i) {
+        0 -> c.copy(tm = TimeSpec(rev = true))
+        1 -> c.copy(tm = TimeSpec(ramp = listOf(RampPt(0.0, .5), RampPt(10.0, 2.0), RampPt(30.0, .5))))
+        2 -> c.copy(tm = TimeSpec(frz = true))
+        else -> c.copy(speed = 2.0, au = AudioSpec(fi = 1.0, fo = 1.0, pit = 3.0), kf = mapOf("v" to wave(d, .7, .3, 0)))
+    } } })
+    add(BSeg("group, parenting, crop, skew", 3.0) { s, d, v, id ->
+        val parent = Clip("$id-par", "shape", "Parent", s, d, base = Base(-200.0, 0.0, .5), sh = ShapeSpec("square", col(2)), kf = mapOf("r" to wave(d, 0.0, 45.0, 1)))
+        val child = Clip("$id-ch", "shape", "Child", s, d, base = Base(-100.0, 80.0, .25), sh = ShapeSpec("circle", col(3)), par = ParentLink(parent.id, -200.0, 0.0, .5, 0.0))
+        val crop = vid(v, "$id-cr", s, d, 8.0).let { it.copy(m = it.m!!.copy(cl = .15, ct = .1, cr = .15, cb = .1, cq = .5), base = Base(230.0, 0.0, .6, skx = 15.0, ar = .8)) }
+        val group = Clip("$id-g", GROUP, "Group", s, d, children = shapes(0.0, d, "$id-gs").take(8).mapIndexed { i, r -> Track("$id-gt$i", r) },
+            kf = mapOf("r" to wave(d, 0.0, 10.0, 2)), efx = listOf(fx("$id-g", EFX_BLUR)))
+        listOf(listOf(crop), listOf(parent), listOf(child), listOf(group))
+    })
+    for (def in EFX_DEFS) if (def.type != EFX_LUT) add(BSeg("efek: ${def.name}", 2.0) { s, d, v, id -> listOf(listOf(vid(v, "$id-e", s, d, 12.0).copy(efx = listOf(fx(id, def.type))))) })
+    add(BSeg("SEMUA SEKALIGUS", 6.0) { s, d, v, id ->
+        listOf(listOf(vid(v, "$id-base", s, d, 1.0).copy(efx = EFX_DEFS.filter { it.type != EFX_LUT }.map { fx(id, it.type) }))) +
+            masks(s, d, v, "$id-m") + warps(s, d, v, "$id-w") + shapes(s, d, "$id-s") + texts(s, d, "$id-t")
+    })
+}
 
 private fun benchProject(video: Asset): Project {
-    fun media(id: String) = Clip(id, "media", "Bench video", 0.0, DUR, m = mediaOf(video))
-
-    val bg = media("bg").copy(efx = efx("bg"))
-
-    // 4 video tambahan = 5 decoder sekaligus, tiap satu mask beranimasi + blend + warp
-    val masks = listOf("rect", "ellipse", "star", "pen")
-    val blends = listOf("normal", "screen", "overlay", "multiply")
-    val pen = listOf(PenNode(0.0, -.5, -.3, 0.0, .3, 0.0), PenNode(.5, 0.0, 0.0, -.3, 0.0, .3), PenNode(0.0, .5, .3, 0.0, -.3, 0.0), PenNode(-.5, 0.0, 0.0, .3, 0.0, -.3))
-    val pips = masks.mapIndexed { i, kind ->
-        val x = if (i % 2 == 0) -260.0 else 260.0; val y = if (i < 2) -140.0 else 140.0
-        val mk = MaskSpec(kind = kind, pen = if (kind == "pen") pen else emptyList(), w = .8, h = .8, f = .05)
-        val warp = WarpSpec(4, List(32) { n -> sin(n * 1.7 + i) * .04 })
-        media("pip$i").copy(
-            inn = 1.0 + i * 1.3, speed = if (i % 2 == 0) 1.0 else 1.25, au = AudioSpec(mute = true), bm = blends[i], base = Base(x, y, .45),
-            fx = FxSpec(mk = mk, wp = warp), efx = efx("pip$i").take(3),
-            kf = mapOf("x" to wave(DUR, x, 60.0, i), "r" to wave(DUR, 0.0, 12.0, i), "mr" to wave(DUR, 0.0, 90.0, i), "mf" to wave(DUR, .08, .07, i), "mx" to wave(DUR, .5, .08, i)),
-        )
+    var at = 0.0
+    val rows = ArrayList<List<Clip>>()
+    plan().forEachIndexed { n, g ->
+        // video dasar ada di setiap segmen supaya selisih ke "patokan" = biaya fiturnya (segmen transisi membawa videonya sendiri)
+        if (g.name != "semua transisi" && g.name != "SEMUA SEKALIGUS") rows.add(listOf(vid(video, "g$n-base", at, g.dur, 1.0)))
+        rows.addAll(g.build(at, g.dur, video, "g$n"))
+        at += g.dur
     }
+    val tracks = rows.mapIndexed { i, c -> Track("tr$i", c) }.asReversed()
+    return Project(BENCH_ID, "BENCHMARK v3", CanvasSpec(1000, 563, "16:9", 16, 9), 30, tracks, System.currentTimeMillis())
+}
 
-    // 16 shape: 2 fill gradient + stroke putus-putus; separuhnya stroke di BAWAH fill
-    val kinds = SHAPES.keys.filter { it != "path" }
-    fun shape(i: Int): Clip {
-        val a = "s${i}f"; val b = "s${i}g"; val k = "s${i}k"
-        val x = -420.0 + (i % 8) * 120; val y = if (i < 8) -200.0 else 200.0
-        val ext = ShapeExt(
-            fills = listOf(grad(a, i), grad(b, i + 1, true).copy()), order = if (i % 2 == 0) listOf(k, a, b) else emptyList(),
-            strokes = listOf(StrokeSpec(k, grad("${k}p", i + 3), w = 12.0, dash = 18.0, gap = 8.0)),
-        )
-        return Clip("shape$i", "shape", "Shape $i", 0.0, DUR, base = Base(x, y, .35, o = .85), sh = ShapeSpec(kinds[i % kinds.size], col(i), ext = ext),
-            kf = mapOf("y" to wave(DUR, y, 90.0, i), "r" to wave(DUR, 0.0, 180.0, i), "s" to wave(DUR, .35, .12, i),
-                "f:$a:a" to wave(DUR, 180.0, 180.0, i), "k:$k:w" to wave(DUR, 12.0, 8.0, i)))
+/** Statistik per segmen selama proyek benchmark diputar; masuk ke "Copy report". */
+object BenchLog {
+    private class S { var n = 0; var wall = 0L; var eval = 0L; var gl = 0L; var glMax = 0L; var swap = 0L; var text = 0L; var shape = 0L; var other = 0L; var layers = 0; var heat = "" }
+    private val segs by lazy { plan() }
+    private var st = HashMap<Int, S>()
+    private var cur = -1; private var lastT = 0.0; private var lastNs = 0L; private var full = ""
+
+    @Synchronized fun begin(t: Double) {
+        if (t < .5 && lastT > 1.0) { if (cur == segs.lastIndex) full = table(); st = HashMap(); lastNs = 0L }
+        lastT = t
+        var end = 0.0; cur = segs.indexOfFirst { end += it.dur; t < end }
+        if (cur < 0) cur = segs.lastIndex
     }
-
-    // 6 baris teks, ganti klip tiap 3 dtk supaya animasi per huruf jalan terus
-    val styles = listOf("pop", "slide", "fade", "type")
-    val texts = (0 until 6).map { r ->
-        Track("tt$r", (0 until 10).map { n ->
-            val id = "tx$r-$n"
-            val ext = TextExt(fill = grad("${id}f", r + n), stroke = StrokeSpec("${id}k", Fill("${id}kf", "solid", 0xFF101010.toInt()), w = 5.0),
-                shadow = ShadowSpec("${id}d", blur = 14.0), anim = TextAnim(style = styles[(r + n) % 4]), over = r % 2 == 1)
-            Clip(id, "text", "Text", n * 3.0, 3.0, base = Base(0.0, -210.0 + r * 84),
-                tx = TextSpec("BENCHMARK DINDUY SPLICE ${r + 1}.${n + 1}", size = 54.0, ext = ext),
-                kf = mapOf("x" to wave(3.0, 0.0, 120.0, r, .25), "r" to wave(3.0, 0.0, 6.0, n, .25)))
-        })
+    @Synchronized fun end(eval: Long, gl: Long, swap: Long, layers: Int, heat: String) {
+        val s = st.getOrPut(cur) { S() }; val now = System.nanoTime()
+        if (lastNs != 0L && now - lastNs < 2_000_000_000L) { s.wall += now - lastNs; s.n++; s.eval += eval; s.gl += gl; s.swap += swap; s.glMax = maxOf(s.glMax, gl); s.layers = layers; s.heat = heat }
+        lastNs = now
     }
+    @Synchronized fun raster(type: String, ns: Long) { val s = st[cur] ?: return; when (type) { "text" -> s.text += ns; "shape" -> s.shape += ns; else -> s.other += ns } }
 
-    // setengah shape dibungkus group (render offscreen + blend + efek)
-    val group = Clip("grp", GROUP, "Bench group", 0.0, DUR, children = (8 until 16).map { Track("gt$it", listOf(shape(it))) },
-        bm = "screen", efx = efx("grp").take(2), kf = mapOf("r" to wave(DUR, 0.0, 8.0, 2), "s" to wave(DUR, 1.0, .1, 4)))
-
-    // indeks 0 = lapis teratas
-    val tracks = texts + (0 until 8).map { Track("st$it", listOf(shape(it))) } + Track("g", listOf(group)) +
-        pips.mapIndexed { i, c -> Track("pt$i", listOf(c)) } + Track("bgt", listOf(bg))
-    return Project("bench-v2", "BENCHMARK v2", CanvasSpec(1000, 563, "16:9", 16, 9), 30, tracks, System.currentTimeMillis())
+    private fun table(): String = buildString {
+        append("=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
+        append("kolom: fps | gl rata2/maks ms (seluruh render, termasuk raster) | eval | swap | raster CPU ms/frame teks/shape/lain | layer | thermal\n")
+        var at = 0.0
+        segs.forEachIndexed { i, g ->
+            append("${at.toInt()}s ${g.name}: ")
+            at += g.dur
+            val s = st[i]
+            if (s == null || s.n == 0 || s.wall == 0L) append("belum diputar\n") else {
+                fun ms(v: Long) = String.format(java.util.Locale.US, "%.1f", v / 1e6 / s.n)
+                append("${String.format(java.util.Locale.US, "%.1f", s.n * 1e9 / s.wall)} | ${ms(s.gl)}/${String.format(java.util.Locale.US, "%.0f", s.glMax / 1e6)} | ${ms(s.eval)} | ${ms(s.swap)} | ${ms(s.text)}/${ms(s.shape)}/${ms(s.other)} | ${s.layers} | ${s.heat}\n")
+            }
+        }
+    }
+    @Synchronized fun report(): String = if (st.isEmpty() && full.isEmpty()) "" else if (cur == segs.lastIndex || full.isEmpty()) table() else full
 }
 
 suspend fun installBenchmark(ctx: Context) {
-    val file = File(ctx.filesDir, "benchmark_v2.mp4")
+    val file = File(ctx.filesDir, "benchmark_v3.mp4")
     withContext(Dispatchers.IO) { ctx.assets.open("benchmark.mp4").use { i -> file.outputStream().use { i.copyTo(it) } } }
     val video = Asset("bench-video", "benchmark.mp4", "video", file.absolutePath, dur = 43.43, w = 768, h = 576)
     (ctx.applicationContext as App).repo.save(benchProject(video))

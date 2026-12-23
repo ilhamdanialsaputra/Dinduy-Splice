@@ -909,7 +909,7 @@ internal class GlCompositor(private val env: CompEnv) {
         if (ent == null) { ent = PvRaster(); rasters[c.id] = ent }
         ent.used = frameNo
         if (!rasterPlan(l, W, H, st, ent)) return null
-        if (planStale(ent)) { buildRaster(ent, l, W, H, planIdx); planCommit(ent); cSkia++ }
+        if (planStale(ent)) { val n0 = System.nanoTime(); buildRaster(ent, l, W, H, planIdx); BenchLog.raster(l.c.type, System.nanoTime() - n0); planCommit(ent); cSkia++ }
         return if (ent.valid) ent else null
     }
 
