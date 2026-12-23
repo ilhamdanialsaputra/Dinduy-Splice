@@ -189,6 +189,7 @@ internal class GlVecRich(private val quad: GlQuad) {
         GLES20.glUniform1i(loc[U_NF], d.nf); GLES20.glUniform1i(loc[U_NS], d.ns)
         if (d.nf > 0) { GLES20.glUniform4fv(loc[U_FH], d.nf, fh, 0); GLES20.glUniform4fv(loc[U_FG], d.nf, fg, 0) }
         if (d.ns > 0) {
+            GLES20.glUniform1iv(loc[U_ABOVE], d.ns, d.above, 0)
             GLES20.glUniform4fv(loc[U_SA], d.ns, sa, 0); GLES20.glUniform4fv(loc[U_SB], d.ns, sb, 0)
             GLES20.glUniform4fv(loc[U_SH], d.ns, sh, 0); GLES20.glUniform4fv(loc[U_SG], d.ns, sg, 0)
         }
@@ -361,8 +362,8 @@ internal class GlVecRich(private val quad: GlQuad) {
         private const val U_PTS = 0; private const val U_M = 1; private const val U_CLOSED = 2; private const val U_TOTAL = 3
         private const val U_NF = 4; private const val U_FH = 5; private const val U_FG = 6
         private const val U_NS = 7; private const val U_SA = 8; private const val U_SB = 9; private const val U_SH = 10; private const val U_SG = 11
-        private const val U_STOPC = 12; private const val U_STOPP = 13; private const val U_IDX = 14; private const val U_OFF = 15; private const val U_CNT = 16
-        private val NAMES = arrayOf("uPts", "uM", "uClosed", "uTotal", "uNF", "uFH", "uFG", "uNS", "uSA", "uSB", "uSH", "uSG", "uStopC", "uStopP", "uIdx", "uOff", "uCnt")
+        private const val U_STOPC = 12; private const val U_STOPP = 13; private const val U_IDX = 14; private const val U_OFF = 15; private const val U_CNT = 16; private const val U_ABOVE = 17
+        private val NAMES = arrayOf("uPts", "uM", "uClosed", "uTotal", "uNF", "uFH", "uFG", "uNS", "uSA", "uSB", "uSH", "uSG", "uStopC", "uStopP", "uIdx", "uOff", "uCnt", "uAbove")
 
         /**
          * Poligon pendekatan SATU kontur [path] (galat <= [err] satuan path), tertutup atau terbuka, atau null (kontur banyak / terlalu banyak titik).
@@ -394,6 +395,7 @@ uniform int uNF;
 uniform vec4 uFH[4];
 uniform vec4 uFG[4];
 uniform int uNS;
+uniform int uAbove[4];
 uniform vec4 uSA[4];
 uniform vec4 uSB[4];
 uniform vec4 uSH[4];
@@ -546,6 +548,7 @@ float strokeCov(vec2 p, vec4 sa, vec4 sb) {
 void main() {
     vec2 p = gl_FragCoord.xy;
     vec4 col = vec4(0.0);
+    float cf = 0.0;
     if (uNF > 0) {
         float best = 1.0e30;
         int wn = 0;
@@ -565,16 +568,20 @@ void main() {
             }
         }
         float dist = sqrt(best);
-        float cf = clamp(0.5 - ((wn != 0) ? -dist : dist), 0.0, 1.0);
-        for (int f = 0; f < uNF; f++) {
-            vec4 pc = gradColor(uFH[f], uFG[f], p) * (uFH[f].y * cf);
+        cf = clamp(0.5 - ((wn != 0) ? -dist : dist), 0.0, 1.0);
+    }
+    // bawah -> atas: sebelum fill ke-i, gambar stroke yang letaknya tepat di bawah fill itu
+    for (int i = 0; i <= uNF; i++) {
+        for (int k = 0; k < uNS; k++) {
+            if (uNF - uAbove[k] != i) continue;
+            float cv = strokeCov(p, uSA[k], uSB[k]);
+            vec4 pc = gradColor(uSH[k], uSG[k], p) * (uSH[k].y * uSB[k].w * cv);
             col = pc + col * (1.0 - pc.a);
         }
-    }
-    for (int k = 0; k < uNS; k++) {
-        float cv = strokeCov(p, uSA[k], uSB[k]);
-        vec4 pc = gradColor(uSH[k], uSG[k], p) * (uSH[k].y * uSB[k].w * cv);
-        col = pc + col * (1.0 - pc.a);
+        if (i < uNF) {
+            vec4 pc = gradColor(uFH[i], uFG[i], p) * (uFH[i].y * cf);
+            col = pc + col * (1.0 - pc.a);
+        }
     }
     oColor = col;
 }

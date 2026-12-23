@@ -1,5 +1,11 @@
 package id.dinduy.splice
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -267,9 +273,7 @@ internal fun shapeStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIt
     if (sid != null) {
         out += fillItems(ed, id, c, if (fSel != null) fSel.id else sSel!!.fill.id, "")
         if (sSel != null) out += strokeItems(ed, id, c, sSel.id, false)
-        out += RailItem("pops", "Layer", Sym.Layers) {
-            Chip("Up", { ensure(ed, id); ed.modify(id) { moveShapePaint(it, sid, 1) }; ed.commit() }, Modifier.weight(1f))
-            Chip("Down", { ensure(ed, id); ed.modify(id) { moveShapePaint(it, sid, -1) }; ed.commit() }, Modifier.weight(1f))
+        out += RailItem("pops", "Remove", Sym.Delete) {
             Chip("Remove", {
                 ensure(ed, id); ed.modify(id) { if (fSel != null) removeShapeFill(it, sid) else removeShapeStroke(it, sid) }; paintSel.remove(key); ed.commit(); ed.hap.click()
             }, Modifier.weight(1f), icon = Sym.Delete)
@@ -465,7 +469,7 @@ private fun fillColors(ed: EditorState, v: Clip, f: Fill): List<Color> {
  * Ketuk ubin = paint itu dipilih (dibuat bila perlu) lalu halaman anak (pengaturannya) terbuka lewat [onOpen].
  */
 @Composable
-internal fun StylePicker(ed: EditorState, id: String, onOpen: () -> Unit) {
+internal fun StylePicker(ed: EditorState, id: String, onOpen: (String?) -> Unit) {
     val c0 = ed.clipOf(id) ?: return
     val v = viewOf(c0)
     val tiles = ArrayList<StyleTile>()
@@ -473,36 +477,61 @@ internal fun StylePicker(ed: EditorState, id: String, onOpen: () -> Unit) {
     if (v.type == "text") {
         val e = v.tx?.ext ?: return
         val f = e.fill
-        tiles += StyleTile("fill", "Fill", "fill", if (f != null) fillColors(ed, v, f) else listOf(Color(v.tx!!.color)), true)
-        tiles += StyleTile("stroke", "Outline", "stroke", e.stroke?.let { fillColors(ed, v, it.fill) } ?: emptyList(), e.stroke != null)
+        val ft = StyleTile("fill", "Fill", "fill", if (f != null) fillColors(ed, v, f) else listOf(Color(v.tx!!.color)), true)
+        val ot = StyleTile("stroke", "Outline", "stroke", e.stroke?.let { fillColors(ed, v, it.fill) } ?: emptyList(), e.stroke != null)
+        tiles += if (e.over && e.stroke != null) listOf(ot, ft) else listOf(ft, ot)
         tiles += StyleTile("shadow", "Shadow", "shadow", e.shadow?.let { listOf(Color(it.color)) } ?: emptyList(), e.shadow != null)
         selId = paintSel["$id#t"] ?: "fill"
     } else {
         val x = v.sh?.ext ?: return
-        x.fills.forEachIndexed { i, f -> tiles += StyleTile(f.id, "Fill ${i + 1}", "fill", fillColors(ed, v, f), true) }
-        x.strokes.forEachIndexed { i, s -> tiles += StyleTile(s.id, "Stroke ${i + 1}", "stroke", fillColors(ed, v, s.fill), true) }
+        // kiri = lapis teratas
+        paintOrder(x).asReversed().forEach { pid ->
+            x.fills.firstOrNull { it.id == pid }?.let { tiles += StyleTile(pid, "Fill", "fill", fillColors(ed, v, it), true) }
+            x.strokes.firstOrNull { it.id == pid }?.let { tiles += StyleTile(pid, "Stroke", "stroke", fillColors(ed, v, it.fill), true) }
+        }
         tiles += StyleTile("+fill", "Add fill", "fill", emptyList(), false)
         tiles += StyleTile("+stroke", "Add stroke", "stroke", emptyList(), false)
         selId = paintSel["$id#s"] ?: x.fills.firstOrNull()?.id
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        tiles.forEachIndexed { i, t -> key(t.key) { StyleTileView(t, t.on && t.key == selId, i) { styleTap(ed, id, t.key, onOpen) } } }
+        var drag by remember { mutableStateOf<String?>(null) }
+        var dx by remember { mutableStateOf(0f) }
+        tiles.forEachIndexed { i, t -> key(t.key) {
+            val move = if (t.on && t.key != "shadow" && (v.type == "shape" || v.tx?.ext?.stroke != null)) Modifier.pointerInput(t.key) {
+                val stride = 112.dp.toPx()
+                fun drop() { drag = null; dx = 0f; ed.commit() }
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { drag = t.key; dx = 0f; ed.hap.click() },
+                    onDrag = { ch, d ->
+                        ch.consume(); dx += d.x
+                        val step = if (dx > stride / 2) 1 else if (dx < -stride / 2) -1 else 0
+                        val now = ed.clipOf(id)?.let { viewOf(it) }
+                        val x = now?.sh?.ext; val e = now?.tx?.ext
+                        // urutan id bawah -> atas; ke kanan = turun satu lapis
+                        val ids = if (x != null) paintOrder(x) else if (e?.over == true) listOf("fill", "stroke") else listOf("stroke", "fill")
+                        if (step != 0 && ids.indexOf(t.key) - step in ids.indices) {
+                            ensure(ed, id)
+                            ed.modify(id) { if (x != null) moveShapePaint(it, t.key, -step) else setTextExt(it) { te -> te.copy(over = !te.over) } }
+                            dx -= step * stride; ed.hap.tick()
+                        }
+                    },
+                    onDragEnd = { drop() }, onDragCancel = { drop() },
+                )
+            } else Modifier
+            Box(Modifier.zIndex(if (drag == t.key) 1f else 0f).graphicsLayer { if (drag == t.key) { translationX = dx; scaleX = 1.06f; scaleY = 1.06f } }.then(move)) {
+                StyleTileView(t, t.on && t.key == selId, i) { styleTap(ed, id, t.key, onOpen) }
+            }
+        } }
     }
 }
 
-private fun styleTap(ed: EditorState, id: String, k: String, onOpen: () -> Unit) {
+private fun styleTap(ed: EditorState, id: String, k: String, onOpen: (String?) -> Unit) {
     ensure(ed, id)
     val v = ed.clipOf(id)?.let { viewOf(it) } ?: return
     if (v.type == "text") {
         val e = v.tx?.ext ?: return
         when (k) {
-            "stroke" -> if (e.stroke == null) {
-                // warna awal outline = kebalikan fill supaya langsung terlihat
-                val base = e.fill?.let { fillColorNow(ed, v, it) } ?: v.tx!!.color
-                val lum = (((base shr 16) and 255) * .299 + ((base shr 8) and 255) * .587 + (base and 255) * .114) / 255.0
-                val col = if (lum > .6) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
-                ed.modify(id) { setTextStroke(it, StrokeSpec(uid("k"), solidFill(col, uid("f")), w = 4.0)) }; ed.commit(); ed.hap.click()
-            }
+            "stroke" -> if (e.stroke == null) { onOpen("stroke"); return }
             "shadow" -> if (e.shadow == null) {
                 ed.modify(id) { setTextShadow(it, ShadowSpec(uid("d"), color = 0xFF000000.toInt())) }; ed.commit(); ed.hap.click()
             }
@@ -512,12 +541,51 @@ private fun styleTap(ed: EditorState, id: String, k: String, onOpen: () -> Unit)
         val x = v.sh?.ext ?: return
         val key = "$id#s"
         when (k) {
-            "+fill" -> { var nid = ""; ed.modify(id) { cl -> val (nc, n) = addShapeFill(cl, PAL[(x.fills.size * 3 + 1) % 8]); nid = n; nc }; paintSel[key] = nid; ed.commit(); ed.hap.click() }
-            "+stroke" -> { var nid = ""; ed.modify(id) { cl -> val (nc, n) = addShapeStroke(cl, PAL[(x.strokes.size * 3 + 8) % 8]); nid = n; nc }; paintSel[key] = nid; ed.commit(); ed.hap.click() }
+            "+fill" -> { onOpen("fill"); return }
+            "+stroke" -> { onOpen("stroke"); return }
             else -> paintSel[key] = k
         }
     }
-    onOpen()
+    onOpen(null)
+}
+
+/** Buat paint baru dengan jenis yang dipilih (satu langkah undo). */
+private fun addPaint(ed: EditorState, id: String, stroke: Boolean, kind: String) {
+    ensure(ed, id)
+    val v = ed.clipOf(id)?.let { viewOf(it) } ?: return
+    var fid = ""
+    if (v.type == "text") {
+        // warna awal outline = kebalikan fill supaya langsung terlihat
+        val base = v.tx?.ext?.fill?.let { fillColorNow(ed, v, it) } ?: v.tx!!.color
+        val lum = (((base shr 16) and 255) * .299 + ((base shr 8) and 255) * .587 + (base and 255) * .114) / 255.0
+        fid = uid("f")
+        ed.modify(id) { setTextStroke(it, StrokeSpec(uid("k"), solidFill(if (lum > .6) 0xFF111111.toInt() else 0xFFFFFFFF.toInt(), fid), w = 4.0)) }
+        paintSel["$id#t"] = "stroke"
+    } else {
+        val x = v.sh?.ext ?: return
+        ed.modify(id) { cl ->
+            val (nc, n) = if (stroke) addShapeStroke(cl, PAL[(x.strokes.size * 3 + 8) % 8]) else addShapeFill(cl, PAL[(x.fills.size * 3 + 1) % 8])
+            fid = if (stroke) findStroke(nc, n)!!.fill.id else n
+            paintSel["$id#s"] = n; nc
+        }
+    }
+    if (kind != "solid") ed.modify(id) { setFillKind(it, fid, kind) }
+    ed.commit(); ed.hap.click()
+}
+
+/** Langkah pertama "Add": pilih Solid / Linear / Radial, baru lanjut ke parameternya. */
+@Composable
+internal fun PaintKindPicker(ed: EditorState, id: String, stroke: Boolean, onDone: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val two = listOf(cs.primary, cs.tertiaryContainer)
+    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial").forEachIndexed { i, (k, name) ->
+            val brush = when (k) { "solid" -> SolidColor(cs.primary); "linear" -> Brush.verticalGradient(two); else -> Brush.radialGradient(two) }
+            Box(Modifier.weight(1f).fillMaxHeight().popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(brush).clickable { addPaint(ed, id, stroke, k); onDone() }) {
+                PhotoLabel(name, Modifier.align(Alignment.BottomStart))
+            }
+        }
+    }
 }
 
 @Composable

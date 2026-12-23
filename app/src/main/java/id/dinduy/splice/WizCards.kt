@@ -10,9 +10,9 @@ internal class HubCard(val key: String, val title: String, val items: List<RailI
 
 /** Sheet induk berisi kartu, sama persis dengan wizard Transform / Time (tinggi dan animasi ikut sheet). */
 @Composable
-internal fun ColumnScope.CardHub(cards: List<HubCard>, onOpen: (HubCard, Int) -> Unit) {
+internal fun ColumnScope.CardHub(cards: List<HubCard>, columns: Boolean = false, onOpen: (HubCard, Int) -> Unit) {
     MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
-        WizardHub(cards.mapIndexed { i, c -> WizGroup(i, c.title, c.items) }) { g -> onOpen(cards[g.index], g.index) }
+        WizardHub(cards.mapIndexed { i, c -> WizGroup(i, c.title, c.items) }, columns) { g -> onOpen(cards[g.index], g.index) }
     }
 }
 

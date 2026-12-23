@@ -361,7 +361,7 @@ private fun pasteOne(dest: Clip, src: Clip, id: String, tlSrc: Double, tNow: Dou
         AT_SHAPE -> {
             val d = richShape(c); val ds = d.sh ?: return null
             val ss = src.sh ?: return null; val sx = ss.ext ?: return null
-            c = d.copy(sh = ds.copy(fill = ss.fill, stroke = ss.stroke, sw = ss.sw, ext = (ds.ext ?: ShapeExt()).copy(fills = sx.fills, strokes = sx.strokes)))
+            c = d.copy(sh = ds.copy(fill = ss.fill, stroke = ss.stroke, sw = ss.sw, ext = (ds.ext ?: ShapeExt()).copy(fills = sx.fills, strokes = sx.strokes, order = sx.order)))
         }
         else -> return null
     }

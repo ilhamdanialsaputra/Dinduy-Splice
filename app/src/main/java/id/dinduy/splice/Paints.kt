@@ -66,6 +66,7 @@ import kotlin.math.*
     /** left | center | right | justify */ val align: String = "center",
     val ls: Double = 0.0, val lh: Double = 1.1,
     val fill: Fill? = null, val stroke: StrokeSpec? = null, val shadow: ShadowSpec? = null, val anim: TextAnim? = null,
+    /** outline digambar di atas fill */ val over: Boolean = false,
     /** jalur lengkung (terbuka); titik = pecahan [TEXT_PATH_REF] px dari pusat. Dipakai bila onPath. */
     val path: List<VNode> = emptyList(), val onPath: Boolean = false,
 )
@@ -75,6 +76,8 @@ import kotlin.math.*
     val fills: List<Fill> = emptyList(), val strokes: List<StrokeSpec> = emptyList(),
     /** shape == "path": titik vektor (pecahan kotak dari pusat) dan apakah jalur tertutup */
     val vp: List<VNode> = emptyList(), val closed: Boolean = true,
+    /** urutan gambar id fill + stroke, bawah -> atas. Kosong = semua fill lalu semua stroke (proyek lama). */
+    val order: List<String> = emptyList(),
 )
 
 /* ================= evaluasi (satu waktu) ================= */
@@ -87,8 +90,17 @@ class TextStyleNow(
     /** 0 kiri, 1 tengah, 2 kanan, 3 justify */ val align: Int, val ls: Float, val lh: Float,
     val fill: FillNow?, val stroke: StrokeNow?, val shadow: ShadowNow?, val path: List<PenNode>?, val anim: TextAnim?,
     /** waktu lokal klip + durasinya (untuk animasi) */ val tl: Double, val dur: Double,
+    val over: Boolean = false,
 )
-class ShapeStyleNow(val fills: List<FillNow>, val strokes: List<StrokeNow>, val nodes: List<PenNode>?, val closed: Boolean)
+class ShapeStyleNow(val fills: List<FillNow>, val strokes: List<StrokeNow>, val nodes: List<PenNode>?, val closed: Boolean, val seq: List<Any> = fills + strokes) {
+    /** jumlah fill yang berada DI ATAS stroke ke-[k] (0 = stroke di atas semua fill) */
+    fun fillsAbove(k: Int) = seq.dropWhile { it !== strokes[k] }.count { it is FillNow }
+}
+
+fun paintOrder(x: ShapeExt): List<String> {
+    val all = x.fills.map { it.id } + x.strokes.map { it.id }
+    return x.order.filter { it in all } + all.filter { it !in x.order }
+}
 
 /** Gaya hasil evaluasi satu layer teks / shape. [sig] berubah bila SALAH SATU nilai yang memengaruhi gambar berubah (kunci cache raster GL). */
 class StyleFrame(val text: TextStyleNow?, val shape: ShapeStyleNow?, val sig: Long)
@@ -180,8 +192,8 @@ fun styleAt(c: Clip, tl: Double): StyleFrame? {
         val shadow = tx.shadow?.let { shadowNow(c, it, tl) }
         val path = if (tx.onPath && tx.path.size >= 2) nodesAtList(c, tx.path, tl) else null
         val align = when (tx.align) { "left" -> 0; "right" -> 2; "justify" -> 3; else -> 1 }
-        val st = TextStyleNow(align, ev(c, "t:ls", tx.ls, tl).toFloat(), ev(c, "t:lh", tx.lh, tl).coerceIn(.3, 4.0).toFloat(), fill, stroke, shadow, path, tx.anim, tl, c.dur)
-        val g = Sig().i(align).f(st.ls).f(st.lh).fill(fill).stroke(stroke).nodes(path)
+        val st = TextStyleNow(align, ev(c, "t:ls", tx.ls, tl).toFloat(), ev(c, "t:lh", tx.lh, tl).coerceIn(.3, 4.0).toFloat(), fill, stroke, shadow, path, tx.anim, tl, c.dur, tx.over)
+        val g = Sig().i(align).f(st.ls).f(st.lh).fill(fill).stroke(stroke).nodes(path).i(if (tx.over) 1 else 0)
         if (shadow != null) g.i(shadow.color).f(shadow.dx).f(shadow.dy).f(shadow.blur).f(shadow.op) else g.i(-4)
         val an = tx.anim
         if (an != null) g.s(an.unit).s(an.style).s(an.dir).s(an.order).d(an.dur).d(an.stagger).d(an.dist).i(if (an.out) 1 else 0).d(tl).d(c.dur).s(an.ease.t).d(an.ease.z).also { s -> an.ease.p.forEach { s.d(it) } }
@@ -189,12 +201,16 @@ fun styleAt(c: Clip, tl: Double): StyleFrame? {
     }
     val sh = c.sh; val sx = sh?.ext
     if (c.type == "shape" && sh != null && sx != null) {
-        val fills = sx.fills.mapNotNull { fillNow(c, it, tl) }
-        val strokes = sx.strokes.mapNotNull { strokeNow(c, it, tl) }
+        val fm = sx.fills.associate { it.id to fillNow(c, it, tl) }
+        val sm = sx.strokes.associate { it.id to strokeNow(c, it, tl) }
+        val fills = sx.fills.mapNotNull { fm[it.id] }
+        val strokes = sx.strokes.mapNotNull { sm[it.id] }
+        val seq = paintOrder(sx).mapNotNull { fm[it] ?: sm[it] }
         val nodes = if (sh.shape == "path") nodesAtList(c, sx.vp, tl) else null
         val g = Sig().nodes(nodes).i(if (sx.closed) 1 else 0).i(fills.size).i(strokes.size)
         for (f in fills) g.fill(f); for (s in strokes) g.stroke(s)
-        return StyleFrame(null, ShapeStyleNow(fills, strokes, nodes, sx.closed), g.out())
+        for (p in seq) g.i(if (p is StrokeNow) 1 else 0)
+        return StyleFrame(null, ShapeStyleNow(fills, strokes, nodes, sx.closed, seq), g.out())
     }
     return null
 }
@@ -503,15 +519,14 @@ fun removeShapeStroke(c: Clip, kid: String): Clip {
     return pruneStyle(c.copy(sh = sh.copy(ext = x.copy(strokes = x.strokes.filter { it.id != kid }))))
 }
 
-/** Pindah fill / stroke satu lapis (dir -1 = ke bawah, +1 = ke atas). */
+/** Pindah fill / stroke satu lapis (dir -1 = ke bawah, +1 = ke atas), bebas lintas jenis. */
 fun moveShapePaint(c: Clip, id: String, dir: Int): Clip {
     val sh = c.sh ?: return c; val x = sh.ext ?: return c
-    fun <T> mv(l: List<T>, idOf: (T) -> String): List<T> {
-        val i = l.indexOfFirst { idOf(it) == id }; if (i < 0) return l
-        val j = (i + dir).coerceIn(0, l.size - 1); if (j == i) return l
-        val a = l.toMutableList(); a.add(j, a.removeAt(i)); return a
-    }
-    return c.copy(sh = sh.copy(ext = x.copy(fills = mv(x.fills) { it.id }, strokes = mv(x.strokes) { it.id })))
+    val o = paintOrder(x).toMutableList()
+    val i = o.indexOf(id); if (i < 0) return c
+    val j = (i + dir).coerceIn(0, o.size - 1); if (j == i) return c
+    o.add(j, o.removeAt(i))
+    return c.copy(sh = sh.copy(ext = x.copy(fills = x.fills.sortedBy { o.indexOf(it.id) }, strokes = x.strokes.sortedBy { o.indexOf(it.id) }, order = o)))
 }
 
 /* ---- teks: fill / outline / shadow ---- */

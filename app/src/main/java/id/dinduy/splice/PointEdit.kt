@@ -199,9 +199,13 @@ private fun ColumnScope.PointBody(ed: EditorState, id: String, kind: String) {
     val ops = ops0 ?: (if (ed.panel == null) lastOps[0] else null)
     if (ops == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val sch = LocalSheetMorph.current
-    val tool = PointView.tool
+    // Saat ditutup, close() mereset alat ke Idle; tanpa dibekukan, teks "Pick a tool to edit points" sempat meluncur masuk
+    val live = PointView.tool
+    val lastTool = remember(id, kind) { arrayOf(live) }
+    if (ed.panel != null) lastTool[0] = live
+    val tool = if (ops.tools.size == 1) ops.tools[0] else lastTool[0]
     // editor dengan satu alat (warp) tidak menampilkan pilihan alat, jadi alatnya selalu aktif; editor titik biasa mulai dari Idle (user memilih sendiri)
-    LaunchedEffect(ops.tools.size, tool) { if (ops.tools.size == 1 && tool != ops.tools[0]) PointView.tool = ops.tools[0] }
+    LaunchedEffect(ops.tools.size, live) { if (ed.panel != null && ops.tools.size == 1 && live != ops.tools[0]) PointView.tool = ops.tools[0] }
     val has = ops.sel in 0 until ops.count
     val lockOn = PointView.locked && tool == PtTool.Move && has
     // pilihan basi (habis undo / hapus) dirapikan; gembok ikut lepas bila tidak ada titik terpilih

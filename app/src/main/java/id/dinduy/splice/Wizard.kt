@@ -61,7 +61,14 @@ internal fun wizGroups(items: List<RailItem>, cuts: List<Int>, titles: List<Stri
  * Mengisi seluruh area yang diberikan pemanggil (tinggi sama dengan rel biasa, jadi sheet tidak melompat).
  */
 @Composable
-internal fun WizardHub(groups: List<WizGroup>, onOpen: (WizGroup) -> Unit) {
+internal fun WizardHub(groups: List<WizGroup>, columns: Boolean = false, onOpen: (WizGroup) -> Unit) {
+    // columns: tombol sejajar, hanya ikon + judul (tanpa subjudul)
+    if (columns && groups.size <= 3) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            groups.forEachIndexed { i, g -> WizCard(g, i, false, Modifier.weight(1f).fillMaxHeight(), onOpen) }
+        }
+        return
+    }
     val wide = groups.size <= 3
     if (wide) Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         groups.forEachIndexed { i, g -> WizCard(g, i, true, Modifier.weight(1f).fillMaxWidth(), onOpen) }

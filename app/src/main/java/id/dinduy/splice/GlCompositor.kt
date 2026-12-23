@@ -986,7 +986,7 @@ internal class GlCompositor(private val env: CompEnv) {
         for (i in 0 until nS) {
             val s = ss.strokes[i]; val g = d.strokes[i]
             if (!fillToGPaint(s.fill, rBlk.left, rBlk.top, rBlk.right, rBlk.bottom, sx, ox, oy, rs, g.paint)) return false
-            g.half = s.w * k / 2f; g.cap = s.cap; g.join = s.join; g.miter = s.miter
+            d.above[i] = ss.fillsAbove(i); g.half = s.w * k / 2f; g.cap = s.cap; g.join = s.join; g.miter = s.miter
             g.dash = s.dash * k; g.gap = s.gap * k; g.doff = s.doff * k; g.op = s.op
         }
         if (e.tex == 0) e.tex = newTex2d()

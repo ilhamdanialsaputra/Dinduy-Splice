@@ -175,17 +175,24 @@ internal class RichPaint {
 
     private fun drawRun(cv: Canvas, s: String, x: Float, y: Float, alpha: Float, c: Ctx) {
         val sk = c.st.stroke; val sd = c.st.shadow; var shadowUsed = false
-        if (sk != null) {
-            // outline di BAWAH fill: lebar terlihat di luar huruf = w (garis digambar 2w, setengah tertutup fill)
+        // shadow selalu menempel pada lapis yang digambar pertama (paling bawah)
+        fun outline() {
+            if (sk == null) return
+            // lebar garis 2w: di bawah fill, yang terlihat di luar huruf = w
             configStroke(sp, sk, sk.w * 2f)
             paintFill(sp, sk.fill, c.strokeSh, alpha * sk.op)
-            shadowOn(sp, sd, alpha); shadowUsed = sd != null
+            if (shadowUsed) sp.clearShadowLayer() else shadowOn(sp, sd, alpha)
+            shadowUsed = true
             cv.drawText(s, x, y, sp)
         }
-        fp.style = Paint.Style.FILL; fp.pathEffect = null
-        paintFill(fp, c.fill, c.fillSh, alpha)
-        if (shadowUsed) fp.clearShadowLayer() else shadowOn(fp, sd, alpha)
-        cv.drawText(s, x, y, fp)
+        fun body() {
+            fp.style = Paint.Style.FILL; fp.pathEffect = null
+            paintFill(fp, c.fill, c.fillSh, alpha)
+            if (shadowUsed) fp.clearShadowLayer() else shadowOn(fp, sd, alpha)
+            shadowUsed = true
+            cv.drawText(s, x, y, fp)
+        }
+        if (c.st.over) { body(); outline() } else { outline(); body() }
     }
 
     /** Gambar dengan matriks per-unit (animasi / jalur). Gradient dikompensasi supaya tetap menempel pada blok teks, bukan pada huruf. */
@@ -307,15 +314,16 @@ internal class RichPaint {
         val path = cornerPath(preset, st) ?: return
         path.computeBounds(blk, true)
         cv.save(); cv.scale((l.ss / 100).toFloat(), (l.ss * sh.asp / 100).toFloat())
-        for (f in st.fills) {
-            fp.style = Paint.Style.FILL; fp.pathEffect = null; fp.clearShadowLayer()
-            paintFill(fp, f, fillShader(f, blk), 1f)
-            cv.drawPath(path, fp)
-        }
-        for (s in st.strokes) {
-            configStroke(sp, s, s.w); sp.clearShadowLayer()
-            paintFill(sp, s.fill, fillShader(s.fill, blk), s.op)
-            cv.drawPath(path, sp)
+        for (p in st.seq) {
+            if (p is FillNow) {
+                fp.style = Paint.Style.FILL; fp.pathEffect = null; fp.clearShadowLayer()
+                paintFill(fp, p, fillShader(p, blk), 1f)
+                cv.drawPath(path, fp)
+            } else if (p is StrokeNow) {
+                configStroke(sp, p, p.w); sp.clearShadowLayer()
+                paintFill(sp, p.fill, fillShader(p.fill, blk), p.op)
+                cv.drawPath(path, sp)
+            }
         }
         fp.shader = null; sp.shader = null; sp.pathEffect = null
         cv.restore()

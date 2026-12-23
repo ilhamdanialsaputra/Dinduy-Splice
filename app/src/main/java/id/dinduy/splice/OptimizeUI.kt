@@ -1,5 +1,6 @@
 package id.dinduy.splice
 
+import kotlinx.coroutines.launch
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
@@ -262,7 +263,15 @@ fun DiagnosticsPage(onClose: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { log = Diag.lines(); exp = Diag.exportLines(); budget = CodecBudget.describe(); delay(1000) } }
     val mono = FontFamily.Monospace
     val small = @Composable { t: String -> Text(t, fontSize = 11.sp, fontFamily = mono, color = c.onSurfaceVariant) }
+    val benchScope = androidx.compose.runtime.rememberCoroutineScope()
     PageScaffold("Diagnostics", onClose) {
+        Btn("Load benchmark project", {
+            benchScope.launch {
+                runCatching { installBenchmark(ctx) }
+                    .onSuccess { Toasts.show("BENCHMARK v1 is ready on Home") }
+                    .onFailure { Toasts.show("Benchmark failed: ${it.message}") }
+            }
+        }, Modifier.fillMaxWidth(), icon = Sym.Speed)
         Btn("Copy report", {
             runCatching {
                 val cm = ctx.getSystemService(ClipboardManager::class.java)

@@ -984,10 +984,21 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     if (section == "style" && (type == "text" || type == "shape")) {
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
             Box(Modifier.fillMaxSize(), Alignment.Center) {
-                StylePicker(ed, id) {
+                StylePicker(ed, id) { new ->
                     ed.inspSel.remove("$id#insp#styleEdit")
-                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "styleEdit", false) })
+                    ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) {
+                        if (new == null) InspectorPanel(ed, id, "styleEdit", false) else InspectorPanel(ed, id, "newPaint#$new", false, if (new == "fill") "New fill" else "New stroke")
+                    })
                 }
+            }
+        }
+        return
+    }
+    if (section.startsWith("newPaint#")) {
+        MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+            PaintKindPicker(ed, id, section.endsWith("stroke")) {
+                ed.sheetBack()   // pemilih jenis diganti halaman parameter: Back dari sana langsung ke daftar paint
+                ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "styleEdit", false) })
             }
         }
         return
@@ -1042,18 +1053,18 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     val group = section.substringAfter('#', "")
     val cards: List<HubCard> = if (edit) {
         val name = SHAPES[c.sh?.shape]?.name ?: "Custom"
-        listOf(typeCard(name, true), HubCard("size", "Size & stretch", full.filter { it.key != "points" }), HubCard("points", "Points", full.filter { it.key == "points" }))
+        listOf(typeCard(name, true), HubCard("size", "Size", full.filter { it.key != "points" }), HubCard("points", "Points", full.filter { it.key == "points" }))
     } else if (wizBase == "styleEdit" && typeItem != null) {
         val color = full.filter { it.key.startsWith("fcol") || it.key.startsWith("fgrad") || it.key.startsWith("fstop") }
         val grad = full.filter { it.key.startsWith("s:f:") && !it.key.endsWith(":o") }
         val rest = full - color.toSet() - grad.toSet()
         val few = grad.isEmpty()
         listOf(typeCard(typeItem.label, few), HubCard("color", "Color", color), HubCard("grad", if (typeItem.label == "Linear") "Direction" else "Center & radius", grad),
-            HubCard("more", if (rest.size == 1) rest[0].label else "Opacity & more", rest))
+            HubCard("more", if (rest.any { it.key.startsWith("s:k:") }) "Line" else "Opacity", rest.sortedBy { !it.key.endsWith(":w") }))
     } else emptyList()
     val shown = cards.filter { it.items.isNotEmpty() }
     if (group.isEmpty() && shown.isNotEmpty()) {
-        CardHub(shown) { card, i ->
+        CardHub(shown, columns = true) { card, i ->
             fun child(to: String, title: String) = ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, to, false, title) }.also { it.wizIdx = i })
             when {
                 card.key == "type" -> child(if (edit) "shape" else "fillType", "Type")

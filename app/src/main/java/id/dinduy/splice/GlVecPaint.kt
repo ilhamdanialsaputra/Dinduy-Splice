@@ -49,6 +49,7 @@ internal class RichDraw {
     var closed = true
     var total = 0f                    // panjang busur seluruh jalur (tertutup: termasuk sisi penutup)
     var nf = 0
+    val above = IntArray(RICH_MAX_PAINTS)   // fill di atas tiap stroke
     val fills = Array(RICH_MAX_PAINTS) { GPaint() }
     var ns = 0
     val strokes = Array(RICH_MAX_PAINTS) { GStroke() }
