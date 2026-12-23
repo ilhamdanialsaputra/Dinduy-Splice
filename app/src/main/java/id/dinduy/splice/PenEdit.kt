@@ -177,7 +177,7 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
     // ---- 3. geser ----
     fun finish(zoomed: Boolean) { if (zoomed) { ed.penSel = sel0 } }
     // tidak ada yang dipegang (atau alat Delete / titik lama di alat Add): geser tampilan bila di-zoom, selain itu diabaikan
-    val blank = when (tool) { PtTool.Move -> hit.kind == 0 && !locked; PtTool.Add -> hit.kind == 1; PtTool.Delete, PtTool.Idle -> true }
+    val blank = when (tool) { PtTool.Move -> false; PtTool.Add -> hit.kind == 1; PtTool.Delete, PtTool.Idle -> true }
     if (blank) { if (panOrIgnore(ed, down, first, slop, orig)) pointZoom(); return }
 
     var mode = 1          // 1 geser titik, 2 gagang keluar, 3 gagang masuk, 4 titik baru (tarik = bentuk gagang), 5 geser relatif (gembok)
@@ -187,7 +187,8 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
         if (ph != null) { host.split(ph.first, ph.second); idx = ph.first + 1; mode = 1 }
         else { host.append(fracX(px0, py0).coerceIn(-.7, .7), fracY(px0, py0).coerceIn(-.7, .7)); idx = host.nodes().size - 1; mode = 4 }
         ed.penSel = idx; ed.hap.click()
-    } else if (hit.kind == 0 || (locked && hit.kind == 1)) { idx = sel0; mode = 5 }   // gembok: geser di mana pun = geser relatif (jari tidak menutupi titik)
+    } else if (tool == PtTool.Move && hit.kind == 0 && !locked) { idx = 0; mode = 6 }   // geser area kosong = pindahkan seluruh bentuk
+    else if (hit.kind == 0 || (locked && hit.kind == 1)) { idx = sel0; mode = 5 }   // gembok: geser di mana pun = geser relatif (jari tidak menutupi titik)
     else { idx = hit.idx; mode = hit.kind; if (hit.kind == 1) { ed.penSel = idx; ed.hap.tick() } }
     val base = host.nodes()
     if (idx !in base.indices) { ed.commit(); return }
@@ -211,6 +212,11 @@ internal suspend fun AwaitPointerEventScope.penGestureCore(
                     val collinear = abs(n0.ix * n0.oy - n0.iy * n0.ox) < 1e-5
                     if (mode == 2) { val ox = n0.ox + fx - fx0; val oy = n0.oy + fy - fy0; list[idx] = if (collinear) n0.copy(ox = ox, oy = oy, ix = -ox, iy = -oy) else n0.copy(ox = ox, oy = oy) }
                     else { val ix = n0.ix + fx - fx0; val iy = n0.iy + fy - fy0; list[idx] = if (collinear) n0.copy(ix = ix, iy = iy, ox = -ix, oy = -iy) else n0.copy(ix = ix, iy = iy) }
+                }
+                6 -> {
+                    val dx = fracX(ch.position.x, ch.position.y) - fx0; val dy = fracY(ch.position.x, ch.position.y) - fy0
+                    val mx = max(-.75 - base.minOf { it.x }, min(.75 - base.maxOf { it.x }, dx)); val my = max(-.75 - base.minOf { it.y }, min(.75 - base.maxOf { it.y }, dy))
+                    base.forEachIndexed { i, n -> list[i] = n.copy(x = n.x + mx, y = n.y + my) }
                 }
                 5 -> {
                     // geser relatif: delta layar -> delta titik LEWAT transformasi layer (ikut putar / skala / zoom), diperhalus menurut kecepatan jari

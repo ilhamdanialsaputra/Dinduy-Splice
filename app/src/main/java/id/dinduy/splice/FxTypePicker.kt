@@ -40,7 +40,7 @@ internal fun PhotoTilePicker(
         items.forEachIndexed { i, (key, name) ->
             val on = key == selected && isSet(key)
             val k by animateFloatAsState(if (on) 1f else 0f, spring(.7f, 420f), label = "fxp-on")
-            Box(Modifier.size(104.dp).popIn(i).melar().clip(RoundedCornerShape(20.dp)).clickable { onPick(key) }) {
+            Box(Modifier.size(104.dp).popIn(i).clip(RoundedCornerShape(20.dp)).clickable { onPick(key) }) {
                 Canvas(Modifier.fillMaxSize()) { draw(img, key, t) }
                 // terpilih: kontras (digelapkan) + ikon panel kontrol di tengah
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = .42f)))

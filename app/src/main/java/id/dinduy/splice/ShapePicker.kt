@@ -30,7 +30,7 @@ internal fun ShapePicker(selected: String, modifier: Modifier, onPick: (String) 
                 val on = k == selected
                 val rad by animateDpAsState(if (on) 40.dp else 20.dp, spring(.45f, 450f), label = "sp-r")
                 Column(
-                    Modifier.width(96.dp).popIn(i).melar().clip(RoundedCornerShape(rad.coerceAtLeast(0.dp))).background(if (on) cs.primaryContainer else cs.surfaceContainerHighest)
+                    Modifier.width(96.dp).popIn(i).clip(RoundedCornerShape(rad.coerceAtLeast(0.dp))).background(if (on) cs.primaryContainer else cs.surfaceContainerHighest)
                         .clickable { onPick(k) }.padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

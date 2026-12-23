@@ -203,6 +203,11 @@ fun openFx(ed: EditorState, id: String, mode: String) {
     if (mode == "warp") ed.openPanel(pointSpec(onClose = close) { PointPanel(ed, id, "warp") })
     else ed.openPanel(PanelSpec(.40f, onClose = close, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode) })
     ed.fxId = id; ed.fxMode = mode; ed.lockId = id
+    // mask sudah dipilih: langsung ke parameternya; Back = ganti jenis mask
+    val mk = c.fx?.mk?.kind ?: "none"
+    if (mode == "mask" && mk != "none") ed.openChild(
+        if (mk == "pen") pointSpec { PointPanel(ed, id, "mask") }
+        else PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { FxPanel(ed, id, mode, true) })
     when (mode) {
         "mask" -> hint("mask", "Pick a shape · drag to move · pinch to resize and rotate")
         "warp" -> hint("warp", "Drag a point to bend the image · pinch to zoom · lock a point for fine control")

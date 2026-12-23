@@ -85,6 +85,21 @@ fun addEfx(c: Clip, type: String, id: String = uid("e")): Clip {
     return c.copy(efx = c.efx + Effect(id, type, true, d.params.associate { it.k to it.init }, ref))
 }
 
+/** Klip sudah punya keyframe: efek baru hanya berlaku di key pada playhead, key lain bernilai netral (memudar antar key). */
+fun keyNewEfx(c: Clip, id: String, tNow: Double): Clip {
+    val times = kfTimes(c); val tl = tNow - c.start
+    if (!isArmed(c) || times.isEmpty() || tl < 0 || tl > c.dur) return c
+    val e = c.efx.firstOrNull { it.id == id } ?: return c
+    var out = c
+    for (p in efxDef(e.type)?.params.orEmpty()) {
+        if (p.init == p.def) continue
+        val k = efxKey(id, p.k)
+        for (t in times) out = upsertKf(out, k, t, p.def)
+        out = upsertKf(out, k, tl, p.init)
+    }
+    return out
+}
+
 /** Hapus efek beserta semua keyframe-nya. */
 fun removeEfx(c: Clip, id: String): Clip =
     c.copy(efx = c.efx.filter { it.id != id }, kf = c.kf.filterKeys { !it.startsWith("e:$id:") })

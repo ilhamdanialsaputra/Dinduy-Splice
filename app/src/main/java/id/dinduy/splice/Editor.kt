@@ -778,7 +778,7 @@ class EditorState(val app: AppState, first: Project) {
         project = placeNew(project, c, mode, scope); commit(); sel = ClipSel(c.id); hap.confirm()
     }
     fun addText() { val c = cText("Your text", tc, 3.0); addClip(c, "overlay"); openInspector(this, c.id, tab = 1, focus = true, fromDock = false) }
-    fun addShape() { val c = cShape("cookie", tc, 3.0).let { it.copy(sh = it.sh!!.copy(fill = PAL[(Math.random() * 8).toInt()])) }; addClip(c, "overlay") }
+    fun addShape() { val c = cShape("cookie", tc, 3.0).let { it.copy(sh = it.sh!!.copy(fill = PAL[(Math.random() * 8).toInt()])) }; addClip(c, "overlay"); openInspector(this, c.id, section = "shape", fromDock = false) }
     fun addAssets(list0: List<Asset>) {
         val aud = list0.filter { it.kind == "audio" }; val list = list0.filter { it.kind != "audio" }
         if (list.isNotEmpty()) {
@@ -1249,7 +1249,7 @@ class EditorState(val app: AppState, first: Project) {
         } else {
             val aim = 1.0 - ss(180.0, 620.0, vDp)
             val near = mk.minByOrNull { abs(it - mgRaw) }
-            if (near != null && near != mgIgnore && aim > .35 && abs(near - mgRaw) <= capR * aim.coerceAtLeast(.6)) { lock = near; hap.click() }
+            if (near != null && near != mgIgnore && aim > .35 && abs(near - mgRaw) <= capR * aim.coerceAtLeast(.6)) { lock = near; hap.snap() }
         }
         if (lock != mgLock) { mgLock = lock; snapMark = lock }
         val target = if (lock != null) lock - mgRaw else 0.0
@@ -1289,7 +1289,7 @@ class EditorState(val app: AppState, first: Project) {
         for (p in snapPts(c.id).filter { p -> skip.none { abs(it - p) < .002 } }) { val d = abs(tt - p); if (d < bd) { bd = d; best = p to p } }
         return best ?: (tt to null)
     }
-    private fun showSnap(line: Double?) { if (line != null && line != snapLine) hap.tick(); snapLine = line }
+    private fun showSnap(line: Double?) { if (line != null && line != snapLine) hap.snap(); snapLine = line }
 
     /* ---------- timeline hit-test ---------- */
     fun nudgeY(dy: Float, d: Float) {
@@ -1416,9 +1416,9 @@ class EditorState(val app: AppState, first: Project) {
         dragVel *= .86f
         if (!dArmed) return
         var changed = false
-        val edge = 48f * curD; var dir = 0f
+        val edge = 72f * curD; var dir = 0f
         if (curX < edge) dir = -(edge - curX) / edge else if (curX > curW - edge) dir = (curX - (curW - edge)) / edge
-        if (dir != 0f) { seekTo(t + dir.coerceIn(-1.5f, 1.5f) * (420.0 / pps) / 60); changed = true }
+        val sp = edgeSpeed(dir); if (dir != 0f) { seekTo(t + sp / pps / 60); changed = true }
         val maxS = maxSyPx(curD)
         if (maxS > 0f && tlHpx > 0) {
             val top = (RT.value + 20f) * curD; val bot = 56f * curD; var dy = 0f
@@ -1427,6 +1427,8 @@ class EditorState(val app: AppState, first: Project) {
         }
         if (changed) dragMove(curX, curY, curW, curD)
     }
+    private var edgeBoost = 1f
+    private fun edgeSpeed(dir: Float): Double { edgeBoost = if (dir == 0f) 1f else min(3.5f, edgeBoost + .03f); return dir.coerceIn(-1.5f, 1.5f) * 900.0 * edgeBoost }
     fun dragAbort() { dClip = null; drag = null; snapLine = null; dDrop = null; dZone = null; easeScroll() }
     fun dragEnd() {
         val c = dClip ?: return; val dec = dDrop ?: Free(dTi0, dStart0); val dg = drag
@@ -2540,7 +2542,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             val u = ed.kd
             if ((u != null && u.id == c.id && u.ts.any { abs(it + u.delta - kt) < .0015 }) || ed.isKeyPicked(c.id, kt)) return@Canvas
             val x = ((c.start + kt) * k - leftPx - winOff).toFloat()
-            drawKfMarker(Offset(x, size.height - 14.dp.toPx() * ks), kdS.toPx() * ks, kfProximity(x, phx, 22.dp.toPx()), 0f, kc, kRing, kCore)
+            drawKfMarker(Offset(x, size.height - 14.dp.toPx() * ks), kdS.toPx() * ks, if (abs(ed.tc - c.start - kt) < KfTol.eps) 1f else 0f, 0f, kc, kRing, kCore)
         }
         if (hw > 0.5.dp) {
             val gripC = if (trimmingMe) cs.tertiary else cs.primary; val gripOn = if (trimmingMe) cs.onTertiary else cs.onPrimary
@@ -2663,10 +2665,41 @@ private fun ClipSlot(ed: EditorState, r: CRef, selected: Boolean, selJoin: Boole
         ClipView(ed, c, selected, c.id in ed.missing, inD, outD, member)
     }
     if (prev != null && adj(prev, c)) JoinChip(ed, c, selJoin, xNow, rNow)
+    // -1 = klip yang digeser akan menempel di tepi kiri klip ini, 1 = di tepi kanan
+    val joinSide by remember(c.id, c.start, c.dur, ti) { derivedStateOf {
+        val d = ed.drag; val s = d?.slot as? Free
+        if (d == null || s == null || s.ti != ti || d.id == c.id) 0 else {
+            val dur = ed.clipOf(d.id)?.dur ?: 0.0
+            if (abs(s.start + dur - c.start) < .002) -1 else if (abs(c.start + c.dur - s.start) < .002) 1 else 0
+        }
+    } }
+    if (joinSide != 0) JoinHint(ed, if (joinSide < 0) c.start else c.start + c.dur, rNow)
+}
+
+/** Sambungan akan terjadi: dua kurung merapat berulang di garis temu, dengan inti yang menyala. */
+@Composable
+private fun JoinHint(ed: EditorState, at: Double, row: () -> Float) {
+    val cs = MaterialTheme.colorScheme
+    val p by androidx.compose.animation.core.rememberInfiniteTransition(label = "join").animateFloat(
+        0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(620)), label = "p")
+    val grow = remember { Animatable(.3f) }
+    LaunchedEffect(at) { grow.snapTo(.3f); grow.animateTo(1f, spring(.45f, 600f)) }
+    androidx.compose.foundation.Canvas(Modifier.zIndex(3f).offset { IntOffset((at * ed.pps * density - 24.dp.toPx()).roundToInt(), ((RT.value + row() * RH.value) * density - ed.sy).roundToInt()) }
+        .size(48.dp, CH).graphicsLayer { scaleY = grow.value }) {
+        val mid = size.width / 2f; val h = size.height; val gap = 16.dp.toPx() * (1f - p) + 3.dp.toPx()
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round; val w = 3.dp.toPx()
+        drawLine(cs.tertiary.copy(alpha = .35f * (.4f + .6f * p)), Offset(mid, 0f), Offset(mid, h), 12.dp.toPx(), cap)
+        drawLine(cs.tertiary, Offset(mid, 2.dp.toPx()), Offset(mid, h - 2.dp.toPx()), w, cap)
+        for (dir in intArrayOf(-1, 1)) {
+            val x = mid + dir * gap
+            drawLine(cs.onSurface.copy(alpha = p), Offset(x + dir * 5.dp.toPx(), h * .3f), Offset(x, h * .5f), w, cap)
+            drawLine(cs.onSurface.copy(alpha = p), Offset(x, h * .5f), Offset(x + dir * 5.dp.toPx(), h * .7f), w, cap)
+        }
+    }
 }
 
 /** Warna bingkai timeline: sengaja beberapa tingkat dari latar halaman; jalurnya "cekung" memakai warna surface. */
-private fun androidx.compose.material3.ColorScheme.timelinePanel(inGroup: Boolean) = androidx.compose.ui.graphics.lerp(if (inGroup) surfaceContainerHighest else surfaceContainerHigh, surface, .45f)
+private fun androidx.compose.material3.ColorScheme.timelinePanel(inGroup: Boolean) = androidx.compose.ui.graphics.lerp(if (inGroup) surfaceContainerHighest else surfaceContainerHigh, surface, .08f)
 
 /** Satu jalur. `f` 0..1: jalur yang baru muncul / sedang menutup mengecil-membesar dengan pegas (skala vertikal, tanpa fade). */
 @Composable
@@ -3340,7 +3373,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                         DockTool(Sym.Animation, "Animate") { ed.selClip?.let { openInspector(ed, it.id, section = "anim") } }
                                     }
                                     if (isShp) {
-                                        DockTool(Sym.Category, "Shape") { ed.selClip?.let { openInspector(ed, it.id, section = "shape") } }
+                                        DockTool(Sym.Category, "Shape") { ed.selClip?.let { openShape(ed, it.id) } }
                                         DockTool(Sym.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
                                     }
                                     if (isAud || isVid) DockTool(AIcons.VolUp, "Audio") { ed.selClip?.let { openInspector(ed, it.id, section = "audio") } }

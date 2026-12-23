@@ -143,7 +143,7 @@ private fun addEffect(ed: EditorState, id: String, type: String, fromChild: Bool
     if (!efxAllowed(ed, id)) return
     if (c.efx.size >= EFX_MAX) { Toasts.show("Maximum $EFX_MAX effects"); return }
     val nid = uid("e")
-    efxEdit(ed, id) { addEfx(it, type, nid) }
+    efxEdit(ed, id) { keyNewEfx(addEfx(it, type, nid), nid, ed.t) }
     if (fromChild) ed.back()
     openEffect(ed, id, nid)
 }

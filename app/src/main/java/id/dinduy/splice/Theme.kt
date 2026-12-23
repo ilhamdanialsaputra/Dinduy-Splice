@@ -51,6 +51,7 @@ class Haptics(private val view: View?) {
     fun tick() = go(HapticFeedbackConstants.CLOCK_TICK)
     fun click() = go(HapticFeedbackConstants.CONTEXT_CLICK)
     fun heavy() = go(HapticFeedbackConstants.LONG_PRESS)
+    fun snap() = go(HapticFeedbackConstants.LONG_PRESS)
     fun confirm() = go(HapticFeedbackConstants.CONFIRM)
 }
 

@@ -100,14 +100,17 @@ private fun fillColorNow(ed: EditorState, v: Clip, f: Fill): Int {
     return fillNow(v, f, tl)?.colors?.firstOrNull() ?: f.color
 }
 
+/** Dipanggil setelah jenis fill dipilih di sheet "Type". */
+internal var fillTypeDone: () -> Unit = {}
+
 /** Item rel untuk satu fill: jenis, warna / gradient, sudut / pusat, opacity. selKey = kunci paintSel untuk titik gradient terpilih. */
 private fun fillItems(ed: EditorState, id: String, v: Clip, fid: String, tag: String): List<RailItem> {
     val f = findFill(v, fid) ?: return emptyList()
     val out = ArrayList<RailItem>()
     out += RailItem("ftype$tag", "Type", Sym.Gradient, f.kind != "solid") {
-        RailSeg(listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial"), f.kind, { k ->
-            ensure(ed, id); ed.modify(id) { setFillKind(it, fid, k) }; ed.commit()
-        }, Modifier.weight(1f))
+        listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial").forEach { (k, name) ->
+            Chip(name, { if (k != f.kind) { ensure(ed, id); ed.modify(id) { setFillKind(it, fid, k) }; ed.commit() }; fillTypeDone() }, Modifier.weight(1f), icon = if (k == f.kind) Sym.Check else Sym.Gradient, on = k == f.kind)
+        }
     }
     if (f.kind == "solid") {
         out += RailItem("fcol$tag", "Color", Sym.Palette) {
