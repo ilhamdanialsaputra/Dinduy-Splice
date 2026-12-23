@@ -35,7 +35,7 @@ private fun benchProject(video: Asset): Project {
         val mk = MaskSpec(kind = kind, pen = if (kind == "pen") pen else emptyList(), w = .8, h = .8, f = .05)
         val warp = WarpSpec(4, List(32) { n -> sin(n * 1.7 + i) * .04 })
         media("pip$i").copy(
-            inn = i * 1.5, speed = if (i % 2 == 0) 1.0 else 1.25, au = AudioSpec(mute = true), bm = blends[i], base = Base(x, y, .45),
+            inn = 1.0 + i * 1.3, speed = if (i % 2 == 0) 1.0 else 1.25, au = AudioSpec(mute = true), bm = blends[i], base = Base(x, y, .45),
             fx = FxSpec(mk = mk, wp = warp), efx = efx("pip$i").take(3),
             kf = mapOf("x" to wave(DUR, x, 60.0, i), "r" to wave(DUR, 0.0, 12.0, i), "mr" to wave(DUR, 0.0, 90.0, i), "mf" to wave(DUR, .08, .07, i), "mx" to wave(DUR, .5, .08, i)),
         )
@@ -75,11 +75,11 @@ private fun benchProject(video: Asset): Project {
     // indeks 0 = lapis teratas
     val tracks = texts + (0 until 8).map { Track("st$it", listOf(shape(it))) } + Track("g", listOf(group)) +
         pips.mapIndexed { i, c -> Track("pt$i", listOf(c)) } + Track("bgt", listOf(bg))
-    return Project("bench-v1", "BENCHMARK v1", CanvasSpec(1000, 563, "16:9", 16, 9), 30, tracks, System.currentTimeMillis())
+    return Project("bench-v2", "BENCHMARK v2", CanvasSpec(1000, 563, "16:9", 16, 9), 30, tracks, System.currentTimeMillis())
 }
 
 suspend fun installBenchmark(ctx: Context) {
-    val file = File(ctx.filesDir, "benchmark_v1.mp4")
+    val file = File(ctx.filesDir, "benchmark_v2.mp4")
     withContext(Dispatchers.IO) { ctx.assets.open("benchmark.mp4").use { i -> file.outputStream().use { i.copyTo(it) } } }
     val video = Asset("bench-video", "benchmark.mp4", "video", file.absolutePath, dur = 43.43, w = 768, h = 576)
     (ctx.applicationContext as App).repo.save(benchProject(video))

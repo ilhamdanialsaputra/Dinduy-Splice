@@ -2,6 +2,7 @@
 
 package id.dinduy.splice
 
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import androidx.activity.compose.BackHandler
@@ -1042,7 +1043,17 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     // fill punya jenis: pilih dulu di sini, parameternya di sheet anak. Paint tanpa jenis langsung tampil parameternya.
     if (section == "fillType" && typeItem != null) {
         fillTypeDone = { ed.sheetBack() }
-        Row(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = SHEET_BOTTOM_DP.dp + navBottom()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { typeItem.control?.invoke(this) }
+        val (kind, cols) = editingPaint(ed, id) ?: return
+        val first = cols.first()
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+            KindCards(first, cols.getOrNull(1) ?: Color(partnerColor(first.toArgb())), kind) { k ->
+                val x = viewOf(c).sh?.ext; val sel = paintSel["$id#s"]
+                val fid = if (x != null) x.strokes.firstOrNull { it.id == sel }?.fill?.id ?: x.fills.firstOrNull { it.id == sel }?.id ?: x.fills.firstOrNull()?.id
+                    else viewOf(c).tx?.ext?.let { if (paintSel["$id#t"] == "stroke") it.stroke?.fill?.id else it.fill?.id }
+                if (k != kind && fid != null) { ed.modify(id) { setFillKind(viewOf(it), fid, k) }; ed.commit() }
+                ed.sheetBack()
+            }
+        }
         return
     }
     val wGroup = if (wizIdx != null && wizBase in WIZ_SECTIONS) wizGroups(raw, rawCuts).getOrNull(wizIdx) else null
@@ -1058,8 +1069,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         val color = full.filter { it.key.startsWith("fcol") || it.key.startsWith("fgrad") || it.key.startsWith("fstop") }
         val grad = full.filter { it.key.startsWith("s:f:") && !it.key.endsWith(":o") }
         val rest = full - color.toSet() - grad.toSet()
-        val few = grad.isEmpty()
-        listOf(typeCard(typeItem.label, few), HubCard("color", "Color", color), HubCard("grad", if (typeItem.label == "Linear") "Direction" else "Center & radius", grad),
+        listOf(editingPaint(ed, id).let { p -> typeCard(typeItem.label, false, p?.let { paintBrush(it.first, it.second) }) }, HubCard("color", "Color", color), HubCard("grad", if (typeItem.label == "Linear") "Direction" else "Center & radius", grad),
             HubCard("more", if (rest.any { it.key.startsWith("s:k:") }) "Line" else "Opacity", rest.sortedBy { !it.key.endsWith(":w") }))
     } else emptyList()
     val shown = cards.filter { it.items.isNotEmpty() }

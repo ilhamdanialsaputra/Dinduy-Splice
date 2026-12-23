@@ -1,5 +1,13 @@
 package id.dinduy.splice
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -576,12 +584,44 @@ private fun addPaint(ed: EditorState, id: String, stroke: Boolean, kind: String)
 /** Langkah pertama "Add": pilih Solid / Linear / Radial, baru lanjut ke parameternya. */
 @Composable
 internal fun PaintKindPicker(ed: EditorState, id: String, stroke: Boolean, onDone: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val two = listOf(cs.primary, cs.tertiaryContainer)
+    val v = ed.clipOf(id)?.let { viewOf(it) } ?: return
+    val x = v.sh?.ext
+    val col = if (x != null) PAL[if (stroke) (x.strokes.size * 3 + 8) % 8 else (x.fills.size * 3 + 1) % 8] else {
+        // sama dengan addPaint: outline teks = kebalikan terang / gelap dari fill
+        val base = v.tx?.ext?.fill?.let { fillColorNow(ed, v, it) } ?: v.tx?.color ?: -1
+        if (Color(base).luminance() > .6f) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
+    }
+    KindCards(Color(col), Color(partnerColor(col)), null) { addPaint(ed, id, stroke, it); onDone() }
+}
+
+internal fun paintBrush(kind: String, colors: List<Color>): Brush = when {
+    kind == "solid" || colors.size < 2 -> SolidColor(colors.first())
+    kind == "radial" -> Brush.radialGradient(colors)
+    else -> Brush.verticalGradient(colors)
+}
+
+/** Paint yang sedang diedit: jenis + warna aslinya (untuk tombol Type dan pilihan jenis). */
+internal fun editingPaint(ed: EditorState, id: String): Pair<String, List<Color>>? {
+    val v = ed.clipOf(id)?.let { viewOf(it) } ?: return null
+    val f = if (v.type == "text") {
+        val e = v.tx?.ext ?: return null
+        if (paintSel["$id#t"] == "stroke") e.stroke?.fill ?: return null else e.fill ?: return "solid" to listOf(Color(v.tx!!.color))
+    } else {
+        val x = v.sh?.ext ?: return null
+        val sel = paintSel["$id#s"]
+        x.strokes.firstOrNull { it.id == sel }?.fill ?: x.fills.firstOrNull { it.id == sel } ?: x.fills.firstOrNull() ?: return null
+    }
+    return f.kind to fillColors(ed, v, f)
+}
+
+/** Tiga kartu tinggi dengan contoh: dipakai saat menambah paint dan saat ganti jenis. */
+@Composable
+internal fun KindCards(first: Color, second: Color, selected: String?, onPick: (String) -> Unit) {
     Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial").forEachIndexed { i, (k, name) ->
-            val brush = when (k) { "solid" -> SolidColor(cs.primary); "linear" -> Brush.verticalGradient(two); else -> Brush.radialGradient(two) }
-            Box(Modifier.weight(1f).fillMaxHeight().popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(brush).clickable { addPaint(ed, id, stroke, k); onDone() }) {
+            val brush = paintBrush(k, listOf(first, second))
+            Box(Modifier.weight(1f).fillMaxHeight().popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(brush).clickable { onPick(k) }) {
+                if (k == selected) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = .55f)), Alignment.Center) { Ic(Sym.Check, tint = Color.White, size = 18.dp) }
                 PhotoLabel(name, Modifier.align(Alignment.BottomStart))
             }
         }
@@ -592,11 +632,25 @@ internal fun PaintKindPicker(ed: EditorState, id: String, stroke: Boolean, onDon
 private fun StyleTileView(t: StyleTile, selected: Boolean, i: Int, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val k by animateFloatAsState(if (selected) 1f else 0f, spring(.7f, 420f), label = "st-on")
+    val anim by rememberInfiniteTransition(label = "add").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "add-t")
     Box(Modifier.size(104.dp).popIn(i).melar().clip(RoundedCornerShape(20.dp)).clickable { onClick() }) {
         Canvas(Modifier.fillMaxSize()) {
             val dn = density
             when {
-                !t.on -> drawRect(cs.surfaceContainerHighest)
+                !t.on -> {
+                    drawRect(cs.surfaceContainerHighest)
+                    val ink = cs.onSurfaceVariant.copy(alpha = .28f)
+                    val at = Offset(18 * dn, 14 * dn); val box = Size(68 * dn, 56 * dn); val round = CornerRadius(16 * dn)
+                    if (t.kind == "stroke") {
+                        // garis putus yang berjalan
+                        drawRoundRect(ink, at, box, round, style = Stroke(6 * dn, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14 * dn, 10 * dn), -anim * 96 * dn)))
+                    } else {
+                        // isi naik lalu turun di dalam bentuk
+                        val level = if (anim < .5f) anim * 2f else 2f - anim * 2f
+                        drawRoundRect(ink, at, box, round, style = Stroke(2 * dn))
+                        clipRect(top = at.y + box.height * (1f - level)) { drawRoundRect(ink, at, box, round) }
+                    }
+                }
                 t.kind == "fill" -> drawRect(if (t.colors.size > 1) Brush.linearGradient(t.colors) else SolidColor(t.colors.first()))
                 t.kind == "stroke" -> {
                     drawRect(Color(0xFF26262B))
@@ -609,7 +663,9 @@ private fun StyleTileView(t: StyleTile, selected: Boolean, i: Int, onClick: () -
                 }
             }
         }
-        if (!t.on) Box(Modifier.fillMaxSize(), Alignment.Center) { Ic(Sym.Add, tint = cs.onSurfaceVariant, size = 30.dp) }
+        if (!t.on) Box(Modifier.fillMaxSize().padding(bottom = 20.dp), Alignment.Center) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).background(cs.surface), Alignment.Center) { Ic(Sym.Add, tint = cs.onSurface, size = 24.dp) }
+        }
         // terpilih: kontras + ikon panel kontrol (sama dengan Mask)
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = .42f)))
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = k; scaleX = .6f + .4f * k; scaleY = .6f + .4f * k }, Alignment.Center) {

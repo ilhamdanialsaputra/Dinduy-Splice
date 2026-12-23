@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.sp
  * ===================================================================================== */
 
 /** Satu tema = satu sheet anak. [index] = urutan grup di rel aslinya. */
-internal class WizGroup(val index: Int, val title: String, val items: List<RailItem>) {
+internal class WizGroup(val index: Int, val title: String, val items: List<RailItem>, val swatch: androidx.compose.ui.graphics.Brush? = null) {
     val hint: String get() = items.joinToString(" · ") { it.label }
     val icon: ImageVector get() = items.first().icon
 }
@@ -99,8 +99,11 @@ private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOp
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
             Box(Modifier.size(38.dp), Alignment.Center) {
+                // tombol Type: lingkaran berisi warna / gradient asli
+                if (g.swatch != null) PagePart(key) { Box(Modifier.size(38.dp).clip(CircleShape).background(g.swatch)) } else {
                 Box(Modifier.matchParentSize().pageContent().clip(CircleShape).background(if (changed) cs.primaryContainer else Color.Transparent))
                 PagePart(key) { Ic(g.icon, tint = iconTint, size = 24.dp) }
+                }
             }
             PagePart("wt${g.index}", Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp)) {
                 Text(g.title, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
