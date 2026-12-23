@@ -1,3 +1,10 @@
+# Shape GPU: cek FBO sekali saja, waktunya masuk benchmark
+
+Belum dikompilasi.
+
+- `glCheckFramebufferStatus` di GlVec / GlVecRich hanya sampai sukses pertama.
+- Waktu CPU raster shape GPU sekarang tercatat di kolom `shape` benchmark (dulu selalu 0).
+
 # Raster teks paralel
 
 Belum dikompilasi.

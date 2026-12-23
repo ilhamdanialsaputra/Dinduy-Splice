@@ -137,6 +137,7 @@ internal class GlVecRich(private val quad: GlQuad) {
         return base + p.n
     }
 
+    private var fboChecked = false
     private fun draw(tex: Int, tw: Int, th: Int, respec: Boolean, d: RichDraw, maxCost: Long = Long.MAX_VALUE): Boolean {
         val m = d.m
         if (m < 2 || m > MAX_PTS || d.nf > RICH_MAX_PAINTS || d.ns > RICH_MAX_PAINTS) return false
@@ -162,7 +163,8 @@ internal class GlVecRich(private val quad: GlQuad) {
         if (respec) GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, tw, th, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
         GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tex, 0)
-        if (respec && GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) return false
+        // cek kelengkapan FBO cukup sekali: bisa membuat CPU menunggu GPU, dan shape beranimasi respec tiap frame
+        if (respec && !fboChecked) { if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) return false; fboChecked = true }
         ptsBuf.clear()
         for (i in 0 until m) { ptsBuf.put(d.pts[2 * i]); ptsBuf.put(d.pts[2 * i + 1]); ptsBuf.put(cum[i]); ptsBuf.put(0f) }
         ptsBuf.flip()

@@ -962,7 +962,8 @@ internal class GlCompositor(private val env: CompEnv) {
             if (!rasterPlan(l, W, H, st, ent) || !planStale(ent) || deferRaster(ent, l.c.id)) continue
             val n0 = System.nanoTime()
             val ok = if (plain) buildShapeGpu(gv!!, ent, l, W, H, planIdx) else buildShapeRichGpu(gr!!, ent, l, W, H, planIdx)
-            rebuildNs += System.nanoTime() - n0
+            val dn = System.nanoTime() - n0
+            rebuildNs += dn; BenchLog.raster("shape", dn)
             did = true            // gagal pun bisa sudah mengganti framebuffer / state: selalu dipulihkan
             if (ok) { planCommit(ent); if (plain) cShapeGpu++ else cRichGpu++ } else if (rich) cRichFail++
         }
