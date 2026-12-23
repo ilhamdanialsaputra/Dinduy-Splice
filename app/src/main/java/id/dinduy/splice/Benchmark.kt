@@ -142,7 +142,7 @@ object BenchLog {
     private class S {
         var frames = 0; var n = 0; var wall = 0L; var gl = 0L; var glMax = 0L; var layers = 0; var heat = 0
         val stage = LongArray(ST_NAMES.size); var gpu = 0L; var gpuN = 0
-        var text = 0L; var shape = 0L; var shapeN = 0; var atlasN = 0; var shapeGl = 0L; var respec = 0; var deferred = 0
+        val mask = LongArray(3); var text = 0L; var shape = 0L; var shapeN = 0; var atlasN = 0; var shapeGl = 0L; var respec = 0; var deferred = 0
     }
     private val segs by lazy { plan() }
     private val total by lazy { segs.sumOf { it.dur } }
@@ -161,6 +161,7 @@ object BenchLog {
     @Synchronized fun begin(t: Double) {
         if (!started || (t < 1.0 && lastT > 2.0)) { round = HashMap(); lastNs = 0L; closed = false; fromStart = t < 1.0; started = true }
         lastT = t
+        if (t >= total - 1e-3) { active = false; return }     // frame di ujung proyek kosong (0 layer): tidak dihitung
         var end = 0.0; cur = segs.indexOfFirst { end += it.dur; t < end }
         if (cur < 0) cur = segs.lastIndex
         active = true
@@ -173,7 +174,7 @@ object BenchLog {
         val now = System.nanoTime()
         if (lastNs != 0L && now - lastNs < 2_000_000_000L) { s.wall += now - lastNs; s.n++ }
         lastNs = now
-        s.frames++; s.gl += gl; s.glMax = maxOf(s.glMax, gl); s.layers = layers; s.heat = maxOf(s.heat, heat); s.stage[ST_SWAP] += swap
+        s.frames++; s.gl += gl; s.glMax = maxOf(s.glMax, gl); s.layers = maxOf(s.layers, layers); s.heat = maxOf(s.heat, heat); s.stage[ST_SWAP] += swap
         active = false
         if (!closed && fromStart && lastT >= total - .5) {
             closed = true
@@ -184,6 +185,7 @@ object BenchLog {
     }
 
     @Synchronized fun stage(id: Int, ns: Long) { val s = seg() ?: return; s.stage[id] += ns }
+    @Synchronized fun maskSplit(ns: LongArray) { val s = seg() ?: return; for (i in 0 until 3) s.mask[i] += ns[i] }
     @Synchronized fun deferred(on: Boolean) { val s = seg() ?: return; if (on) s.deferred++ }
     @Synchronized fun atlasHit() { val s = seg() ?: return; s.atlasN++ }
     @Synchronized fun raster(type: String, ns: Long) {
@@ -206,7 +208,7 @@ object BenchLog {
 
     private fun table(): String = buildString {
         val rounds: List<Map<Int, S>> = if (results.isEmpty()) listOf(round) else results
-        append("engine=v9\n=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
+        append("engine=v10\n=== BENCHMARK v3 per segmen (target 30 fps = 33 ms/frame, resolusi dikunci penuh) ===\n")
         if (results.isEmpty()) append("BELUM LENGKAP: putaran pemanasan atau belum ada putaran penuh, jangan dipakai membandingkan\n")
         else append("putaran terukur: ${results.size}/$BENCH_ROUNDS (pemanasan dibuang). Angka = median [terendah-tertinggi]; preview dibatasi fps proyek, lihat gl / gpu untuk sisa ruang\n")
         var at = 0.0
@@ -220,6 +222,7 @@ object BenchLog {
             val gpu = l.filter { it.gpuN > 0 }.map { it.gpu / 1e6 / it.gpuN }
             append("\n  fps ${range(l.map { it.n * 1e9 / it.wall })} | gl ${range(per { it.gl / 1e6 })} maks ${f(l.maxOf { it.glMax } / 1e6)} | gpu ${range(gpu)} | layer ${l.maxOf { it.layers }} | thermal ${l.joinToString("/") { it.heat.toString() }}\n  ms:")
             for (k in ST_NAMES.indices) append(" ${ST_NAMES[k]} ${f(med { it.stage[k] / 1e6 })}")
+            if (l.any { s -> s.mask.sum() > 0L }) append("\n  mask rinci: ikat ${f(med { it.mask[0] / 1e6 })} unggah ${f(med { it.mask[1] / 1e6 })} gambar ${f(med { it.mask[2] / 1e6 })}")
             append("\n  raster teks ${f(med { it.text / 1e6 })} | shape ${f(med { it.shapeN.toDouble() })}x ${f(med { it.shape / 1e6 })}ms (GL ${f(med { it.shapeGl / 1e6 })}, atlas ${f(med { it.atlasN.toDouble() })}x, alokasi ${f(med { it.respec.toDouble() })}x) | tunda ${f(med { it.deferred * 100.0 })}%\n")
         }
     }

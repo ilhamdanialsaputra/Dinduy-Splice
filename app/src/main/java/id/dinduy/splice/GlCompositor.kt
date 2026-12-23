@@ -192,6 +192,7 @@ internal class GlCompositor(private val env: CompEnv) {
     private val atlasM = FloatArray(16)
     /** waktu CPU di dalam drawSeq yang dicatat di tahap lain (raster, mask, efek, blend), supaya tahap 'gambar' tidak menghitungnya dua kali */
     private var subNs = 0L
+    private val maskTimes = LongArray(3)
     private fun stageSub(stage: Int, n0: Long) { val d = System.nanoTime() - n0; subNs += d; BenchLog.stage(stage, d) }
 
     private fun newAtlas(size: Int): ShapeAtlas? {
@@ -210,8 +211,12 @@ internal class GlCompositor(private val env: CompEnv) {
     /** Dipanggil di awal frame: atlas yang sempat penuh diperbesar (1024 -> 2048), atau disusun ulang paling sering tiap 120 frame. */
     private fun maintainAtlas() {
         val a = atlas ?: return
+        // klip yang sudah lama tidak tampil melepas kotaknya, supaya atlas tidak membesar karena isi basi
+        var freed = false
+        if (atlasFull || frameNo % 30L == 0L) for (r in rasters.values) if (r.slot >= 0 && frameNo - r.used > 60L) { leaveAtlas(r); freed = true }
         if (!atlasFull) return
         atlasFull = false
+        if (freed) return       // coba lagi dengan ruang yang baru lepas; kalau masih penuh, frame berikutnya memperbesar
         if (a.size < 2048) {
             val b = newAtlas(2048)
             if (b != null) { dropAtlasEntries(); a.release(); atlas = b; atlasRepackFrame = frameNo; Diag.log("atlas shape diperbesar ke 2048") }
@@ -424,7 +429,9 @@ internal class GlCompositor(private val env: CompEnv) {
         startTexts(layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
         var n0 = System.nanoTime()
         gpuMask?.let { prepareMasks(it, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat()) }
-        BenchLog.stage(ST_MASK, System.nanoTime() - n0); n0 = System.nanoTime()
+        BenchLog.stage(ST_MASK, System.nanoTime() - n0)
+        gpuMask?.let { it.takeTimes(maskTimes); BenchLog.maskSplit(maskTimes) }
+        n0 = System.nanoTime()
         if (gpuVec != null || gpuRich != null) prepareShapes(gpuVec, gpuRich, layers, p.canvas.w.toFloat(), p.canvas.h.toFloat(), st)
         BenchLog.stage(ST_SHAPE, System.nanoTime() - n0)
         finishTexts()

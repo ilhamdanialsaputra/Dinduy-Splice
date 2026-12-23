@@ -819,7 +819,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         // (diag: fps=69 drop=50 = 119 vsync/dtk di layar 120 Hz) dan ritme frame tidak rata. Sekarang digambar sekali per frame proyek, pada
         // waktu frame itu (k / fps) = persis waktu yang dipakai export. Hanya bila layar jelas lebih cepat dari fps proyek; selain itu tiap vsync digambar.
         val thl = if (running) thermalLevel(SystemClock.uptimeMillis()) else 0
-        val pfps = thermalFps(proj?.fps ?: 0, thl)
+        val pfps = thermalFps(proj?.fps ?: 0, if (proj?.id == BENCH_ID) 0 else thl)   // benchmark: termal dicatat, tidak membatasi fps
         val capOn = running && pfps in 1..239 && vsync < 1_000_000_000L / pfps * 5 / 6
         val pace = if (capOn) 1_000_000_000L / pfps else vsync
         paceNs = pace

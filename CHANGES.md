@@ -1,3 +1,12 @@
+# Mask bertumpuk satu pass, atlas melepas kotak basi, perbaikan angka benchmark (engine=v10)
+
+Belum dikompilasi (APK). File engine dicek tipe terhadap android.jar; shader mask dibandingkan dengan versi lama di Mesa, belum di HP.
+
+- Mask bertumpuk: sampai 8 mask digabung dalam satu pass (sebelumnya satu pass + ganti target per mask). Target di-invalidate dan tekstur titik bergiliran. Diag memuat rincian waktu mask (ikat / unggah / gambar).
+- Atlas shape: klip yang lama tidak tampil melepas kotaknya.
+- Benchmark: frame kosong di ujung proyek tidak dihitung (dulu 44s terbaca `layer 0`); batas fps termal tidak berlaku saat benchmark (dulu angka turun ke 24).
+- Belum dikerjakan: glyph atlas teks dan penghapusan pembagian 2 frame. Di v9 keduanya belum memenuhi syarat.
+
 # Atlas shape, GL thread ikut meraster teks, benchmark 3 putaran (engine=v9)
 
 Belum dikompilasi (APK). File engine hanya dicek tipe terhadap android.jar; shader shape dicek di Mesa, belum di HP.
