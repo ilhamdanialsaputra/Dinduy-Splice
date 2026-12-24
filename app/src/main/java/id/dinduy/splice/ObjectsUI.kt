@@ -269,22 +269,32 @@ internal fun VisCapsule(ed: EditorState, ids: List<String>, onRename: (() -> Uni
     if (tops.isEmpty()) return
     val audio = tops.all { ed.clipOf(it)?.isAudioOnly == true }
     val vis = tops.none { hiddenOf(ed, it) }; val lk = tops.all { lockedOf(ed, it) }
-    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 390 && onRename == null
-    Row(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!audio) Row(
-            Modifier.height(40.dp).widthIn(min = 40.dp).melar().clip(RoundedCornerShape(20.dp)).background(if (vis) cs.primary else Color.Transparent)
-                .clickable { ed.setHiddenSel(tops, vis) }.padding(horizontal = if (wide) 12.dp else 9.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-        ) {
-            val ink = if (vis) cs.onPrimary else cs.onSurface
-            Ic(if (vis) Sym.Visibility else Sym.VisibilityOff, tint = ink, size = 20.dp)
-            if (wide) Text(if (vis) "Visible" else "Hidden", Modifier.padding(start = 6.dp), color = ink, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
-        }
-        Box(Modifier.size(40.dp).melar().clip(CircleShape).background(if (lk) cs.primary else Color.Transparent).clickable { ed.setLockedSel(tops, !lk) }, Alignment.Center) {
-            Ic(if (lk) Sym.Lock else Sym.LockOpen, tint = if (lk) cs.onPrimary else cs.onSurface, size = 20.dp)
-        }
-        if (onRename != null) Box(Modifier.size(40.dp).melar().clip(CircleShape).clickable { hap.tick(); onRename() }, Alignment.Center) {
-            Ic(Sym.Edit, tint = cs.onSurface, size = 20.dp)
+    // satu lebar untuk semua jenis (media, shape, grup, sound): mengisi celah yang ada, jarak ke tombol kiri / kanan dijaga bilah
+    androidx.compose.foundation.layout.BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val w = maxWidth.coerceAtMost(148.dp)
+        Row(Modifier.width(w).height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!audio) Row(
+                Modifier.weight(1f).height(40.dp).melar().clip(RoundedCornerShape(20.dp)).background(if (vis) cs.primary else Color.Transparent)
+                    .clickable { ed.setHiddenSel(tops, vis) },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+            ) {
+                val ink = if (vis) cs.onPrimary else cs.onSurface
+                Ic(if (vis) Sym.Visibility else Sym.VisibilityOff, tint = ink, size = 20.dp)
+                if (onRename == null && w >= 140.dp) Text(if (vis) "Visible" else "Hidden", Modifier.padding(start = 6.dp), color = ink, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+            }
+            val lockW = if (audio || onRename != null) Modifier.weight(1f) else Modifier.width(40.dp)
+            Row(
+                lockW.height(40.dp).melar().clip(RoundedCornerShape(20.dp)).background(if (lk) cs.primary else Color.Transparent)
+                    .clickable { ed.setLockedSel(tops, !lk) },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+            ) {
+                val ink = if (lk) cs.onPrimary else cs.onSurface
+                Ic(if (lk) Sym.Lock else Sym.LockOpen, tint = ink, size = 20.dp)
+                if (audio) Text(if (lk) "Locked" else "Unlocked", Modifier.padding(start = 8.dp), color = ink, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+            }
+            if (onRename != null) Box(Modifier.weight(1f).height(40.dp).melar().clip(RoundedCornerShape(20.dp)).clickable { hap.tick(); onRename() }, Alignment.Center) {
+                Ic(Sym.Edit, tint = cs.onSurface, size = 20.dp)
+            }
         }
     }
 }

@@ -4300,15 +4300,15 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar(), bg = { cs.surfaceContainerHighest.copy(alpha = 1f - s.coerceIn(0f, 1f)) }, radius = 24.dp) {
             Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); if (solo) onBack() else onCancel() }
-                .padding(horizontal = (26f - 10f * sc).dp).morphInAt(sch, 2), Alignment.Center) {
+                .padding(horizontal = (26f - 10f * sc - 6f * midK.coerceIn(0f, 1f)).dp).morphInAt(sch, 2), Alignment.Center) {
                 Text("Batal", Modifier.shrinkW { 1f - s }.graphicsLayer { alpha = 1f - sstep(0f, .55f, s) }, color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(600), maxLines = 1, softWrap = false)
                 Row(Modifier.shrinkW { s }.graphicsLayer { alpha = sstep(.45f, 1f, s) }, verticalAlignment = Alignment.CenterVertically) {
                     Ic(Sym.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Back", fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
                 }
             }
         }
-        if (mid != null) Box(Modifier.weight(1f).height(48.dp), Alignment.Center) {
-            Box(Modifier.graphicsLayer { val q = midK.coerceAtLeast(0f); scaleX = .25f + .75f * q; scaleY = .6f + .4f * q; alpha = sstep(0f, .6f, q) }) { mid() }
+        if (mid != null) Box(Modifier.weight(1f).height(48.dp).padding(horizontal = 12.dp), Alignment.Center) {
+            Box(Modifier.graphicsLayer { val q = midK.coerceAtLeast(0f) * sstep(.3f, .95f, sch?.p?.invoke() ?: 1f); scaleX = .25f + .75f * q; scaleY = .6f + .4f * q; alpha = sstep(0f, .6f, q) }) { mid() }
         }
         Row(Modifier.zIndex(2f), verticalAlignment = Alignment.CenterVertically) {
             UndoSlot(showUndo, Sym.Undo) { undone = true; ed.undo() }
@@ -4324,7 +4324,7 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
                 Box(Modifier.graphicsLayer { val q = 1f - rk(); alpha = (1f - sstep(0f, .6f, q)) * (1f - act + act * actA); val k = 1f - .2f * q; scaleX = k; scaleY = k }
                     .height(48.dp).onGloballyPositioned { if (action != null) ed.actBounds = it.boundsInRoot() }.clip(RoundedCornerShape(24.dp)).background(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, act))
                     .then(if (doneLive) Modifier.clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); if (action != null) action.onClick() else onDone() } else Modifier)
-                    .padding(horizontal = 28.dp), Alignment.Center) {
+                    .padding(horizontal = (28f - 8f * midK.coerceIn(0f, 1f)).dp), Alignment.Center) {
                     Text(shownAct?.label?.invoke() ?: "Selesai", color = androidx.compose.ui.graphics.lerp(cs.surface, cs.onPrimary, act), fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
                 }
             }
