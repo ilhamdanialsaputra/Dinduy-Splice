@@ -80,7 +80,7 @@ private fun chapterAt(b: FloatArray, f: Float): Int {
  * Tanpa klip terpilih: seluruh proyek, satu babak.
  * Diam: garis tipis polos. Dipegang: celah antar babak membuka merambat dari jari, babak aktif menggemuk,
  * gagang jadi batang tegak dan "meneteskan" gelembung waktu ke atas jempol.
- * Di area mepet muncul tombol kaca pembesar: tarik ke bawah = zoom berporos di gagang, tahan di pinggir = trek jalan terus. Magnet + haptik di tiap keyframe;
+ * Saat ditahan muncul kaca pembesar di bawah: tarik ke bawah = zoom berporos di gagang, tahan di pinggir = trek jalan terus. Magnet + haptik di tiap keyframe;
  * dilepas tepat di keyframe, gagang mekar jadi kapsul berlian.
  */
 @Composable
@@ -127,43 +127,40 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier, sheet: Stri
     // zoom: posisi layar (0..1) sebuah waktu g = zoomO + g * zoomZ
     var zoomZ by remember { mutableFloatStateOf(1f) }
     var zoomO by remember { mutableFloatStateOf(0f) }
-    var want by remember { mutableStateOf(false) }
     var trackY by remember { mutableFloatStateOf(0f) }
     var below by remember { mutableFloatStateOf(376f) }
     val screenH = LocalConfiguration.current.screenHeightDp * density.density
-    // properti yang pernah diubah dari sheet ini pada klip ini (tersimpan antar sesi)
+    // keyframe yang pernah diubah dari sheet ini pada klip ini (tersimpan antar sesi)
     val ctx = LocalContext.current
-    val prefs = remember { ctx.getSharedPreferences("sheet_kf", 0) }
+    val prefs = remember { ctx.getSharedPreferences("sheet_kf_titik", 0) }
     val ownKey = "${clip?.id}|$sheet"
     var owned by remember(ownKey) { mutableStateOf(prefs.getStringSet(ownKey, null)?.toSet() ?: emptySet()) }
     val before = remember(ownKey) { arrayOf(clip?.kf) }
     LaunchedEffect(ownKey, clip?.kf) {
         val old = before[0]; val now = clip?.kf; before[0] = now
         if (old == null || now == null || old === now) return@LaunchedEffect
-        // diubah = ada key baru, atau nilai key di waktu yang sama berganti (geser waktu saja tidak dihitung)
-        val edited = now.filter { (k, list) ->
+        // hanya keyframe di playhead yang dicatat (waktu dalam milidetik); key lain tidak ikut berwarna
+        val local = ed.tc - start
+        val hit = now.entries.firstNotNullOfOrNull { (k, list) ->
             val o = old[k].orEmpty()
-            list.size > o.size || list.any { n -> o.any { abs(it.t - n.t) < 1e-4 && it.v != n.v } }
-        }.keys
-        if (!owned.containsAll(edited)) { owned = owned + edited; prefs.edit().putStringSet(ownKey, owned).apply() }
+            list.firstOrNull { n -> abs(n.t - local) < KfTol.eps && o.none { abs(it.t - n.t) < 1e-4 && it.v == n.v } }
+        } ?: return@LaunchedEffect
+        val id = Math.round(hit.t * 1000).toString()
+        if (id !in owned) { owned = owned + id; prefs.edit().putStringSet(ownKey, owned).apply() }
     }
     val mine = remember(clip?.kf, owned, dur) {
-        if (clip == null || owned.isEmpty()) emptyList() else kfTimesVisible(clip.copy(kf = clip.kf.filterKeys { it in owned })).map { (it / dur).toFloat() }
+        if (clip == null || owned.isEmpty()) emptyList() else val ids = owned.mapNotNull { it.toLongOrNull() }
+        kfTimesVisible(clip).filter { t -> ids.any { abs(it / 1000.0 - t) < .002 } }.map { (it / dur).toFloat() }
     }
     val mineNow by remember(mine, start, dur) { derivedStateOf { val f = frac(); mine.any { abs(it - f) * dur < .03 } } }
     var flow by remember { mutableFloatStateOf(0f) }    // laju waktu lewat di bawah gagang, dp/detik (+ = maju)
     var phase by remember { mutableFloatStateOf(0f) }   // fase animasi panah
     val sc = remember { Scrub() }
-    // area mepet: pasangan keyframe yang jaraknya kurang dari 16dp
-    val dense = remember(bounds, track) { (1 until bounds.size).filter { bounds.size > 2 && (bounds[it] - bounds[it - 1]) * track < 16f * density.density } }
     fun seek(f: Float) { if (clip != null) ed.seekC(start + min(f * dur, dur - .001)) else ed.seekTo(f * dur) }
     val step: (Float) -> Unit = { dt ->
         val dp = density.density
-        val near = 30f * dp / track
-        val canZoom = clip != null && (zoomZ > 1.01f || (want && sc.deep > 40f) || dense.any { sc.x > bounds[it - 1] - near && sc.x < bounds[it] + near })
-        want = canZoom
         // zoom mulai dari 1x tepat saat menyentuh kaca, lalu naik eksponensial: tiap cm tarikan terasa sama
-        val pulled = if (canZoom) ((sc.deep - sc.reach) / (sc.deepest - sc.reach)).coerceIn(0f, 1f) else 0f
+        val pulled = ((sc.deep - sc.reach) / (sc.deepest - sc.reach)).coerceIn(0f, 1f)
         val goal = kotlin.math.exp(kotlin.math.ln(ZMAX) * pulled)
         if (pulled > 0f && !sc.zoomed) hap.snap()
         sc.zoomed = pulled > 0f
@@ -231,7 +228,12 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier, sheet: Stri
             }
         }
     }
-    val btn by animateFloatAsState(if (down && want) 1f else 0f, if (m.reduced) tween(80) else spring(.6f, 600f), label = "sk-btn")
+    // kaca muncul sesaat setelah ditahan, supaya ketukan singkat tidak memunculkannya
+    val btnA = remember { Animatable(0f) }
+    LaunchedEffect(down) {
+        if (down) { kotlinx.coroutines.delay(140); btnA.animateTo(1f, if (m.reduced) tween(80) else spring(.6f, 600f)) }
+        else btnA.animateTo(0f, tween(120))
+    }
     val seg by remember(bounds, start, dur) { derivedStateOf { chapterAt(bounds, frac()) } }
 
     LaunchedEffect(down) {
@@ -266,7 +268,7 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier, sheet: Stri
                 sc.sent = -1f; sc.prevRaw = sc.raw; sc.zoomed = false; sc.level = 0
                 // sesuaikan dengan sisa ruang di bawah slider supaya tarikan penuh selalu terjangkau
                 val room = (screenH - trackY) / 1.dp.toPx() - 28f
-                sc.deepest = room.coerceIn(200f, 320f); sc.reach = (sc.deepest * .56f); below = sc.deepest + 56f
+                sc.deepest = room.coerceIn(170f, 260f); sc.reach = (sc.deepest * .54f); below = sc.deepest + 56f
                 down = true; hap.click()
                 try {
                     stepNow(0f)
@@ -282,7 +284,7 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier, sheet: Stri
                         stepNow(0f)
                     }
                     if (sc.hit >= 0) { val b = curBounds; if (sc.hit < b.size) { val f = b[sc.hit]; if (isClip) ed.seekC(curStart + min(f * curDur, curDur - .001)) else ed.seekTo(f * curDur) } }
-                } finally { down = false; want = false }
+                } finally { down = false }
             }
         }) {
             val pad = PAD_DP.dp.toPx(); val cy = size.height / 2f; val w = size.width - 2 * pad
@@ -398,6 +400,7 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier, sheet: Stri
                 Canvas(Modifier.fillMaxSize()) {
                     // leher cairan antara batang dan gelembung: menipis lalu putus
                     // kaca pembesar menunggu jauh di bawah: karet meregang mengikuti jempol sampai menyentuhnya
+                    val btn = btnA.value
                     if (btn > .02f) {
                         val dy = sc.dy.coerceIn(0f, sc.deepest); val on = zoomZ > 1.15f
                         val pull = sstep(8f, sc.reach, dy); val depth = (kotlin.math.ln(zoomZ) / kotlin.math.ln(ZMAX)).coerceIn(0f, 1f)
