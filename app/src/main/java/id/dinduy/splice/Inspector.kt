@@ -310,7 +310,7 @@ internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () 
     // Tiga bagian ditata satu Layout supaya bentuknya berubah MULUS mengikuti pegangan (sv): normal = seekbar / play / judul bertumpuk;
     // menggepeng (sv > 0) = satu baris [play][seekbar] tanpa judul; memanjang (sv < 0) = sheet lebih tinggi, isi lebih lega.
     androidx.compose.ui.layout.Layout(content = {
-        Box { MorphPart(sch, "seek", true, Modifier.fillMaxSize().pageShared()) { SeekBar(ed) } }
+        Box { MorphPart(sch, "seek", true, Modifier.fillMaxSize().pageShared()) { SeekBar(ed, sheet = title) } }
         Box(Modifier.pageShared(), Alignment.Center) { MorphPart(sch, "tile", true) { SheetPlay(ed) } }
         // judul = area kosong tanpa tombol: geser horizontal di sini ikut menggeser rel di bawahnya (zona sentuh lebar untuk jempol)
         Box(Modifier.railSwipeZone(), Alignment.Center) {

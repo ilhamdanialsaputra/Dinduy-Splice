@@ -28,6 +28,11 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -56,14 +61,12 @@ private fun chapterBounds(times: List<Double>, dur: Double, minF: Float): FloatA
 }
 
 private const val ZMAX = 8f      // zoom terdalam
-private const val REACH = 104f   // dp di bawah trek: letak kaca pembesar; zoom baru aktif kalau jempol sampai di sana
-private const val DEEPEST = 176f // dp: tarikan untuk zoom penuh
-
 /** Keadaan geser yang tidak perlu memicu gambar ulang. x = posisi jempol, raw = waktu di bawahnya (keduanya fraksi 0..1). */
 private class Scrub {
     var x = 0f; var px = 0f; var raw = 0f; var dy = 0f; var deep = 0f
     var zoomX = -1f; var armed = false; var hit = -1; var seg = -1
-    var sent = -1f; var prevRaw = 0f; var zoomed = false
+    var sent = -1f; var prevRaw = 0f; var zoomed = false; var level = 0
+    var reach = 180f; var deepest = 320f   // dp di bawah trek: mulai zoom, zoom penuh
 }
 
 private fun chapterAt(b: FloatArray, f: Float): Int {
@@ -81,7 +84,7 @@ private fun chapterAt(b: FloatArray, f: Float): Int {
  * dilepas tepat di keyframe, gagang mekar jadi kapsul berlian.
  */
 @Composable
-internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
+internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier, sheet: String = "") {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
     val density = LocalDensity.current
     val clip = (ed.sel as? ClipSel)?.let { ed.clipOf(it.id) }
@@ -125,6 +128,29 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
     var zoomZ by remember { mutableFloatStateOf(1f) }
     var zoomO by remember { mutableFloatStateOf(0f) }
     var want by remember { mutableStateOf(false) }
+    var trackY by remember { mutableFloatStateOf(0f) }
+    var below by remember { mutableFloatStateOf(376f) }
+    val screenH = LocalConfiguration.current.screenHeightDp * density.density
+    // properti yang pernah diubah dari sheet ini pada klip ini (tersimpan antar sesi)
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("sheet_kf", 0) }
+    val ownKey = "${clip?.id}|$sheet"
+    var owned by remember(ownKey) { mutableStateOf(prefs.getStringSet(ownKey, null)?.toSet() ?: emptySet()) }
+    val before = remember(ownKey) { arrayOf(clip?.kf) }
+    LaunchedEffect(ownKey, clip?.kf) {
+        val old = before[0]; val now = clip?.kf; before[0] = now
+        if (old == null || now == null || old === now) return@LaunchedEffect
+        // diubah = ada key baru, atau nilai key di waktu yang sama berganti (geser waktu saja tidak dihitung)
+        val edited = now.filter { (k, list) ->
+            val o = old[k].orEmpty()
+            list.size > o.size || list.any { n -> o.any { abs(it.t - n.t) < 1e-4 && it.v != n.v } }
+        }.keys
+        if (!owned.containsAll(edited)) { owned = owned + edited; prefs.edit().putStringSet(ownKey, owned).apply() }
+    }
+    val mine = remember(clip?.kf, owned, dur) {
+        if (clip == null || owned.isEmpty()) emptyList() else kfTimesVisible(clip.copy(kf = clip.kf.filterKeys { it in owned })).map { (it / dur).toFloat() }
+    }
+    val mineNow by remember(mine, start, dur) { derivedStateOf { val f = frac(); mine.any { abs(it - f) * dur < .03 } } }
     var flow by remember { mutableFloatStateOf(0f) }    // laju waktu lewat di bawah gagang, dp/detik (+ = maju)
     var phase by remember { mutableFloatStateOf(0f) }   // fase animasi panah
     val sc = remember { Scrub() }
@@ -134,13 +160,17 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
     val step: (Float) -> Unit = { dt ->
         val dp = density.density
         val near = 30f * dp / track
-        val canZoom = clip != null && (zoomZ > 1.05f || dense.any { sc.x > bounds[it - 1] - near && sc.x < bounds[it] + near })
+        val canZoom = clip != null && (zoomZ > 1.01f || (want && sc.deep > 40f) || dense.any { sc.x > bounds[it - 1] - near && sc.x < bounds[it] + near })
         want = canZoom
-        val reached = canZoom && sc.deep >= REACH - 8f
-        if (reached && !sc.zoomed) hap.snap()
-        sc.zoomed = reached
-        val goal = if (reached) 3f + (ZMAX - 3f) * sstep(REACH + 12f, DEEPEST, sc.deep) else 1f
-        zoomZ += (goal - zoomZ) * min(1f, dt * 14f)
+        // zoom mulai dari 1x tepat saat menyentuh kaca, lalu naik eksponensial: tiap cm tarikan terasa sama
+        val pulled = if (canZoom) ((sc.deep - sc.reach) / (sc.deepest - sc.reach)).coerceIn(0f, 1f) else 0f
+        val goal = kotlin.math.exp(kotlin.math.ln(ZMAX) * pulled)
+        if (pulled > 0f && !sc.zoomed) hap.snap()
+        sc.zoomed = pulled > 0f
+        val level = if (goal >= 7.6f) 3 else if (goal >= 4f) 2 else if (goal >= 2f) 1 else 0
+        if (level > sc.level) hap.click() else if (level < sc.level) hap.tick()
+        sc.level = level
+        zoomZ += (goal - zoomZ) * min(1f, dt * 9f)
         if (abs(goal - zoomZ) < .004f) zoomZ = goal
         val z = zoomZ
         sc.raw += (sc.x - sc.px) / z; sc.px = sc.x
@@ -161,17 +191,19 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
         if (clip != null && bounds.size > 2) {
             val left = if (j > 0) bounds[j] - bounds[j - 1] else 1f
             val right = if (j < bounds.size - 1) bounds[j + 1] - bounds[j] else 1f
-            val r = min(5f * dp, min(left, right) * z * track / 2f)
+            val r = min(13f * dp, min(left, right) * z * track / 2f)
             val off = (f - bounds[j]) * z * track
             // magnet hanya terasa saat pelan; geser cepat lewat bebas tanpa seret
-            val grip = 1f - sstep(50f, 180f, abs(flow))
+            val grip = 1f - sstep(160f, 460f, abs(flow))
             if (r > 0f && abs(off) < r) {
-                f += grip * (bounds[j] + off * abs(off) / r / (z * track) - f)
-                if (abs(off) < r * .6f) hit = j
+                val core = r * .65f   // zona kunci: gagang menempel penuh di sini, lalu "lepas" di sisa radius
+                val out = kotlin.math.sign(off) * maxOf(0f, abs(off) - core) / (r - core) * r
+                f += grip * (bounds[j] + out / (z * track) - f)
+                if (abs(off) <= core && grip > .5f) hit = j
             }
         }
         val segNow = chapterAt(bounds, f)
-        if (hit >= 0 && hit != sc.hit) hap.click() else if (hit < 0 && sc.seg >= 0 && segNow != sc.seg) hap.tick()
+        if (hit >= 0 && hit != sc.hit) hap.snap() else if (hit < 0 && sc.seg >= 0 && segNow != sc.seg) hap.tick()
         sc.hit = hit; sc.seg = segNow
         // kirim seek hanya kalau berubah: membanjiri pemutar tiap frame membuat geseran seret
         if (abs(f - sc.sent) > 1e-6f) { sc.sent = f; seek(f) }
@@ -221,7 +253,7 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
 
     val rest = cs.onSurface.copy(alpha = .2f); val fill = cs.onSurface.copy(alpha = .55f)
     val hot = cs.primary; val handle = cs.onSurface
-    Box(modifier.fillMaxSize().onSizeChanged { box = it }) {
+    Box(modifier.fillMaxSize().onSizeChanged { box = it }.onGloballyPositioned { trackY = it.positionInWindow().y + it.size.height / 2f }) {
         Canvas(Modifier.fillMaxSize().pointerInput(ed) {
             awaitEachGesture {
                 val d = awaitFirstDown(requireUnconsumed = false); d.consume()
@@ -231,7 +263,10 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
                 sc.x = norm(d.position.x); sc.px = sc.x; sc.raw = sc.x
                 sc.dy = 0f; sc.deep = 0f; sc.zoomX = -1f; sc.armed = false; sc.hit = -1; sc.seg = -1
                 zoomZ = 1f; zoomO = 0f; flow = 0f
-                sc.sent = -1f; sc.prevRaw = sc.raw; sc.zoomed = false
+                sc.sent = -1f; sc.prevRaw = sc.raw; sc.zoomed = false; sc.level = 0
+                // sesuaikan dengan sisa ruang di bawah slider supaya tarikan penuh selalu terjangkau
+                val room = (screenH - trackY) / 1.dp.toPx() - 28f
+                sc.deepest = room.coerceIn(200f, 320f); sc.reach = (sc.deepest * .56f); below = sc.deepest + 56f
                 down = true; hap.click()
                 try {
                     stepNow(0f)
@@ -275,12 +310,20 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
                     val fx = min(x - hg, x1)
                     if (fx - x0 > .5f) drawRoundRect(androidx.compose.ui.graphics.lerp(fill, hot, gc), Offset(x0, cy - h / 2), Size(fx - x0, h), CornerRadius(min(h, fx - x0) / 2f))
                 }
-                // saat di-zoom, tiap keyframe tampil sebagai berlian kecil di bawah trek
+                // penanda keyframe: berwarna = pernah diubah dari sheet ini (selalu tampil);
+                // yang lain hanya samar saat di-zoom
                 val za = sstep(1.1f, 2.5f, z) * gc
                 if (za > .01f) for (i in 1 until last) {
                     val q = sx(bounds[i])
-                    if (q > pad && q < pad + w) drawPath(diamond(q, cy + 13.dp.toPx(), 3.dp.toPx() * za), handle, alpha = za)
+                    if (q > pad && q < pad + w) drawPath(diamond(q, cy + 13.dp.toPx(), 3.dp.toPx() * za), handle, alpha = za * .45f)
                 }
+            }
+            var prevQ = -100f
+            for (t in mine) {
+                val q = sx(t)
+                if (q < pad - 1f || q > pad + w + 1f || q - prevQ < 6.dp.toPx()) continue
+                prevQ = q
+                drawPath(diamond(q, cy + 9.dp.toPx() + 4.dp.toPx() * gc, (3.5f + 1f * gc).dp.toPx()), cs.tertiary)
             }
             // jejak komet di belakang gagang: makin kencang makin panjang dan tebal
             val speed = if (m.reduced) 0f else sstep(40f, 800f, abs(flow)) * gc
@@ -294,7 +337,7 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
             val k = kcap.value.coerceAtLeast(0f); val kc = k.coerceAtMost(1f)
             fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
             val tw = mix(mix(16f, 36f, k), 5f, gc).dp.toPx(); val th = mix(mix(16f, 22f, k), 30f, g.coerceAtLeast(0f)).dp.toPx()
-            val col = androidx.compose.ui.graphics.lerp(handle, hot, maxOf(gc, kc))
+            val col = androidx.compose.ui.graphics.lerp(handle, if (mineNow && gc < .5f) cs.tertiary else hot, maxOf(gc, kc))
             val rg = ring.value
             if (rg < 1f && kc > 0f) {
                 val e = 9.dp.toPx() * rg
@@ -303,11 +346,11 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
             }
             drawRoundRect(col, Offset(x - tw / 2, cy - th / 2), Size(tw, th), CornerRadius(min(tw, th) / 2))
             val dr = 5.dp.toPx() * k * (1f - gc)
-            if (dr > .5f) drawPath(diamond(x, cy, dr), cs.onPrimary)
+            if (dr > .5f) drawPath(diamond(x, cy, dr), if (mineNow) cs.onTertiary else cs.onPrimary)
         }
 
         val popped by remember { derivedStateOf { down || press.value > .01f } }
-        if (popped && box.width > 0) Popup(alignment = Alignment.BottomStart, offset = androidx.compose.ui.unit.IntOffset(0, with(density) { 208.dp.roundToPx() }), properties = PopupProperties(focusable = false, clippingEnabled = false)) {
+        if (popped && box.width > 0) Popup(alignment = Alignment.BottomStart, offset = androidx.compose.ui.unit.IntOffset(0, with(density) { below.dp.roundToPx() }), properties = PopupProperties(focusable = false, clippingEnabled = false)) {
             val tm = rememberTextMeasurer()
             val style = TextStyle(color = cs.onPrimary, fontFamily = UiFont, fontSize = 21.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum")
             val label by remember(start, clip != null) { derivedStateOf {
@@ -349,43 +392,37 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
             val arm = with(density) { 52.dp.toPx() } * g
             val rad = tilt * (Math.PI.toFloat() / 180f)
             val capX = (trackX + kotlin.math.sin(rad) * arm).coerceIn(cwPx / 2, maxOf(cwPx / 2, box.width - cwPx / 2))
-            Box(Modifier.size(boxW, boxH + 292.dp)) {
+            Box(Modifier.size(boxW, boxH + 84.dp + below.dp)) {
                 val cyIn = with(density) { 84.dp.toPx() } + box.height / 2f
                 val capY = cyIn - kotlin.math.cos(rad) * arm
                 Canvas(Modifier.fillMaxSize()) {
                     // leher cairan antara batang dan gelembung: menipis lalu putus
                     // kaca pembesar menunggu jauh di bawah: karet meregang mengikuti jempol sampai menyentuhnya
                     if (btn > .02f) {
-                        val dy = sc.dy.coerceIn(0f, DEEPEST); val on = zoomZ > 1.4f
-                        val pull = sstep(8f, REACH, dy)
-                        val tx = trackX; val by = cyIn + maxOf(REACH, dy).dp.toPx(); val k = btn.coerceAtLeast(0f)
-                        val r = (17f + 7f * pull).dp.toPx() * k
+                        val dy = sc.dy.coerceIn(0f, sc.deepest); val on = zoomZ > 1.15f
+                        val pull = sstep(8f, sc.reach, dy); val depth = (kotlin.math.ln(zoomZ) / kotlin.math.ln(ZMAX)).coerceIn(0f, 1f)
+                        val tx = trackX; val by = cyIn + maxOf(sc.reach, dy).dp.toPx(); val k = btn.coerceAtLeast(0f)
+                        val r = (17f + 7f * pull + 7f * depth).dp.toPx() * k
                         val top = cyIn + 17.dp.toPx()
                         val end = (cyIn + dy.dp.toPx()).coerceIn(top, maxOf(top, by - r))
                         drawLine(cs.primary, Offset(tx, top), Offset(tx, end), (4f - 2f * pull).dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
-                        if (!on) for (n in 0..1) {   // panah bawah mengalir: "tarik ke sini"
-                            val t = (phase + n * .5f) % 1f
+                        if (!on) for (n in 0..2) {   // panah bawah mengalir: "tarik ke sini"
+                            val t = (phase + n / 3f) % 1f
                             val ay = end + (by - r - end) * t; val a = (1f - abs(2f * t - 1f)) * k
                             if (by - r - end > 14.dp.toPx()) drawPath(Path().apply { moveTo(tx - 6.dp.toPx(), ay - 3.dp.toPx()); lineTo(tx, ay + 3.dp.toPx()); lineTo(tx + 6.dp.toPx(), ay - 3.dp.toPx()) },
                                 cs.primary, alpha = a, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
                         }
-                        val ink = if (on) cs.onPrimary else cs.primary
                         drawCircle(if (on) cs.primary else cs.surfaceContainerHighest, r, Offset(tx, by))
-                        drawCircle(ink, 6.dp.toPx() * k, Offset(tx - 2.dp.toPx(), by - 2.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-                        drawLine(ink, Offset(tx + 2.5f.dp.toPx(), by + 2.5f.dp.toPx()), Offset(tx + 8.dp.toPx() * k, by + 8.dp.toPx() * k), 2.dp.toPx())
-                    }
-                    // panah arah di sisi depan gelembung: 1 sampai 3 panah sesuai kecepatan
-                    val sp = if (m.reduced) 0f else sstep(40f, 800f, abs(flow)) * gc
-                    if (sp > .02f) {
-                        val dir = if (flow >= 0f) 1f else -1f
-                        for (n in 0..2) {
-                            val show = sstep(n * .28f, n * .28f + .22f, sp)
-                            if (show <= 0f) continue
-                            val wave = .55f + .45f * kotlin.math.cos((phase - n * .22f) * 2f * Math.PI.toFloat())
-                            val h = (5f + 4f * sp).dp.toPx()
-                            val ax = capX + dir * (cwPx / 2 + 10.dp.toPx() + n * (9f + 3f * sp).dp.toPx())
-                            drawPath(Path().apply { moveTo(ax - dir * h * .55f, capY - h); lineTo(ax + dir * h * .45f, capY); lineTo(ax - dir * h * .55f, capY + h) },
-                                cs.primary, alpha = show * wave, style = androidx.compose.ui.graphics.drawscope.Stroke((2.5f + 1.5f * sp).dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                        if (on) {
+                            // cincin = seberapa dalam zoom; di tengah angkanya
+                            val rr = r + 5.dp.toPx()
+                            drawArc(cs.primary, -90f, 360f * depth, false, Offset(tx - rr, by - rr), Size(rr * 2, rr * 2),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                            val lv = tm.measure("${(zoomZ * 10).toInt() / 10},${(zoomZ * 10).toInt() % 10}×", style.copy(fontSize = 13.sp))
+                            drawText(lv, topLeft = Offset(tx - lv.size.width / 2f, by - lv.size.height / 2f))
+                        } else {
+                            drawCircle(cs.primary, 6.dp.toPx() * k, Offset(tx - 2.dp.toPx(), by - 2.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                            drawLine(cs.primary, Offset(tx + 2.5f.dp.toPx(), by + 2.5f.dp.toPx()), Offset(tx + 8.dp.toPx() * k, by + 8.dp.toPx() * k), 2.dp.toPx())
                         }
                     }
                     val neck = 1f - sstep(.3f, .8f, gc)
