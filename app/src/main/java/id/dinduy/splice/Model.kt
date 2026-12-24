@@ -334,6 +334,8 @@ object KfTol {
     @JvmField var live = false
     /** klip yang disentuh saat merekam; dirapikan (simplifyLive) begitu playback berhenti */
     @JvmField val touched = HashSet<String>()
+    /** sampel rekaman terakhir per "klipId/properti": (waktu global, nilai). Dikosongkan tiap playback mulai / berhenti. */
+    @JvmField val samples = HashMap<String, Pair<Double, Double>>()
 }
 
 /** Kurva antar-key hasil rekaman gerak: linear murni (bezier 0,0,1,1 = identitas). */
@@ -417,7 +419,21 @@ fun setPropAt(c: Clip, k: String, v: Double, tNow: Double): Clip {
     if (live) KfTol.touched.add(c.id)
     val seeded = seedKeys(c, k)
     val base = if (kfNear(seeded, k, t) >= 0) seeded else snapshotKeys(seeded, t, live)
-    return upsertKf(base, k, t, v, live)
+    return upsertKf(base, k, t, if (live) liveValue(base, k, t, tNow, v) else v, live)
+}
+
+/**
+ * Nilai key rekaman di titik grid: diinterpolasi dari dua sampel yang mengapitnya. Dulu "sampel terakhir menang": nilai diambil sampai setengah
+ * frame SESUDAH waktu key, dengan selisih yang berubah-ubah, sehingga gerak rekaman bergetar dan key tidak bisa dipangkas.
+ */
+private fun liveValue(c: Clip, k: String, t: Double, tNow: Double, v: Double): Double {
+    val (t0, v0) = KfTol.samples.put("${c.id}/$k", tNow to v) ?: return v
+    val f = KfTol.fps.coerceAtLeast(1).toDouble()
+    val g = Math.round(tNow * f) / f
+    if (tNow <= t0 || tNow - t0 > .1 || g > tNow) return v   // sampel pertama, jeda, atau titik grid belum dilewati
+    if (t0 <= g) return v0 + (v - v0) * (g - t0) / (tNow - t0)
+    // titik grid ini sudah dilewati sampel sebelumnya: nilainya sudah tepat, jangan ditimpa
+    return c.kf[k]?.firstOrNull { abs(it.t - t) < KfTol.eps }?.v ?: v
 }
 
 /**
@@ -465,7 +481,7 @@ fun denseKeyCount(c: Clip): Int = c.kf.values.maxOfOrNull { it.size } ?: 0
 
 /**
  * Rapikan key LAMA yang rapat dengan kurva bawaan (mis. hasil rekaman gerak sebelum key rekaman dibuat linear): tiap rangkaian rapat (jarak <= LIVE_GAP,
- * minimal 8 key) dicuplik dari KURVA ASLINYA di grid frame, dipangkas dengan RDP (toleransi 0,2% rentang nilai), dan hasilnya key linear. Gerak hampir sama,
+ * minimal 8 key) dicuplik dari KURVA ASLINYA di grid frame, dipangkas dengan RDP (toleransi 0,5% rentang nilai), dan hasilnya key linear. Gerak hampir sama,
  * key turun jauh, dan tidak ada lagi berhenti-jalan di tiap key. Titik awal / akhir rangkaian tetap key asli; key jarang (buatan tangan) tidak disentuh.
  */
 fun tidyClipKeys(c: Clip): Clip {
@@ -488,7 +504,7 @@ fun tidyClipKeys(c: Clip): Clip {
                 var lo = Double.MAX_VALUE; var hi = -Double.MAX_VALUE
                 for (sm in smp) { lo = min(lo, sm.v); hi = max(hi, sm.v) }
                 val keep = BooleanArray(n) { true }
-                rdpKeep(smp, 0, n - 1, max((hi - lo) * .002, keyFloor(k)), keep)
+                rdpKeep(smp, 0, n - 1, max((hi - lo) * .005, keyFloor(k)), keep)
                 for (q in 0 until n) if (keep[q]) res.add(smp[q])
                 changed = true
             } else for (q in i..j) res.add(a[q])

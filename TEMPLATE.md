@@ -86,7 +86,8 @@ efek dan warp dikalikan intensitasnya. Transform tanpa keyframe tidak diubah (it
 ## API (Kotlin)
 
 ```kotlin
-val r = TemplatePackageManager.importTemplate(ctx, uri, repo)   // r.project, r.warnings
+val r = TemplatePackageManager.prepare(ctx, uri)               // r.project, r.warnings (belum disimpan)
+TemplatePackageManager.commit(ctx, r, repo)                    // simpan, atau TemplatePackageManager.discard(r)
 project.mediaSlots(); project.textSlots()
 project.replaceMediaSlot("foto_utama", asset).project
 project.replaceTextSlot("judul", "Bali 2026")

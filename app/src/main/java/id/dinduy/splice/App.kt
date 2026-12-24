@@ -14,5 +14,8 @@ class App : Application() {
         }
         LutStore.dir = File(filesDir, "luts")
         ExportWorker.ensureChannel(this)
+        // didaftar sekarang (sebelum impor apa pun bisa mulai), dihapus di latar
+        val stale = TemplatePackageManager.leftovers(TemplatePackageManager.rootOf(this))
+        if (stale.isNotEmpty()) Thread { stale.forEach { it.deleteRecursively() } }.start()
     }
 }

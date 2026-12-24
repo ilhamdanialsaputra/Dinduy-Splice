@@ -1,6 +1,9 @@
 package id.dinduy.splice
 
+import android.content.Intent
 import android.net.Uri
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.Alignment
 import android.os.Bundle
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.spring
@@ -82,13 +85,29 @@ sealed class Page(val origin: Rect?) {
     class Pick(origin: Rect?) : Page(origin)
     class Diagnostics(origin: Rect?) : Page(origin)
     class Prefs(origin: Rect?) : Page(origin)
+    class Template(val install: TemplateInstall) : Page(null)
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // saat Activity dibuat ulang, intent lama masih menempel: jangan diimpor dua kali
+        if (savedInstanceState == null) handleIntent(intent)
         setContent { Root() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** "Buka dengan Dinduy". Hanya content://, supaya app lain tidak bisa menunjuk file privat kita lewat file://. */
+    private fun handleIntent(i: Intent?) {
+        if (i?.action != Intent.ACTION_VIEW || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val uri = i.data?.takeIf { it.scheme == "content" } ?: return
+        TemplateImport.open(this, uri)
     }
 }
 
@@ -134,6 +153,15 @@ private fun Root() {
     SideEffect { MorphHub.pagesOpen = pages.size }
     LaunchedEffect(pages.isEmpty()) { if (pages.isEmpty()) MorphHub.reset() }
 
+    // paket baru siap: tutup dulu halaman lain (editor menyimpan perubahannya), baru tampilkan preview
+    val incoming = TemplateImport.pending
+    LaunchedEffect(incoming) {
+        if (incoming == null || pages.any { it is Page.Template && it.install === incoming }) return@LaunchedEffect
+        pages.forEach { it.closing = true }
+        snapshotFlow { pages.isEmpty() }.first { it }
+        open(Page.Template(incoming))
+    }
+
     DinduyTheme(app.settings) {
         val back = remember { Animatable(0f) }
         PredictiveBackHandler(pages.isNotEmpty()) { flow ->
@@ -170,8 +198,9 @@ private fun Root() {
                             },
                             corner = { MorphHub.cards[e.project.id]?.let { ci -> if (ci.kind == CardKind.Pager) 0f else ci.thumbR() } })
                     }, onHandoff = { reset ->
-                        pages.removeAll { it is Page.New }; MorphHub.nm = null; if (reset) scope.launch { MorphHub.reset() }
+                        pages.removeAll { it is Page.New || it is Page.Template }; MorphHub.nm = null; if (reset) scope.launch { MorphHub.reset() }
                     }, onGone = {
+                        if (page is Page.Template) TemplateImport.discard(page.install)
                         pages.remove(page); MorphHub.fabOpen = false; MorphHub.landed = false; MorphHub.closing = false; if (page is Page.Edit && MorphHub.openId == page.project.id) { MorphHub.openId = null; MorphHub.openRect = null }
                         if (page is Page.Edit) { if (editor?.project?.id == page.project.id) editor = null; if (pages.none { it is Page.Edit }) restoreId = null }
                     }) {
@@ -185,12 +214,19 @@ private fun Root() {
                             }
                             is Page.Pick -> MediaPickerPage(app, { close(page) }) { list -> editor?.addAssets(list); close(page) }
                             is Page.Diagnostics -> DiagnosticsPage { close(page) }
+                            is Page.Template -> TemplatePreviewScreen(app, page.install, { close(page) }) {
+                                TemplateImport.accept(app, page.install) { open(Page.Edit(it, null, null, instant = true)) }
+                            }
                             is Page.Prefs -> SettingsPage(app, { close(page) }) { open(Page.Diagnostics(null)) }
                         }
                     }
                 }
             }
             if (restoring) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
+            if (TemplateImport.busy) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .56f))
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }, Alignment.Center) {
+                CircularProgressIndicator()
+            }
             ToastOverlay()
             FlashOverlay()
             crash?.let { txt ->

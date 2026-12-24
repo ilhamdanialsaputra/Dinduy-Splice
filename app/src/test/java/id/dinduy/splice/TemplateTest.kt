@@ -136,6 +136,15 @@ class TemplateTest {
         manager(tmp.newFolder("t")).install(ByteArrayInputStream(zip("assets/a.txt" to byteArrayOf(1))))
     }
 
+    @Test fun unsavedInstallIsDiscardable() {
+        val root = tmp.newFolder("templates")
+        val json = """{"tracks":[{"clips":[{"type":"text","dur":1,"tx":{"text":"A"}}]}]}"""
+        val r = manager(root).install(ByteArrayInputStream(zip("project.json" to json.toByteArray())))
+        assertEquals(listOf(r.dir), TemplatePackageManager.leftovers(root))
+        TemplatePackageManager.discard(r)
+        assertFalse(r.dir.exists())
+    }
+
     @Test fun assetLookupStaysInsideAssets() {
         val dir = tmp.newFolder("d")
         File(dir, "assets").mkdirs(); File(dir, "assets/a.txt").writeText("x"); File(dir, "secret.txt").writeText("x")

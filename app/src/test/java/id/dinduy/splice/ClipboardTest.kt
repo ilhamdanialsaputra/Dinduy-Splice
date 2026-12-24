@@ -107,9 +107,11 @@ class ClipboardTest {
         val kid = T.shape("C", 0.0, 4.0).copy(par = ParentLink("P", 0.0, 0.0, 1.0, 0.0))
         val p = T.project(T.track("t1", par), T.track("t2", kid))
         val items = captureClips(p, listOf("C"), 0.0)
-        assertEquals("P", p.find(insertClips(p, items, 9.0)!!.ids.single())!!.c.par!!.id)
+        val same = insertClips(p, items, 9.0)!!
+        assertEquals("P", same.project.find(same.ids.single())!!.c.par!!.id)
         val other = T.project(T.track("x", T.shape("Z", 0.0, 1.0)))
-        assertNull(other.find(insertClips(other, items, 9.0)!!.ids.single())!!.c.par)
+        val moved = insertClips(other, items, 9.0)!!
+        assertNull(moved.project.find(moved.ids.single())!!.c.par)
     }
 
     @Test fun nestingLimitIsChecked() {

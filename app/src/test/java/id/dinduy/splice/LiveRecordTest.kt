@@ -38,6 +38,7 @@ class LiveRecordTest {
     }
 
     @Test fun simplifyKeepsMotionWithinTolerance() {
+        KfTol.setFps(KEY_GRID_MIN_FPS)   // grid yang dipakai editor; di 30 fps toleransi ini tidak menyisakan ruang untuk memangkas separuh
         val c = record(armed())
         val s = simplifyLive(c)
         val before = c.kf["x"]!!.size; val after = s.kf["x"]!!.size

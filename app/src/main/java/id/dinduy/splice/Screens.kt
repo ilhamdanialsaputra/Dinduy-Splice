@@ -399,13 +399,15 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
     val scope = rememberCoroutineScope(); val c = MaterialTheme.colorScheme
     val fabMin = remember { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed); val pickNew = rememberNewPicker(openNew)
+    val pickTemplate = rememberTemplatePicker()
+    val fabMenu = remember { mutableStateOf(false) }
     ModalNavigationDrawer(
         drawerContent = { HomeDrawer(onClose = { scope.launch { drawer.close() } }, onImport = pickNew, onSettings = openSettings) },
-        modifier = Modifier.fillMaxSize(), drawerState = drawer, gesturesEnabled = app.homeSel.isEmpty() && !app.homeSearch,
+        modifier = Modifier.fillMaxSize(), drawerState = drawer, gesturesEnabled = app.homeSel.isEmpty() && !app.homeSearch && !fabMenu.value,
     ) {
         Box(Modifier.fillMaxSize().background(c.surface)) {
             HomeTab(app, openEditor, pickNew, { scope.launch { drawer.open() } }) { fabMin.value = it }
-            HomeFab(app, fabMin, pickNew)
+            HomeFab(app, fabMin, fabMenu, pickNew, pickTemplate)
         }
     }
 }
@@ -416,12 +418,41 @@ fun MainScreen(app: AppState, openEditor: (Project, Rect?) -> Unit, openNew: (Li
  * jatuh di frame yang sama dengan pelepasan editor (frame terberat) yang sebelumnya terlihat sebagai kedip layar.
  */
 @Composable
-private fun BoxScope.HomeFab(app: AppState, fabMin: State<Boolean>, onNew: () -> Unit) {
+private fun BoxScope.HomeFab(app: AppState, fabMin: State<Boolean>, menu: MutableState<Boolean>, onNew: () -> Unit, onImport: () -> Unit) {
     var settled by remember { mutableStateOf(true) }
     val open = MorphHub.openId != null
     LaunchedEffect(open) { if (open) settled = false else { delay(160); settled = true } }
-    Fab(Sym.Add, "New project", app.homeSel.isEmpty() && !app.homeSearch && !open && settled, fabMin.value,
-        Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 40.dp + navBottom())) { onNew() }
+    val visible = app.homeSel.isEmpty() && !app.homeSearch && !open && settled
+    var expanded by menu
+    val pagesOpen = MorphHub.pagesOpen
+    LaunchedEffect(visible, pagesOpen) { if (!visible || pagesOpen > 0) expanded = false }
+    BackHandler(expanded && pagesOpen == 0) { expanded = false }
+
+    val c = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    val p by animateFloatAsState(if (expanded) 1f else 0f, LocalMotion.current.bounce(2), label = "fabm")
+    val shown = expanded || p > .01f
+    val q = p.coerceAtLeast(0f)   // pegas bisa melewati nol; padding / lebar tidak boleh negatif
+    val width = androidx.compose.ui.unit.lerp(76.dp, 232.dp, q)
+
+    if (shown) Box(Modifier.fillMaxSize().drawBehind { drawRect(c.scrim, alpha = .56f * p.coerceIn(0f, 1f)) }
+        .then(if (expanded) Modifier.pointerInput(Unit) { detectTapGestures { expanded = false } } else Modifier))
+
+    Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 40.dp + navBottom()), contentAlignment = Alignment.BottomEnd) {
+        // kapsul atas lahir dari balik FAB lalu naik; FAB sendiri melar jadi kapsul bawah
+        if (shown) CompositionLocalProvider(LocalContentColor provides c.onSecondaryContainer) {
+            MorphSurface({ hap.click(); expanded = false; onImport() },
+                Modifier.padding(bottom = 88.dp * q).graphicsLayer { alpha = sstep(.05f, .45f, p) }.height(76.dp).widthIn(min = width),
+                rest = 26.dp, pressed = 38.dp, scale = .94f, color = c.secondaryContainer, enabled = expanded) {
+                Row(Modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Ic(Sym.FileUpload, size = 32.dp)
+                    Text("Import Template", Modifier.padding(start = 12.dp), fontWeight = FontWeight(700), fontSize = 19.sp, maxLines = 1)
+                }
+            }
+        }
+        Fab(Sym.Add, if (expanded) "New Project" else "Create", visible, fabMin.value && !expanded, Modifier.widthIn(min = width)) {
+            if (expanded) { expanded = false; onNew() } else expanded = true
+        }
+    }
 }
 
 /* ---------- panel samping (hamburger) ---------- */

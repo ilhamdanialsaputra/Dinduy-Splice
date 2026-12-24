@@ -49,6 +49,8 @@ class TemplatePackageManager(
         try {
             if (!staging.mkdirs() && !staging.isDirectory) throw TemplateException("Cannot create template storage")
             extract(input, staging)
+            // ditandai belum disimpan SEBELUM dipindah: proses mati kapan pun, sisanya bisa dikenali dan dibersihkan
+            File(packageRoot(staging), PENDING).createNewFile()
             // dipindah dulu baru dibaca, supaya path absolut yang disimpan di proyek adalah lokasi akhirnya
             if (!packageRoot(staging).renameTo(dir)) throw TemplateException("Cannot save template files")
             val jsonFile = File(dir, PROJECT_JSON)
@@ -108,6 +110,7 @@ class TemplatePackageManager(
 
     companion object {
         const val PROJECT_JSON = "project.json"
+        private const val PENDING = ".pending"
         private val WANTED = Regex("^([^/]+/)?(project\\.json|assets/.+)$")
 
         fun rootOf(ctx: Context): File = File(ctx.filesDir, "templates")
@@ -115,18 +118,35 @@ class TemplatePackageManager(
         fun create(ctx: Context): TemplatePackageManager =
             TemplatePackageManager(rootOf(ctx), AndroidAssetProbe, { name, text -> LutStore.import(name, text) })
 
-        /** Impor dari file picker: ekstrak, simpan proyek, lalu minta proxy untuk video / audio. */
-        suspend fun importTemplate(ctx: Context, uri: Uri, repo: Repo): TemplateInstall = withContext(Dispatchers.IO) {
+        /** Ekstrak dan baca paket TANPA menyimpan ke database; lanjutkan dengan [commit] atau [discard]. */
+        suspend fun prepare(ctx: Context, uri: Uri): TemplateInstall = withContext(Dispatchers.IO) {
             val app = ctx.applicationContext
             val stream = app.contentResolver.openInputStream(uri) ?: throw TemplateException("Cannot open file")
-            val result = stream.use { create(app).install(it) }
-            try { repo.save(result.project) } catch (e: Throwable) { result.dir.deleteRecursively(); throw e }
-            result.project.leafClips()
+            stream.use { create(app).install(it) }
+        }
+
+        /** Simpan jadi proyek, lalu minta proxy untuk video / audio. */
+        suspend fun commit(ctx: Context, t: TemplateInstall, repo: Repo): Project = withContext(Dispatchers.IO) {
+            val app = ctx.applicationContext
+            val marker = File(t.dir, PENDING)
+            // penanda dilepas dulu: kalau proses mati di tengah, paling buruk tersisa folder yatim, bukan proyek tanpa file
+            if (!marker.delete()) throw TemplateException("Template files are gone")
+            val p = t.project.copy(ts = System.currentTimeMillis())
+            try { repo.save(p) } catch (e: Throwable) { marker.createNewFile(); throw e }
+            p.leafClips()
                 .mapNotNull { c -> c.m?.takeIf { it.kind == "video" || it.kind == "audio" }?.path }
                 .distinct()
                 .forEach { ProxyStore.request(app, it) }
-            result
+            p
         }
+
+        fun discard(t: TemplateInstall) {
+            if (File(t.dir, PENDING).exists()) t.dir.deleteRecursively()
+        }
+
+        /** Sisa impor yang tidak pernah disimpan / dibuang (proses dimatikan). Panggil hanya saat aplikasi baru mulai. */
+        fun leftovers(root: File): List<File> =
+            root.listFiles().orEmpty().filter { it.name.startsWith(".tmp-") || File(it, PENDING).exists() }
 
         /** Hapus folder paket milik proyek yang dihapus, kecuali masih dipakai proyek lain (mis. hasil duplikat). */
         fun removeUnused(root: File, removed: List<Project>, remaining: List<Project>) {

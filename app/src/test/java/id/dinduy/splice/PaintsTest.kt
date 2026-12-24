@@ -63,6 +63,7 @@ class PaintsTest {
     @Test fun styleSetBaseWritesColorChannels() {
         var c = richShape(T.shape("s", 0.0, 4.0))
         val fid = c.sh!!.ext!!.fills[0].id
+        c = styleSetBase(c, "f:$fid:r", 1.0)
         c = styleSetBase(c, "f:$fid:g", 0.0)
         c = styleSetBase(c, "f:$fid:b", 0.0)
         val col = findFill(c, fid)!!.color

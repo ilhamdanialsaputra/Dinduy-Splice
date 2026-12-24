@@ -198,7 +198,7 @@ class EditorState(val app: AppState, first: Project) {
     /** Selama playback, mengubah properti klip armed = merekam gerak (lihat KfTol.live): key di grid frame, segmen linear. */
     var playing: Boolean
         get() = playingState
-        private set(v) { playingState = v; KfTol.live = v }
+        private set(v) { playingState = v; KfTol.live = v; KfTol.samples.clear() }
     /** Preview diperbesar (hampir selayar penuh): kontrol idle & header menyingkir, stage tumbuh, transport mini muncul. */
     var stageBig: Boolean
         get() = pvLvl == 2

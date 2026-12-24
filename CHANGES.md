@@ -1,3 +1,19 @@
+# Perbaikan 5 unit test
+
+Belum dijalankan (tanpa Android SDK / kotlinc).
+
+- Rekam gerak: nilai key diinterpolasi tepat di titik grid (dulu sampel terakhir menang, gerak bergetar).
+- "Tidy keys": toleransi RDP 0,2% -> 0,5% supaya benar-benar memangkas key rapat.
+- Test diperbaiki: ClipboardTest (mencari klip di proyek asli), PaintsTest (data awal), LiveRecordTest (grid 60 fps).
+
+# Impor template: menu FAB, "Buka dengan Dinduy", halaman preview
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- FAB beranda melar jadi dua kapsul (Import Template / New Project) dengan scrim.
+- Impor lewat file picker dan ACTION_VIEW (.zip / .dinduy). MainActivity jadi singleTask.
+- TemplatePreviewScreen: gambar diam, daftar slot, peringatan impor. Proyek baru disimpan setelah "Use template".
+
 # Fondasi Template System (data + impor paket, tanpa perubahan UI)
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
