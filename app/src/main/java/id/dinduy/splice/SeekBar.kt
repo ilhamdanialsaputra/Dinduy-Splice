@@ -149,8 +149,11 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier, sheet: Stri
         if (id !in owned) { owned = owned + id; prefs.edit().putStringSet(ownKey, owned).apply() }
     }
     val mine = remember(clip?.kf, owned, dur) {
-        if (clip == null || owned.isEmpty()) emptyList() else val ids = owned.mapNotNull { it.toLongOrNull() }
-        kfTimesVisible(clip).filter { t -> ids.any { abs(it / 1000.0 - t) < .002 } }.map { (it / dur).toFloat() }
+        if (clip == null || owned.isEmpty()) emptyList<Float>()
+        else {
+            val ids = owned.mapNotNull { it.toLongOrNull() }
+            kfTimesVisible(clip).filter { t -> ids.any { abs(it / 1000.0 - t) < .002 } }.map { (it / dur).toFloat() }
+        }
     }
     val mineNow by remember(mine, start, dur) { derivedStateOf { val f = frac(); mine.any { abs(it - f) * dur < .03 } } }
     var flow by remember { mutableFloatStateOf(0f) }    // laju waktu lewat di bawah gagang, dp/detik (+ = maju)
