@@ -1,5 +1,16 @@
 package id.dinduy.splice
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -7,9 +18,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,7 +30,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
@@ -58,7 +65,8 @@ private fun chapterAt(b: FloatArray, f: Float): Int {
  * Seekbar sheet. Ada klip terpilih: seluruh panjang slider = SATU klip itu, dibagi babak di tiap keyframe.
  * Tanpa klip terpilih: seluruh proyek, satu babak.
  * Diam: garis tipis polos. Dipegang: celah antar babak membuka merambat dari jari, babak aktif menggemuk,
- * gagang bulat "menetes" ke atas jadi kapsul waktu (di atas jempol, jadi terbaca). Magnet + haptik di tiap keyframe.
+ * gagang jadi batang tegak dan "meneteskan" gelembung waktu ke atas jempol. Magnet + haptik di tiap keyframe;
+ * dilepas tepat di keyframe, gagang mekar jadi kapsul berlian.
  */
 @Composable
 internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
@@ -80,12 +88,27 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
     val isClip by rememberUpdatedState(clip != null)
 
     var down by remember { mutableStateOf(false) }
-    var snapped by remember { mutableStateOf(false) }
     val press = remember { Animatable(0f) }     // tebal trek + bentuk gagang (pegas, boleh membal)
     val reveal = remember { Animatable(0f) }    // rambatan celah dari posisi jari
     val winL = remember { Animatable(0f) }      // jendela "gemuk": dua tepi beda kekakuan = gerak cair antar babak
     val winR = remember { Animatable(0f) }
-    val dia by animateFloatAsState(if (snapped) 1f else 0f, if (m.reduced) tween(60) else spring(.55f, 700f), label = "sk-dia")
+    // playhead benar-benar di keyframe (bukan sekadar ujung klip)
+    val atKey by remember(clip?.kf, start, dur) { derivedStateOf {
+        val c = clip ?: return@derivedStateOf false
+        val local = ed.tc - start; val tol = maxOf(.5 / KfTol.fps.coerceAtLeast(1), .005)
+        kfTimesBetween(c, maxOf(local - tol, -.0015), min(local + tol, dur + .0015)).isNotEmpty()
+    } }
+    val dia by animateFloatAsState(if (atKey) 1f else 0f, if (m.reduced) tween(60) else spring(.5f, 700f), label = "sk-dia")
+    // kapsul keyframe di gagang: baru muncul SETELAH dilepas (menunggu gelembung waktu menyatu dulu)
+    val kcap = remember { Animatable(0f) }
+    val ring = remember { Animatable(1f) }
+    val showKey = atKey && !down && !ed.playing
+    LaunchedEffect(showKey) {
+        if (!showKey) { kcap.animateTo(0f, spring(.8f, 800f)); return@LaunchedEffect }
+        kotlinx.coroutines.delay(if (m.reduced) 0L else 220L)
+        launch { kcap.animateTo(1f, if (m.reduced) tween(100) else spring(.42f, 420f)) }
+        if (!m.reduced) { ring.snapTo(0f); ring.animateTo(1f, tween(520)) }
+    }
     val seg by remember(bounds, start, dur) { derivedStateOf { chapterAt(bounds, frac()) } }
 
     LaunchedEffect(down) {
@@ -106,7 +129,7 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
     }
 
     val rest = cs.onSurface.copy(alpha = .2f); val fill = cs.onSurface.copy(alpha = .55f)
-    val hot = cs.primary; val handle = cs.onSurface; val onHandle = cs.surface
+    val hot = cs.primary; val handle = cs.onSurface
     Box(modifier.fillMaxSize().onSizeChanged { box = it }) {
         Canvas(Modifier.fillMaxSize().pointerInput(ed) {
             awaitEachGesture {
@@ -128,7 +151,7 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
                     if (hit >= 0) f = b[hit]
                     val s = chapterAt(b, f)
                     if (hit >= 0 && hit != lastSnap) hap.snap() else if (hit < 0 && lastSeg >= 0 && s != lastSeg) hap.tick()
-                    lastSnap = hit; lastSeg = s; snapped = hit >= 0
+                    lastSnap = hit; lastSeg = s
                     if (isClip) ed.seekC(curStart + min(f * curDur, curDur - .001)) else ed.seekTo(f * curDur)
                 }
                 try {
@@ -138,7 +161,7 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
                         if (!ch.pressed) break
                         at(ch.position.x); ch.consume()
                     }
-                } finally { down = false; snapped = false }
+                } finally { down = false }
             }
         }) {
             val pad = PAD_DP.dp.toPx(); val cy = size.height / 2f; val w = size.width - 2 * pad
@@ -155,58 +178,99 @@ internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
                 val lift = if (winLive && last > 0) ((min(z, winR.value) - maxOf(a, winL.value)) / (z - a)).coerceIn(0f, 1f) else 0f
                 val h = (3.dp.toPx() + 4.dp.toPx() * g + 6.dp.toPx() * lift * g).coerceAtLeast(2.dp.toPx())
                 val r = CornerRadius(min(h, x1 - x0) / 2f)
-                drawRoundRect(rest, Offset(x0, cy - h / 2), Size(x1 - x0, h), r)
-                val fx = min(x, x1)
-                if (fx - x0 > .5f) {
-                    val col = androidx.compose.ui.graphics.lerp(fill, hot, gc)
-                    drawRoundRect(col, Offset(x0, cy - h / 2), Size(fx - x0, h), CornerRadius(min(h, fx - x0) / 2f))
-                }
+                val hg = 7.dp.toPx() * gc   // ruang di kiri-kanan gagang
+                val rs = if (gc > .01f) maxOf(x0, x + hg) else x0
+                if (x1 - rs > .5f) drawRoundRect(rest, Offset(rs, cy - h / 2), Size(x1 - rs, h), CornerRadius(min(h, x1 - rs) / 2f))
+                val fx = min(x - hg, x1)
+                if (fx - x0 > .5f) drawRoundRect(androidx.compose.ui.graphics.lerp(fill, hot, gc), Offset(x0, cy - h / 2), Size(fx - x0, h), CornerRadius(min(h, fx - x0) / 2f))
             }
-            drawCircle(handle, (8f - 3f * gc).dp.toPx(), Offset(x, cy))
+            // gagang: bulat (diam) -> batang tegak (dipegang) -> kapsul berlian (berhenti di keyframe)
+            val k = kcap.value.coerceAtLeast(0f); val kc = k.coerceAtMost(1f)
+            fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+            val tw = mix(mix(16f, 36f, k), 5f, gc).dp.toPx(); val th = mix(mix(16f, 22f, k), 30f, g.coerceAtLeast(0f)).dp.toPx()
+            val col = androidx.compose.ui.graphics.lerp(handle, hot, maxOf(gc, kc))
+            val rg = ring.value
+            if (rg < 1f && kc > 0f) {
+                val e = 9.dp.toPx() * rg
+                drawRoundRect(hot, Offset(x - tw / 2 - e, cy - th / 2 - e), Size(tw + 2 * e, th + 2 * e), CornerRadius(th / 2 + e),
+                    alpha = (1f - rg) * .7f, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx() * (1f - rg) + 1f))
+            }
+            drawRoundRect(col, Offset(x - tw / 2, cy - th / 2), Size(tw, th), CornerRadius(min(tw, th) / 2))
+            val dr = 5.dp.toPx() * k * (1f - gc)
+            if (dr > .5f) drawPath(diamond(x, cy, dr), cs.onPrimary)
         }
 
         val popped by remember { derivedStateOf { down || press.value > .01f } }
         if (popped && box.width > 0) Popup(alignment = Alignment.BottomStart, properties = PopupProperties(focusable = false, clippingEnabled = false)) {
             val tm = rememberTextMeasurer()
-            val extra = 48.dp
-            Canvas(Modifier.size(with(density) { box.width.toDp() }, with(density) { box.height.toDp() } + extra)) {
-                val g = press.value; val gc = g.coerceIn(0f, 1f)
-                val cy = size.height - box.height / 2f
-                val x = PAD_DP.dp.toPx() + frac() * (size.width - 2 * PAD_DP.dp.toPx())
-                val txt = tm.measure(fmt(if (clip != null) ed.tc - start else ed.t),
-                    TextStyle(color = onHandle, fontSize = 13.sp, fontWeight = FontWeight(750), fontFeatureSettings = "tnum"))
-                val slot = 12.dp.toPx() * dia.coerceAtLeast(0f)
-                val d0 = 16.dp.toPx()
-                val cw = (d0 + (txt.size.width + 22.dp.toPx() + slot - d0) * g).coerceAtLeast(d0)
-                val ch = (d0 + (28.dp.toPx() - d0) * g).coerceAtLeast(d0)
-                val capX = x.coerceIn(cw / 2, maxOf(cw / 2, size.width - cw / 2))
-                val capY = cy - 34.dp.toPx() * g
-                // leher cairan: menipis selagi kapsul naik, lalu putus
-                val neck = 1f - sstep(.35f, .85f, gc)
-                if (neck > .02f && gc > .02f) {
-                    val rb = 5.dp.toPx() * neck; val rt = 8.dp.toPx() * neck; val my = (cy + capY) / 2f
-                    drawPath(Path().apply {
-                        moveTo(capX - rt, capY)
-                        quadraticBezierTo(x - rb * .25f, my, x - rb, cy)
-                        lineTo(x + rb, cy)
-                        quadraticBezierTo(x + rb * .25f, my, capX + rt, capY)
-                        close()
-                    }, handle)
-                }
-                drawRoundRect(handle, Offset(capX - cw / 2, capY - ch / 2), Size(cw, ch), CornerRadius(ch / 2))
-                val a = sstep(.45f, .95f, gc)
-                if (a > .01f) {
-                    val tx = capX - (txt.size.width + slot) / 2f
-                    if (dia > .05f) {
-                        val r = 4.dp.toPx() * dia; val dx = tx + slot / 2f - 1.dp.toPx()
-                        drawPath(Path().apply { moveTo(dx, capY - r); lineTo(dx + r, capY); lineTo(dx, capY + r); lineTo(dx - r, capY); close() }, onHandle, alpha = a)
+            val style = TextStyle(color = cs.onPrimary, fontFamily = UiFont, fontSize = 21.sp, fontWeight = FontWeight(800), fontFeatureSettings = "tnum")
+            val label by remember(start, clip != null) { derivedStateOf {
+                val sec = (if (clip != null) ed.tc - start else ed.t).coerceAtLeast(0.0).toInt()
+                "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
+            } }
+            // bayangan posisi yang tertinggal (pegas): selisihnya = kecepatan jari -> gelembung miring & melar
+            val follow = remember { Animatable(frac()) }
+            LaunchedEffect(Unit) { snapshotFlow { frac() }.collectLatest { follow.animateTo(it, spring(.45f, 320f)) } }
+            val g = press.value; val gc = g.coerceIn(0f, 1f)
+            val textW = with(density) { tm.measure(label, style).size.width.toDp() }
+            val wide by animateFloatAsState(maxOf(66f, textW.value + 34f) + 16f * dia.coerceIn(0f, 1f), spring(.55f, 600f), label = "sk-w")
+            val cw = (16f + (wide - 16f) * g).coerceAtLeast(16f).dp
+            val ch = (16f + 28f * g).coerceAtLeast(16f).dp
+            val boxW = with(density) { box.width.toDp() }; val boxH = with(density) { box.height.toDp() }
+            val colr = androidx.compose.ui.graphics.lerp(handle, hot, gc)
+            val lag = if (m.reduced) 0f else (frac() - follow.value) * track / density.density   // dp
+            val trackX = PAD_DP * density.density + frac() * track
+            val cwPx = with(density) { cw.toPx() }; val chPx = with(density) { ch.toPx() }
+            val capX = trackX.coerceIn(cwPx / 2, maxOf(cwPx / 2, box.width - cwPx / 2))
+            Box(Modifier.size(boxW, boxH + 84.dp)) {
+                val cyIn = with(density) { 84.dp.toPx() } + box.height / 2f
+                val capY = cyIn - with(density) { 52.dp.toPx() } * g
+                Canvas(Modifier.fillMaxSize()) {
+                    // leher cairan antara batang dan gelembung: menipis lalu putus
+                    val neck = 1f - sstep(.3f, .8f, gc)
+                    if (neck > .02f && gc > .02f) {
+                        val rb = 4.dp.toPx() * neck; val rt = 11.dp.toPx() * neck; val my = (cyIn + capY) / 2f
+                        drawPath(Path().apply {
+                            moveTo(capX - rt, capY); quadraticBezierTo(trackX - rb * .2f, my, trackX - rb, cyIn)
+                            lineTo(trackX + rb, cyIn); quadraticBezierTo(trackX + rb * .2f, my, capX + rt, capY); close()
+                        }, colr)
                     }
-                    drawText(txt, topLeft = Offset(tx + slot, capY - txt.size.height / 2f + 6.dp.toPx() * (1f - a)), alpha = a)
+                }
+                val stretch = 1f + min(.22f, abs(lag) / 130f)
+                Box(Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset((capX - cwPx / 2).toInt(), (capY - chPx / 2).toInt()) }
+                    .size(cw, ch)
+                    .graphicsLayer {
+                        rotationZ = (-lag * .55f).coerceIn(-16f, 16f); scaleX = stretch; scaleY = 1f / stretch
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
+                        alpha = sstep(0f, .12f, gc)
+                    }
+                    .background(colr, androidx.compose.foundation.shape.CircleShape), Alignment.Center) {
+                    Row(Modifier.wrapContentSize(unbounded = true).graphicsLayer {
+                        val a = sstep(.4f, .95f, gc); alpha = a; scaleX = .6f + .4f * a; scaleY = scaleX
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        val d = dia.coerceAtLeast(0f)
+                        if (d > .05f) Canvas(Modifier.width((16f * d).dp).height(12.dp)) {
+                            drawPath(diamond(size.width / 2 - 2.dp.toPx(), size.height / 2, 5.dp.toPx() * d), cs.onPrimary)
+                        }
+                        // tiap digit menggulir sendiri, searah gerak jari
+                        label.forEachIndexed { i, c ->
+                            key(label.length - i) {
+                                AnimatedContent(c, transitionSpec = {
+                                    val dir = if (lag >= 0f) 1 else -1
+                                    (slideInVertically(spring(.6f, 700f)) { it * dir } + fadeIn(tween(90))) togetherWith
+                                        (slideOutVertically(spring(.9f, 700f)) { -it * dir } + fadeOut(tween(90)))
+                                }, label = "sk-d") { v -> BasicText(v.toString(), style = style) }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+private fun diamond(x: Float, y: Float, r: Float) = Path().apply { moveTo(x, y - r); lineTo(x + r, y); lineTo(x, y + r); lineTo(x - r, y); close() }
 
 private fun kotlinx.coroutines.CoroutineScope.launchAnim(a: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, to: Float, stiffness: Float) {
     launch { a.animateTo(to, spring(.78f, stiffness)) }
