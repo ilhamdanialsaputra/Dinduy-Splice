@@ -102,7 +102,7 @@ class Layer(
     }
 }
 
-private class RCtx(val cw: Double) { val out = ArrayList<Layer>(); val keys = ArrayList<IntArray>() }
+private class RCtx(val cw: Double, val ch: Double) { val out = ArrayList<Layer>(); val keys = ArrayList<IntArray>() }
 
 private fun cmpKey(a: IntArray, b: IntArray): Int {
     val n = min(a.size, b.size)
@@ -115,8 +115,9 @@ private fun cmpKey(a: IntArray, b: IntArray): Int {
  * tau = (t - start) + inn, lalu menggabungkan transform group. Urutan z hierarkis (anak group berdempetan di slot z group).
  */
 fun renderFrame(p: Project, t: Double): List<Layer> {
-    val ctx = RCtx(p.canvas.w.toDouble())
-    renderRows(ctx, p.tracks, t, emptyList(), IntArray(0), 0, emptyList())
+    val ctx = RCtx(p.canvas.w.toDouble(), p.canvas.h.toDouble())
+    // macro slider template diterapkan di sini (salinan hasil di-cache), data proyek tidak pernah ditimpa
+    renderRows(ctx, resolveControls(p).tracks, t, emptyList(), IntArray(0), 0, emptyList())
     val idx = ctx.out.indices.sortedWith { a, b -> cmpKey(ctx.keys[a], ctx.keys[b]) }
     val res = ArrayList<Layer>(idx.size)
     var rank = 0
@@ -172,10 +173,15 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
             var q = parented(rows, c, t)
             for (k in parents.indices.reversed()) { val (g, gp) = parents[k]; q = composeGroupP(g, gp, q) }
             val src = c.m?.let { min(it.srcDur, clipSrcAt(c, tl)) } ?: 0.0
+            var cp = if (c.type == "media") cropAt(c, tl) else null
+            var fxSrc = c
+            // lapisan baseOffset (pan / zoom user) di ATAS animasi: bingkai tetap, isi yang bergeser
+            val off = if (c.type == "media") offsetPose(c, q, cp, cw.toFloat(), ctx.ch.toFloat(), dr, sm) else null
+            if (off != null) { q = off.q; cp = off.cp; fxSrc = off.fxClip; dx += off.dx; dy += off.dy }
             ctx.out.add(Layer(c, q.x, q.y, q.s, q.r, q.o, dx, dy, dr, sm, clip, 0, tl, src,
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
-                cp = if (c.type == "media") cropAt(c, tl) else null, fx = if (c.type == "media") fxAt(c, tl) else null,
+                cp = cp, fx = if (c.type == "media") fxAt(fxSrc, tl) else null,
                 ar = q.ar, skx = q.skx, sky = q.sky, efx = effectsAt(c, tl), bm = c.bmCode,
                 sty = if (c.type == "text" || c.type == "shape") styleAt(c, tl) else null))
             ctx.keys.add(key)
@@ -504,7 +510,9 @@ class Painter {
     private fun typeface(font: String, weight: Double): Typeface {
         val w = weight.toInt().coerceIn(1, 1000)
         return faces.getOrPut("$font/$w") {
-            val base = when (font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
+            // font dari paket template = path file absolut; file hilang / rusak -> sans, tidak pernah crash
+            val base = if (font.startsWith("/")) runCatching { Typeface.createFromFile(font) }.getOrNull() ?: Typeface.SANS_SERIF
+            else when (font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
             Typeface.create(base, w, false)
         }
     }

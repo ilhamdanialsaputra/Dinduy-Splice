@@ -1,3 +1,15 @@
+# Fondasi Template System (data + impor paket, tanpa perubahan UI)
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Klip: `slotId`, `textSlotId`, `baseOffset` (pan / zoom isi media, terpisah dari keyframe). Proyek: `controls` (macro slider). Semua opsional dan tidak ditulis ke JSON bila kosong.
+- `renderFrame` menerapkan macro slider dan baseOffset untuk preview dan export; keyframe tersimpan tidak diubah.
+- `TemplatePackageManager`: impor `.zip` / `.dinduy` (project.json + assets), anti zip-slip, batas ukuran, parser toleran dengan fallback media / font / LUT. Format di TEMPLATE.md.
+- Ganti isi slot (`replaceMediaSlot`, `replaceTextSlot`): bingkai tetap walau rasio media beda.
+- Teks bisa memakai file font (.ttf / .otf). Duplikat proyek kini memetakan ulang tautan parenting (dulu putus).
+- Test baru: `TemplateTest.kt`.
+- Batasan: pada klip ber-baseOffset, overlay edit crop / mask di preview belum ikut bergeser; mesh warp menempel pada isi; transisi clip (iris / wipe) mengikuti kotak media yang sudah diperbesar. Editor menampilkan nilai keyframe asli, bukan hasil kali slider.
+
 # Preview lebih lega, dark dan wilayah timeline lebih gelap, pegangan trim
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.

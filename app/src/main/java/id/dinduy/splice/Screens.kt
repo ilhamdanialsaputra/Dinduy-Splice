@@ -149,7 +149,10 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
         assets.forEach { a -> a.path?.let { keep.add(it) } }
         projects.filter { it.id !in ids }.forEach { p -> p.leafClips().forEach { c -> c.m?.path?.let { keep.add(it) } } }
         val root = ctx.filesDir.path
+        val remaining = projects.filter { it.id !in ids }
         withContext(Dispatchers.IO) {
+            // folder paket template ikut dibersihkan bila tidak dipakai proyek lain
+            TemplatePackageManager.removeUnused(TemplatePackageManager.rootOf(ctx), gone, remaining)
             for (p in gone) for (c in p.leafClips()) {
                 val m = c.m ?: continue; val path = m.path ?: continue
                 if (path in keep || !path.startsWith(root)) continue
@@ -181,7 +184,7 @@ class AppState(val ctx: Context, val repo: Repo, val scope: CoroutineScope) {
     }
     fun duplicate(ids: List<String>) = scope.launch {
         projects.filter { it.id in ids }.forEach { p ->
-            repo.save(p.copy(id = uid("p"), name = p.name + " copy", ts = System.currentTimeMillis(), tracks = p.tracks.map { t -> t.copy(id = uid("t"), clips = t.clips.map { deepCopy(it) }) }))
+            repo.save(p.withFreshIds().copy(id = uid("p"), name = p.name + " copy", ts = System.currentTimeMillis()))
         }
     }
 }

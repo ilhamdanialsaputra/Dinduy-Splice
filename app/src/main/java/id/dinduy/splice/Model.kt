@@ -51,6 +51,7 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val vol: Double = 1.0, val fi: Double = 0.0, val fo: Double = 0.0,
     val pit: Double = 0.0, val keep: Boolean = true, val mute: Boolean = false,
 )
+@kotlin.OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable data class Clip(
     val id: String, val type: String, val name: String, val start: Double, val dur: Double,
     val inn: Double = 0.0, val speed: Double = 1.0, val base: Base = Base(),
@@ -75,6 +76,13 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     val tm: TimeSpec? = null,
     /** parenting antar layer (lihat Parenting.kt). null = berdiri sendiri. */
     val par: ParentLink? = null,
+    /* ---- Template System (lihat Template.kt). Default TIDAK ditulis ke JSON, jadi proyek lama identik. ---- */
+    /** klip media (foto / video): potongan-potongan dari SATU sumber media berbagi slotId, dan diganti bersamaan. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val slotId: String? = null,
+    /** layer teks / shape: layer bertumpuk (isi, outline, bayangan) berbagi textSlotId, dan teksnya diganti sekaligus. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val textSlotId: String? = null,
+    /** pan / zoom manual user di dalam bingkai media; tidak menyentuh animasi ([base] + [kf]). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val baseOffset: MediaOffset? = null,
 )
 /** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
 @Serializable data class Grp(
@@ -84,9 +92,12 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 )
 @Serializable data class Track(val id: String, val clips: List<Clip>)
 @Serializable data class CanvasSpec(val w: Int, val h: Int, val rid: String, val rw: Int, val rh: Int, val bg: Int = 0xFF101010.toInt())
+@kotlin.OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable data class Project(val id: String, val name: String, val canvas: CanvasSpec, val fps: Int = 30, val tracks: List<Track> = emptyList(), val ts: Long, /** LEGACY: selalu kosong setelah migrasi */ val groups: List<Grp> = emptyList(),
     /** penanda timeline (waktu GLOBAL, dtk, terurut; selalu jatuh di batas frame). Tidak memengaruhi render / export. */
-    val markers: List<Double> = emptyList())
+    val markers: List<Double> = emptyList(),
+    /** macro slider template: pengali amplitudo keyframe / intensitas efek, diterapkan saat render (lihat Template.kt). null = tidak ada. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val controls: List<MacroControl>? = null)
 @Serializable data class Asset(val id: String, val name: String, val kind: String, val path: String? = null, val thumb: String? = null, val dur: Double = 3.0, val w: Int = 0, val h: Int = 0, val hue: Int = 0)
 
 data class Settings(
@@ -924,7 +935,7 @@ fun splitClip(p: Project, t: Double, selId: String?, scope: List<String> = empty
     val base = if (c.type == GROUP) deepCopy(c) else c.copy(id = uid("c"))
     val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = rightInn, kf = rk, au = c.au.copy(fi = 0.0))
     val nr = rows.mapIndexed { i, tk -> if (i != fti) tk else tk.copy(clips = tk.clips.flatMap { if (it.id == c.id) listOf(left, right) else listOf(it) }) }
-    return p.withRowsAt(scope, nr) to right.id
+    return p.withRowsAt(scope, nr).aliasControlTargets(idPairs(c, right)) to right.id
 }
 
 /**
@@ -968,7 +979,7 @@ fun dupClip(p: Project, id: String, scope: List<String> = emptyList()): Pair<Pro
     val c = deepCopy(src).copy(trans = null, start = end)
     val nr = if (!fitsIn(rows[ti], c, end)) listOf(Track(uid("t"), listOf(c.copy(start = src.start)))) + rows
     else rows.mapIndexed { i, t -> if (i == ti) t.copy(clips = t.clips + c) else t }
-    return sortNorm(p.withRowsAt(scope, nr)) to c.id
+    return sortNorm(p.withRowsAt(scope, nr)).aliasControlTargets(idPairs(src, c)) to c.id
 }
 
 /* ================= audio: tempat, ekstrak, rekam ================= */
@@ -992,7 +1003,7 @@ fun extractAudio(p: Project, id: String): Pair<Project, String>? {
     val f = p.find(id) ?: return null; val src = f.c; val m = src.m ?: return null
     if (src.type != "media" || m.kind != "video" || m.path == null || src.isFrozen) return null
     val a = src.copy(
-        id = uid("c"), name = src.name.ifBlank { "Clip" } + " · Audio", trans = null, base = Base(), ax = 0.0, ay = 0.0, hidden = false, locked = false,
+        id = uid("c"), name = src.name.ifBlank { "Clip" } + " · Audio", trans = null, base = Base(), ax = 0.0, ay = 0.0, hidden = false, locked = false, slotId = null, baseOffset = null,
         kf = src.kf.filterKeys { it == "v" }, au = src.au.copy(mute = false), fx = null, efx = emptyList(), bm = "normal",
         m = m.copy(kind = "audio", thumb = null, w = 0, h = 0, fit = "cover", cl = 0.0, ct = 0.0, cr = 0.0, cb = 0.0, cq = 0.0),
     )
