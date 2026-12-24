@@ -90,7 +90,7 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 @Serializable data class Asset(val id: String, val name: String, val kind: String, val path: String? = null, val thumb: String? = null, val dur: Double = 3.0, val w: Int = 0, val h: Int = 0, val hue: Int = 0)
 
 data class Settings(
-    val theme: String = "system", val motion: String = "expressive", val snap: Boolean = true,
+    val theme: String = "system" /* system | light | dim (gelap abu) | amoled */, val motion: String = "expressive", val snap: Boolean = true,
     val guides: Boolean = true, val haptics: Boolean = true, val fps: Int = 60, val loop: Boolean = false,
 )
 
@@ -800,15 +800,16 @@ data class NewRow(val at: Int, override val start: Double) : Drop
 fun Drop.slotKey(): Int = when (this) { is Free -> ti * 4; is Swap -> ti * 4 + 1; is NewRow -> at * 4 + 2 }
 
 /**
- * Jari (`ry` dp, 0 = tepi atas baris pertama; baris i menempati ry in [i*pitch, i*pitch+52]) -> zona.
+ * Jari (`ry` dp, 0 = tepi atas baris pertama; baris i menempati ry in [i*pitch, i*pitch+2*mid]) -> zona. `mid` = setengah tinggi klip.
  * Zona batas antar-baris sempit di antara baris; di atas baris pertama dan di bawah baris terakhir lebih lapang.
  * Histeresis: zona yang sedang aktif sedikit melebar, jadi tidak berkedip di perbatasan.
  */
-fun dropZone(ry: Float, n: Int, pitch: Float, prev: DZone?): DZone {
+fun dropZone(ry: Float, n: Int, pitch: Float, prev: DZone?, mid: Float = 26f): DZone {
     if (n <= 0) return DGap(0)
-    val hys = 5f
+    val sc = (pitch / 60f).coerceIn(.65f, 1f)   // baris pendek: zona sisip ikut menyempit supaya tengah baris tetap mudah dibidik
+    val hys = 5f * sc
     fun half(k: Int): Float {
-        val base = if (k == 0 || k == n) 14f else 10f
+        val base = (if (k == 0 || k == n) 14f else 10f) * sc
         return when {
             prev is DGap && prev.at == k -> base + hys
             prev is DRow && (prev.ti == k || prev.ti == k - 1) -> base - hys
@@ -816,12 +817,12 @@ fun dropZone(ry: Float, n: Int, pitch: Float, prev: DZone?): DZone {
         }
     }
     for (k in 0..n) {
-        val b = k * pitch - 4f; val h = half(k)
+        val b = k * pitch - (pitch / 2f - mid); val h = half(k)   // tengah celah antar baris
         val inside = if (k == 0) ry < b + h else if (k == n) ry > b - h else abs(ry - b) < h
         if (inside) return DGap(k)
     }
     val i = floor(ry / pitch).toInt().coerceIn(0, n - 1)
-    val c = i * pitch + 26f
+    val c = i * pitch + mid
     val below = if (prev is DRow && prev.ti == i) (if (prev.below) ry > c - 6f else ry > c + 6f) else ry > c
     return DRow(i, below)
 }
@@ -1142,7 +1143,8 @@ class Repo(val ctx: Context) {
     }
 
     val settings: Flow<Settings> = ctx.dataStore.data.map { p ->
-        Settings(p[stringPreferencesKey("theme")] ?: "system", p[stringPreferencesKey("motion")] ?: "expressive",
+        // nilai lama "dark" dulu berarti hitam pekat: dipetakan ke "amoled" supaya tampilan pengguna lama tidak berubah
+        Settings((p[stringPreferencesKey("theme")] ?: "system").let { if (it == "dark") "amoled" else it }, p[stringPreferencesKey("motion")] ?: "expressive",
             p[booleanPreferencesKey("snap")] ?: true, p[booleanPreferencesKey("guides")] ?: true,
             p[booleanPreferencesKey("haptics")] ?: true, p[intPreferencesKey("fps")] ?: 60, p[booleanPreferencesKey("loop")] ?: false)
     }

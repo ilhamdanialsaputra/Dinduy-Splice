@@ -1,3 +1,14 @@
+# Timeline lapang, panduan trim, tema Dark terpisah dari AMOLED
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Magnet (keyframe + penanda) hanya untuk geseran yang dimulai di ruler / kepala playhead. Geser di area klip bebas tarikan.
+- Morph buka / tutup group: radius jendela 10dp -> 0, tidak lagi membulat 28dp lalu mendadak kotak.
+- Klip 52 -> 40dp (baris 60 -> 46dp), timeline lebih tinggi: 4-5 baris terlihat. Preview sedikit mengecil. Proyek 1:1 tetap mendahulukan preview selebar layar.
+- Trim: garis putus-putus melintang di tepi yang ditarik + kapsul waktu di ruler; durasi tampil di label klip.
+- Theme: System / Light / Dark (abu) / AMOLED, ikon saja. Pilihan "Dark" lama otomatis jadi AMOLED; System gelap tetap AMOLED.
+- Ikon status bar dan navigation bar mengikuti tema aplikasi.
+
 # Rasa timeline: scroll, magnet keyframe, drag klip, sheet Arrange
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.

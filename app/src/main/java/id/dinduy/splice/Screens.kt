@@ -1110,7 +1110,7 @@ fun rememberPicker(app: AppState): () -> Unit {
     return { l.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
 }
 
-/* ---------- Pengaturan (halaman, dibuka dari panel samping; tanpa hue / AMOLED: Material You murni) ---------- */
+/* ---------- Pengaturan (halaman, dibuka dari panel samping; tanpa hue: Material You murni) ---------- */
 
 @Composable
 fun SettingsBody(app: AppState, onDiag: () -> Unit) {
@@ -1121,7 +1121,11 @@ fun SettingsBody(app: AppState, onDiag: () -> Unit) {
         sub("Appearance")
         Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Li(Sym.Contrast, "Theme", "Follows your system by default", 0, below = {
-                Seg(listOf(SegOpt("system", "System", Sym.BrightnessAuto), SegOpt("light", "Light", Sym.LightMode), SegOpt("dark", "Dark", Sym.DarkMode)), s.theme, { app.updateSettings(s.copy(theme = it)) })
+                // ikon saja: otomatis, matahari, bulan garis (dark abu), bulan pekat (AMOLED)
+                Seg(listOf(
+                    SegOpt("system", "", Sym.BrightnessAuto, "System"), SegOpt("light", "", Sym.LightMode, "Light"),
+                    SegOpt("dim", "", Sym.DarkMode, "Dark"), SegOpt("amoled", "", Sym.DarkMode.fillIf(true), "AMOLED"),
+                ), s.theme, { app.updateSettings(s.copy(theme = it)) })
             })
             Li(Sym.Palette, "Dynamic color", "Colors follow your wallpaper", 2)
         }

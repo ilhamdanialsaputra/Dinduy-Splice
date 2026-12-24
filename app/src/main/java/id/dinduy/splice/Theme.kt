@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 
 /* Motion: port springCurve(z) CSS -> spring Compose. w = ln(250)/z per durasi; stiffness = (w/d)^2 */
@@ -86,6 +87,17 @@ private fun ColorScheme.amoled() = copy(
     surfaceBright = lerp(Color.Black, surfaceBright, .82f),
 )
 
+/** Dark biasa (bukan AMOLED): latar abu gelap, tiap panel satu tingkat lebih terang dari skema wallpaper. */
+private fun ColorScheme.dim() = copy(
+    background = surfaceContainer, surface = surfaceContainer, surfaceDim = surfaceContainer,
+    surfaceContainerLowest = surfaceContainerLow,
+    surfaceContainerLow = lerp(surfaceContainer, surfaceContainerHigh, .5f),
+    surfaceContainer = surfaceContainerHigh,
+    surfaceContainerHigh = surfaceContainerHighest,
+    surfaceContainerHighest = surfaceBright,
+    surfaceBright = lerp(surfaceBright, onSurface, .08f),
+)
+
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun appFont(): FontFamily {
     return FontFamily(listOf(300, 400, 500, 600, 650, 700, 750, 800, 850).map { w ->
@@ -101,12 +113,19 @@ private fun Typography.withFont(f: FontFamily) = Typography(
     labelLarge.copy(fontFamily = f), labelMedium.copy(fontFamily = f), labelSmall.copy(fontFamily = f),
 )
 
-/** Material You: skema warna dari wallpaper; mode gelap dibuat AMOLED. */
+/** Material You: skema warna dari wallpaper. Tema: system (gelap = AMOLED), light, dim (dark abu), amoled. */
 @Composable
 fun DinduyTheme(s: Settings, content: @Composable () -> Unit) {
     val ctx = LocalContext.current; val view = LocalView.current
-    val dark = when (s.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    val cs = remember(dark, ctx) { if (dark) dynamicDarkColorScheme(ctx).amoled() else dynamicLightColorScheme(ctx) }
+    val dark = when (s.theme) { "light" -> false; "dim", "amoled" -> true; else -> isSystemInDarkTheme() }
+    val soft = s.theme == "dim"
+    val cs = remember(dark, soft, ctx) { if (!dark) dynamicLightColorScheme(ctx) else dynamicDarkColorScheme(ctx).let { if (soft) it.dim() else it.amoled() } }
+    // ikon status / navigation bar mengikuti tema APLIKASI (enableEdgeToEdge hanya melihat tema sistem)
+    SideEffect {
+        findComponentActivity(view.context)?.window?.let { w ->
+            WindowCompat.getInsetsController(w, view).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+        }
+    }
     val font = remember { appFont().also { UiFont = it } }
     val typo = remember(font) { Typography().withFont(font) }
     val motion = remember { Motion("expressive") }

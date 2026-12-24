@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -179,7 +182,8 @@ fun Chip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon:
     }
 }
 
-data class SegOpt<T>(val v: T, val l: String, val icon: ImageVector? = null)
+/** [l] kosong = opsi ikon saja; [desc] = nama untuk pembaca layar. */
+data class SegOpt<T>(val v: T, val l: String, val icon: ImageVector? = null, val desc: String? = null)
 
 @Composable
 fun <T> Seg(opts: List<SegOpt<T>>, value: T, onSel: (T) -> Unit, modifier: Modifier = Modifier, height: Dp = 48.dp, reselect: Boolean = false) {
@@ -195,10 +199,11 @@ fun <T> Seg(opts: List<SegOpt<T>>, value: T, onSel: (T) -> Unit, modifier: Modif
             val shape = RoundedCornerShape(
                 topStart = (if (i == 0) outer else inner).dp, topEnd = (if (i == opts.lastIndex) outer else inner).dp,
                 bottomEnd = (if (i == opts.lastIndex) outer else inner).dp, bottomStart = (if (i == 0) outer else inner).dp)
-            Box(Modifier.weight(w).height(height).clip(shape).background(bg).combinedClickable(onClick = { if (!on || reselect) { hap.tick(); onSel(o.v) } }), Alignment.Center) {
+            val named = o.desc?.let { d -> Modifier.semantics { contentDescription = d; selected = on } } ?: Modifier
+            Box(Modifier.weight(w).height(height).clip(shape).background(bg).combinedClickable(onClick = { if (!on || reselect) { hap.tick(); onSel(o.v) } }).then(named), Alignment.Center) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (o.icon != null) Ic(o.icon, tint = fg, size = 20.dp)
-                    Text(o.l, color = fg, fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
+                    if (o.icon != null) Ic(o.icon, tint = fg, size = if (o.l.isEmpty()) 24.dp else 20.dp)
+                    if (o.l.isNotEmpty()) Text(o.l, color = fg, fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
                 }
             }
         }
