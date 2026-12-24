@@ -352,37 +352,6 @@ internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () 
     }
 }
 
-/** Seekbar tipis: trek 3dp, gagang bulat; geser / ketuk untuk memindahkan playhead (memutar otomatis berhenti). */
-@Composable
-internal fun SeekBar(ed: EditorState, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    var down by remember { mutableStateOf(false) }
-    val g by animateFloatAsState(if (down) 1f else 0f, if (m.reduced) tween(100) else spring(.5f, 600f), label = "sk")
-    val track = cs.onSurface.copy(alpha = .2f); val fill = cs.onSurface.copy(alpha = .55f); val handle = cs.onSurface
-    Canvas(modifier.fillMaxSize().pointerInput(ed) {
-        awaitEachGesture {
-            val d = awaitFirstDown(requireUnconsumed = false); down = true
-            if (ed.playing) ed.pause()
-            val pad = 10.dp.toPx()
-            fun at(x: Float) { val f = ((x - pad) / (size.width - 2 * pad).coerceAtLeast(1f)).coerceIn(0f, 1f); ed.seekTo(f * ed.project.dur()) }
-            at(d.position.x)
-            while (true) {
-                val ev = awaitPointerEvent(); val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
-                if (!ch.pressed) break
-                at(ch.position.x); ch.consume()
-            }
-            down = false
-        }
-    }) {
-        val pad = 10.dp.toPx(); val cy = size.height / 2f; val trk = 3.dp.toPx()
-        val dur = ed.project.dur().coerceAtLeast(1e-6); val f = (ed.t / dur).toFloat().coerceIn(0f, 1f)
-        val x = pad + f * (size.width - 2 * pad)
-        drawRoundRect(track, Offset(pad, cy - trk / 2), Size(size.width - 2 * pad, trk), CornerRadius(trk / 2))
-        if (x - pad > 1f) drawRoundRect(fill, Offset(pad, cy - trk / 2), Size(x - pad, trk), CornerRadius(trk / 2))
-        drawCircle(handle, (8f + 2f * g).dp.toPx(), Offset(x, cy))
-    }
-}
-
 /** Play / pause polos (segitiga putih seperti YouTube Create); ikon bertukar dengan pegas. */
 @Composable
 internal fun SheetPlay(ed: EditorState) {
