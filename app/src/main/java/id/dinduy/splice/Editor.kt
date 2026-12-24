@@ -572,13 +572,16 @@ class EditorState(val app: AppState, first: Project) {
      */
     /** Rentang putar sementara (waktu GLOBAL) dari daftar kurva: Play hanya memutar (dan mengulang) antara dua keyframe, bukan seluruh klip / proyek. */
     var playLoopRange: Pair<Double, Double>? = null
+    var curveLoop: Pair<Double, Double>? = null
+    var curvePt by mutableStateOf<Pair<String, String>?>(null)
+    private var slowLoop = false
     private fun playRange(): Pair<Double, Double>? {
-        playLoopRange?.let { return it }
+        (curveLoop ?: playLoopRange)?.let { return it }
         val id = lockId ?: (sel as? ClipSel)?.id ?: return null
         if (!exists(id)) return null
         val c = clipOf(id) ?: return null
         val a = toGlobal(c.start); val b = min(toGlobal(c.start + c.dur), dur())
-        return if (b - a > .05) a to b else null
+        return if (b - a > .001) a to b else null
     }
 
     /** Magnet klip: ketuk klip saat playhead di luarnya -> timeline meluncur ke tepi terdekat (awal bila playhead sebelum klip, akhir bila sesudah). Playhead di dalam klip = tidak ada tarikan. */
@@ -591,6 +594,16 @@ class EditorState(val app: AppState, first: Project) {
         if (dur() <= 0.0) return
         animJob?.cancel()
         val rg = playRange()
+        val seg = curveLoop ?: playLoopRange
+        if (seg != null && seg.second - seg.first < .6) {
+            // segmen sangat pendek: putar lambat lewat jam UI (tanpa engine), tidak mungkin lolos keluar segmen
+            slowLoop = true; playing = true; playJob?.cancel()
+            playJob = cscope.launch {
+                var n0 = 0L
+                while (playing) androidx.compose.runtime.withFrameNanos { n -> if (n0 == 0L) n0 = n; seekTo(seg.first + (seg.second - seg.first) * ((n - n0) / 1e9 % 1.2).coerceAtMost(1.0)) }
+            }
+            return
+        }
         // klip terpilih: kalau playhead di luar klip atau sudah di ujungnya, timeline ditarik ke awal klip dulu (spring), lalu main
         val pullTo: Double? = if (rg != null) { if (t < rg.first - .02 || t >= rg.second - .02) rg.first else null } else { if (t >= dur() - .02) t = 0.0; null }
         if (project.id == BENCH_ID && t < .5) BenchLog.reset()   // sesi benchmark baru
@@ -617,7 +630,7 @@ class EditorState(val app: AppState, first: Project) {
                 if (nt < 0.0) continue
                 if (nt >= end) {
                     val benchMore = project.id == BENCH_ID && !BenchLog.done   // benchmark mengulang sendiri: pemanasan + 3 putaran
-                    if ((st.loop || playLoopRange != null || benchMore) && end > begin) { seekTo(begin); engine.play(project, begin); continue }
+                    if ((st.loop || playLoopRange != null || curveLoop != null || benchMore) && end > begin) { seekTo(begin); engine.play(project, begin); continue }
                     pause(); seekTo(end); break
                 }
                 // HP panas: playhead / timeline diperbarui paling sering ~33 fps (tiap pembaruan merekomposisi UI di layar 90-120 Hz, ikut memanaskan HP). Jam & audio tetap utuh.
@@ -693,7 +706,8 @@ class EditorState(val app: AppState, first: Project) {
         val was = playing
         playing = false; playJob?.cancel()
         val c = engine.pause()
-        if (was && c != null) seekTo(c)
+        if (was && c != null && !slowLoop) seekTo(c)
+        slowLoop = false
         if (was) settleRecorded()
     }
     /** Rapikan key rapat berkurva bawaan pada klip terpilih (aksi "Tidy keys"): gerak sama, key jauh lebih sedikit, satu langkah undo. */
@@ -710,6 +724,8 @@ class EditorState(val app: AppState, first: Project) {
         var changed = false
         for (id in ids) project = project.mapClip(id) { c0 -> val n = simplifyLive(c0); if (n != c0) changed = true; n }
         if (changed) commit()
+        // selesai rekam: playhead duduk tepat di key terdekat (key hasil rapikan)
+        ids.mapNotNull { clipOf(it) }.flatMap { allKf(it) }.map { toGlobal(it) }.minByOrNull { abs(it - t) }?.let { if (abs(it - t) <= .15) seekTo(it) }
     }
     fun onBackground() { if (rec != null) stopRec(); if (playing) pause(); engine.hold() }
     fun onForeground() { engine.unhold() }
@@ -1348,7 +1364,12 @@ class EditorState(val app: AppState, first: Project) {
             else -> mgOff + (target - mgOff) * (1 - exp(-dt / (if (lock != null) .045 else .08)))
         }
         // tertahan di key: duduk PERSIS di waktunya (grid key lebih halus dari fps proyek, pembulatan frame bisa meleset)
-        if (lock != null && abs(mgRaw + mgOff - lock) <= max(.5 / project.fps.coerceAtLeast(1), 1.5 / pps)) seekTo(lock) else seekFrame(mgRaw + mgOff)
+        if (lock != null && abs(mgRaw + mgOff - lock) <= max(.5 / project.fps.coerceAtLeast(1), 1.5 / pps)) seekTo(lock) else {
+            // key rekaman ada di grid 60 fps / waktu bebas: pembulatan frame proyek tidak boleh melompatinya
+            val x = mgRaw + mgOff; val r = max(4 * d / pps, .5 / project.fps.coerceAtLeast(1))
+            val k = if (st.snap && vDp < 600) mgKeys.minByOrNull { abs(it - x) }?.takeIf { abs(it - x) <= r } else null
+            if (k != null) seekTo(k) else seekFrame(x)
+        }
     }
     /** jari diangkat: tertahan di penanda -> mendarat tepat di sana; selain itu fling biasa (yang juga bisa dibelokkan ke penanda) */
     fun magnetEnd(flingV: Double) {
@@ -1359,6 +1380,7 @@ class EditorState(val app: AppState, first: Project) {
         val p = mgPps.toDouble().coerceAtLeast(1.0); val d = dens.toDouble().coerceAtLeast(.5)
         // lepas pelan = sedang membidik: tidak meluncur (jari sering tergelincir saat diangkat), mendarat di titik terdekat
         val slow = abs(flingV) * p < 120.0 * d
+        if (slow && mgKeys.any { abs(it - t) < 1e-3 }) return
         if (st.snap) {
             val land = if (slow) t else t + flingV / 4.2
             val reach = (if (slow) 14.0 else 22.0) * d / p
@@ -1983,6 +2005,8 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 if (ed.guideH) drawRect(tertiary, Offset(g.cx - W * k / 2, g.cy - gw / 2), Size(W * k, gw))
             }
             val l = if (sid != null) layers.firstOrNull { it.c.id == sid } else null
+            ed.curvePt?.let { (cid, key) -> layers.firstOrNull { it.c.id == cid }?.let { lp ->
+                val (pw, ph) = painter.boxOf(lp, W, H); drawCurvePoint(ed, lp, pw, ph, g, key, primary) } }
             val fxLayer = ed.fxId?.let { fid -> layers.firstOrNull { it.c.id == fid } }
             if (fxLayer != null) {
                 val (fbw, fbh) = painter.boxOf(fxLayer, W, H)
@@ -3584,8 +3608,6 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { openPaste(ed) }
                                     DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
                                     DockTool(Sym.LibraryAdd, "Duplicate") { ed.duplicate() }
-                                    // muncul hanya bila klip punya key sangat rapat (mis. hasil rekam gerak lama): tidak mengubah susunan dock selebihnya
-                                    if (sc != null && denseKeyCount(sc) >= 24) DockTool(Sym.CleaningServices, "Tidy keys") { ed.tidyKeys() }
                                     if (isTxt) {
                                         DockTool(Sym.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
                                         DockTool(Sym.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
@@ -4268,8 +4290,11 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
     val shownAct = if (action != null || actK > .02f) lastAct[0] else null
     val actOn = action?.enabled?.invoke() ?: true
     val actA by animateFloatAsState(if (actOn) 1f else .4f, tween(120), label = "bar-act-a")
-    val midK by animateFloatAsState(if (middle != null) 1f else 0f, if (mo.reduced) tween(120) else spring(.7f, 500f), label = "bar-mid")
+    val midA = remember { androidx.compose.animation.core.Animatable(0f) }   // mulai dari 0: kapsul selalu TUMBUH, juga saat sheet baru dibuka
+    LaunchedEffect(middle != null) { midA.animateTo(if (middle != null) 1f else 0f, if (mo.reduced) tween(120) else spring(.72f, 340f)) }
+    val midK = midA.value
     val lastMid = remember { MidHold() }; if (middle != null) lastMid.f = middle
+    val mid = if (middle != null || midK > .02f) lastMid.f else null
     Box(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(start = (16f - 6f * sc).dp, end = (16f - 4f * sc).dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -4281,6 +4306,9 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
                     Ic(Sym.ArrowBack, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Back", fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
                 }
             }
+        }
+        if (mid != null) Box(Modifier.weight(1f).height(48.dp), Alignment.Center) {
+            Box(Modifier.graphicsLayer { val q = midK.coerceAtLeast(0f); scaleX = .25f + .75f * q; scaleY = .6f + .4f * q; alpha = sstep(0f, .6f, q) }) { mid() }
         }
         Row(Modifier.zIndex(2f), verticalAlignment = Alignment.CenterVertically) {
             UndoSlot(showUndo, Sym.Undo) { undone = true; ed.undo() }
@@ -4301,10 +4329,6 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
                 }
             }
         }
-    }
-    val mid = if (middle != null || midK > .02f) lastMid.f else null
-    if (mid != null) Box(Modifier.matchParentSize().padding(top = 12.dp, bottom = 12.dp + navBottom()), Alignment.Center) {
-        Box(Modifier.graphicsLayer { val k = .7f + .3f * midK; scaleX = k; scaleY = k; alpha = midK.coerceIn(0f, 1f) }) { mid() }
     }
     }
 }

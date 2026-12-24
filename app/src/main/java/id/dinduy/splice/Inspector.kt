@@ -571,7 +571,7 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
         val base = list.mapNotNull { (k, i) ->
             val ease = c.kf[k]?.getOrNull(i)?.ease ?: return@mapNotNull null
             val def = propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k)
-            CRow(k, i, false, ease, CURVE_ID[k] ?: def?.l ?: k, def?.icon ?: Sym.Tune)
+            CRow(k, i, false, ease, pointLabel(c, k) ?: CURVE_ID[k] ?: def?.l ?: k, def?.icon ?: Sym.Tune)
         }
         // "Semua" = satu kendali untuk semua kurva di segmen ini; [eases] memuat kurva tiap baris supaya kartunya bisa menunjukkan seragam / campuran
         if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "Semua", Sym.AllInclusive, base.map { it.ease })) + base else base
@@ -588,7 +588,7 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
             val arr = c.kf[r.k] ?: continue; val x = arr.getOrNull(r.i) ?: continue; val y = arr.getOrNull(r.i + 1) ?: continue
             lo = max(lo, x.t); hi = min(hi, y.t)
         }
-        if (lo.isFinite() && hi.isFinite() && hi - lo > .05) ed.toGlobal(c.start + lo) to ed.toGlobal(c.start + hi) else null
+        if (lo.isFinite() && hi.isFinite() && hi - lo > .001) ed.toGlobal(c.start + lo) to ed.toGlobal(c.start + hi) else null
     }
     SideEffect { ed.playLoopRange = range }
     DisposableEffect(Unit) { onDispose { ed.playLoopRange = null } }
@@ -1241,7 +1241,7 @@ internal fun curveIcon(c: Clip, k: String, all: Boolean): ImageVector =
     if (all) Sym.AllInclusive else (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.icon ?: Sym.Tune
 
 internal fun curveTitle(c: Clip, k: String, all: Boolean): String =
-    if (all) "Semua" else CURVE_ID[k] ?: (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.l ?: k
+    if (all) "Semua" else pointLabel(c, k) ?: CURVE_ID[k] ?: (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.l ?: k
 
 /** Tulis easing ke segmen i properti k; properti yang berbagi kurva (crop, warp, kanal warna, titik vektor) / [all] ikut di waktu key yang sama. */
 internal fun writeCurveEase(ed: EditorState, id: String, k: String, i: Int, all: Boolean, e: Ease) {

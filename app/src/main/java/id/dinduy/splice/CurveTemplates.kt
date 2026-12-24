@@ -250,7 +250,7 @@ private fun CurveBar(
             UndoSlot(canRedo, Sym.Redo) { onRedo() }
             // sama dengan SheetBar: isi yang menyusut meluber keluar kotak 0-lebar; clickable nonaktif tetap menelan sentuhan, jadi dipasang hanya saat hidup
             val editLive = !editing && e < .3f
-            Box(Modifier.shrinkW { 1f - e }) {
+            Box(Modifier.shrinkW { 1f - e }.morphInAt(grow, 2)) {
                 Box(Modifier.graphicsLayer { val q = e.coerceIn(0f, 1f); alpha = 1f - sstep(0f, .6f, q); val k = 1f - .2f * q; scaleX = k; scaleY = k }
                     .height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.onSurface)
                     .then(if (editLive) Modifier.clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); onEdit() } else Modifier)
@@ -298,7 +298,7 @@ internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all:
         while (true) {
             val now = withFrameNanos { it }
             ph = (ph + (now - last) / 1e9f) % 600f; last = now
-            if (!touching && now - lastPush >= 30_000_000L) {
+            if (!touching && !ed.playing && now - lastPush >= 30_000_000L) {
                 lastPush = now
                 val x = ((ph % (seg + .5f)) / seg).coerceIn(0f, 1f)
                 val cl = ed.clipOf(id)
@@ -306,6 +306,11 @@ internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all:
             }
         }
     }
+    SideEffect {
+        ed.curveLoop = if (top) ed.toGlobal(c0.start + a.t) to ed.toGlobal(c0.start + b.t) else null
+        ed.curvePt = if (top && !all) id to k else null
+    }
+    DisposableEffect(Unit) { onDispose { if (ed.playing) ed.pause(); ed.curveLoop = null; ed.curvePt = null } }
     fun write(e: Ease) = writeCurveEase(ed, id, k, i, all, e)
     fun applyE(e: Ease) { write(e); sess.push(ed, e) }
 

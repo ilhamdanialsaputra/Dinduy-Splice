@@ -777,3 +777,36 @@ private suspend fun AwaitPointerEventScope.warpGesture(
     }
     if (zoomed) { ed.warpSel = sel0; pointZoom() }
 }
+
+/** Sorot titik yang kurvanya sedang dibuka (mask pen "pp<i>_<j>" atau titik shape / teks "n:<id>:…"). */
+internal fun DrawScope.drawCurvePoint(ed: EditorState, lay: Layer, bw: Float, bh: Float, g: StageGeo, k: String, color: Color) {
+    val c = ed.clipOf(lay.c.id) ?: return; val tl = (ed.tc - c.start).coerceIn(0.0, c.dur); val tf = FxTf(lay, g)
+    val o = if (k.startsWith("pp")) {
+        val mn = maskNow(c, tl) ?: return
+        val p = mn.pen.getOrNull(k.drop(2).substringBefore('_').toIntOrNull() ?: return) ?: return
+        val rad = Math.toRadians(mn.r.toDouble()); val x = p.coord(0).toFloat() * bw * mn.w; val y = p.coord(1).toFloat() * bh * mn.w
+        val co = cos(rad).toFloat(); val si = sin(rad).toFloat()
+        tf.s(mn.x * bw + x * co - y * si, mn.y * bh + x * si + y * co)
+    } else if (k.startsWith("n:")) {
+        val list = vecNodes(c, c.type == "text"); val i = list.indexOfFirst { it.id == k.split(':')[1] }
+        val p = nodesAtList(c, list, tl).getOrNull(i) ?: return
+        tf.s(p.coord(0).toFloat() * bw, p.coord(1).toFloat() * bh)
+    } else return
+    drawCircle(color.copy(alpha = .28f), 18.dp.toPx(), o)
+    drawCircle(Color.White, 10.dp.toPx(), o, style = Stroke(4.dp.toPx()))
+    drawCircle(color, 10.dp.toPx(), o, style = Stroke(2.dp.toPx()))
+    drawCircle(color, 4.dp.toPx(), o)
+}
+
+/** Nama ramah untuk properti titik, mis. "Point 4 · X". */
+internal fun pointLabel(c: Clip, k: String): String? {
+    val part: String; val i: Int
+    if (k.startsWith("pp")) {
+        i = k.drop(2).substringBefore('_').toIntOrNull() ?: return null
+        part = listOf("X", "Y", "In X", "In Y", "Out X", "Out Y").getOrElse(k.substringAfter('_').toIntOrNull() ?: 0) { "" }
+    } else if (k.startsWith("n:")) {
+        i = vecNodes(c, c.type == "text").indexOfFirst { it.id == k.split(':')[1] }
+        part = mapOf("x" to "X", "y" to "Y", "ix" to "In X", "iy" to "In Y", "ox" to "Out X", "oy" to "Out Y")[k.substringAfterLast(':')] ?: ""
+    } else return null
+    return "Point ${i + 1} · $part"
+}
