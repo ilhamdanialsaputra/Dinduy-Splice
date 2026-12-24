@@ -54,7 +54,7 @@ import kotlin.math.roundToInt
  * lepas = pegas dengan kecepatan lempar jari, snap ke tingkat terdekat (diproyeksikan dengan kecepatan), haptik tiap melewati tingkat.
  * ===================================================================================== */
 
-internal val PV_HANDLE_H = 26.dp
+internal val PV_HANDLE_H = 16.dp   // area sentuh tetap diperluas Compose ke minimum 48dp bila tidak ada sasaran lain
 
 /**
  * Saat panel bacaan gestur aktif (geser / cubit komponen di preview):

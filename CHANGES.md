@@ -1,3 +1,12 @@
+# Preview lebih lega, dark dan wilayah timeline lebih gelap, pegangan trim
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Jarak preview - pegangan - tombol play / undo dirapatkan (pegangan 26 -> 16dp, baris kontrol 68 -> 48dp, tepi stage 6 -> 4dp); timeline sedikit dipendekkan. Preview membesar, timeline tetap 4-5 baris.
+- Theme Dark memakai skema gelap Material You apa adanya (lebih gelap).
+- Wilayah klip timeline di Dark / AMOLED jauh lebih gelap; mode terang tidak berubah.
+- Pegangan trim tidak berganti warna saat ditarik.
+
 # Timeline lapang, panduan trim, tema Dark terpisah dari AMOLED
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.

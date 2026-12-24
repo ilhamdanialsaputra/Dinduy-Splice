@@ -87,17 +87,6 @@ private fun ColorScheme.amoled() = copy(
     surfaceBright = lerp(Color.Black, surfaceBright, .82f),
 )
 
-/** Dark biasa (bukan AMOLED): latar abu gelap, tiap panel satu tingkat lebih terang dari skema wallpaper. */
-private fun ColorScheme.dim() = copy(
-    background = surfaceContainer, surface = surfaceContainer, surfaceDim = surfaceContainer,
-    surfaceContainerLowest = surfaceContainerLow,
-    surfaceContainerLow = lerp(surfaceContainer, surfaceContainerHigh, .5f),
-    surfaceContainer = surfaceContainerHigh,
-    surfaceContainerHigh = surfaceContainerHighest,
-    surfaceContainerHighest = surfaceBright,
-    surfaceBright = lerp(surfaceBright, onSurface, .08f),
-)
-
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun appFont(): FontFamily {
     return FontFamily(listOf(300, 400, 500, 600, 650, 700, 750, 800, 850).map { w ->
@@ -113,13 +102,13 @@ private fun Typography.withFont(f: FontFamily) = Typography(
     labelLarge.copy(fontFamily = f), labelMedium.copy(fontFamily = f), labelSmall.copy(fontFamily = f),
 )
 
-/** Material You: skema warna dari wallpaper. Tema: system (gelap = AMOLED), light, dim (dark abu), amoled. */
+/** Material You: skema warna dari wallpaper. Tema: system (gelap = AMOLED), light, dim (dark Material, bukan hitam pekat), amoled. */
 @Composable
 fun DinduyTheme(s: Settings, content: @Composable () -> Unit) {
     val ctx = LocalContext.current; val view = LocalView.current
     val dark = when (s.theme) { "light" -> false; "dim", "amoled" -> true; else -> isSystemInDarkTheme() }
     val soft = s.theme == "dim"
-    val cs = remember(dark, soft, ctx) { if (!dark) dynamicLightColorScheme(ctx) else dynamicDarkColorScheme(ctx).let { if (soft) it.dim() else it.amoled() } }
+    val cs = remember(dark, soft, ctx) { if (!dark) dynamicLightColorScheme(ctx) else dynamicDarkColorScheme(ctx).let { if (soft) it else it.amoled() } }
     // ikon status / navigation bar mengikuti tema APLIKASI (enableEdgeToEdge hanya melihat tema sistem)
     SideEffect {
         findComponentActivity(view.context)?.window?.let { w ->

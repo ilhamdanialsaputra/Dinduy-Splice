@@ -509,9 +509,9 @@ internal fun KfControls(ed: EditorState, id: String?, menu: MutableState<Boolean
     }
 
     Row(modifier.morphOut(sch), verticalAlignment = Alignment.CenterVertically) {
-        // keyframe: kotak sentuh 54dp TETAP (lebar tumbuh bersama pegas tampil), ikon 30dp diskalakan di dalamnya
-        Box(Modifier.width(54.dp * en.coerceIn(0f, 1f)).height(54.dp).tapDown(kfOn && en > .5f, { pressAnim(kPress, it) }, { tapKf() }), Alignment.CenterStart) {
-            Box(Modifier.requiredSize(54.dp).graphicsLayer {
+        // keyframe: kotak sentuh 48dp TETAP (lebar tumbuh bersama pegas tampil), ikon 30dp diskalakan di dalamnya
+        Box(Modifier.width(48.dp * en.coerceIn(0f, 1f)).height(48.dp).tapDown(kfOn && en > .5f, { pressAnim(kPress, it) }, { tapKf() }), Alignment.CenterStart) {
+            Box(Modifier.requiredSize(48.dp).graphicsLayer {
                 val q = en.coerceIn(0f, 1.2f); val sc = (.4f + .6f * q) * kPress.value; scaleX = sc; scaleY = sc
                 translationX = -(1f - q.coerceAtMost(1f)) * 14.dp.toPx(); alpha = sstep(0f, .5f, en)
             }, Alignment.Center) {
@@ -533,9 +533,9 @@ internal fun KfControls(ed: EditorState, id: String?, menu: MutableState<Boolean
                 }
             }
         }
-        // kurva: tumbuh dari sisi keyframe (lebar, skala, alpha ikut pegas); kotak sentuh 54dp tetap, hanya isinya yang diskalakan
-        Box(Modifier.width(54.dp * cvs.coerceIn(0f, 1f)).height(54.dp).tapDown(has && cvs > .5f, { pressAnim(cPress, it) }, { hap.tick(); menu.value = !menu.value }), Alignment.CenterStart) {
-            Box(Modifier.requiredSize(54.dp).graphicsLayer {
+        // kurva: tumbuh dari sisi keyframe (lebar, skala, alpha ikut pegas); kotak sentuh 48dp tetap, hanya isinya yang diskalakan
+        Box(Modifier.width(48.dp * cvs.coerceIn(0f, 1f)).height(48.dp).tapDown(has && cvs > .5f, { pressAnim(cPress, it) }, { hap.tick(); menu.value = !menu.value }), Alignment.CenterStart) {
+            Box(Modifier.requiredSize(48.dp).graphicsLayer {
                 val q = cvs.coerceIn(0f, 1.2f); val sc = (.4f + .6f * q) * cPress.value; scaleX = sc; scaleY = sc
                 translationX = -(1f - q.coerceAtMost(1f)) * 14.dp.toPx(); alpha = sstep(0f, .5f, cvs)
             }, Alignment.Center) {

@@ -90,7 +90,7 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 @Serializable data class Asset(val id: String, val name: String, val kind: String, val path: String? = null, val thumb: String? = null, val dur: Double = 3.0, val w: Int = 0, val h: Int = 0, val hue: Int = 0)
 
 data class Settings(
-    val theme: String = "system" /* system | light | dim (gelap abu) | amoled */, val motion: String = "expressive", val snap: Boolean = true,
+    val theme: String = "system" /* system | light | dim (dark, bukan hitam pekat) | amoled */, val motion: String = "expressive", val snap: Boolean = true,
     val guides: Boolean = true, val haptics: Boolean = true, val fps: Int = 60, val loop: Boolean = false,
 )
 

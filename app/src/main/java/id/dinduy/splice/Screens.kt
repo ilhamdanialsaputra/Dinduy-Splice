@@ -1121,7 +1121,7 @@ fun SettingsBody(app: AppState, onDiag: () -> Unit) {
         sub("Appearance")
         Column(grp, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Li(Sym.Contrast, "Theme", "Follows your system by default", 0, below = {
-                // ikon saja: otomatis, matahari, bulan garis (dark abu), bulan pekat (AMOLED)
+                // ikon saja: otomatis, matahari, bulan garis (dark), bulan pekat (AMOLED)
                 Seg(listOf(
                     SegOpt("system", "", Sym.BrightnessAuto, "System"), SegOpt("light", "", Sym.LightMode, "Light"),
                     SegOpt("dim", "", Sym.DarkMode, "Dark"), SegOpt("amoled", "", Sym.DarkMode.fillIf(true), "AMOLED"),
