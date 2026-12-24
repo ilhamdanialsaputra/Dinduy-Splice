@@ -244,11 +244,11 @@ private class ClipReplace(val clip: Clip, val scale: Double, val tooShort: Boole
  * Ganti sumber satu klip dengan aset lain TANPA mengubah bingkai di kanvas: media baru menutupi penuh ("cover") bingkai
  * lama. Skala (dasar + key) dikali k, crop / mask / anchor dihitung ulang. Potongan sumber (inn) dipertahankan bila muat.
  */
-private fun replaceClipMedia(c: Clip, a: Asset, W: Float, H: Float): ClipReplace {
+private fun replaceClipMedia(c: Clip, a: Asset, W: Float, H: Float, innWanted: Double = c.inn): ClipReplace {
     val old = c.m ?: return ClipReplace(c, 1.0, false)
     var media = mediaOf(a)
     val span = if (c.isFrozen) 0.0 else clipSrcSpan(c)
-    val inn = c.inn.coerceIn(0.0, max(0.0, media.srcDur - span))
+    val inn = innWanted.coerceIn(0.0, max(0.0, media.srcDur - span))
     val shift = inn - c.inn
     val tm = c.tm?.let { t -> if (shift == 0.0 || t.ramp.isEmpty()) t else t.copy(ramp = t.ramp.map { it.copy(s = it.s + shift) }) }
     val short = (a.kind == "video" || a.kind == "audio") && span > media.srcDur + .05
@@ -302,6 +302,22 @@ private fun replaceClipMedia(c: Clip, a: Asset, W: Float, H: Float): ClipReplace
     return ClipReplace(out, k, short)
 }
 
+/** Anak parenting mengukur skala relatif terhadap parent saat ditautkan: ikut disesuaikan supaya tidak membesar. */
+private fun Project.fixParentScale(factors: Map<String, Double>): Project = mapAllClips { c ->
+    val link = c.par; val f = link?.let { factors[it.id] }
+    if (link == null || f == null || f == 1.0) c else c.copy(par = link.copy(s = link.s * f))
+}
+
+/** Ganti media SATU klip, [inn] = awal potongan di sumber baru. Durasi, posisi, dan waktu keyframe tetap. */
+fun Project.replaceClip(id: String, asset: Asset, inn: Double): Project {
+    val factors = HashMap<String, Double>()
+    val next = mapAllClips { c ->
+        if (c.id != id || c.type != "media" || c.m == null || c.isAudioOnly) c
+        else replaceClipMedia(c, asset, canvas.w.toFloat(), canvas.h.toFloat(), inn).also { factors[c.id] = it.scale }.clip
+    }
+    return next.fixParentScale(factors)
+}
+
 /** Ganti media SEMUA potongan di slot. Klip visual hanya menerima foto / video, klip audio hanya audio. */
 fun Project.replaceMediaSlot(slotId: String, asset: Asset): SlotReplaceResult {
     val W = canvas.w.toFloat(); val H = canvas.h.toFloat()
@@ -314,11 +330,7 @@ fun Project.replaceMediaSlot(slotId: String, asset: Asset): SlotReplaceResult {
             r.clip
         }
     }
-    // anak parenting mengukur skala relatif terhadap parent saat ditautkan: ikut disesuaikan supaya tidak membesar
-    val fixed = next.mapAllClips { c ->
-        val link = c.par; val f = link?.let { factors[it.id] }
-        if (link == null || f == null || f == 1.0) c else c.copy(par = link.copy(s = link.s * f))
-    }
+    val fixed = next.fixParentScale(factors)
     return SlotReplaceResult(fixed, n, short)
 }
 

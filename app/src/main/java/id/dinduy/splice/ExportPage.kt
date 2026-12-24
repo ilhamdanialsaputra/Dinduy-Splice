@@ -123,6 +123,9 @@ import kotlin.math.sin
 /** Permintaan membuka halaman export. [from] = kotak tombol Export (koordinat root) sebagai asal morph; null = dari dasar layar. */
 class ExportReq(val from: Rect?)
 
+/** Yang dibutuhkan halaman export: editor atau preview template. */
+interface ExportHost { val app: AppState; val project: Project; var exportReq: ExportReq?; val stageCanvas: Rect? }
+
 private fun xl(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 /** Ruang di sekeliling preview untuk garis gelombang; garis menempel di preview, jadi cukup tipis. */
@@ -145,7 +148,7 @@ private fun Modifier.rise(rp: () -> Float, i: Int, shut: () -> Float = { 0f }): 
 }
 
 @Composable
-fun ExportPage(ed: EditorState) {
+fun ExportPage(ed: ExportHost) {
     val req = ed.exportReq
     val m = LocalMotion.current; val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val ctx = LocalContext.current
     val st by ExportBus.state.collectAsState()
@@ -231,7 +234,7 @@ private fun shareVideo(ctx: Context, uri: String) {
 }
 
 @Composable
-private fun ExportBody(ed: EditorState, st: ExportState, rp: () -> Float, shut: () -> Float, onCancel: () -> Unit, onBack: () -> Unit, onShare: () -> Unit) {
+private fun ExportBody(ed: ExportHost, st: ExportState, rp: () -> Float, shut: () -> Float, onCancel: () -> Unit, onBack: () -> Unit, onShare: () -> Unit) {
     val c = MaterialTheme.colorScheme; val m = LocalMotion.current
     val run = st as? ExportState.Run; val dn = st as? ExportState.Done
     val done = dn != null
@@ -386,7 +389,7 @@ private fun perimeterPath(l: Float, t: Float, r: Float, b: Float, rad: Float): P
  * dan mengisi mengelilinginya sesuai progres; ujung depan meruncing. Selesai: amplitudo menyusut jadi garis rata, lalu memudar dan kotak menjadi pemutar video hasil.
  */
 @Composable
-private fun ExportStage(ed: EditorState, boxW: Dp, boxH: Dp, boxR: Dp, gutter: Dp, prog: () -> Float, shut: () -> Float, done: Boolean, uri: String?, ratio: Float) {
+private fun ExportStage(ed: ExportHost, boxW: Dp, boxH: Dp, boxR: Dp, gutter: Dp, prog: () -> Float, shut: () -> Float, done: Boolean, uri: String?, ratio: Float) {
     val c = MaterialTheme.colorScheme
     val phase by rememberInfiniteTransition(label = "wv").animateFloat(0f, (2.0 * PI).toFloat(), infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "wv-p")
     val amp = remember { Animatable(1f) }; val fade = remember { Animatable(1f) }

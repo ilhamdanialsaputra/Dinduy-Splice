@@ -190,9 +190,14 @@ enum class HitKind { None, Ruler, Head, Join, Handle, Kd, Clip, Open, Nav }
 /** `nav` = indeks tombol navigasi di ruler (0 = Far kiri, 1 = Near kiri, 2 = Near kanan, 3 = Far kanan); hanya bermakna untuk HitKind.Nav */
 class Hit(val kind: HitKind, val clip: Clip? = null, val side: Char = 'r', val kfT: Double = 0.0, val nav: Int = -1)
 
-class EditorState(val app: AppState, first: Project) {
+class EditorState(override val app: AppState, first: Project) : ExportHost {
+    /** sheet "Ganti Media Sekaligus" */
+    var batchSheet by mutableStateOf(false)
+    /** Replace klip satuan: id yang meminta picker, lalu video yang menunggu dipangkas */
+    var replaceAsk by mutableStateOf<String?>(null)
+    var trim by mutableStateOf<TrimReq?>(null)
     val hist = History(first)
-    var project by mutableStateOf(first); private set
+    override var project by mutableStateOf(first); private set
     var t by mutableDoubleStateOf(0.0); private set
     private var playingState by mutableStateOf(false)
     /** Selama playback, mengubah properti klip armed = merekam gerak (lihat KfTol.live): key di grid frame, segmen linear. */
@@ -330,9 +335,9 @@ class EditorState(val app: AppState, first: Project) {
     var gate by mutableStateOf<ProxyNeed?>(null)
     var gateShow by mutableStateOf(false)
     /** halaman export penuh ([ExportPage]): non-null = tampil. [ExportReq.from] = kotak tombol Export di bilah sheet, asal morph */
-    var exportReq by mutableStateOf<ExportReq?>(null)
+    override var exportReq by mutableStateOf<ExportReq?>(null)
     /** kotak kanvas di stage editor (koordinat root), selalu yang terbaru; halaman export mendarat ke sini saat ditutup */
-    var stageCanvas: androidx.compose.ui.geometry.Rect? = null
+    override var stageCanvas: androidx.compose.ui.geometry.Rect? = null
     /** kotak (koordinat root) tombol aksi bilah sheet terakhir yang tampil; dibaca saat Export ditekan */
     var actBounds: androidx.compose.ui.geometry.Rect? = null
     /** diisi ExportPanel selama sheet Export terbuka; dipanggil tombol aksi bilah sheet */
@@ -3604,6 +3609,9 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     // urutan terawal: Transform, Split, Copy, Paste (satu tombol: Paste membuka pilihan Clip / Attributes), lalu Delete, Duplicate. Freeze dan Reverse paling akhir.
                                     if (!isAud) DockTool(Sym.OpenInFull, "Transform") { ed.selClip?.let { openInspector(ed, it.id, section = "xform") } }
                                     DockTool(Sym.ContentCut, "Split", enabled = ed.canSplit) { ed.split() }
+                                    if (sc?.type == "media" && !isAud) DockTool(Sym.SwapHoriz, "Replace") {
+                                        if (ed.project.isLockedId(sc.id)) Toasts.show("This clip is locked") else ed.replaceAsk = sc.id
+                                    }
                                     DockTool(Sym.ContentCopy, "Copy") { ed.copySel() }
                                     DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { openPaste(ed) }
                                     DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
@@ -4020,6 +4028,8 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         EditorTop(ed, { bleedT.coerceIn(0f, 1f) }, zoom, { MorphHub.barsIn() }, onBack)
         PreparingPill(ed, Modifier.align(Alignment.TopCenter).padding(top = statusTop() + 62.dp))
         OptimizingOverlay(ed)
+        if (ed.batchSheet) BatchReplaceSheet(ed)
+        ReplaceClipHost(ed)
         ExportPage(ed)
     }
 }
@@ -4394,7 +4404,7 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
     LaunchedEffect(open) { mp.animateTo(if (open) 1f else 0f, if (m.reduced) tween<Float>(160) else spring<Float>(.78f, 420f, .0005f)) }
     BackHandler(enabled = open) { open = false }
     val top = statusTop() + 6.dp
-    val cardW = 232.dp; val cardH = 40.dp + 48.dp * 4 + 8.dp
+    val cardW = 252.dp; val cardH = 40.dp + 48.dp * 5 + 8.dp
     Box(Modifier.fillMaxSize().onGloballyPositioned { org = it.boundsInRoot().topLeft }) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val e = intro(); val z = zoom()
@@ -4421,8 +4431,9 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
                 Column(Modifier.align(Alignment.TopStart).padding(top = 40.dp).width(cardW)) {
                     HeaderMenuItem(0, Sym.AspectRatio, "Canvas ratio", null, open, { mp.value }) { hap.tick(); open = false; openRatioPanel(ed) }
                     HeaderMenuItem(1, Sym.Palette, "Canvas background", null, open, { mp.value }) { hap.tick(); open = false; openBackgroundPanel(ed) }
-                    HeaderMenuItem(2, Sym.FileUpload, "Export", null, open, { mp.value }) { hap.tick(); open = false; openExportPanel(ed) }
-                    HeaderMenuItem(3, Sym.Edit, "Rename", null, open, { mp.value },
+                    HeaderMenuItem(2, Sym.SwapHoriz, "Ganti Media Sekaligus", null, open, { mp.value }) { hap.tick(); open = false; if (ed.playing) ed.pause(); ed.batchSheet = true }
+                    HeaderMenuItem(3, Sym.FileUpload, "Export", null, open, { mp.value }) { hap.tick(); open = false; openExportPanel(ed) }
+                    HeaderMenuItem(4, Sym.Edit, "Rename", null, open, { mp.value },
                         Modifier.onGloballyPositioned { if (open) renameFrom = it.boundsInRoot() }) { hap.tick(); open = false; renaming = true }
                 }
                 Box(Modifier.align(Alignment.TopEnd).size(40.dp)) {

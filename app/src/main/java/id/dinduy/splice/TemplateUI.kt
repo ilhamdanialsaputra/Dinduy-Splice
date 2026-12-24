@@ -4,16 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,22 +36,26 @@ object TemplateImport {
         }
     }
 
-    fun accept(app: AppState, t: TemplateInstall, onSaved: (Project) -> Unit) {
+    /** Simpan proyek preview (pertama kali: commit paket; sesudahnya: perbarui). */
+    fun save(s: TemplateSession, onFail: () -> Unit = {}, onSaved: (Project) -> Unit) {
         if (saving) return
         saving = true
+        val app = s.app
         scope.launch {
             try {
-                val p = TemplatePackageManager.commit(app.ctx, t, app.repo)
-                if (pending === t) pending = null
+                val p = if (!s.saved) {
+                    val t = TemplateInstall(s.project, s.install.dir, s.install.warnings)
+                    TemplatePackageManager.commit(app.ctx, t, app.repo).also { s.saved = true; if (pending === s.install) pending = null }
+                } else s.project.copy(ts = System.currentTimeMillis()).also { app.repo.save(it) }
                 app.noteEdited(p)
                 onSaved(p)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Toasts.show("Could not save this template") }
+            catch (e: Exception) { Toasts.show("Could not save this template"); onFail() }
             finally { saving = false }
         }
     }
 
-    /** Aman dipanggil setelah [accept]: folder yang sudah disimpan tidak punya penanda pending. */
+    /** Aman dipanggil setelah [save]: folder yang sudah disimpan tidak punya penanda pending. */
     fun discard(t: TemplateInstall) {
         if (pending === t) pending = null
         scope.launch(Dispatchers.IO) { TemplatePackageManager.discard(t) }
@@ -72,27 +68,4 @@ fun rememberTemplatePicker(): () -> Unit {
     val ctx = LocalContext.current
     val l = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { TemplateImport.open(ctx, it) } }
     return { l.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
-}
-
-@Composable
-fun TemplatePreviewScreen(app: AppState, t: TemplateInstall, onClose: () -> Unit, onUse: () -> Unit) {
-    val p = t.project; val c = MaterialTheme.colorScheme
-    val media = remember(p) { p.mediaSlots() }; val texts = remember(p) { p.textSlots() }
-    PageScaffold("Template preview", onClose, bottom = {
-        Btn("Use template", onUse, Modifier.align(Alignment.BottomCenter).padding(start = 20.dp, end = 20.dp, bottom = 24.dp + navBottom()).fillMaxWidth(),
-            enabled = !TemplateImport.saving)
-    }) {
-        ProjectThumb(app, p, Modifier.fillMaxWidth().height(360.dp))
-        Text(p.name, Modifier.padding(top = 16.dp), fontSize = 24.sp, fontWeight = FontWeight(800))
-        Text("${p.canvas.rw}:${p.canvas.rh}, ${fmtS(p.dur())}, ${p.fps} fps", color = c.onSurfaceVariant)
-        @Composable fun section(title: String, lines: List<String>) {
-            if (lines.isEmpty()) return
-            Text(title, Modifier.padding(top = 20.dp, bottom = 4.dp), fontWeight = FontWeight(700))
-            lines.forEach { Text(it, color = c.onSurfaceVariant) }
-        }
-        section("Photos and videos to replace", media.map { it.id })
-        section("Editable text", texts.map { s -> s.clips.firstOrNull()?.tx?.text ?: s.id })
-        section("Adjustable controls", p.controls.orEmpty().map { it.name })
-        section("Replaced or skipped during import", t.warnings)
-    }
 }

@@ -1,0 +1,203 @@
+package id.dinduy.splice
+
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.view.TextureView
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+import java.io.File
+import kotlin.math.*
+
+/** Video pengganti yang menunggu dipangkas. */
+class TrimReq(val clipId: String, val asset: Asset)
+
+private fun sec(v: Double) = String.format(java.util.Locale.US, "%.2f", v)
+private fun drop(a: Asset) { a.path?.let { File(it).delete() }; a.thumb?.let { File(it).delete() } }
+
+/** Picker dan trimmer untuk "Replace" di dock. Selalu terpasang di layar editor. */
+@Composable
+fun ReplaceClipHost(ed: EditorState) {
+    val scope = rememberCoroutineScope()
+    var target by rememberSaveable { mutableStateOf<String?>(null) }
+    fun apply(id: String, a: Asset, inn: Double) {
+        if (ed.clipOf(id) == null) return
+        ed.live(ed.project.replaceClip(id, a, inn)); ed.commit(); ed.checkMissing()
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val id = target; target = null
+        if (uri != null && id != null) scope.launch {
+            Toasts.show("Importing…")
+            try {
+                val a = importUri(ed.app.ctx, uri)
+                val c = ed.clipOf(id) ?: return@launch
+                if (a.kind == "image") apply(id, a, 0.0)
+                else if (clipSrcSpan(c) > a.dur + .02) { drop(a); Toasts.show("Video too short, this clip needs ${sec(clipSrcSpan(c))} s") }
+                else ed.trim = TrimReq(id, a)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Toasts.show("Could not read that file") }
+        }
+    }
+    val ask = ed.replaceAsk
+    LaunchedEffect(ask) {
+        if (ask != null) {
+            target = ask
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            ed.replaceAsk = null
+        }
+    }
+    val req = ed.trim ?: return
+    val clip = ed.clipOf(req.clipId) ?: return
+    DisposableEffect(req) { ed.pause(); ed.engine.hold(); onDispose { ed.engine.unhold() } }
+    PrecisionTrimmerScreen(req.asset, clip, ed.project.fps, { ed.trim = null; drop(req.asset) }) { inn -> ed.trim = null; apply(req.clipId, req.asset, inn) }
+}
+
+@Composable
+fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> Unit, onConfirm: (Double) -> Unit) {
+    val c = MaterialTheme.colorScheme; val ctx = LocalContext.current
+    val span = clipSrcSpan(clip)                      // detik SUMBER yang dipakai klip (speed 1x = durasi klip)
+    val maxInn = (asset.dur - span).coerceAtLeast(0.0)
+    var inn by remember(asset.id) { mutableDoubleStateOf(0.0) }
+    var dragging by remember { mutableStateOf(false) }
+    val player = remember(asset.id) {
+        ExoPlayer.Builder(ctx).build().apply { setMediaItem(MediaItem.fromUri(Uri.fromFile(File(asset.path!!)))); prepare() }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    val owner = findComponentActivity(ctx)
+    var resumed by remember { mutableStateOf(true) }
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) resumed = false
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumed = true
+        }
+        owner?.lifecycle?.addObserver(obs)
+        onDispose { owner?.lifecycle?.removeObserver(obs) }
+    }
+    // putar berulang hanya di dalam jendela
+    LaunchedEffect(player) {
+        if (clip.dur > 0 && span > 0) player.setPlaybackSpeed((span / clip.dur).toFloat().coerceIn(.1f, 8f))
+        while (true) {
+            val play = resumed && !dragging && !clip.isFrozen
+            val pos = player.currentPosition
+            if (pos >= ((inn + span.coerceAtLeast(.1)) * 1000).toLong() || pos < (inn * 1000).toLong() - 100 || player.playbackState == Player.STATE_ENDED) player.seekTo((inn * 1000).toLong())
+            player.playWhenReady = play
+            delay(16)
+        }
+    }
+    LaunchedEffect(inn) { player.seekTo((inn * 1000).toLong()) }
+    BackHandler(onBack = onCancel)
+
+    Column(Modifier.fillMaxSize().background(c.surface).pointerInput(Unit) { detectTapGestures { } }.padding(top = statusTop() + 8.dp, bottom = navBottom() + 12.dp)) {
+        Text("Trim replacement", Modifier.padding(horizontal = 20.dp), fontSize = 22.sp, fontWeight = FontWeight(800))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(16.dp), Alignment.Center) {
+            val ratio = if (asset.w > 0 && asset.h > 0) asset.w.toFloat() / asset.h else 16f / 9f
+            val h = minOf(maxHeight, maxWidth / ratio)
+            AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.size(h * ratio, h))
+        }
+        Text("${sec(inn)} – ${sec(inn + span)} s  ·  locked ${sec(span)} s", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp), color = c.onSurfaceVariant, fontWeight = FontWeight(700))
+        TrimStrip(asset, span, maxInn, { inn }, { inn = it }) { dragging = it }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val step = 1.0 / fps.coerceAtLeast(1)
+            Btn("−1 frame", { inn = (inn - step).coerceIn(0.0, maxInn) }, Modifier.weight(1f), size = BS.Sm, kind = BK.Tonal)
+            Btn("+1 frame", { inn = (inn + step).coerceIn(0.0, maxInn) }, Modifier.weight(1f), size = BS.Sm, kind = BK.Tonal)
+        }
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn("Cancel", onCancel, Modifier.weight(1f), icon = Sym.Close, kind = BK.Tonal)
+            Btn("Confirm", { onConfirm(inn) }, Modifier.weight(1f), icon = Sym.Check)
+        }
+    }
+}
+
+/** Jendela diam di tengah, frame strip digeser di bawahnya (presisi tetap walau videonya panjang). */
+@Composable
+private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Double, onInn: (Double) -> Unit, onDrag: (Boolean) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp)) {
+        val width = constraints.maxWidth.toFloat()
+        val window = width * .5f; val left = (width - window) / 2
+        val pps = window / span.coerceAtLeast(.1)
+        val tile = with(LocalDensity.current) { 48.dp.toPx() }
+        val tileSec = tile / pps
+        val count = ceil(asset.dur / tileSec).toInt()
+        fun visible(): IntRange = floor((inn() - left / pps) / tileSec).toInt().coerceAtLeast(0)..
+            ceil((inn() + (width - left) / pps) / tileSec).toInt().coerceAtMost(count - 1)
+        val frames = remember(asset.id, width) { mutableStateMapOf<Int, ImageBitmap>() }
+        LaunchedEffect(asset.id, width) {
+            withContext(Dispatchers.IO) {
+                val r = MediaMetadataRetriever()
+                try {
+                    r.setDataSource(asset.path)
+                    snapshotFlow { visible() }.collectLatest { range ->
+                        for (i in range) if (i !in frames) {
+                            yield()
+                            val b: Bitmap? = r.getScaledFrameAtTime((i * tileSec * 1_000_000).toLong(), MediaMetadataRetriever.OPTION_CLOSEST, 160, 160)
+                            if (b != null) frames[i] = b.asImageBitmap()
+                        }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { /* strip tetap bisa digeser tanpa gambar */ }
+                finally { r.release() }
+            }
+        }
+        val scroll = rememberScrollableState { d ->
+            val old = inn(); val next = (old - d / pps).coerceIn(0.0, maxInn)
+            onInn(next); ((old - next) * pps).toFloat()
+        }
+        LaunchedEffect(scroll.isScrollInProgress) { onDrag(scroll.isScrollInProgress) }
+        Canvas(Modifier.fillMaxSize().scrollable(scroll, Orientation.Horizontal)) {
+            for (i in visible()) {
+                val x = left + ((i * tileSec - inn()) * pps).toFloat()
+                val w = min(tile, ((asset.dur - i * tileSec) * pps).toFloat())
+                if (w <= 0f) continue
+                clipRect(x, 0f, x + w, size.height) {
+                    val im = frames[i]
+                    if (im == null) drawRect(c.surfaceContainerHighest, Offset(x, 0f), Size(w, size.height))
+                    else {
+                        val k = max(tile / im.width, size.height / im.height)
+                        drawImage(im, dstOffset = IntOffset((x + (tile - im.width * k) / 2).toInt(), ((size.height - im.height * k) / 2).toInt()),
+                            dstSize = IntSize((im.width * k).toInt(), (im.height * k).toInt()))
+                    }
+                }
+            }
+            val dim = c.surface.copy(alpha = .65f)
+            drawRect(dim, Offset.Zero, Size(left, size.height))
+            drawRect(dim, Offset(left + window, 0f), Size(width - left - window, size.height))
+            val bar = 8.dp.toPx(); val edge = 3.dp.toPx()
+            drawRect(c.primary, Offset(left - bar, 0f), Size(bar, size.height))
+            drawRect(c.primary, Offset(left + window, 0f), Size(bar, size.height))
+            drawRect(c.primary, Offset(left, 0f), Size(window, edge))
+            drawRect(c.primary, Offset(left, size.height - edge), Size(window, edge))
+        }
+    }
+}

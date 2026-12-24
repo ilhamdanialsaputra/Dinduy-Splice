@@ -1,3 +1,21 @@
+# Tahap 4: Replace klip satuan dan trimmer presisi
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Dock klip media: tombol Replace. Foto langsung diganti; video dibuka di `PrecisionTrimmerScreen`.
+- Jendela trim terkunci sepanjang sumber yang dipakai klip (1x = durasi klip). Durasi, posisi, dan waktu keyframe tetap; satu langkah undo.
+- Video yang lebih pendek dari jendela ditolak.
+- File baru: `PrecisionTrimmer.kt`.
+
+# Tahap 3: preview template ala CapCut dan ganti media sekaligus
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Preview template: player real-time, kartu per `slotId` / `textSlotId`, Replace (mengisi bingkai), Adjust (geser / cubit / zoom, hanya `baseOffset`), slider `controls`, tombol Edit dan Export (1080p, fps proyek).
+- Editor, menu titik tiga: "Ganti Media Sekaligus" (ModalBottomSheet), tiap perubahan satu langkah undo.
+- `ExportPage` kini menerima `ExportHost`, dipakai editor dan preview.
+- File baru: `TemplateSlotsUI.kt`.
+
 # Perbaikan 5 unit test
 
 Belum dijalankan (tanpa Android SDK / kotlinc).

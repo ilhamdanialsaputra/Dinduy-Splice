@@ -85,7 +85,7 @@ sealed class Page(val origin: Rect?) {
     class Pick(origin: Rect?) : Page(origin)
     class Diagnostics(origin: Rect?) : Page(origin)
     class Prefs(origin: Rect?) : Page(origin)
-    class Template(val install: TemplateInstall) : Page(null)
+    class Template(val install: TemplateInstall) : Page(null) { var session: TemplateSession? = null }
 }
 
 class MainActivity : ComponentActivity() {
@@ -214,9 +214,7 @@ private fun Root() {
                             }
                             is Page.Pick -> MediaPickerPage(app, { close(page) }) { list -> editor?.addAssets(list); close(page) }
                             is Page.Diagnostics -> DiagnosticsPage { close(page) }
-                            is Page.Template -> TemplatePreviewScreen(app, page.install, { close(page) }) {
-                                TemplateImport.accept(app, page.install) { open(Page.Edit(it, null, null, instant = true)) }
-                            }
+                            is Page.Template -> TemplatePreviewScreen(page.session ?: TemplateSession(app, page.install).also { page.session = it }, { close(page) }) { open(Page.Edit(it, null, null, instant = true)) }
                             is Page.Prefs -> SettingsPage(app, { close(page) }) { open(Page.Diagnostics(null)) }
                         }
                     }
