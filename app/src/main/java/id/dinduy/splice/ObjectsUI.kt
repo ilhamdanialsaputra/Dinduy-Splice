@@ -12,6 +12,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -50,7 +53,13 @@ fun openObjectPanel(ed: EditorState, section: String = "xform") {
     if (ed.playing) ed.pause()
     val single = ed.selIds.singleOrNull()?.let { ed.clipOf(it)?.isGroup == true } == true
     // ringkas: tinggi mengikuti isi (multi: header + rel; group tunggal: + baris keyframe), sama gaya dengan inspektur klip
-    ed.openPanel(PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { ObjectPanel(ed, section) })
+    val spec = PanelSpec(.3f, onClose = { ed.commit() }, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { ObjectPanel(ed, section) }
+    if (section == "arrange") spec.middle = {
+        VisCapsule(ed, ed.selIds, if (!single) null else ({
+            ed.openChild(PanelSpec(.3f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { ObjectPanel(ed, "arrange", 1, "Name") })
+        }))
+    }
+    ed.openPanel(spec)
 }
 
 private fun iconOf(ed: EditorState, id: String): ImageVector {
@@ -112,6 +121,8 @@ private fun ColumnScope.ObjBody(ed: EditorState, ids: List<String>, single: Stri
         ) else emptyList()
         grouped(xf.take(5), xf.drop(5).take(4), xf.drop(9), pivots)
     }
+    // Arrange: induk = empat tombol urutan layer (Visible / Lock / nama ada di kapsul bilah bawah)
+    if (section == "arrange" && group == null) { ArrangeGrid(ed); return }
     // Wizard: induk = kartu tema, anak = rel satu tema (hanya tombol Kembali). Satu tema saja = langsung rel.
     val wg = wizGroups(all, cuts)
     if (group == null && wg.size >= 2) {
@@ -219,6 +230,63 @@ internal fun manageItems(ed: EditorState, id: String, c: Clip?): List<RailItem> 
         RailItem("layer", "Layer", Sym.FlipToFront) { LayerControl(ed) },
         RailItem("vis", "Visible", Sym.Visibility, c?.hidden == true || c?.locked == true) { VisLockControl(ed, listOf(id)) },
     )
+}
+
+/* ---------- sheet Arrange: empat tombol besar + kapsul Visible / Lock di bilah bawah ---------- */
+
+@Composable
+internal fun ColumnScope.ArrangeGrid(ed: EditorState) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    val tools = listOf(
+        Triple("front", "To front", Sym.FlipToFront), Triple("forward", "Forward", Sym.ArrowUpward),
+        Triple("back", "To back", Sym.FlipToBack), Triple("backward", "Backward", Sym.ArrowDownward),
+    )
+    MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tools.chunked(2).forEachIndexed { r, pair ->
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEachIndexed { k, t ->
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().popIn(r * 2 + k).melar().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh)
+                                .clickable { hap.tick(); ed.layer(t.first) },
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                        ) {
+                            Ic(t.third, tint = cs.onSurface, size = 24.dp)
+                            Text(t.second, Modifier.padding(top = 4.dp), color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Kapsul di antara Batal dan Selesai: tampil / sembunyi, kunci, dan (khusus group) ganti nama. Klip audio hanya punya kunci. */
+@Composable
+internal fun VisCapsule(ed: EditorState, ids: List<String>, onRename: (() -> Unit)? = null) {
+    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
+    val tops = ids.distinct()
+    if (tops.isEmpty()) return
+    val audio = tops.all { ed.clipOf(it)?.isAudioOnly == true }
+    val vis = tops.none { hiddenOf(ed, it) }; val lk = tops.all { lockedOf(ed, it) }
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 390 && onRename == null
+    Row(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!audio) Row(
+            Modifier.height(40.dp).widthIn(min = 40.dp).melar().clip(RoundedCornerShape(20.dp)).background(if (vis) cs.primary else Color.Transparent)
+                .clickable { ed.setHiddenSel(tops, vis) }.padding(horizontal = if (wide) 12.dp else 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+        ) {
+            val ink = if (vis) cs.onPrimary else cs.onSurface
+            Ic(if (vis) Sym.Visibility else Sym.VisibilityOff, tint = ink, size = 20.dp)
+            if (wide) Text(if (vis) "Visible" else "Hidden", Modifier.padding(start = 6.dp), color = ink, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+        }
+        Box(Modifier.size(40.dp).melar().clip(CircleShape).background(if (lk) cs.primary else Color.Transparent).clickable { ed.setLockedSel(tops, !lk) }, Alignment.Center) {
+            Ic(if (lk) Sym.Lock else Sym.LockOpen, tint = if (lk) cs.onPrimary else cs.onSurface, size = 20.dp)
+        }
+        if (onRename != null) Box(Modifier.size(40.dp).melar().clip(CircleShape).clickable { hap.tick(); onRename() }, Alignment.Center) {
+            Ic(Sym.Edit, tint = cs.onSurface, size = 20.dp)
+        }
+    }
 }
 
 /* ---------- kontrol mini di dalam capsule rel: layer, visible & lock, nama ---------- */

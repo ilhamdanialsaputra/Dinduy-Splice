@@ -57,13 +57,13 @@ internal fun wizGroups(items: List<RailItem>, cuts: List<Int>, titles: List<Stri
 }
 
 /**
- * Halaman induk wizard: kartu tema. 1-3 tema = baris lebar bertumpuk; 4+ = kisi 2 kolom. Titik di kartu = ada nilai yang sudah diubah.
+ * Halaman induk wizard: kartu tema. 2-3 tema = kolom memanjang sejajar (seperti sheet Shape); 4+ = kisi 2 kolom. Titik di kartu = ada nilai yang sudah diubah.
  * Mengisi seluruh area yang diberikan pemanggil (tinggi sama dengan rel biasa, jadi sheet tidak melompat).
  */
 @Composable
 internal fun WizardHub(groups: List<WizGroup>, columns: Boolean = false, onOpen: (WizGroup) -> Unit) {
     // columns: tombol sejajar, hanya ikon + judul (tanpa subjudul)
-    if (columns && groups.size <= 3) {
+    if ((columns || groups.size >= 2) && groups.size <= 3) {
         Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             groups.forEachIndexed { i, g -> WizCard(g, i, false, Modifier.weight(1f).fillMaxHeight(), onOpen) }
         }
@@ -106,7 +106,7 @@ private fun WizCard(g: WizGroup, i: Int, wide: Boolean, modifier: Modifier, onOp
                 }
             }
             PagePart("wt${g.index}", Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp)) {
-                Text(g.title, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(g.title, color = cs.onSurface, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight(700), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
         return

@@ -1,3 +1,15 @@
+# Rasa timeline: scroll, magnet keyframe, drag klip, sheet Arrange
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Scroll vertikal timeline: inersia, momentum menumpuk, pantulan karet di ujung, indikator posisi.
+- Sentuh objek di preview: timeline meluncur ke barisnya dan klipnya berdenyut.
+- Outline klip terpilih tidak lagi menipis saat mantul; kenyalnya pindah ke badan klip.
+- Magnet keyframe aktif juga saat geser di area klip; lepas pelan mendarat tepat di key.
+- Drag klip: lekuk di posisi asal, magnet tepi berhisteresis, auto-scroll tepi lebih sempit dan berbasis waktu.
+- Sheet Arrange: empat tombol, kapsul Visible / Lock di antara Batal dan Selesai.
+- Wizard 2-3 tema: kolom memanjang. Wilayah klip timeline lebih kontras.
+
 # Mask bertumpuk satu pass, atlas melepas kotak basi, perbaikan angka benchmark (engine=v10)
 
 Belum dikompilasi (APK). File engine dicek tipe terhadap android.jar; shader mask dibandingkan dengan versi lama di Mesa, belum di HP.

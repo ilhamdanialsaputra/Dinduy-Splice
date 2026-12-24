@@ -262,7 +262,8 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     ed.railOpen = focus && sec == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
     ed.inspSel.remove("$id#insp#$sec")   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
     // tinggi pas isi: ruang atas 8 + header 52 + strip animasi 128 + rel (panggung 64 + alat 82) + napas bawah 22 (+ nav bar otomatis)
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, sec, focus) })
+    ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, sec, focus) }
+        .also { if (sec == "arrange") it.middle = { VisCapsule(ed, listOf(id)) } })
     ed.lockId = id
 }
 
@@ -952,6 +953,7 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
 @Composable
 private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, section: String, focus: Boolean) {
     val c = ed.clipOf(id) ?: return
+    if (section == "arrange") { ArrangeGrid(ed); return }
     // teks: state editor diangkat ke sini supaya tidak hilang saat pindah chip
     val tf = remember(id) { mutableStateOf(c.tx?.text.orEmpty().let { s -> TextFieldValue(s, if (focus) TextRange(0, s.length) else TextRange(s.length)) }) }
     val fr = remember { FocusRequester() }

@@ -118,3 +118,8 @@
 - [x] **Copy / paste keyframe di strip** (satu atau banyak titik): tombol **Keys** di dock klip / group membuka mode Keys (bilah mode seperti Multi: Done, All, Copy, Paste). Ketuk titik di timeline = pilih / batal; titik terpilih tampil sebagai cookie tertiary terangkat. Copy menyalin semua properti di titik terpilih (atau titik di bawah playhead bila belum ada pilihan), Paste menempel di playhead dengan jarak antar titik terjaga dan kurva easing ikut. Tahan titik terpilih lalu geser = semua titik terpilih bergeser bersama. Klip yang sudah beranimasi tetap utuh (properti baru diberi key bernilai dasar di waktu key yang ada).
 - [x] Dock: tombol **Copy** yang dulu menggandakan klip kini bernama **Duplicate** (perilaku sama: salinan menempel di ujung klip); **Copy** sekarang benar-benar menyalin ke clipboard.
 - [ ] Belum dibuild / diuji di perangkat. Logika murni diuji di `ClipboardTest`. Perlu dicek di perangkat: penempatan baris saat Paste, sheet Attributes, mode Keys (ketuk / tahan titik di timeline, bilah dock).
+
+## Update: rasa timeline & sheet Arrange
+- [x] Scroll vertikal berinersia + karet; reveal klip dari preview; magnet keyframe; drag klip lebih tenang.
+- [x] Sheet Arrange 4 tombol + kapsul Visible / Lock; wizard 3 kolom; wilayah klip lebih kontras.
+- [ ] Belum dibuild / diuji di device.

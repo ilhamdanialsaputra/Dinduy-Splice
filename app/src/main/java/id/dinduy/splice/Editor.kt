@@ -92,6 +92,10 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
@@ -166,6 +170,8 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
     var undoAlways = false
     /** tombol utama bilah bawah: menggantikan "Selesai" selama sheet ini tampil (mis. "Paste"). null = "Selesai" biasa. */
     var action: SheetAction? = null
+    /** kapsul di TENGAH bilah bawah, di antara Batal dan Selesai (mis. Visible di sheet Arrange) */
+    var middle: (@Composable () -> Unit)? = null
     /** true = bilah bawah tanpa tombol kanan sama sekali (sheet yang hanya pintu ke sheet anak) */
     var bare = false
 }
@@ -229,6 +235,12 @@ class EditorState(val app: AppState, first: Project) {
     val multiActive: Boolean get() = multiMode && sel is MultiSel
     var pps by mutableFloatStateOf(80f)
     var sy by mutableFloatStateOf(0f)
+    /** gulir vertikal sedang berlangsung: menampilkan indikator posisi di tepi kanan timeline */
+    var yScrolling by mutableStateOf(false)
+    private var yJob: Job? = null; private var yVel = 0f; private var yCarry = 0f
+    /** klip yang baru disorot lewat sentuhan di preview (timeline bergulir ke sana, klipnya berdenyut) */
+    var revealId by mutableStateOf<String?>(null)
+    var revealTick by mutableIntStateOf(0)
     var menu by mutableStateOf(false)
     /** perekam suara aktif (null = tidak merekam). recAt = waktu container saat rekaman mulai; recExtent = ujung rekaman (waktu GLOBAL) agar timeline ikut memanjang. */
     var rec by mutableStateOf<VoiceRec?>(null); private set
@@ -476,8 +488,77 @@ class EditorState(val app: AppState, first: Project) {
     /* ---------- time / playback ---------- */
     fun seekTo(v: Double) { t = v.coerceIn(0.0, dur()) }
     fun seekFrame(v: Double) { val f = project.fps.coerceAtLeast(1); t = (Math.round(v.coerceIn(0.0, dur()) * f) / f.toDouble()).coerceIn(0.0, dur()) }
-    fun touchStart() { animJob?.cancel(); flingJob?.cancel(); revealJob?.cancel(); if (playing) pause() }
-    fun isFlinging() = flingJob?.isActive == true
+    fun touchStart() {
+        yCarry = if (yJob?.isActive == true) yVel else 0f
+        animJob?.cancel(); flingJob?.cancel(); revealJob?.cancel(); yJob?.cancel(); yVel = 0f; yScrolling = false
+        if (playing) pause()
+    }
+    fun isFlinging() = flingJob?.isActive == true || (yJob?.isActive == true && abs(yVel) > 60f * dens)
+
+    /* ---------- gulir vertikal: karet di ujung, luncuran berinersia, jentikan beruntun menumpuk ---------- */
+    private fun rubberDim(d: Float) = max(120f * d, tlHpx * .45f)
+    private fun rubber(over: Float, dim: Float) = (1f - 1f / (over * .55f / dim + 1f)) * dim
+    private fun unrubber(v: Float, dim: Float) = (1f / (1f - (v / dim).coerceIn(0f, .9f)) - 1f) * dim / .55f
+    /** posisi "jari" untuk posisi tampil sekarang (kebalikan karet): menangkap timeline yang sedang memantul tidak meloncat */
+    fun panYBegin(d: Float): Float {
+        yScrolling = true
+        val mx = maxSyPx(d); val dim = rubberDim(d)
+        return if (sy < 0f) -unrubber(-sy, dim) else if (sy > mx) mx + unrubber(sy - mx, dim) else sy
+    }
+    fun panY(raw: Float, d: Float) {
+        val mx = maxSyPx(d); val dim = rubberDim(d)
+        sy = if (raw < 0f) -rubber(-raw, dim) else if (raw > mx) mx + rubber(raw - mx, dim) else raw
+    }
+    /** lepas jari: meluncur (px/detik, positif = ke baris bawah) lalu memantul halus di ujung. v0 = 0 hanya merapikan posisi. */
+    fun flingY(v0: Float, d: Float) {
+        yJob?.cancel()
+        var v = v0
+        if (abs(v) > 200f * d && v * yCarry > 0f) v += yCarry * .8f          // jentikan beruntun: momentum menumpuk
+        v *= 1f + .7f * ((abs(v) / d - 1400f) / 2600f).coerceIn(0f, 1f)      // jentikan keras: jangkauan lebih jauh
+        yCarry = 0f
+        val mx0 = maxSyPx(d)
+        if (abs(v) <= 60f * d && sy >= 0f && sy <= mx0) { yScrolling = false; return }
+        yScrolling = true; yVel = v
+        yJob = cscope.launch {
+            if (sy >= 0f && sy <= maxSyPx(d)) {
+                var last = androidx.compose.runtime.withFrameNanos { it }
+                while (abs(v) > 24f * d) {
+                    val now = androidx.compose.runtime.withFrameNanos { it }; val dt = min(.05f, (now - last) / 1e9f); last = now
+                    val decay = exp(-dt * 3f)
+                    sy += v * (1f - decay) / 3f; v *= decay; yVel = v
+                    if (sy < 0f || sy > maxSyPx(d)) break
+                }
+            }
+            val bound = sy.coerceIn(0f, maxSyPx(d))
+            if (abs(bound - sy) > .5f) Animatable(sy).animateTo(bound, spring(1f, 260f), v.coerceIn(-1600f * d, 1600f * d)) { sy = value }
+            yVel = 0f; yScrolling = false
+        }
+    }
+
+    fun settleY(d: Float) { if (yJob?.isActive != true) { if (sy < 0f || sy > maxSyPx(d)) flingY(0f, d) else yScrolling = false } }
+
+    /**
+     * Objek disentuh di preview: timeline meluncur ke baris klipnya (hanya bila belum terlihat utuh, lalu ditaruh di tengah),
+     * playhead ditarik bila berada di luar klip, dan klipnya berdenyut sebentar supaya langsung ketemu.
+     */
+    fun revealClip(id: String) {
+        revealJob?.cancel(); yJob?.cancel(); yScrolling = false
+        revealId = id; revealTick++
+        revealJob = cscope.launch {
+            repeat(2) { androidx.compose.runtime.withFrameNanos { it } }   // tunggu dock / tinggi timeline menyesuaikan seleksi baru
+            val f = project.find(id) ?: return@launch
+            if (f.path != scope) return@launch
+            val x = tc
+            if (x < f.c.start - .001 || x > f.c.start + f.c.dur + .001) animC(if (x < f.c.start) f.c.start else f.c.start + f.c.dur)
+            val d = dens; val hPx = tlHpx
+            if (hPx <= 0 || d <= 0f) return@launch
+            val top = (RT.value + f.ti * RH.value) * d - sy
+            val viewTop = 30f * d; val viewBot = hPx - 8f * d
+            if (top >= viewTop && top + CH.value * d <= viewBot) return@launch
+            val target = ((RT.value + f.ti * RH.value + CH.value / 2f) * d - (viewTop + hPx) / 2f).coerceIn(0f, maxSyPx(d))
+            if (abs(target - sy) > 1f) Animatable(sy).animateTo(target, spring(.9f, 170f)) { sy = value }
+        }
+    }
     fun animT(target: Double) {
         animJob?.cancel(); if (playing) pause()
         val to = target.coerceIn(0.0, dur()).toFloat()
@@ -1210,13 +1291,17 @@ class EditorState(val app: AppState, first: Project) {
     private var mgRaw = 0.0; private var mgOff = 0.0; private var mgLock: Double? = null; private var mgIgnore: Double? = null
     /** magnet penanda aktif untuk geseran ini? Timeline: hanya saat geser di penggaris. Strip inspektur: mati. */
     private var mgOn = true
+    /** penanda ikut menarik? (hanya geseran dari penggaris); keyframe selalu menarik */
+    private var mgMarkers = true
+    private var mgKeys: List<Double> = emptyList()
     private var mgSpeed = 0f; private var mgEvt = 0L; private var mgPps = 80f; private var mgNs = 0L
     private fun ss(a: Double, b: Double, x: Double): Double { val q = ((x - a) / (b - a)).coerceIn(0.0, 1.0); return q * q * (3 - 2 * q) }
 
     /** ppsPx = piksel per detik pada permukaan scrub (timeline utama: pps*density; strip inspektur: lebar/span) */
-    fun magnetBegin(ppsPx: Float, on: Boolean = true) {
-        mgOn = on; mgJob?.cancel(); mgPps = ppsPx; mgRaw = t; mgOff = 0.0; mgLock = null; mgSpeed = 0f; mgEvt = SystemClock.uptimeMillis(); mgNs = 0L; snapMark = null
-        val rel = 26.0 * dens / ppsPx.coerceAtLeast(1f)
+    fun magnetBegin(ppsPx: Float, on: Boolean = true, markers: Boolean = true) {
+        mgOn = on; mgMarkers = markers; mgKeys = keyPts(); mgJob?.cancel(); mgPps = ppsPx; mgRaw = t; mgOff = 0.0; mgLock = null; mgSpeed = 0f; mgEvt = SystemClock.uptimeMillis(); mgNs = 0L; snapMark = null
+        // hanya titik yang benar-benar sedang DIDUDUKI playhead yang diabaikan: koreksi kecil ke key di dekatnya tetap menempel
+        val rel = 3.0 * dens / ppsPx.coerceAtLeast(1f)
         mgIgnore = magnetPts().minByOrNull { abs(it - t) }?.takeIf { abs(it - t) <= rel }
         mgJob = cscope.launch {
             while (true) {
@@ -1231,13 +1316,13 @@ class EditorState(val app: AppState, first: Project) {
         mgRaw = raw; mgPps = ppsPx; mgSpeed = abs(speedPxS); mgEvt = SystemClock.uptimeMillis(); magnetStep(0.0)
     }
     /** titik tarik magnet (waktu GLOBAL): penanda + semua keyframe klip terpilih, supaya playhead bisa menempel tepat di key pada zoom apa pun */
-    private fun magnetPts(): List<Double> {
-        val mk = project.markers
-        val id = (sel as? ClipSel)?.id ?: return mk
-        val c = clipOf(id) ?: return mk
-        val ks = if (c.isGroup) allKfObj(c.id) else allKf(c)
-        return if (ks.isEmpty()) mk else mk + ks.map { toGlobal(it) }
+    private fun keyPts(): List<Double> {
+        val c = (sel as? ClipSel)?.id?.let { clipOf(it) }
+        // tanpa klip terpilih: semua key yang terlihat di timeline
+        val ks = if (c != null) (if (c.isGroup) allKfObj(c.id) else allKf(c)) else rows.flatMap { r -> r.clips.flatMap { allKf(it) } }
+        return ks.map { toGlobal(it) }
     }
+    private fun magnetPts(): List<Double> = if (mgMarkers) project.markers + mgKeys else mgKeys
     private fun magnetStep(dt: Double) {
         val pps = mgPps.toDouble().coerceAtLeast(1.0); val d = dens.toDouble().coerceAtLeast(.5)
         val vDp = if (SystemClock.uptimeMillis() - mgEvt > 90L) 0.0 else mgSpeed / d     // dp/dtk; jari diam = 0
@@ -1247,7 +1332,9 @@ class EditorState(val app: AppState, first: Project) {
         var lock = mgLock
         if (!st.snap || !mgOn || mk.isEmpty()) lock = null
         else if (lock != null) {
-            if (abs(lock - mgRaw) > relR || vDp > 900.0 || lock !in mk) { mgIgnore = lock; lock = null }
+            val other = mk.minByOrNull { abs(it - mgRaw) }
+            if (other != null && other != lock && vDp < 500.0 && abs(other - mgRaw) <= capR * .6 && abs(other - mgRaw) < abs(lock - mgRaw)) { lock = other; hap.snap() }   // key berikutnya yang rapat tetap bisa dipilih
+            else if (abs(lock - mgRaw) > relR || vDp > 900.0 || lock !in mk) { mgIgnore = lock; lock = null }
         } else {
             val aim = 1.0 - ss(180.0, 620.0, vDp)
             val near = mk.minByOrNull { abs(it - mgRaw) }
@@ -1260,14 +1347,32 @@ class EditorState(val app: AppState, first: Project) {
             dt <= 0.0 -> mgOff
             else -> mgOff + (target - mgOff) * (1 - exp(-dt / (if (lock != null) .045 else .08)))
         }
-        seekFrame(mgRaw + mgOff)
+        // tertahan di key: duduk PERSIS di waktunya (grid key lebih halus dari fps proyek, pembulatan frame bisa meleset)
+        if (lock != null && abs(mgRaw + mgOff - lock) <= max(.5 / project.fps.coerceAtLeast(1), 1.5 / pps)) seekTo(lock) else seekFrame(mgRaw + mgOff)
     }
     /** jari diangkat: tertahan di penanda -> mendarat tepat di sana; selain itu fling biasa (yang juga bisa dibelokkan ke penanda) */
     fun magnetEnd(flingV: Double) {
         mgJob?.cancel(); mgJob = null
         val lock = mgLock; mgLock = null; snapMark = null
-        if (lock != null) { if (abs(t - lock) > 1e-4) animT(lock); return }
-        fling(flingV, mgOn)
+        if (lock != null) { if (abs(t - lock) > 1e-6) animT(lock); return }
+        if (!mgOn) { fling(flingV, false); return }
+        val p = mgPps.toDouble().coerceAtLeast(1.0); val d = dens.toDouble().coerceAtLeast(.5)
+        // lepas pelan = sedang membidik: tidak meluncur (jari sering tergelincir saat diangkat), mendarat di titik terdekat
+        val slow = abs(flingV) * p < 120.0 * d
+        if (st.snap) {
+            val land = if (slow) t else t + flingV / 4.2
+            val reach = (if (slow) 14.0 else 22.0) * d / p
+            val hit = magnetPts().filter { it != mgIgnore && it >= 0.0 && it <= dur() && (slow || (it - t) * flingV > 0) }
+                .minByOrNull { abs(it - land) }?.takeIf { abs(it - land) <= reach }
+            if (hit != null) {
+                if (slow) animT(hit) else {
+                    flingJob?.cancel()
+                    flingJob = cscope.launch { Animatable(t.toFloat()).animateTo(hit.toFloat(), spring(1f, 150f), flingV.toFloat()) { seekTo(value.toDouble()) }; seekTo(hit); hap.click() }
+                }
+                return
+            }
+        }
+        if (!slow) fling(flingV, mgMarkers)
     }
     fun magnetCancel() { mgJob?.cancel(); mgJob = null; mgLock = null; if (snapMark != null) snapMark = null }
 
@@ -1363,7 +1468,7 @@ class EditorState(val app: AppState, first: Project) {
             HitKind.Ruler -> {
                 // ketuk dekat sebuah penanda = playhead meluncur tepat ke penanda itu
                 val tx = t + (x - w / 2) / (pps * d)
-                val mk = project.markers.minByOrNull { abs(it - tx) }?.takeIf { abs(it - tx) * pps <= 22.0 }
+                val mk = (project.markers.filter { abs(it - tx) * pps <= 22.0 } + keyPts().filter { abs(it - tx) * pps <= 14.0 }).minByOrNull { abs(it - tx) }
                 if (mk != null) hap.click()
                 animT(mk ?: tx)
             }
@@ -1389,6 +1494,8 @@ class EditorState(val app: AppState, first: Project) {
     /* ---------- clip drag (long press) ---------- */
     private var dClip: Clip? = null; private var dTi0 = 0; private var dStart0 = 0.0; private var dGrab = 0.0; private var dPy0 = 0f; private var dSy0 = 0f
     private var dPx0 = 0f; private var dArmed = false; private var dLastX = 0f; private var dDrop: Drop? = null; private var dZone: DZone? = null; private var curX = 0f; private var curY = 0f; private var curW = 1f; private var curD = 1f
+    private var dFx = 0f; private var dHome = true; private var dHold: Pair<Double, Double?>? = null
+    private var dSlip = 0f; private var dTarget = 0f; private var dEdgeT = 0f
     fun dragStart(id: String, px: Float, py: Float, w: Float, d: Float) {
         if (lockId != null && lockId != id) return
         if (multiActive) return
@@ -1396,13 +1503,27 @@ class EditorState(val app: AppState, first: Project) {
         val f = project.find(id) ?: return; sel = ClipSel(id); hap.heavy()
         dClip = f.c; dTi0 = f.ti; dStart0 = f.c.start; dGrab = tc + (px - w / 2) / (pps * d) - f.c.start; dPy0 = py; dSy0 = sy; dDrop = null; dZone = null
         dLastX = px; dPx0 = px; dArmed = false; dragVel = 0f; settle = null
+        dFx = px; dHome = true; dHold = null; dSlip = 0f; dTarget = 0f; dEdgeT = 0f
         dragMove(px, py, w, d)
     }
     fun dragMove(px: Float, py: Float, w: Float, d: Float) {
         val c = dClip ?: return; curX = px; curY = py; curW = w; curD = d
         if (hypot(px - dPx0, py - dPy0) > 12f * d) dArmed = true
         dragVel = .6f * dragVel + .4f * (px - dLastX); dLastX = px
-        val ts = max(0.0, tc + (px - w / 2) / (pps * d) - dGrab); val sn = snapTime(ts, c); val tsn = max(0.0, sn.first); showSnap(sn.second)
+        // peredam getar: geseran < 2dp (jari diam / sedang diangkat) tidak menggeser klip
+        dFx = dFx.coerceIn(px - 2f * d, px + 2f * d)
+        val ts = max(0.0, tc + (dFx - w / 2) / (pps * d) - dGrab)
+        // lekuk di posisi asal: pindah baris naik / turun tidak ikut menggeser waktu
+        val away = abs(ts - dStart0) * pps
+        val wasHome = dHome
+        dHome = if (dHome) away <= 16.0 else away <= 7.0
+        if (dHome && !wasHome) hap.tick()
+        // magnet tepi dengan histeresis: gampang menempel, tidak bergetar lepas-pasang di ambang
+        val held = dHold
+        val sn: Pair<Double, Double?> = if (dHome) dStart0 to null else if (held != null && abs(ts - held.first) <= 15.0 / pps) held else snapTime(ts, c)
+        val jumped = dHome != wasHome || sn.second != held?.second
+        dHold = if (sn.second != null) sn else null
+        val tsn = max(0.0, sn.first); showSnap(sn.second)
         // jari (dp, 0 = tepi atas baris pertama) -> zona (dengan histeresis) -> keputusan. Keputusan yang SAMA dipakai pratinjau dan dragEnd.
         val ry = py / d - RT.value + sy / d
         val zone = dropZone(ry, rows.size, RH.value, dZone)
@@ -1410,27 +1531,39 @@ class EditorState(val app: AppState, first: Project) {
         val prev = dDrop
         if (prev != null && prev.slotKey() != dec.slotKey()) hap.tick()
         dZone = zone; dDrop = dec
-        drag = DragUi(c.id, (((if (sn.second != null) tsn else ts) - dStart0) * pps * d).toFloat(), py - dPy0 + (sy - dSy0), dec)
+        val target = (((if (dHome || sn.second != null) tsn else ts) - dStart0) * pps * d).toFloat()
+        if (jumped) dSlip += dTarget - target   // loncatan magnet diluncurkan halus (diredam tiap frame di dragAuto)
+        dTarget = target
+        drag = DragUi(c.id, target + dSlip, py - dPy0 + (sy - dSy0), dec)
     }
     /** dipanggil tiap frame selama drag: auto-scroll horizontal (waktu) di tepi kiri/kanan, vertikal (baris) di tepi atas/bawah, kecepatan proporsional */
-    fun dragAuto() {
+    fun dragAuto(dt: Float) {
         if (dClip == null) return
-        dragVel *= .86f
+        dragVel *= exp(-dt * 9f)
+        if (dSlip != 0f) {
+            dSlip *= exp(-dt * 24f); if (abs(dSlip) < .5f) dSlip = 0f
+            drag?.let { drag = DragUi(it.id, dTarget + dSlip, it.oy, it.slot) }
+        }
         if (!dArmed) return
         var changed = false
-        val edge = 72f * curD; var dir = 0f
-        if (curX < edge) dir = -(edge - curX) / edge else if (curX > curW - edge) dir = (curX - (curW - edge)) / edge
-        val sp = edgeSpeed(dir); if (dir != 0f) { seekTo(t + sp / pps / 60); changed = true }
+        // zona tepi sempit, hanya aktif bila jari memang digerakkan MENUJU tepi itu
+        val edge = 44f * curD; var dir = 0f
+        if (curX < edge && dPx0 - curX >= min(16f * curD, dPx0 * .5f)) dir = -((edge - curX) / edge).coerceAtMost(1f)
+        else if (curX > curW - edge && curX - dPx0 >= min(16f * curD, (curW - dPx0) * .5f)) dir = ((curX - (curW - edge)) / edge).coerceAtMost(1f)
+        // pelan di awal tepi, makin dalam / makin lama makin cepat; berbasis waktu (sama di layar 60 dan 120 Hz)
+        dEdgeT = if (dir == 0f) 0f else dEdgeT + dt
+        if (dEdgeT > .16f) {
+            val dpPerSec = dir * abs(dir) * 420f * (1f + ((dEdgeT - .8f) * .8f).coerceIn(0f, 1.2f))
+            seekTo(t + dpPerSec * dt / pps); changed = true
+        }
         val maxS = maxSyPx(curD)
         if (maxS > 0f && tlHpx > 0) {
             val top = (RT.value + 20f) * curD; val bot = 56f * curD; var dy = 0f
-            if (curY < top) dy = -(top - curY) / top else if (curY > tlHpx - bot) dy = (curY - (tlHpx - bot)) / bot
-            if (dy != 0f) { val ns = (sy + dy.coerceIn(-1.5f, 1.5f) * 10f * curD).coerceIn(0f, maxS); if (ns != sy) { sy = ns; changed = true } }
+            if (curY < top) dy = -((top - curY) / top).coerceAtMost(1.3f) else if (curY > tlHpx - bot) dy = ((curY - (tlHpx - bot)) / bot).coerceAtMost(1.3f)
+            if (dy != 0f) { val ns = (sy + dy * abs(dy) * 420f * curD * dt).coerceIn(0f, maxS); if (ns != sy) { sy = ns; changed = true } }
         }
         if (changed) dragMove(curX, curY, curW, curD)
     }
-    private var edgeBoost = 1f
-    private fun edgeSpeed(dir: Float): Double { edgeBoost = if (dir == 0f) 1f else min(3.5f, edgeBoost + .03f); return dir.coerceIn(-1.5f, 1.5f) * 900.0 * edgeBoost }
     fun dragAbort() { dClip = null; drag = null; snapLine = null; dDrop = null; dZone = null; easeScroll() }
     fun dragEnd() {
         val c = dClip ?: return; val dec = dDrop ?: Free(dTi0, dStart0); val dg = drag
@@ -2033,6 +2166,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 if (cl != null) {
                     cid = cl; tgt = listOf(cl); val sel0 = ed.sel; if (sel0 !is ClipSel || sel0.id != cl) ed.sel = ClipSel(cl)
                     mode = "mv"; capture()
+                    ed.revealClip(cl)
                 }
             } else if (curSel.isNotEmpty()) {
                 // ada seleksi: geser/cubit di mana pun HANYA memengaruhi seleksi itu (berapa pun urutan z di bawah jari).
@@ -2046,6 +2180,7 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 // tanpa seleksi: sentuh-lalu-geser memilih objek teratas (aturan sentuh bertingkat group) dan menggesernya
                 val rs = ed.resolveTap(cl); ed.sel = rs; fresh = true
                 cid = rs.id; tgt = listOf(rs.id); mode = "mv"; capture()
+                ed.revealClip(rs.id)
             }
         }
         ed.stageDown = true
@@ -2094,15 +2229,16 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 if (gestOn) ed.hap.confirm()
                 when (mode) {
                     "mv" -> if (moved) ed.commit()
-                            else if (ed.multiActive) { if (toggleId != null) ed.toggleSel(toggleId!!) else { ed.exitMulti(); ed.hap.click() } }   // ketuk area kosong = batal multiselect
+                            else if (ed.multiActive) { if (toggleId != null) { ed.toggleSel(toggleId!!); ed.revealClip(toggleId!!) } else { ed.exitMulti(); ed.hap.click() } }   // ketuk area kosong = batal multiselect
                             else if (lock != null && ed.clipOf(cid ?: "")?.type == "text") ed.textEditId = cid
                             else if (lock == null) {
                                 val tc = tapId
-                                if (fresh || keepSel) { val id = ed.sel?.id; if (id != null) tapped(id) }
+                                if (fresh || keepSel) { val id = ed.sel?.id; if (id != null) { if (!fresh) ed.revealClip(id); tapped(id) } }
                                 else if (tc == null) ed.sel = null                                   // ketuk area kosong = batal pilih
                                 else {
                                     val rs = ed.resolveTap(tc)
                                     if (rs != ed.sel) { ed.sel = rs; ed.hap.click() }
+                                    ed.revealClip(rs.id)
                                     tapped(rs.id)
                                 }
                             }
@@ -2349,11 +2485,25 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
     // mode multiselect: klip terpilih = cincin tebal + tint + badge centang; yang belum = diredupkan + lingkaran kosong (jelas bahwa ketukan memilih / membatalkan)
     val multiOn = ed.multiActive
     val multiPicked = multiOn && (selected || member)
-    val ring by animateDpAsState(if (multiPicked) 4.dp else if (selected) 3.dp else if (member) 2.dp else 0.dp, m.bounce(1), label = "ring")
+    // Outline: tebalnya TIDAK pernah di bawah tebal aslinya (dulu pegas tebal mantul lewat 0 -> muncul garis rambut di sisi atas / bawah).
+    // Kenyalnya pindah ke: tebal yang hanya "menggemuk" saat memantul + badan klip yang membal (jelly).
+    val ringOn = selected || multiPicked || member
+    val ringLook = remember { arrayOfNulls<Pair<Dp, Color>>(1) }   // tebal & warna terakhir, dipakai selama memudar
+    if (ringOn) ringLook[0] = (if (multiPicked) 4.dp else if (selected) 3.dp else 2.dp) to (if (selected) cs.primary else cs.tertiary)
+    val ringT = remember { Animatable(if (ringOn) 1f else 0f) }
+    val jelly = remember { Animatable(0f) }
+    var ringWas by remember { mutableStateOf(ringOn) }
+    LaunchedEffect(ringOn) {
+        if (ringOn != ringWas) { ringWas = ringOn; launch { jelly.snapTo(if (ringOn) -.08f else .07f); jelly.animateTo(0f, spring(.34f, 460f)) } }
+        if (ringOn) ringT.animateTo(1f, spring(.42f, 520f)) else ringT.animateTo(0f, tween(200))
+    }
+    // disorot dari preview: satu denyut kenyal
+    val myReveal by remember(c.id) { derivedStateOf { if (ed.revealId == c.id) ed.revealTick else 0 } }
+    LaunchedEffect(myReveal) { if (myReveal > 0) { jelly.animateTo(.14f, tween(150)); jelly.animateTo(0f, spring(.34f, 380f)) } }
     val dimA by animateFloatAsState(if (multiOn && !multiPicked) .55f else 1f, m.bounce(2), label = "mdim")
     val tintA by animateFloatAsState(if (multiPicked) .22f else 0f, m.bounce(2), label = "mtint")
     val badgeA by animateFloatAsState(if (multiOn) 1f else 0f, m.bounce(2), label = "mbadge")
-    val hw by animateDpAsState(if (trimmingMe) 30.dp else if (selected) 22.dp else 0.dp, m.bounce(1), label = "hw")
+    val hw by animateDpAsState(if (trimmingMe) 30.dp else if (selected) 22.dp else 0.dp, if (trimmingMe || selected) m.bounce<Dp>(1) else spring<Dp>(1f, 700f), label = "hw")
     val gripH by animateDpAsState(if (trimmingMe) 26.dp else 16.dp, m.bounce(1), label = "gh")
     val gripW by animateDpAsState(if (trimmingMe) 5.dp else 3.dp, m.bounce(1), label = "gw")
     val kdS by animateDpAsState(if (selected) 7.5.dp else 5.5.dp, m.bounce(1), label = "kd")
@@ -2395,7 +2545,7 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
     val tilt = remember { Animatable(0f) }; var wasDragging by remember { mutableStateOf(false) }
     LaunchedEffect(dragging) {
         if (dragging) wasDragging = true
-        else if (wasDragging) { wasDragging = false; tilt.snapTo((ed.dragVel * .22f).coerceIn(-5f, 5f)); ed.dragVel = 0f; tilt.animateTo(0f, spring<Float>(.7f, 320f)) }
+        else if (wasDragging) { wasDragging = false; tilt.snapTo((ed.dragVel * .13f).coerceIn(-3f, 3f)); ed.dragVel = 0f; tilt.animateTo(0f, spring<Float>(.7f, 320f)) }
     }
     val kfs = remember(c.kf, c.dur) { kfTimesVisible(c).toDoubleArray().also { it.sort() } }
     // ---- hemat gambar saat play / scrub: isi klip digeser oleh wadahnya, jadi TIDAK perlu digambar ulang tiap frame ----
@@ -2422,9 +2572,9 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
         translationX = tx; translationY = ty
         // Pembesaran & miring dibatasi dalam dp, bukan persen: klip panjang tidak ikut "memanjang" atau mengayun jauh.
         scaleX = (1f + min(.06f, 8.dp.toPx() / max(1f, size.width)) * lift) * pop.value * multiPop.value
-        scaleY = (1f + .06f * lift) * pop.value * multiPop.value
+        scaleY = (1f + .06f * lift) * pop.value * multiPop.value * (1f + jelly.value)
         val damp = min(1f, 120.dp.toPx() / max(1f, size.width))
-        rotationZ = (if (mine) (ed.dragVel * .22f).coerceIn(-5f, 5f) else tilt.value) * damp
+        rotationZ = (if (mine) (ed.dragVel * .13f).coerceIn(-3f, 3f) else tilt.value) * damp
         // tanpa bayangan saat diangkat (cukup membesar sedikit + miring)
         shadowElevation = 0f
         this.shape = clipShape; clip = false
@@ -2562,7 +2712,13 @@ fun ClipView(ed: EditorState, c: Clip, selected: Boolean, bad: Boolean, inD: Dou
             .then(if (multiPicked) Modifier.background(cs.tertiary) else Modifier.background(cs.surface.copy(alpha = .6f)).border(2.dp, cs.onSurface.copy(alpha = .75f), CircleShape)), Alignment.Center) {
             if (multiPicked) Ic(Sym.Check, tint = cs.onTertiary, size = 16.dp)
         }
-        if (ring > 0.dp) Box(Modifier.fillMaxSize().border(ring, if (selected) cs.primary else cs.tertiary, clipShape))
+        val look = ringLook[0]
+        if (look != null) Box(Modifier.fillMaxSize().drawBehind {
+            val q = ringT.value; if (q <= .01f) return@drawBehind
+            val swell = if (ringOn) .5f * abs(q - 1f) else .45f * sin(PI.toFloat() * (1f - q.coerceIn(0f, 1f)))
+            // garis digambar dua kali tebal tepat di tepi; separuh luarnya terpotong clip klip, jadi yang terlihat = w
+            drawOutline(clipShape.createOutline(size, layoutDirection, this), look.second.copy(alpha = (q * 1.5f).coerceIn(0f, 1f)), style = Stroke(look.first.toPx() * (1f + swell) * 2f))
+        })
     }
 }
 
@@ -2761,8 +2917,9 @@ private fun DropPreview(ed: EditorState, dg: DragUi, slot: Drop, c: Clip, tertia
 private val RULER_H = 30.dp
 /** lebar kepala baris (hamburger + mata) di ujung kiri timeline */
 internal val GUT_W = 104.dp
-/** warna wilayah klip: latar halaman digeser sedikit ke permukaan yang lebih terang / gelap */
-private fun clipAreaBg(cs: androidx.compose.material3.ColorScheme): Color = cs.surfaceContainer
+/** warna wilayah klip: abu yang jelas terpisah dari latar halaman (mode gelap diangkat lebih terang, mode terang sedikit lebih abu), tanpa outline */
+private fun clipAreaBg(cs: androidx.compose.material3.ColorScheme): Color =
+    androidx.compose.ui.graphics.lerp(cs.surfaceContainerHighest, cs.onSurface, if (cs.surface.luminance() < .5f) .07f else .035f)
 
 /**
  * Kepala baris di ujung kiri wilayah klip: gagang hamburger (dua garis; geser naik / turun = pindahkan baris) dan mata (sembunyikan / tampilkan baris).
@@ -2842,7 +2999,7 @@ private fun RowLift(ed: EditorState, wDp: Dp) {
     LaunchedEffect(rd?.from, rd?.dy) { if (rd != null) pos.snapTo(rd.from + rd.dy / rhPx) else pos.animateTo(lastTo[0].toFloat(), spring(.82f, 420f)) }
     val lv = lift.value
     if (lv > .005f || rd != null) {
-        val plate = androidx.compose.ui.graphics.lerp(clipAreaBg(cs), cs.surfaceContainerHighest, lv.coerceIn(0f, 1f))
+        val plate = androidx.compose.ui.graphics.lerp(clipAreaBg(cs), cs.onSurface, .09f * lv.coerceIn(0f, 1f))
         Box(Modifier.offset { IntOffset(0, ((RT.value + pos.value * RH.value) * density - ed.sy).roundToInt()) }
             .size(wDp, CH)
             .graphicsLayer { val k = lv.coerceIn(0f, 1.25f); scaleY = 1f + .12f * k; shadowElevation = 10.dp.toPx() * k; shape = RoundedCornerShape(14.dp); clip = false }
@@ -2857,7 +3014,12 @@ private class TipHold { var text = ""; var abs = 0.0; var row = 0 }
 fun Timeline(ed: EditorState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val d = LocalDensity.current.density
     val dragId by remember { derivedStateOf { ed.drag?.id } }
-    LaunchedEffect(dragId) { if (dragId != null) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.dragAuto() } }
+    LaunchedEffect(dragId) {
+        if (dragId != null) {
+            var last = androidx.compose.runtime.withFrameNanos { it }
+            while (true) { val now = androidx.compose.runtime.withFrameNanos { it }; ed.dragAuto(min(.05f, (now - last) / 1e9f)); last = now }
+        }
+    }
     val trimOn by remember { derivedStateOf { ed.trimming != null } }
     LaunchedEffect(trimOn) { if (trimOn) while (true) { androidx.compose.runtime.withFrameNanos { it }; ed.trimAuto() } }
     val kdOn by remember { derivedStateOf { ed.kd != null } }
@@ -2970,6 +3132,15 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
         // keluar group: isi group menyusut ke dalam kapsulnya (kapsul = wadah yang sama, mengecil), level induk kembali di bawahnya
         if (sa != null && !sa.enter) ScopeGhost(ed, sa, prog, above = true)
         RowGutter(ed)
+        val barA by animateFloatAsState(if (ed.yScrolling) 1f else 0f, if (ed.yScrolling) tween(100) else tween(420, 300), label = "ybar")
+        Canvas(Modifier.fillMaxSize()) {
+            if (barA <= .01f) return@Canvas
+            val mx = ed.maxSyPx(density); if (mx <= 1f) return@Canvas
+            val top = RULER_H.toPx() + 6.dp.toPx(); val track = size.height - top - 6.dp.toPx(); if (track <= 40.dp.toPx()) return@Canvas
+            val th = (track * track / (track + mx)).coerceAtLeast(32.dp.toPx()).coerceAtMost(track)
+            val y = top + (track - th) * (ed.sy / mx).coerceIn(0f, 1f)
+            drawRoundRect(cs.onSurface.copy(alpha = .45f * barA), Offset(size.width - 7.dp.toPx(), y), Size(4.dp.toPx(), th), CornerRadius(2.dp.toPx()))
+        }
         Ruler(ed, Modifier.fillMaxWidth().height(RULER_H).background(tlBg))
         val navData = remember(ed.project, ed.scope) { ed.navData() }
         NavPad(ed, navData, tlBg)
@@ -3018,7 +3189,7 @@ fun Timeline(ed: EditorState, modifier: Modifier) {
 @Composable
 private fun ScopeGhost(ed: EditorState, sa: ScopeAnim, prog: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, above: Boolean) {
     val cs = MaterialTheme.colorScheme
-    val capC = cs.outlineVariant; val innerC = cs.timelinePanel(true)
+    val capC = cs.outlineVariant; val innerC = clipAreaBg(cs)
     val cPrim = cs.primaryContainer; val cText = cs.tertiaryContainer; val cShape = cs.secondaryContainer
     val chipBg = cs.inverseSurface; val chipFg = cs.inverseOnSurface
     val outRows = remember(sa) { ed.project.rowsAt(sa.oldScope) }
@@ -3110,7 +3281,7 @@ private fun JoinChip(ed: EditorState, c: Clip, selected: Boolean, x: () -> Float
     val wdt by animateDpAsState(if (selected && has) 104.dp else 26.dp, m.bounce(2), label = "jw")
     val r by animateDpAsState(if (selected) 13.dp else if (has) 13.dp else 9.dp, m.bounce(1), label = "r")
     val sc by animateFloatAsState(if (selected) 1.12f else 1f, m.bounce(1), label = "s")
-    val bg by animateColorAsState(if (selected) cs.tertiary else if (has) cs.primary else cs.surfaceContainerHighest, tween(220), label = "jbg")
+    val bg by animateColorAsState(if (selected) cs.tertiary else if (has) cs.primary else cs.surface, tween(220), label = "jbg")
     val fg = if (selected) cs.onTertiary else if (has) cs.onPrimary else cs.onSurfaceVariant
     val name = TRANS.firstOrNull { it.first == tr?.type }?.second ?: ""
     Box(Modifier.zIndex(.5f).offset { IntOffset((x() * ed.pps * density).roundToInt() - (wdt.toPx() / 2f).roundToInt(), ((RT.value + row() * RH.value + (CH.value - 26f) / 2f) * density - ed.sy).roundToInt()) }
@@ -3153,7 +3324,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
         // "edge" = menyentuh gagang tapi belum diputuskan: geser datar = trim, tahan = angkat klip, lepas = ketuk biasa
         var mode = if (padMode) "pad" else if (navBtn >= 0) "nav" else if (hit.kind == HitKind.Handle) "edge" else "down"
         var trimX0 = 0f
-        var t0 = ed.t; val sy0 = ed.sy; val canLong = hit.kind == HitKind.Clip || hit.kind == HitKind.Kd || hit.kind == HitKind.Handle
+        var t0 = ed.t; var vy0 = y0; var vStart = 0f; val tracker = VelocityTracker().apply { addPointerInputChange(down) }; val canLong = hit.kind == HitKind.Clip || hit.kind == HitKind.Kd || hit.kind == HitKind.Handle
         val holdMs = if (hit.kind == HitKind.Kd) KF_HOLD_MS else LONG_PRESS_MS
         var lastX = x0; var lastMs = down.uptimeMillis; var vel = 0f; var pinchD0 = 1f; var pps0 = ed.pps
         var far = false
@@ -3180,17 +3351,18 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                     continue
                 }
                 val pressed = ev.changes.filter { it.pressed }
+                ev.changes.firstOrNull { it.id == down.id }?.let { tracker.addPointerInputChange(it) }
                 if (mode == "pad") {
                     val pc = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
                     if (!pc.pressed) { ed.markLiveCommit(); break }
                     if (pressed.size >= 2 || hypot(pc.position.x - x0, pc.position.y - y0) > slop * 1.5f) {
                         live?.let { ed.markLiveUndo(it) }; ed.touchStart(); t0 = ed.t
-                        if (pressed.size >= 2) { mode = "down" } else { mode = "scrub"; ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, magnetOk) }
+                        if (pressed.size >= 2) { mode = "down" } else { mode = "scrub"; ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, true, magnetOk) }
                     } else continue
                 }
                 if (pressed.size >= 2) {
                     val dd = hypot(pressed[0].position.x - pressed[1].position.x, pressed[0].position.y - pressed[1].position.y).coerceAtLeast(1f)
-                    if (mode != "pinch") { if (mode == "nav") ed.navPress = -1; if (mode == "scrub") ed.magnetCancel(); if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); if (mode == "kd") ed.kfEnd(); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
+                    if (mode != "pinch") { if (mode == "nav") ed.navPress = -1; if (mode == "scrub") ed.magnetCancel(); if (mode == "drag") ed.dragAbort(); if (mode == "trim") ed.trimEnd(); if (mode == "kd") ed.kfEnd(); if (mode == "vpan") ed.flingY(0f, dn); mode = "pinch"; pinchD0 = dd; pps0 = ed.pps }
                     ed.pps = (pps0 * dd / pinchD0).coerceIn(14f, 6000f); KfTol.forPps(ed.pps); ev.changes.forEach { it.consume() }; continue
                 }
                 if (mode == "pinch") { if (pressed.isEmpty()) break else continue }
@@ -3213,14 +3385,16 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                         } else ed.dragEnd()
                         "trim" -> ed.trimEnd()
                         "kd" -> ed.kfEnd()
+                        "vpan" -> ed.flingY(-tracker.calculateVelocity().y, dn)
                     }
                     break
                 }
                 if (mode == "nav" && !navLong && hypot(dx, dy) > slop) {
                     // ternyata mau menggeser: perlakukan seperti geseran di ruler (scrub / pan vertikal)
                     ed.navPress = -1; ed.touchStart(); t0 = ed.t
-                    mode = if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
-                    if (mode == "scrub") { ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, magnetOk) }
+                    mode = if (abs(dy) > abs(dx) * .9f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
+                    if (mode == "vpan") { vy0 = py; vStart = ed.panYBegin(dn) }
+                    if (mode == "scrub") { ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, true, magnetOk) }
                 }
                 if (mode == "edge" && hypot(dx, dy) > slop * .6f) {
                     if (abs(dx) >= abs(dy)) { ed.trimInit(hit.clip!!.id, hit.side); trimX0 = dx; mode = "trim" }
@@ -3231,13 +3405,14 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
                     if (mode == "down") {
                         // klip (terpilih atau tidak) TIDAK langsung ikut jari: geseran sebelum tahan-lama = scrub / pan timeline.
                         // Drag klip hanya lahir dari tahan-lama (timeout di atas) supaya klip terpilih tidak tergeser tanpa sengaja.
-                        mode = if (abs(dy) > abs(dx) * 1.3f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
+                        mode = if (abs(dy) > abs(dx) * .9f && ed.maxSyPx(dn) > 0f) "vpan" else "scrub"
+                        if (mode == "vpan") { vy0 = py; vStart = ed.panYBegin(dn) }
                     }
-                    if (mode == "scrub") { ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, magnetOk) }
+                    if (mode == "scrub") { ed.scrubbing = true; ed.magnetBegin(ed.pps * dn, true, magnetOk) }
                 }
                 when (mode) {
                     "scrub" -> { val now = ch.uptimeMillis; vel = .75f * vel + .25f * ((px - lastX) / max(1L, now - lastMs) * 1000f); lastX = px; lastMs = now; ed.magnetMove(t0 - dx / (ed.pps * dn), ed.pps * dn, vel) }
-                    "vpan" -> ed.sy = (sy0 - dy).coerceIn(0f, ed.maxSyPx(dn))
+                    "vpan" -> ed.panY(vStart + (vy0 - py), dn)
                     "drag" -> ed.dragMove(px, py, w, dn)
                     "trim" -> ed.trimMove(dx - trimX0, dn, px, w)
                     "kd" -> ed.kfMoveTo(px, w, dn)
@@ -3246,6 +3421,7 @@ fun Modifier.timelineInput(ed: EditorState): Modifier = pointerInput(ed) {
             }
         } finally {
             ed.scrubbing = false; ed.magnetCancel(); ed.navPress = -1
+            ed.settleY(dn)   // sentuhan putus / ketukan saat memantul: posisi dirapikan kembali ke dalam batas
             if (ed.kd != null) ed.kfEnd()
         }
     }
@@ -3901,7 +4077,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             // SATU bilah bawah untuk seluruh rantai sheet: Batal -> Back, Selesai menyusut, undo / redo tumbuh (tidak diganti, tidak diulang animasinya)
                             if (!spec.page) {
                                 val cur = shownSp
-                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways, cur.action, cur.bare)
+                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways, cur.action, cur.bare, cur.middle)
                             }
                         }
                     }
@@ -4027,8 +4203,11 @@ private fun MiniSeek(ed: EditorState, modifier: Modifier = Modifier) {
  * slot undo / redo tumbuh dari titik. Tombol yang sama tidak pernah dianimasikan ulang.
  * Pasangan morph \"dock\" (wadah kiri <-> kapsul dock) dan \"done\" (tombol kanan <-> tombol centang dock) tetap, jadi saat sheet menutup bilah ini mengecil kembali ke dock.
  */
+/** isi tengah terakhir bilah bawah, ditahan selama animasi keluar */
+private class MidHold { var f: (@Composable () -> Unit)? = null }
+
 @Composable
-private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false, action: SheetAction? = null, bare: Boolean = false) {
+private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false, action: SheetAction? = null, bare: Boolean = false, middle: (@Composable () -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val mo = LocalMotion.current
     // s: 0 = sheet induk, 1 = sheet anak (pegas cepat, hampir kritis: berbobot tapi tidak goyang)
     val s by animateFloatAsState(if (solo) 1f else 0f, if (mo.reduced) tween(120) else spring(.86f, 620f), label = "bar-solo")
@@ -4048,6 +4227,9 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
     val shownAct = if (action != null || actK > .02f) lastAct[0] else null
     val actOn = action?.enabled?.invoke() ?: true
     val actA by animateFloatAsState(if (actOn) 1f else .4f, tween(120), label = "bar-act-a")
+    val midK by animateFloatAsState(if (middle != null) 1f else 0f, if (mo.reduced) tween(120) else spring(.7f, 500f), label = "bar-mid")
+    val lastMid = remember { MidHold() }; if (middle != null) lastMid.f = middle
+    Box(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(start = (16f - 6f * sc).dp, end = (16f - 4f * sc).dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar(), bg = { cs.surfaceContainerHighest.copy(alpha = 1f - s.coerceIn(0f, 1f)) }, radius = 24.dp) {
@@ -4078,6 +4260,11 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
                 }
             }
         }
+    }
+    val mid = if (middle != null || midK > .02f) lastMid.f else null
+    if (mid != null) Box(Modifier.matchParentSize().padding(top = 12.dp, bottom = 12.dp + navBottom()), Alignment.Center) {
+        Box(Modifier.graphicsLayer { val k = .7f + .3f * midK; scaleX = k; scaleY = k; alpha = midK.coerceIn(0f, 1f) }) { mid() }
+    }
     }
 }
 
