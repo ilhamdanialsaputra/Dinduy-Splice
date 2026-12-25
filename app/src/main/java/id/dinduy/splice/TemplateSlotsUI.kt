@@ -119,7 +119,10 @@ fun SlotCards(p: Project, onFocus: (TemplateSlot) -> Unit, onReplace: (String, A
     val m = LocalMotion.current; val hap = LocalHaptics.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Media $n / ${slots.size}$hint", Modifier.padding(start = 4.dp), color = c.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(700))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val sc = rememberScrollState()
+        val stepPx = with(androidx.compose.ui.platform.LocalDensity.current) { (frame + 10.dp).toPx() }
+        LaunchedEffect(n) { sc.animateScrollTo((stepPx * (n - 2)).toInt().coerceAtLeast(0), m.spatial(2)) }
+        Row(Modifier.fillMaxWidth().horizontalScroll(sc), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             slots.forEachIndexed { i, sl -> key(sl.id) {
                 val on = sl.id == slot.id
                 val r by animateDpAsState(if (on) 36.dp else 18.dp, m.bounce(2), label = "r")
@@ -128,7 +131,7 @@ fun SlotCards(p: Project, onFocus: (TemplateSlot) -> Unit, onReplace: (String, A
                     hap.tick(); onFocus(sl)
                     if (!on) open = sl.id
                     else if (loading == null) { picking = sl.id; picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
-                }, Modifier.popIn(i).size(frame), rest = r, pressed = 28.dp, color = if (on) c.primary else c.surfaceContainerHighest) {
+                }, Modifier.popIn(i).size(frame).jelly(on), rest = r, pressed = 28.dp, color = if (on) c.primary else c.surfaceContainerHighest) {
                     Box(Modifier.fillMaxSize().padding(pad), Alignment.Center) {
                         val inner = (r - pad).coerceAtLeast(0.dp)
                         SlotImage(sl.clips.first(), p, frame - pad * 2, radius = inner)
@@ -258,10 +261,14 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
             if (!typing) Row(Modifier.popIn(2).padding(horizontal = 12.dp, vertical = 10.dp).background(c.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(40.dp)).padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlayButton(playing, compact = true) { if (playing) pause() else play() }
-                DSlider(t, 0.0, p.dur().coerceAtLeast(.1), { seek(it) }, Modifier.weight(1f), tall = true)
-                Text("${fmtS(t)} / ${fmtS(p.dur())}", color = c.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(700))
+                CapsuleSlider(t, 0.0, p.dur().coerceAtLeast(.1), .01, null, { seek(it) }, {}, Modifier.weight(1f), compact = true, follow = playing)
+                Column(horizontalAlignment = Alignment.End) {
+                    RollText(fmtS(t), 16.sp, c.onSurface)
+                    Text(fmtS(p.dur()), color = c.onSurfaceVariant, fontSize = 11.sp)
+                }
             }
             Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).popIn(4).background(c.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)).animateContentSize().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+                Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp).size(36.dp, 4.dp).background(c.outlineVariant, RoundedCornerShape(2.dp)))
                 val tabs = listOfNotNull(SegOpt("media", "Media"), SegOpt("text", "Text").takeIf { texts.isNotEmpty() }, SegOpt("fx", "Effects").takeIf { controls.isNotEmpty() })
                 if (tabs.size > 1 && !typing) Seg(tabs, tab, { tab = it }, Modifier.padding(vertical = 6.dp), height = 40.dp)
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp + navBottom()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -278,8 +285,11 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
                         } }
                         "fx" -> controls.forEach { ctl ->
                             Text(ctl.name.ifBlank { ctl.id }, fontWeight = FontWeight(700))
-                            DSlider(ctl.multiplier(), minOf(ctl.min, ctl.max).toDouble(), maxOf(ctl.min, ctl.max).toDouble(),
-                                { s.edits = s.edits.copy(controls = s.edits.controls + (ctl.id to it)) }, tall = true)
+                            PaneCard {
+                                RollText(String.format(java.util.Locale.US, "%.2f×", ctl.multiplier()), 28.sp, c.onSurface)
+                                CapsuleSlider(ctl.multiplier(), minOf(ctl.min, ctl.max).toDouble(), maxOf(ctl.min, ctl.max).toDouble(), .01, 1.0,
+                                    { s.edits = s.edits.copy(controls = s.edits.controls + (ctl.id to it)) }, {}, compact = true)
+                            }
                         }
                         else -> {
                             SlotCards(p, { picked = it.id; focus(it) },

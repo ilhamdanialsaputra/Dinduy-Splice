@@ -102,6 +102,9 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
     var frac by remember { mutableFloatStateOf(.55f) }
     var z by remember { mutableFloatStateOf(1f) }; var shift by remember { mutableStateOf(Offset.Zero) }
     val m = LocalMotion.current; val scope = rememberCoroutineScope()
+    val hap = LocalHaptics.current
+    LaunchedEffect((inn * 2).toInt()) { if (dragging) hap.tick() }
+    val hk by androidx.compose.animation.core.animateFloatAsState(if (held) 1f else 0f, m.bounce(2), label = "hk")
     val a = remember { androidx.compose.animation.core.Animatable(0f) }
     var leaving by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { a.animateTo(1f, m.spatial(3)) }
@@ -146,7 +149,7 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
             val h = minOf(maxHeight, maxWidth / ratio)
             Box(Modifier.size(h * ratio, h).graphicsLayer {
                 val q = a.value; scaleX = .8f + .2f * q; scaleY = .8f + .2f * q
-                this.clip = true; shape = androidx.compose.foundation.shape.RoundedCornerShape((28f + 56f * (1f - q)).coerceAtLeast(0f).dp)
+                this.clip = true; shape = androidx.compose.foundation.shape.RoundedCornerShape((28f + 56f * (1f - q) + 28f * hk).coerceAtLeast(0f).dp)
             }.pointerInput(Unit) {
                 detectTransformGestures { _, d, k, _ ->
                     z = (z * k).coerceIn(1f, 4f)
@@ -164,9 +167,10 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Start" to inn, "Length" to span, "End" to inn + span).forEachIndexed { i, (name, v) ->
-                    Column(Modifier.weight(1f).background(if (i == 1) c.primaryContainer else c.surfaceContainerHighest, androidx.compose.foundation.shape.RoundedCornerShape(if (i == 1) 32.dp else 20.dp)).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val rr by androidx.compose.animation.core.animateDpAsState(if (dragging) 12.dp else if (i == 1) 32.dp else 20.dp, m.bounce(2), label = "rr")
+                    Column(Modifier.weight(1f).jelly(!dragging).background(if (i == 1) c.primaryContainer else c.surfaceContainerHighest, androidx.compose.foundation.shape.RoundedCornerShape(rr.coerceAtLeast(0.dp))).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val fg = if (i == 1) c.onPrimaryContainer else c.onSurface
-                        Text("${sec(v)} s", color = fg, fontSize = 20.sp, fontWeight = FontWeight(800))
+                        RollText("${sec(v)} s", 20.sp, fg)
                         Text(name, color = fg, fontSize = 12.sp)
                     }
                 }
@@ -227,6 +231,7 @@ private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Dou
             onInn(next); ((old - next) * pps).toFloat()
         }
         LaunchedEffect(scroll.isScrollInProgress) { onDrag(scroll.isScrollInProgress) }
+        val grow by androidx.compose.animation.core.animateFloatAsState(if (scroll.isScrollInProgress) 1f else 0f, LocalMotion.current.bounce(2), label = "grip")
         Canvas(Modifier.fillMaxSize().scrollable(scroll, Orientation.Horizontal)) {
             for (i in visible()) {
                 val x = left + ((i * tileSec - inn()) * pps).toFloat()
@@ -245,11 +250,14 @@ private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Dou
             val dim = c.surface.copy(alpha = .65f)
             drawRect(dim, Offset.Zero, Size(left, size.height))
             drawRect(dim, Offset(left + window, 0f), Size(width - left - window, size.height))
-            val bar = 8.dp.toPx(); val edge = 3.dp.toPx()
-            drawRect(c.primary, Offset(left - bar, 0f), Size(bar, size.height))
-            drawRect(c.primary, Offset(left + window, 0f), Size(bar, size.height))
+            val bar = (12f + 6f * grow).dp.toPx(); val edge = (3f + 2f * grow).dp.toPx()
+            val round = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx())
             drawRect(c.primary, Offset(left, 0f), Size(window, edge))
             drawRect(c.primary, Offset(left, size.height - edge), Size(window, edge))
+            for (x in floatArrayOf(left - bar, left + window)) {
+                drawRoundRect(c.primary, Offset(x, 0f), Size(bar, size.height), round)
+                drawRoundRect(c.onPrimary, Offset(x + bar / 2 - 2.dp.toPx(), size.height * .32f), Size(4.dp.toPx(), size.height * .36f), round)
+            }
             val hx = left + ((head() - inn()) * pps).toFloat().coerceIn(0f, window)
             drawRoundRect(c.tertiary, Offset(hx - 3.dp.toPx(), 0f), Size(6.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
         }
