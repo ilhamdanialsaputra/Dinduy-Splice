@@ -1,5 +1,9 @@
 package id.dinduy.splice
 
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectTransformGestures
 import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -94,6 +98,9 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
     var inn by remember(asset.id) { mutableDoubleStateOf(0.0) }
     var dragging by remember { mutableStateOf(false) }
     var held by remember { mutableStateOf(false) }
+    var head by remember { mutableDoubleStateOf(0.0) }
+    var frac by remember { mutableFloatStateOf(.55f) }
+    var z by remember { mutableFloatStateOf(1f) }; var shift by remember { mutableStateOf(Offset.Zero) }
     val m = LocalMotion.current; val scope = rememberCoroutineScope()
     val a = remember { androidx.compose.animation.core.Animatable(0f) }
     var leaving by remember { mutableStateOf(false) }
@@ -119,6 +126,7 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
         while (true) {
             val play = resumed && !dragging && !held && !clip.isFrozen
             val pos = player.currentPosition
+            head = pos / 1000.0
             if (pos >= ((inn + span.coerceAtLeast(.1)) * 1000).toLong() || pos < (inn * 1000).toLong() - 100 || player.playbackState == Player.STATE_ENDED) player.seekTo((inn * 1000).toLong())
             player.playWhenReady = play
             delay(16)
@@ -139,8 +147,14 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
             Box(Modifier.size(h * ratio, h).graphicsLayer {
                 val q = a.value; scaleX = .8f + .2f * q; scaleY = .8f + .2f * q
                 this.clip = true; shape = androidx.compose.foundation.shape.RoundedCornerShape((28f + 56f * (1f - q)).coerceAtLeast(0f).dp)
-            }.pointerInput(Unit) { detectTapGestures { held = !held } }, Alignment.Center) {
-                AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.fillMaxSize())
+            }.pointerInput(Unit) {
+                detectTransformGestures { _, d, k, _ ->
+                    z = (z * k).coerceIn(1f, 4f)
+                    val mx = size.width * (z - 1) / 2; val my = size.height * (z - 1) / 2
+                    shift = Offset((shift.x + d.x).coerceIn(-mx, mx), (shift.y + d.y).coerceIn(-my, my))
+                }
+            }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { z = 1f; shift = Offset.Zero }, onTap = { held = !held }) }, Alignment.Center) {
+                AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.fillMaxSize().graphicsLayer { scaleX = z; scaleY = z; translationX = shift.x; translationY = shift.y })
                 if (held) IBtn(Sym.PlayArrow, { held = false }, size = 72.dp, bg = c.primaryContainer, tint = c.onPrimaryContainer)
             }
         }
@@ -148,11 +162,30 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
             .background(c.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
             .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = navBottom() + 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("${sec(inn)} – ${sec(inn + span)} s", fontSize = 28.sp, fontWeight = FontWeight(800))
-            Text("Slide the frames to pick ${sec(span)} s", color = c.onSurfaceVariant, fontSize = 13.sp)
-            Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))) {
-                TrimStrip(asset, span, maxInn, { inn }, { inn = it }) { dragging = it }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Start" to inn, "Length" to span, "End" to inn + span).forEachIndexed { i, (name, v) ->
+                    Column(Modifier.weight(1f).background(if (i == 1) c.primaryContainer else c.surfaceContainerHighest, androidx.compose.foundation.shape.RoundedCornerShape(if (i == 1) 32.dp else 20.dp)).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val fg = if (i == 1) c.onPrimaryContainer else c.onSurface
+                        Text("${sec(v)} s", color = fg, fontSize = 20.sp, fontWeight = FontWeight(800))
+                        Text(name, color = fg, fontSize = 12.sp)
+                    }
+                }
             }
+            Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).pointerInput(Unit) {
+                // cubit dua jari: perbesar timeline bertingkat
+                val pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                awaitEachGesture {
+                    awaitFirstDown(false, pass); var k = 1f
+                    do {
+                        val ev = awaitPointerEvent(pass)
+                        if (ev.changes.size > 1) { k *= ev.calculateZoom(); ev.changes.forEach { it.consume() } }
+                        if (k > 1.25f || k < .8f) { val to = if (k > 1f) frac + .2f else frac - .2f; frac = to.coerceIn(.35f, .75f); k = 1f }
+                    } while (ev.changes.any { it.pressed })
+                }
+            }) {
+                TrimStrip(asset, span, maxInn, { inn }, { inn = it }, frac, { head }) { dragging = it }
+            }
+            Text("Drag to trim · pinch to zoom", color = c.onSurfaceVariant, fontSize = 12.sp)
             Btn("Use this part", { leave { onConfirm(inn) } }, Modifier.fillMaxWidth(), icon = Sym.Check)
         }
     }
@@ -160,19 +193,19 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
 
 /** Jendela diam di tengah, frame strip digeser di bawahnya (presisi tetap walau videonya panjang). */
 @Composable
-private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Double, onInn: (Double) -> Unit, onDrag: (Boolean) -> Unit) {
+private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Double, onInn: (Double) -> Unit, frac: Float, head: () -> Double, onDrag: (Boolean) -> Unit) {
     val c = MaterialTheme.colorScheme
-    BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(80.dp)) {
         val width = constraints.maxWidth.toFloat()
-        val window = width * .5f; val left = (width - window) / 2
+        val window = width * frac; val left = (width - window) / 2
         val pps = window / span.coerceAtLeast(.1)
         val tile = with(LocalDensity.current) { 48.dp.toPx() }
         val tileSec = tile / pps
         val count = ceil(asset.dur / tileSec).toInt()
         fun visible(): IntRange = floor((inn() - left / pps) / tileSec).toInt().coerceAtLeast(0)..
             ceil((inn() + (width - left) / pps) / tileSec).toInt().coerceAtMost(count - 1)
-        val frames = remember(asset.id, width) { mutableStateMapOf<Int, ImageBitmap>() }
-        LaunchedEffect(asset.id, width) {
+        val frames = remember(asset.id, width, frac) { mutableStateMapOf<Int, ImageBitmap>() }
+        LaunchedEffect(asset.id, width, frac) {
             withContext(Dispatchers.IO) {
                 val r = MediaMetadataRetriever()
                 try {
@@ -217,6 +250,8 @@ private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Dou
             drawRect(c.primary, Offset(left + window, 0f), Size(bar, size.height))
             drawRect(c.primary, Offset(left, 0f), Size(window, edge))
             drawRect(c.primary, Offset(left, size.height - edge), Size(window, edge))
+            val hx = left + ((head() - inn()) * pps).toFloat().coerceIn(0f, window)
+            drawRoundRect(c.tertiary, Offset(hx - 3.dp.toPx(), 0f), Size(6.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
         }
     }
 }

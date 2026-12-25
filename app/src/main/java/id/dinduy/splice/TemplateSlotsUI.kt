@@ -84,18 +84,19 @@ private fun SlotImage(c: Clip, p: Project, height: Dp, modifier: Modifier = Modi
     val (bw, bh) = mediaBox(m, p.canvas.w.toFloat(), p.canvas.h.toFloat())
     val aspect = (bw * (1 - l - r) / (bh * (1 - t - b))).toFloat().takeIf { it.isFinite() }?.coerceIn(.3f, 3f) ?: 1f
     val o = clampedOffset(c) ?: MediaOffset()
-    Canvas(modifier.size(height * aspect, height).clip(RoundedCornerShape(radius)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+    Canvas(modifier.size(height).clip(RoundedCornerShape(radius)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         val im = img ?: return@Canvas
         fun u(edge: Double, off: Double) = ((edge - .5 - off) / o.s + .5).coerceIn(0.0, 1.0)
         val x0 = (u(l, o.x) * im.width).toInt(); val x1 = (u(1 - r, o.x) * im.width).toInt()
         val y0 = (u(t, o.y) * im.height).toInt(); val y1 = (u(1 - b, o.y) * im.height).toInt()
-        drawImage(im, IntOffset(x0, y0), IntSize((x1 - x0).coerceAtLeast(1), (y1 - y0).coerceAtLeast(1)), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+        val sw = ((x1 - x0) * minOf(1f, 1f / aspect)).toInt().coerceAtLeast(1); val sh = ((y1 - y0) * minOf(1f, aspect)).toInt().coerceAtLeast(1)
+        drawImage(im, IntOffset(x0 + (x1 - x0 - sw) / 2, y0 + (y1 - y0 - sh) / 2), IntSize(sw, sh), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }
 }
 
 /** Daftar kartu slot media. [onOffset] dipanggil selama digeser, [onOffsetDone] saat jari dilepas. */
 @Composable
-fun SlotCards(p: Project, onFocus: (TemplateSlot) -> Unit, onReplace: (String, Asset) -> Unit, hint: String = "") {
+fun SlotCards(p: Project, onFocus: (TemplateSlot) -> Unit, onReplace: (String, Asset) -> Unit, hint: String = "", frame: Dp = 96.dp) {
     val c = MaterialTheme.colorScheme; val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -116,22 +117,32 @@ fun SlotCards(p: Project, onFocus: (TemplateSlot) -> Unit, onReplace: (String, A
     val slot = slots.firstOrNull { it.id == open } ?: slots.first()
     val n = slots.indexOf(slot) + 1
     val m = LocalMotion.current; val hap = LocalHaptics.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    slots.forEachIndexed { i, s -> key(s.id) {
-                        val on = s.id == slot.id
-                        val r by animateDpAsState(if (on) 32.dp else 16.dp, m.bounce(2), label = "r")
-                        val h by animateDpAsState(if (on) 88.dp else 68.dp, m.bounce(2), label = "h")
-                        MorphSurface({ hap.tick(); open = s.id; onFocus(s) }, Modifier.popIn(i), rest = r, pressed = 24.dp,
-                            color = if (on) c.primary else c.surfaceContainerHighest) {
-                            SlotImage(s.clips.first(), p, h, Modifier.padding(3.dp), radius = (r - 3.dp).coerceAtLeast(0.dp))
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Media $n / ${slots.size}$hint", Modifier.padding(start = 4.dp), color = c.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(700))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            slots.forEachIndexed { i, sl -> key(sl.id) {
+                val on = sl.id == slot.id
+                val r by animateDpAsState(if (on) 36.dp else 18.dp, m.bounce(2), label = "r")
+                val pad by animateDpAsState(if (on) 4.dp else 0.dp, m.bounce(2), label = "pad")
+                MorphSurface({
+                    hap.tick(); onFocus(sl)
+                    if (!on) open = sl.id
+                    else if (loading == null) { picking = sl.id; picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+                }, Modifier.popIn(i).size(frame), rest = r, pressed = 28.dp, color = if (on) c.primary else c.surfaceContainerHighest) {
+                    Box(Modifier.fillMaxSize().padding(pad), Alignment.Center) {
+                        val inner = (r - pad).coerceAtLeast(0.dp)
+                        SlotImage(sl.clips.first(), p, frame - pad * 2, radius = inner)
+                        androidx.compose.animation.AnimatedVisibility(on, enter = fadeIn(m.eff(2)) + scaleIn(m.bounce(2), initialScale = .5f), exit = fadeOut(m.eff(1)) + scaleOut(m.eff(1))) {
+                            Column(Modifier.size(frame - pad * 2).background(c.scrim.copy(alpha = .45f), RoundedCornerShape(inner)),
+                                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                                Ic(Sym.Edit, tint = androidx.compose.ui.graphics.Color.White, size = 28.dp)
+                                Text(if (loading != null) "Wait…" else "Edit", color = androidx.compose.ui.graphics.Color.White, fontSize = 13.sp, fontWeight = FontWeight(800))
+                            }
                         }
-                    } }
+                    }
                 }
-        Text(if (loading != null) "Importing…" else "Media $n of ${slots.size}$hint", color = c.onSurfaceVariant, fontSize = 13.sp)
-        Btn("Replace", { picking = slot.id; onFocus(slot); picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-            Modifier.fillMaxWidth(), icon = Sym.SwapHoriz, enabled = loading == null)
+            } }
+        }
     }
 }
 
@@ -208,7 +219,7 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(8.dp), Alignment.Center) {
                 val ratio = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1)
                 val h = minOf(maxHeight, maxWidth / ratio)
-                Box(Modifier.size(h * ratio, h).onGloballyPositioned { s.stageCanvas = it.boundsInRoot() }.clip(RoundedCornerShape(24.dp)).pointerInput(Unit) {
+                Box(Modifier.size(h * ratio, h).onGloballyPositioned { s.stageCanvas = it.boundsInRoot() }.clip(RoundedCornerShape(animateDpAsState(if (playing) 20.dp else 40.dp, LocalMotion.current.bounce(3), label = "stage").value.coerceAtLeast(0.dp))).pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(); down.consume()
                         val was = playing; pause()
@@ -244,15 +255,16 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
                     })
                 }
             }
-            if (!typing) Row(Modifier.popIn(2).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IBtn(if (playing) Sym.Pause else Sym.PlayArrow, { if (playing) pause() else play() }, tonal = true, sel = playing)
-                DSlider(t, 0.0, p.dur().coerceAtLeast(.1), { seek(it) }, Modifier.weight(1f))
-                Text(fmtS(p.dur()), color = c.onSurfaceVariant, fontSize = 12.sp)
+            if (!typing) Row(Modifier.popIn(2).padding(horizontal = 12.dp, vertical = 10.dp).background(c.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(40.dp)).padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlayButton(playing, compact = true) { if (playing) pause() else play() }
+                DSlider(t, 0.0, p.dur().coerceAtLeast(.1), { seek(it) }, Modifier.weight(1f), tall = true)
+                Text("${fmtS(t)} / ${fmtS(p.dur())}", color = c.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(700))
             }
-            Column(Modifier.weight(1f).fillMaxWidth().popIn(4).padding(horizontal = 16.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).popIn(4).background(c.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)).animateContentSize().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
                 val tabs = listOfNotNull(SegOpt("media", "Media"), SegOpt("text", "Text").takeIf { texts.isNotEmpty() }, SegOpt("fx", "Effects").takeIf { controls.isNotEmpty() })
                 if (tabs.size > 1 && !typing) Seg(tabs, tab, { tab = it }, Modifier.padding(vertical = 6.dp), height = 40.dp)
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp + navBottom()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp + navBottom()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val m = LocalMotion.current
                     AnimatedContent(tab, transitionSpec = {
                         (fadeIn(m.eff(2)) + slideInVertically(m.spatial(2)) { it / 8 } + scaleIn(m.spatial(2), initialScale = .94f) togetherWith fadeOut(m.eff(1)))
@@ -293,10 +305,11 @@ fun BatchReplaceSheet(ed: EditorState) {
         Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Ganti Media Sekaligus", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight(800))
-                IBtn(Sym.Check, { scope.launch { st.hide() }.invokeOnCompletion { ed.batchSheet = false } }, tonal = true)
+                Text("Tap twice to swap", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
             SlotCards(ed.project.withAutoSlots(), { ed.seekTo(it.start + it.clips.first().dur / 2) },
-                { id, a -> ed.live(ed.project.withAutoSlots().replaceMediaSlot(id, a).project.dropAutoSlots()); ed.commit(); ed.checkMissing() })
+                { id, a -> ed.live(ed.project.withAutoSlots().replaceMediaSlot(id, a).project.dropAutoSlots()); ed.commit(); ed.checkMissing() }, frame = 132.dp)
+            Btn("Done", { scope.launch { st.hide() }.invokeOnCompletion { ed.batchSheet = false } }, Modifier.fillMaxWidth().padding(top = 16.dp), icon = Sym.Check)
         }
     }
 }
