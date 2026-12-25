@@ -488,6 +488,13 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 val q = local.value.coerceIn(0f, 1f); val rr = ((1f - q) * 44f).dp; val br = (backP * 32f).dp
                 translationX = (1f - q) * W + backP * W * .05f; scaleX = bs; scaleY = bs
                 clip = true; shape = RoundedCornerShape(topStart = rr, bottomStart = rr, topEnd = br, bottomEnd = br)
+            } else if (page is Page.Template) {
+                // morph: squircle di tengah mekar jadi halaman; lebar mendahului tinggi supaya terasa kenyal
+                val q = local.value.coerceIn(0f, 1f); val d = 128f * dn
+                val w = d + (W - d) * (1f - (1f - q) * (1f - q)); val h = d + (H - d) * q * q * (3f - 2f * q)
+                val rr = ((1f - q) * 64f + backP * 28f) * dn
+                shape = RubberShape(Rect((W - w) / 2, (H - h) / 2, (W + w) / 2, (H + h) / 2), rr, rr, rr, rr)
+                clip = true; alpha = (q * 5f).coerceIn(0f, 1f); scaleX = bs; scaleY = bs
             } else if (focus) {
                 // layar persiapan: tumbuh dari tengah (fade-through + sedikit membal), tanpa naik dari bawah
                 val q = local.value

@@ -1,5 +1,8 @@
 package id.dinduy.splice
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -90,6 +93,12 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
     val maxInn = (asset.dur - span).coerceAtLeast(0.0)
     var inn by remember(asset.id) { mutableDoubleStateOf(0.0) }
     var dragging by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf(false) }
+    val m = LocalMotion.current; val scope = rememberCoroutineScope()
+    val a = remember { androidx.compose.animation.core.Animatable(0f) }
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { a.animateTo(1f, m.spatial(3)) }
+    fun leave(then: () -> Unit) { if (!leaving) { leaving = true; scope.launch { a.animateTo(0f, m.eff(2)); then() } } }
     val player = remember(asset.id) {
         ExoPlayer.Builder(ctx).build().apply { setMediaItem(MediaItem.fromUri(Uri.fromFile(File(asset.path!!)))); prepare() }
     }
@@ -108,7 +117,7 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
     LaunchedEffect(player) {
         if (clip.dur > 0 && span > 0) player.setPlaybackSpeed((span / clip.dur).toFloat().coerceIn(.1f, 8f))
         while (true) {
-            val play = resumed && !dragging && !clip.isFrozen
+            val play = resumed && !dragging && !held && !clip.isFrozen
             val pos = player.currentPosition
             if (pos >= ((inn + span.coerceAtLeast(.1)) * 1000).toLong() || pos < (inn * 1000).toLong() - 100 || player.playbackState == Player.STATE_ENDED) player.seekTo((inn * 1000).toLong())
             player.playWhenReady = play
@@ -116,25 +125,35 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
         }
     }
     LaunchedEffect(inn) { player.seekTo((inn * 1000).toLong()) }
-    BackHandler(onBack = onCancel)
+    BackHandler { leave(onCancel) }
 
-    Column(Modifier.fillMaxSize().background(c.surface).pointerInput(Unit) { detectTapGestures { } }.padding(top = statusTop() + 8.dp, bottom = navBottom() + 12.dp)) {
-        Text("Trim replacement", Modifier.padding(horizontal = 20.dp), fontSize = 22.sp, fontWeight = FontWeight(800))
+    Column(Modifier.fillMaxSize().graphicsLayer { alpha = (a.value * 2f).coerceIn(0f, 1f) }.background(c.surface)
+        .pointerInput(Unit) { detectTapGestures { } }.padding(top = statusTop() + 8.dp)) {
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IBtn(Sym.Close, { leave(onCancel) }, tonal = true)
+            Text("Trim replacement", Modifier.padding(start = 12.dp), fontSize = 22.sp, fontWeight = FontWeight(800))
+        }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(16.dp), Alignment.Center) {
             val ratio = if (asset.w > 0 && asset.h > 0) asset.w.toFloat() / asset.h else 16f / 9f
             val h = minOf(maxHeight, maxWidth / ratio)
-            AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.size(h * ratio, h))
+            Box(Modifier.size(h * ratio, h).graphicsLayer {
+                val q = a.value; scaleX = .8f + .2f * q; scaleY = .8f + .2f * q
+                this.clip = true; shape = androidx.compose.foundation.shape.RoundedCornerShape((28f + 56f * (1f - q)).coerceAtLeast(0f).dp)
+            }.pointerInput(Unit) { detectTapGestures { held = !held } }, Alignment.Center) {
+                AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.fillMaxSize())
+                if (held) IBtn(Sym.PlayArrow, { held = false }, size = 72.dp, bg = c.primaryContainer, tint = c.onPrimaryContainer)
+            }
         }
-        Text("${sec(inn)} – ${sec(inn + span)} s  ·  locked ${sec(span)} s", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp), color = c.onSurfaceVariant, fontWeight = FontWeight(700))
-        TrimStrip(asset, span, maxInn, { inn }, { inn = it }) { dragging = it }
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val step = 1.0 / fps.coerceAtLeast(1)
-            Btn("−1 frame", { inn = (inn - step).coerceIn(0.0, maxInn) }, Modifier.weight(1f), size = BS.Sm, kind = BK.Tonal)
-            Btn("+1 frame", { inn = (inn + step).coerceIn(0.0, maxInn) }, Modifier.weight(1f), size = BS.Sm, kind = BK.Tonal)
-        }
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn("Cancel", onCancel, Modifier.weight(1f), icon = Sym.Close, kind = BK.Tonal)
-            Btn("Confirm", { onConfirm(inn) }, Modifier.weight(1f), icon = Sym.Check)
+        Column(Modifier.fillMaxWidth().graphicsLayer { translationY = (1f - a.value) * size.height }
+            .background(c.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = navBottom() + 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("${sec(inn)} – ${sec(inn + span)} s", fontSize = 28.sp, fontWeight = FontWeight(800))
+            Text("Slide the frames to pick ${sec(span)} s", color = c.onSurfaceVariant, fontSize = 13.sp)
+            Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))) {
+                TrimStrip(asset, span, maxInn, { inn }, { inn = it }) { dragging = it }
+            }
+            Btn("Use this part", { leave { onConfirm(inn) } }, Modifier.fillMaxWidth(), icon = Sym.Check)
         }
     }
 }
