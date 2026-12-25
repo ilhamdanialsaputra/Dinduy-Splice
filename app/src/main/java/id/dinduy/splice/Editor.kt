@@ -4404,7 +4404,7 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
     LaunchedEffect(open) { mp.animateTo(if (open) 1f else 0f, if (m.reduced) tween<Float>(160) else spring<Float>(.78f, 420f, .0005f)) }
     BackHandler(enabled = open) { open = false }
     val top = statusTop() + 6.dp
-    val cardW = 252.dp; val cardH = 40.dp + 48.dp * 5 + 8.dp
+    val cardW = 252.dp; val cardH = 40.dp + 48.dp * 6 + 8.dp
     Box(Modifier.fillMaxSize().onGloballyPositioned { org = it.boundsInRoot().topLeft }) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val e = intro(); val z = zoom()
@@ -4433,7 +4433,8 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
                     HeaderMenuItem(1, Sym.Palette, "Canvas background", null, open, { mp.value }) { hap.tick(); open = false; openBackgroundPanel(ed) }
                     HeaderMenuItem(2, Sym.SwapHoriz, "Ganti Media Sekaligus", null, open, { mp.value }) { hap.tick(); open = false; if (ed.playing) ed.pause(); ed.batchSheet = true }
                     HeaderMenuItem(3, Sym.FileUpload, "Export", null, open, { mp.value }) { hap.tick(); open = false; openExportPanel(ed) }
-                    HeaderMenuItem(4, Sym.Edit, "Rename", null, open, { mp.value },
+                    HeaderMenuItem(4, Sym.LibraryAdd, "Export as template", null, open, { mp.value }) { hap.tick(); open = false; exportAsTemplate(ed.app, ed.project) }
+                    HeaderMenuItem(5, Sym.Edit, "Rename", null, open, { mp.value },
                         Modifier.onGloballyPositioned { if (open) renameFrom = it.boundsInRoot() }) { hap.tick(); open = false; renaming = true }
                 }
                 Box(Modifier.align(Alignment.TopEnd).size(40.dp)) {
@@ -4460,7 +4461,7 @@ private fun HeaderMenuItem(
 ) {
     val cs = MaterialTheme.colorScheme
     MorphSurface(onClick, modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp, vertical = 1.dp).graphicsLayer {
-        val a = sstep(.3f + .07f * i, .75f + .07f * i, p()); alpha = a; translationY = (1f - a) * 10.dp.toPx()
+        val a = sstep(.3f + .05f * i, .75f + .05f * i, p()); alpha = a; translationY = (1f - a) * 10.dp.toPx()
     }, rest = 18.dp, pressed = 12.dp, scale = .97f, enabled = enabled, align = Alignment.CenterStart) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Ic(icon, tint = cs.onSurface, size = 20.dp)

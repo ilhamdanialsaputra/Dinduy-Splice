@@ -1,3 +1,11 @@
+# Ganti media di proyek biasa, Export as template
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- "Ganti Media Sekaligus" kini jalan di proyek biasa: potongan dari file sumber yang sama jadi satu kartu.
+- Menu titik tiga: "Export as template" membuat `.dinduy` (project.json + assets), disimpan ke Download/DinduySplice lalu dibagikan.
+- File baru: `TemplateExport.kt`.
+
 # Tahap 4: Replace klip satuan dan trimmer presisi
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.

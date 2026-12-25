@@ -250,7 +250,7 @@ interface AssetProbe {
     fun thumbnail(file: File, kind: String, dir: File, name: String): String? = null
 }
 
-private val BUILTIN_FONTS = setOf("sans", "serif", "mono")
+internal val BUILTIN_FONTS = setOf("sans", "serif", "mono")
 private const val MAX_LUT_BYTES = 16L * 1024 * 1024
 
 fun kindOfFile(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {

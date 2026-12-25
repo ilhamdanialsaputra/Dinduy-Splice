@@ -110,7 +110,7 @@ fun SlotCards(p: Project, onFocus: (TemplateSlot) -> Unit, onReplace: (String, A
         }
     }
     val slots = p.visualSlots()
-    if (slots.isEmpty()) Text("No replaceable slots. Slots come from imported templates.", color = c.onSurfaceVariant)
+    if (slots.isEmpty()) Text("No photos or videos to replace.", color = c.onSurfaceVariant)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         slots.forEachIndexed { i, slot -> key(slot.id) {
             val clip = slot.clips.first()
@@ -121,7 +121,7 @@ fun SlotCards(p: Project, onFocus: (TemplateSlot) -> Unit, onReplace: (String, A
                     SlotImage(clip, p, 64.dp)
                     Column(Modifier.weight(1f)) {
                         Text("Media ${i + 1}", fontWeight = FontWeight(750))
-                        Text(if (loading == slot.id) "Importing…" else "${slot.id} · ${slot.clips.size} clips", color = c.onSurfaceVariant, fontSize = 12.sp, maxLines = 1)
+                        Text(if (loading == slot.id) "Importing…" else "${if (slot.id.startsWith("auto:")) clip.name else slot.id} · ${slot.clips.size} clips", color = c.onSurfaceVariant, fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,9 +276,9 @@ fun BatchReplaceSheet(ed: EditorState) {
     ModalBottomSheet(onDismissRequest = { ed.batchSheet = false }, tonalElevation = 0.dp, containerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             Text("Ganti Media Sekaligus", Modifier.padding(bottom = 12.dp), fontSize = 20.sp, fontWeight = FontWeight(800))
-            SlotCards(ed.project, { ed.seekTo(it.start + it.clips.first().dur / 2) },
-                { id, a -> ed.live(ed.project.replaceMediaSlot(id, a).project); ed.commit(); ed.checkMissing() },
-                { id, o -> ed.live(ed.project.setSlotOffset(id, o)) },
+            SlotCards(ed.project.withAutoSlots(), { ed.seekTo(it.start + it.clips.first().dur / 2) },
+                { id, a -> ed.live(ed.project.withAutoSlots().replaceMediaSlot(id, a).project.dropAutoSlots()); ed.commit(); ed.checkMissing() },
+                { id, o -> ed.live(ed.project.withAutoSlots().setSlotOffset(id, o).dropAutoSlots()) },
                 { ed.commit() })
         }
     }
