@@ -399,15 +399,7 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
     }
 
     // ---- Curve (teks mengikuti jalur lengkung) ----
-    out += RailItem("curve", "Curve", Sym.Timeline, e.onPath) {
-        Note(if (e.onPath) "Following a curve" else "Straight text")
-        if (e.onPath) Chip("Edit", { openVec(ed, id, true) }, height = 36.dp)
-        Spacer(Modifier.width(6.dp))
-        RailToggle(e.onPath) { on ->
-            if (on) openVec(ed, id, true)
-            else { ensure(ed, id); ed.modify(id) { setTextExt(it) { x -> x.copy(onPath = false) } }; ed.commit() }
-        }
-    }
+    out += RailItem("curve", "Curve", Sym.Timeline, e.onPath) {}   // kartu hub membukanya lewat openTextCurve
     return out
 }
 

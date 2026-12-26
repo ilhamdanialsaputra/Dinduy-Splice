@@ -135,6 +135,26 @@ internal class RichPaint {
         return RLayout(lines, glyphs.toTypedArray(), lineW, lineOff, baseY, w, totalH, max(word + 1, 1), vis, lhPx)
     }
 
+    /** Kursor di akhir baris terakhir (mengikuti rata teks dan jalur lengkung). */
+    fun caret(tx: TextSpec, st: TextStyleNow, size: Float, face: Typeface): FloatArray? {
+        val lo = layoutFor(tx, st, size, face); val li = lo.lines.lastIndex
+        if (li < 0) return null
+        val nodes = st.path
+        if (nodes != null && nodes.size >= 2) {
+            penPath(nodes, false, TEXT_PATH_REF, tmpP)
+            val pm = PathMeasure(tmpP, false); val len = pm.length
+            if (len < 1f) return null
+            val lw = lo.lineW[li]
+            val end = when (st.align) { 0 -> lw; 2, 3 -> len; else -> (len + lw) / 2f } + size * .06f
+            val sc = end.coerceIn(0f, len)
+            pm.getPosTan(sc, pos, tan)
+            val px = pos[0] + tan[0] * (end - sc); val py = pos[1] + tan[1] * (end - sc)
+            val down = li * lo.lhPx - size * .3f
+            return floatArrayOf(px - tan[1] * down, py + tan[0] * down, size * .52f, Math.toDegrees(atan2(tan[1].toDouble(), tan[0].toDouble())).toFloat())
+        }
+        return floatArrayOf(lo.lineOff[li] + lo.lineW[li] + size * .06f, -lo.h / 2 + li * lo.lhPx + lo.lhPx / 2, size * .52f, 0f)
+    }
+
     /* ---------------- kotak & batas ---------------- */
 
     private fun pathBounds(nodes: List<PenNode>, out: RectF) { penPath(nodes, false, TEXT_PATH_REF, tmpP); tmpP.computeBounds(out, true) }

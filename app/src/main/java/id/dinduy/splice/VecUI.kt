@@ -86,20 +86,13 @@ fun openVec(ed: EditorState, id: String, text: Boolean) {
     else vecHint("vec", "Drag a point to move it · use Add for new points · move the playhead to animate")
 }
 
-/** Matikan jalur lengkung teks dan keluar dari mode. */
-private fun removeTextCurve(ed: EditorState, id: String) {
-    if (!vecOk(ed, id)) return
-    ed.modify(id) { setTextExt(it) { e -> e.copy(onPath = false) } }
-    ed.commit(); ed.hap.click(); ed.back()
-}
-
 @Composable
 fun VecPanel(ed: EditorState, id: String, text: Boolean) {
     val exists by remember(id) { derivedStateOf { ed.clipOf(id) != null } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, if (text) "text" else "shape", if (text) "Curve options" else "Path options", if (text) Sym.Timeline else Sym.Gesture)
-        VecBody(ed, id, text)
+        if (text) TextCurveOptions(ed, id) else VecBody(ed, id, text)
     }
 }
 
@@ -155,11 +148,6 @@ private fun vecItems(ed: EditorState, id: String, c: Clip, text: Boolean): List<
                     }
                 }, height = 36.dp)
             }
-        }
-    } else {
-        items += RailItem("off", "Remove", Sym.Refresh) {
-            VNote("Back to straight text")
-            IBtn(Sym.Refresh, { removeTextCurve(ed, id) }, sel = true, size = 40.dp)
         }
     }
     return items

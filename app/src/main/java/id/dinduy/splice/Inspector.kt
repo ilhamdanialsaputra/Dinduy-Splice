@@ -259,7 +259,7 @@ fun openInspector(ed: EditorState, id: String, tab: Int = 0, focus: Boolean = fa
     c0?.let { c -> if (ed.tc < c.start || ed.tc > c.start + c.dur) ed.seekC(c.start + min(.5, c.dur / 2)) }
     if ((ed.sel as? ClipSel)?.id != id) ed.sel = ClipSel(id)
     val sec = section.ifEmpty { if (c0?.isAudioOnly == true) "audio" else if (tab == 1 && c0?.type == "text") "text" else if (tab == 1 && c0?.type == "shape") "style" else "xform" }
-    ed.railOpen = focus && sec == "text"   // fokus ke teks: capsule teks langsung terbuka supaya keyboard bisa muncul
+    ed.railOpen = false
     ed.inspSel.remove("$id#insp#$sec")   // buka baru = mulai dari chip awal (kembali dari Motion curve TIDAK lewat sini)
     // tinggi pas isi: ruang atas 8 + header 52 + strip animasi 128 + rel (panggung 64 + alat 82) + napas bawah 22 (+ nav bar otomatis)
     ed.openPanel(PanelSpec(.40f, onClose = { ed.lockId = null }, fromDock = fromDock, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, sec, focus) }
@@ -848,13 +848,10 @@ private fun inspItems(ed: EditorState, id: String, c: Clip, type: String, sectio
         }
         "text" -> {
             val t = c.tx ?: return NO_ITEMS
-            val head = listOf(
-                propItem(ed, id, XPD["ts"]!!, c), propItem(ed, id, XPD["tw"]!!, c),
-                RailItem("font", "Font", Sym.CustomTypography) {
-                    RailSeg(listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono"), t.font, { v -> ed.modify(id) { it.copy(tx = it.tx!!.copy(font = v)) }; ed.commit() }, Modifier.weight(1f))
-                },
-            )
-            grouped(head, if (iPaint > 0) ts.take(iPaint) else emptyList(), if (iCurve >= 0) ts.drop(iCurve) else emptyList())
+            val head = listOf(propItem(ed, id, XPD["ts"]!!, c), propItem(ed, id, XPD["tw"]!!, c))
+            // empat tema = empat tombol induk: Size, Layout, Curve, Font
+            grouped(head, if (iPaint > 0) ts.take(iPaint) else emptyList(), if (iCurve >= 0) ts.drop(iCurve) else emptyList(),
+                listOf(RailItem("font", "Font", Sym.CustomTypography, t.font != "sans")))
         }
         "style" -> when (type) {
             "text" -> {
@@ -928,7 +925,6 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     val fr = remember { FocusRequester() }
     if (type == "text") {
         LaunchedEffect(tf.value.text) { if (tf.value.text != ed.clipOf(id)?.tx?.text) { ed.modify(id) { it.copy(tx = it.tx!!.copy(text = tf.value.text)) }; delay(600); ed.commit() } }
-        LaunchedEffect(Unit) { if (focus && section == "text") { delay(500); ed.textEditId = id } }
     }
     // Shape = wizard dua halaman: pilih bentuk lewat foto, lalu halaman edit (tanpa deretan bentuk lagi)
     if (section == "shape") {
@@ -989,9 +985,9 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         if (gone) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     }
     // Wizard: Transform / Text / Audio / Time = sheet induk berisi kartu tema, tiap kartu membuka sheet anak (section "base#indeksGrup").
-    // Mengedit teks langsung dari stage (focus) tetap membuka rel penuh supaya keyboard cepat muncul.
+    // Teks baru juga langsung ke kartu induk; isinya diketik dengan mengetuk teks di kanvas (kursor berkedip).
     val wizBase = section.substringBefore('#'); val wizIdx = section.substringAfter('#', "").toIntOrNull()
-    if (wizBase in WIZ_SECTIONS && wizIdx == null && !(focus && wizBase == "text")) {
+    if (wizBase in WIZ_SECTIONS && wizIdx == null) {
         val (wi, wc) = inspItems(ed, id, c, type, wizBase, tf, fr)
         val wg = wizGroups(wi, wc)
         if (wg.size >= 2) {
@@ -999,6 +995,8 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
                 WizardHub(wg) { g ->
                     // kartu Speed curve membuka grafiknya langsung (bukan rel berisi satu tombol)
                     if (wizBase == "time" && g.items.firstOrNull()?.key == "ramp") { openSpeedCurve(ed, id, g.index); return@WizardHub }
+                    if (wizBase == "text" && g.items.firstOrNull()?.key == "curve") { openTextCurve(ed, id, g.index); return@WizardHub }
+                    if (wizBase == "text" && g.items.firstOrNull()?.key == "font") { openFontSheet(ed, id, g.index); return@WizardHub }
                     ed.inspSel.remove("$id#insp#$wizBase#${g.index}")
                     ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "$wizBase#${g.index}", false, g.title) }.also { it.wizIdx = g.index })
                 }
@@ -1058,7 +1056,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     val all = shown.firstOrNull { it.key == group }?.items ?: full
     // pilihan chip diingat per bagian: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama
     val ik = "$id#insp#$section"
-    var selKey by remember(id, section) { mutableStateOf(ed.inspSel[ik] ?: if (section == "text" && focus) "text" else all.firstOrNull()?.key ?: "") }
+    var selKey by remember(id, section) { mutableStateOf(ed.inspSel[ik] ?: all.firstOrNull()?.key ?: "") }
     val idx = all.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     // semua kontrol (termasuk tombol kurva) tinggal DI DALAM capsule rel; tidak ada apa-apa di bawahnya.
     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {

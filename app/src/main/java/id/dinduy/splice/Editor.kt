@@ -840,6 +840,8 @@ class EditorState(override val app: AppState, first: Project) : ExportHost {
     /** Preview jatuh ke jalur Canvas (GL gagal): mask, key warna, dan warp tidak digambar. Beri tahu user (throttle 4 dtk). */
     /** id klip teks yang sedang diketik dari preview */
     var textEditId by mutableStateOf<String?>(null)
+    /** halaman cari font (morph dari sheet Font); null = tertutup */
+    internal var fontPage by mutableStateOf<FontPageReq?>(null)
 
     fun warnBasicPreview(always: Boolean = false) {
         if (!glFailed) return
@@ -1953,6 +1955,18 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     // label zoom hanya berubah tiap 0,1x: StageView tidak direkomposisi tiap frame cubitan
     val zoomedIn by remember { derivedStateOf { PointView.zoom > 1.01f } }
     val zoomTxt by remember { derivedStateOf { "${(PointView.zoom * 10).roundToInt() / 10f}x · Fit" } }
+    // kursor berkedip di ujung teks terpilih: tanda bahwa teks bisa diketuk untuk diketik
+    val caretOn by remember { derivedStateOf {
+        val cid = (ed.sel as? ClipSel)?.id
+        cid != null && ed.clipOf(cid)?.type == "text" && !ed.playing && ed.textEditId == null && ed.fxId == null && ed.cropId == null && !ed.stageBig
+    } }
+    val caretA = remember { Animatable(1f) }
+    LaunchedEffect(caretOn, mo.reduced) {
+        caretA.snapTo(1f)
+        if (caretOn && !mo.reduced) while (true) {
+            delay(530); caretA.animateTo(0f, tween(120)); delay(300); caretA.animateTo(1f, tween(120))
+        }
+    }
     // cache layer hasil renderFrame: selama proyek + waktu sama (zoom / geser / animasi tinggi sheet) tidak dihitung ulang tiap frame gambar
     val layerCache = remember { arrayOfNulls<Any>(3) }
     val hostCtx = androidx.compose.ui.platform.LocalContext.current
@@ -2034,6 +2048,15 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 clipRect(g.cx - W * k / 2 - 1.5.dp.toPx(), g.cy - H * k / 2 - 1.5.dp.toPx(), g.cx + W * k / 2 + 1.5.dp.toPx(), g.cy + H * k / 2 + 1.5.dp.toPx()) {
                 withTransform({ translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); transform(nm) }) {
                     stageBox(Offset(fx0, fy0), Size(ww, hh), stageTint(idle, primary, manip), halo, manip, selIn.value)
+                    if (caretOn) painter.caretOf(l)?.let { cr ->
+                        val a = Math.toRadians(cr[3].toDouble())
+                        val ux = (kotlin.math.sin(a) * cr[2]).toFloat(); val uy = (kotlin.math.cos(a) * cr[2]).toFloat()
+                        val top = Offset((cr[0] + ux) * skx, (cr[1] - uy) * sky); val bot = Offset((cr[0] - ux) * skx, (cr[1] + uy) * sky)
+                        val al = caretA.value
+                        drawLine(Color.Black.copy(alpha = .45f * al), top, bot, 5.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                        drawLine(primary.copy(alpha = al), top, bot, 2.5.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                        drawCircle(primary.copy(alpha = al), 4.dp.toPx(), bot)
+                    }
                 }
                 }
                 val (hox, hoy) = linApply(lm, ed.fr5[2].toDouble(), ed.fr5[3].toDouble())
@@ -4042,6 +4065,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         OptimizingOverlay(ed)
         }
         if (ed.batchSheet) BatchReplaceSheet(ed)
+        FontPageHost(ed)
         ReplaceClipHost(ed)
         ExportPage(ed)
     }

@@ -41,7 +41,7 @@ internal val WIZ_SECTIONS = setOf("xform", "text", "audio", "time")
 /** Judul tema, dicari lewat kunci alat PERTAMA di grup (grup kosong dilewati [grouped], jadi indeks tidak bisa dipakai). Tak ada = label alat pertama. */
 private val WIZ_TITLES = mapOf(
     "x" to "Transform", "r" to "Angle", "o" to "Opacity", "ax" to "Anchor point", "pivx" to "Pivot point",
-    "ts" to "Font", "align" to "Layout", "curve" to "Curve",
+    "ts" to "Size", "align" to "Layout", "curve" to "Curve", "font" to "Font",
     "v" to "Volume", "pitch" to "Pitch", "fin" to "Fade", "mute" to "Mute",
     "speed" to "Speed", "time" to "Duration", "reverse" to "Playback", "ramp" to "Speed curve", "unfreeze" to "Frozen frame",
     "layer" to "Layer", "name" to "Name",

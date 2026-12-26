@@ -13,6 +13,7 @@ class App : Application() {
             prev?.uncaughtException(t, e)
         }
         LutStore.dir = File(filesDir, "luts")
+        AppFonts.res = resources
         ExportWorker.ensureChannel(this)
         // didaftar sekarang (sebelum impor apa pun bisa mulai), dihapus di latar
         val stale = TemplatePackageManager.leftovers(TemplatePackageManager.rootOf(this))

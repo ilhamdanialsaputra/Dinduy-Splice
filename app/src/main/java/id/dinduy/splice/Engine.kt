@@ -506,15 +506,15 @@ class Painter {
     private val rich = RichPaint()
     private fun pathOf(k: String) = paths.getOrPut(k) { Path().also { SHAPES[k]!!.build(it) } }
 
-    private val faces = HashMap<String, Typeface>()
-    private fun typeface(font: String, weight: Double): Typeface {
-        val w = weight.toInt().coerceIn(1, 1000)
-        return faces.getOrPut("$font/$w") {
-            // font dari paket template = path file absolut; file hilang / rusak -> sans, tidak pernah crash
-            val base = if (font.startsWith("/")) runCatching { Typeface.createFromFile(font) }.getOrNull() ?: Typeface.SANS_SERIF
-            else when (font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
-            Typeface.create(base, w, false)
-        }
+    private fun typeface(font: String, weight: Double): Typeface = AppFonts.face(font, weight.toInt().coerceIn(1, 1000))
+
+    /** Posisi kursor di akhir teks, ruang lokal layer: [x, y tengah, setengah tinggi, sudut derajat]. */
+    fun caretOf(l: Layer): FloatArray? {
+        val t = l.c.tx ?: return null; val size = l.ts.toFloat().coerceAtLeast(1f)
+        val st = l.sty?.text
+        if (st != null) return rich.caret(t, st, size, typeface(t.font, l.tw))
+        setupText(l); val lines = t.text.split('\n'); val lh = size * 1.1f
+        return floatArrayOf(txt.measureText(lines.last()) / 2f + size * .06f, -lines.size * lh / 2 + (lines.size - .5f) * lh, size * .52f, 0f)
     }
 
     fun boxOf(l: Layer, W: Float, H: Float): Pair<Float, Float> = when (l.c.type) {
