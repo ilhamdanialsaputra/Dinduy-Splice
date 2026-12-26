@@ -192,30 +192,54 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, aspect: Float, own: Boolean
                 IBtn(Sym.ArrowBack, { leave(onCancel) })
                 Text(if (own) "Adjust trim" else "Trim replacement", Modifier.padding(start = 8.dp), fontSize = 22.sp, fontWeight = FontWeight(800))
             }
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(32.dp)).background(Color.Black), Alignment.Center) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp), Alignment.Center) {
                 val ratio = if (asset.w > 0 && asset.h > 0) asset.w.toFloat() / asset.h else 16f / 9f
-                val fw = min(constraints.maxWidth.toFloat(), constraints.maxHeight * aspect) * .9f; val fh = fw / aspect
-                val vw = if (ratio > aspect) fh * ratio else fw; val vh = vw / ratio
+                // video tampil utuh dengan rasio aslinya; kotak rasio klip bergerak di dalamnya
                 val d = LocalDensity.current
-                AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, with(d) { Modifier.requiredSize(vw.toDp(), vh.toDp()) }
-                    .graphicsLayer { val s = o.s.toFloat(); scaleX = s; scaleY = s; translationX = o.x.toFloat() * vw; translationY = o.y.toFloat() * vh })
-                Canvas(Modifier.matchParentSize().pointerInput(vw, vh, fw, fh) {
-                    detectTransformGestures { _, pan, k, _ ->
-                        val s = (o.s * k).coerceIn(1.0, 4.0); val g = s / o.s.coerceAtLeast(1.0)
-                        val rx = ((s - fw / vw) / 2).coerceAtLeast(0.0); val ry = ((s - fh / vh) / 2).coerceAtLeast(0.0)
-                        o = MediaOffset((o.x * g + pan.x / vw).coerceIn(-rx, rx), (o.y * g + pan.y / vh).coerceIn(-ry, ry), s)
+                val vw = min(constraints.maxWidth.toFloat(), constraints.maxHeight * ratio); val vh = vw / ratio
+                val fw = min(vw, vh * aspect); val fh = fw / aspect
+                var moving by remember { mutableStateOf(false) }
+                val g by animateFloatAsState(if (moving) 1f else 0f, tween(if (moving) 140 else 320, delayMillis = if (moving) 0 else 450), label = "crop")
+                Box(with(d) { Modifier.size(vw.toDp(), vh.toDp()) }.clip(RoundedCornerShape(16.dp)), Alignment.Center) {
+                    AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.fillMaxSize())
+                    Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+                        awaitEachGesture {
+                            val pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                            awaitFirstDown(false, pass)
+                            do { val ev = awaitPointerEvent(pass) } while (ev.changes.any { it.pressed })
+                            moving = false
+                        }
+                    }.pointerInput(vw, vh, fw, fh) {
+                        detectTransformGestures { _, pan, k, _ ->
+                            moving = true
+                            val s = (o.s * k).coerceIn(1.0, 4.0); val z = s / o.s.coerceAtLeast(1.0)
+                            val rx = ((s - fw / vw) / 2).coerceAtLeast(0.0); val ry = ((s - fh / vh) / 2).coerceAtLeast(0.0)
+                            // kotak mengikuti jari
+                            o = MediaOffset((o.x * z - pan.x * s / vw).coerceIn(-rx, rx), (o.y * z - pan.y * s / vh).coerceIn(-ry, ry), s)
+                        }
+                    }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { o = MediaOffset() }, onTap = { held = !held; flash++ }) }
+                        .graphicsLayer { alpha = g }) {
+                        val s = o.s.toFloat(); val w = fw / s; val h = fh / s
+                        val x = (size.width * (.5f - o.x.toFloat() / s) - w / 2).coerceIn(0f, max(0f, size.width - w))
+                        val y = (size.height * (.5f - o.y.toFloat() / s) - h / 2).coerceIn(0f, max(0f, size.height - h))
+                        val dim = Color.Black.copy(alpha = .68f)
+                        drawRect(dim, Offset.Zero, Size(size.width, y)); drawRect(dim, Offset(0f, y + h), Size(size.width, max(0f, size.height - y - h)))
+                        drawRect(dim, Offset(0f, y), Size(x, h)); drawRect(dim, Offset(x + w, y), Size(max(0f, size.width - x - w), h))
+                        thirds(x, y, w, h)
+                        drawRect(Color.White, Offset(x, y), Size(w, h), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+                        // siku tebal di empat sudut, ditarik ke dalam supaya tidak terpotong tepi
+                        val t = 5.dp.toPx(); val len = minOf(24.dp.toPx(), w / 3, h / 3)
+                        for (cx in 0..1) for (cy in 0..1) {
+                            val px = x + cx * (w - t); val py = y + cy * (h - t)
+                            drawRoundRect(c.primary, Offset(if (cx == 0) px else px + t - len, py), Size(len, t), CornerRadius(t / 2))
+                            drawRoundRect(c.primary, Offset(px, if (cy == 0) py else py + t - len), Size(t, len), CornerRadius(t / 2))
+                        }
                     }
-                }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { o = MediaOffset() }, onTap = { held = !held; flash++ }) }) {
-                    val x = (size.width - fw) / 2; val y = (size.height - fh) / 2; val dim = Color.Black.copy(alpha = .78f)
-                    drawRect(dim, Offset.Zero, Size(size.width, y)); drawRect(dim, Offset(0f, y + fh), Size(size.width, size.height - y - fh))
-                    drawRect(dim, Offset(0f, y), Size(x, fh)); drawRect(dim, Offset(x + fw, y), Size(size.width - x - fw, fh))
-                    thirds(x, y, fw, fh)
-                    drawRoundRect(c.primary, Offset(x, y), Size(fw, fh), CornerRadius(14.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
-                }
-                androidx.compose.animation.AnimatedVisibility(held || peek,
-                    enter = androidx.compose.animation.scaleIn(spring(.45f, 380f), .4f) + androidx.compose.animation.fadeIn(),
-                    exit = androidx.compose.animation.scaleOut(tween(220), 1.35f) + androidx.compose.animation.fadeOut(tween(220))) {
-                    PlayButton(!held) { held = !held; flash++ }
+                    androidx.compose.animation.AnimatedVisibility(held || peek,
+                        enter = androidx.compose.animation.scaleIn(spring(.45f, 380f), .4f) + androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.scaleOut(tween(220), 1.35f) + androidx.compose.animation.fadeOut(tween(220))) {
+                        PlayButton(!held) { held = !held; flash++ }
+                    }
                 }
             }
             Column(Modifier.fillMaxWidth()
@@ -243,7 +267,7 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, aspect: Float, own: Boolean
                     TrimStrip(asset, span, maxInn, { inn }, { inn = it }, frac, { head }) { dragging = it }
                 }
                 if (maxInn > .01) TrimOverview(asset.dur, span, maxInn, { inn }, { inn = it }) { dragging = it }
-                Btn(if (own) "Apply" else "Replace", { leave { onConfirm(inn, o) } }, Modifier.fillMaxWidth(), icon = Sym.Check)
+                Btn(if (own) "Apply" else "Replace", { leave { onConfirm(inn, o) } }, Modifier.width(200.dp).align(Alignment.CenterHorizontally), icon = Sym.Check)
             }
         }
     }
@@ -321,9 +345,9 @@ private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Dou
                 }
             }
             val leftHandle = left - gap - hw; val rightHandle = left + window + gap
-            segment(-outer, leftHandle - gap, outer, inner, true)
+            segment(-outer, leftHandle - gap, 0f, 0f, true)
             segment(left, left + window, inner, inner, false)
-            segment(rightHandle + hw + gap, width + outer, inner, outer, true)
+            segment(rightHandle + hw + gap, width + outer, 0f, 0f, true)
             // satu kotak pilihan utuh: bingkai tebal membulat + gagang di kiri kanan
             val bt = 6.dp.toPx()
             val box = Path().apply {

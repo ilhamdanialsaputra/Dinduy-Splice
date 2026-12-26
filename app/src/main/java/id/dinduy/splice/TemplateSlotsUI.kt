@@ -316,15 +316,18 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
                     }
                 }
             }
-            Row(Modifier.popIn(2).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlayButton(playing, compact = true) { if (playing) pause() else play() }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CapsuleSlider(t, 0.0, p.dur().coerceAtLeast(.1), .01, null, { seek(it) }, {}, Modifier.fillMaxWidth(), compact = true, follow = playing)
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(fmtS(t), color = c.onSurface, fontSize = 12.sp, fontWeight = FontWeight(700))
-                        Text(fmtS(p.dur()), color = c.onSurfaceVariant, fontSize = 12.sp)
+            Column(Modifier.popIn(2).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // lebar tetap: tombol yang morph tidak menggeser slider
+                    Box(Modifier.width(60.dp), Alignment.Center) { PlayButton(playing, compact = true) { if (playing) pause() else play() } }
+                    Box(Modifier.weight(1f)) {
+                        CapsuleSlider(t, 0.0, p.dur().coerceAtLeast(.1), .01, null, { seek(it) }, {}, Modifier.fillMaxWidth(), compact = true, follow = playing)
                     }
+                }
+                Row(Modifier.fillMaxWidth().padding(start = 76.dp, end = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(fmtS(t), color = c.onSurface, fontSize = 12.sp, fontWeight = FontWeight(700))
+                    Text(fmtS(p.dur()), color = c.onSurfaceVariant, fontSize = 12.sp)
                 }
             }
             val tabs = listOfNotNull(SegOpt("media", "Media"), SegOpt("text", "Text").takeIf { texts.isNotEmpty() }, SegOpt("fx", "Effects").takeIf { controls.isNotEmpty() })
