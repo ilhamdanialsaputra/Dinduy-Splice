@@ -3614,6 +3614,11 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     if (sc?.type == "media" && !isAud) DockTool(Sym.SwapHoriz, "Replace") {
                                         if (ed.project.isLockedId(sc.id)) Toasts.show("This clip is locked") else ed.replaceAsk = sc.id
                                     }
+                                    if (sc?.m?.kind == "video" && !sc.isFrozen) DockTool(Sym.AspectRatio, "Trim") {
+                                        val mr = sc.m!!
+                                        if (ed.project.isLockedId(sc.id)) Toasts.show("This clip is locked")
+                                        else if (mr.path != null) ed.trim = TrimReq(sc.id, Asset(sc.id, sc.name, mr.kind, mr.path, mr.thumb, mr.srcDur, mr.w, mr.h), true)
+                                    }
                                     DockTool(Sym.ContentCopy, "Copy") { ed.copySel() }
                                     DockTool(Sym.ContentPaste, "Paste", enabled = ed.canPaste) { openPaste(ed) }
                                     DockTool(Sym.Delete, "Delete", danger = true) { ed.deleteSel() }
@@ -4463,7 +4468,7 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
 
 /** Satu item menu header: muncul bertahap (stagger) seiring kartu memuai. */
 @Composable
-private fun HeaderMenuItem(
+internal fun HeaderMenuItem(
     i: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, trail: String?, enabled: Boolean, p: () -> Float,
     modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {

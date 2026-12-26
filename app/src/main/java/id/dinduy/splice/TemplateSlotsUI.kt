@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -80,6 +81,42 @@ fun panSlotOffset(c: Clip, o: MediaOffset, dx: Double, dy: Double, zoom: Double)
 
 /** Tinggi isi panel bawah halaman template (sama untuk semua tab). */
 private val PANEL_HEIGHT = 164.dp
+
+/** Garis sepertiga di dalam bingkai. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.thirds(x: Float, y: Float, w: Float, h: Float) {
+    for (i in 1..2) {
+        drawLine(Color.White.copy(alpha = .55f), androidx.compose.ui.geometry.Offset(x + w * i / 3, y), androidx.compose.ui.geometry.Offset(x + w * i / 3, y + h), 1.dp.toPx())
+        drawLine(Color.White.copy(alpha = .55f), androidx.compose.ui.geometry.Offset(x, y + h * i / 3), androidx.compose.ui.geometry.Offset(x + w, y + h * i / 3), 1.dp.toPx())
+    }
+}
+
+/** Peta kecil: seluruh media, bagian yang terpotong digelapkan. */
+@Composable
+private fun CropMap(c: Clip, p: Project, modifier: Modifier) {
+    val m = c.m ?: return
+    val img = produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, m.thumb) {
+        value = withContext(Dispatchers.IO) { m.thumb?.let { BitmapFactory.decodeFile(it)?.asImageBitmap() } }
+    }.value ?: return
+    val accent = MaterialTheme.colorScheme.primary
+    val ratio = img.width.toFloat() / img.height
+    val l = baseOf(c, "cl"); val t = baseOf(c, "ct"); val r = baseOf(c, "cr"); val b = baseOf(c, "cb")
+    val (bw, bh) = mediaBox(m, p.canvas.w.toFloat(), p.canvas.h.toFloat())
+    val aspect = (bw * (1 - l - r) / (bh * (1 - t - b))).toFloat()
+    val o = clampedOffset(c) ?: MediaOffset()
+    Canvas(modifier.width(if (ratio > 1) 128.dp else (128 * ratio).dp).aspectRatio(ratio).clip(RoundedCornerShape(16.dp))) {
+        fun u(e: Double, off: Double) = ((e - .5 - off) / o.s + .5).coerceIn(0.0, 1.0).toFloat()
+        var x0 = u(l, o.x) * size.width; var y0 = u(t, o.y) * size.height
+        var w = u(1 - r, o.x) * size.width - x0; var h = u(1 - b, o.y) * size.height - y0
+        val nw = minOf(w, h * aspect); val nh = minOf(h, w / aspect)
+        x0 += (w - nw) / 2; y0 += (h - nh) / 2; w = nw; h = nh
+        drawImage(img, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+        val dim = Color.Black.copy(alpha = .72f)
+        fun box(x: Float, y: Float, bw2: Float, bh2: Float) = drawRect(dim, androidx.compose.ui.geometry.Offset(x, y), androidx.compose.ui.geometry.Size(bw2.coerceAtLeast(0f), bh2.coerceAtLeast(0f)))
+        box(0f, 0f, size.width, y0); box(0f, y0 + h, size.width, size.height - y0 - h); box(0f, y0, x0, h); box(x0 + w, y0, size.width - x0 - w, h)
+        thirds(x0, y0, w, h)
+        drawRect(accent, androidx.compose.ui.geometry.Offset(x0, y0), androidx.compose.ui.geometry.Size(w, h), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+    }
+}
 
 /* ---------------- kartu slot ---------------- */
 
@@ -217,18 +254,20 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
         }
     }
 
+    var menu by remember { mutableStateOf(false) }
+    var framing by remember { mutableStateOf(false) }
+    var flash by remember { mutableIntStateOf(0) }
+    LaunchedEffect(flash) { if (flash > 0) { kotlinx.coroutines.delay(2500); flash = 0 } }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableStateOf("media") }
     var notes by remember { mutableStateOf(false) }
     val texts = p.textSlots(); val controls = p.controls.orEmpty()
-    val typing = WindowInsets.isImeVisible
     Box(Modifier.fillMaxSize().background(c.surface)) {
-        Column(Modifier.fillMaxSize().imePadding()) {
+        Column(Modifier.fillMaxSize()) {
             Row(Modifier.popIn(0).padding(start = 8.dp, end = 16.dp, top = statusTop() + 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IBtn(Sym.ArrowBack, { if (s.saved) TemplateImport.save(s) {}; onClose() })
                 Text(p.name, Modifier.weight(1f).padding(horizontal = 8.dp), fontSize = 20.sp, fontWeight = FontWeight(800), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Btn("Edit", { pause(); engine.setSuspended(true); TemplateImport.save(s, onFail = { engine.setSuspended(false) }, onSaved = onEdit) }, kind = BK.Tonal, size = BS.Sm, enabled = !TemplateImport.saving)
-                Spacer(Modifier.width(8.dp))
-                Btn("Export", { export() }, size = BS.Sm, enabled = !TemplateImport.saving)
+                IBtn(Sym.MoreVert, { menu = true })
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(8.dp), Alignment.Center) {
                 val ratio = p.canvas.w.toFloat() / p.canvas.h.coerceAtLeast(1)
@@ -248,12 +287,13 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
                             val pan = ev.calculatePan(); val z = ev.calculateZoom()
                             moved += pan.getDistance() + kotlin.math.abs(z - 1f) * size.width
                             if (moved > viewConfiguration.touchSlop && slot != null && clip != null) {
-                                picked = slot.id
+                                picked = slot.id; framing = true
                                 live = panSlotOffset(clip.copy(baseOffset = live), live, (pan.x / size.width).toDouble(), (pan.y / size.height).toDouble(), z.toDouble())
                                 s.edits = s.edits.copy(offsets = s.edits.offsets + (slot.id to live))
                             }
                             ev.changes.forEach { it.consume() }
                         } while (ev.changes.any { it.pressed })
+                        framing = false
                         if (moved <= viewConfiguration.touchSlop) {
                             // ketuk: putar / jeda. ketuk dua kali: kembalikan posisi media
                             if (down.uptimeMillis - lastTap < 300 && slot != null) s.edits = s.edits.copy(offsets = s.edits.offsets - slot.id)
@@ -267,10 +307,17 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
                         val w = it.size.width.toFloat(); val hh = it.size.height.toFloat()
                         engine.setStage(w / p.canvas.w, w / 2, hh / 2, p.canvas.w.toFloat(), p.canvas.h.toFloat())
                     })
+                    val cur = p.visualSlots().firstOrNull { it.id == picked }?.clips?.firstOrNull()
+                    androidx.compose.animation.AnimatedVisibility((framing || flash > 0) && cur != null, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
+                        Box(Modifier.fillMaxSize()) {
+                            Canvas(Modifier.fillMaxSize()) { thirds(0f, 0f, size.width, size.height) }
+                            cur?.let { CropMap(it, p, Modifier.align(Alignment.TopStart).padding(12.dp)) }
+                        }
+                    }
                 }
             }
-            if (!typing) Row(Modifier.popIn(2).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.popIn(2).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlayButton(playing, compact = true) { if (playing) pause() else play() }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CapsuleSlider(t, 0.0, p.dur().coerceAtLeast(.1), .01, null, { seek(it) }, {}, Modifier.fillMaxWidth(), compact = true, follow = playing)
@@ -285,9 +332,9 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
             val shown = if (tab in order) tab else "media"
             val holder = rememberSaveableStateHolder()
             Column(Modifier.fillMaxWidth().popIn(4).background(c.surfaceContainer, RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).padding(top = 12.dp)) {
-                if (tabs.size > 1 && !typing) Seg(tabs, shown, { tab = it }, Modifier.padding(horizontal = 16.dp), height = 44.dp)
+                if (tabs.size > 1) Seg(tabs, shown, { tab = it }, Modifier.padding(horizontal = 16.dp), height = 44.dp)
                 // tinggi tetap: preview di atas tidak ikut naik-turun saat pindah tab
-                AnimatedContent(shown, Modifier.fillMaxWidth().height(PANEL_HEIGHT + if (typing) 0.dp else navBottom()), transitionSpec = {
+                AnimatedContent(shown, Modifier.fillMaxWidth().height(PANEL_HEIGHT + navBottom()), transitionSpec = {
                     // geser searah posisi tab: ke kanan masuk dari kanan, ke kiri masuk dari kiri
                     val dir = if (order.indexOf(targetState) > order.indexOf(initialState)) 1 else -1
                     val move = spring(.9f, 380f, IntOffset.VisibilityThreshold)
@@ -295,14 +342,16 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
                         (slideOutHorizontally(move) { -it / 4 * dir } + fadeOut(tween(90)))
                 }, label = "tab") { tb ->
                     holder.SaveableStateProvider(tb) {
-                        val pad = Modifier.fillMaxSize().padding(top = 12.dp, bottom = 12.dp + if (typing) 0.dp else navBottom())
+                        val pad = Modifier.fillMaxSize().padding(top = 12.dp, bottom = 12.dp + navBottom())
                         when (tb) {
                             "text" -> Column(pad.padding(horizontal = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 texts.forEachIndexed { i, slot -> key(slot.id) {
-                                    TextField(slot.clips.first().tx?.text.orEmpty(), { s.edits = s.edits.copy(texts = s.edits.texts + (slot.id to it)) },
-                                        Modifier.fillMaxWidth().pointerInput(slot.id) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false); focus(slot) } },
-                                        label = { Text("Text ${i + 1}") }, shape = RoundedCornerShape(20.dp),
-                                        colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+                                    MorphSurface({ focus(slot); editing = slot.id }, Modifier.fillMaxWidth().height(60.dp), rest = 22.dp, pressed = 14.dp, color = c.surfaceContainerHighest, align = Alignment.CenterStart) {
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(slot.clips.first().tx?.text.orEmpty(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight(700))
+                                            Ic(Sym.Edit, size = 20.dp)
+                                        }
+                                    }
                                 } }
                             }
                             "fx" -> Column(pad.padding(horizontal = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -320,7 +369,7 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
                             }
                             else -> Column(pad, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
                                 SlotCards(p, s.app.scope, { picked = it.id; focus(it) },
-                                    { id, a -> pause(); s.edits = s.edits.copy(media = s.edits.media + (id to a), offsets = s.edits.offsets - id); play() })
+                                    { id, a -> pause(); s.edits = s.edits.copy(media = s.edits.media + (id to a), offsets = s.edits.offsets - id); picked = id; flash++; play() })
                                 val warns = s.install.warnings
                                 if (warns.isNotEmpty()) MorphSurface({ notes = true }, Modifier.padding(start = 16.dp).height(32.dp), rest = 16.dp, pressed = 10.dp, color = c.surfaceContainerHighest) {
                                     Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -337,6 +386,25 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
         if (notes) AlertDialog(onDismissRequest = { notes = false }, title = { Text("Template notes") },
             text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) { Text(s.install.warnings.joinToString("\n\n")) } },
             confirmButton = { TextButton({ notes = false }) { Text("Close") } })
+        texts.firstOrNull { it.id == editing }?.let { slot ->
+            val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+            AlertDialog(onDismissRequest = { editing = null }, title = { Text("Edit text") },
+                text = { OutlinedTextField(slot.clips.first().tx?.text.orEmpty(), { s.edits = s.edits.copy(texts = s.edits.texts + (slot.id to it)) },
+                    Modifier.fillMaxWidth().focusRequester(fr), shape = RoundedCornerShape(20.dp), maxLines = 4) },
+                confirmButton = { Btn("Done", { editing = null }, size = BS.Sm) })
+            LaunchedEffect(Unit) { kotlinx.coroutines.delay(120); runCatching { fr.requestFocus() } }
+        }
+        androidx.activity.compose.BackHandler(menu) { menu = false }
+        if (menu) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menu = false } })
+        val origin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f)
+        androidx.compose.animation.AnimatedVisibility(menu, Modifier.align(Alignment.TopEnd).padding(top = statusTop() + 6.dp, end = 12.dp),
+            enter = scaleIn(spring(.7f, 420f), .2f, origin) + fadeIn(), exit = scaleOut(tween(140), .4f, origin) + fadeOut(tween(140))) {
+            Column(Modifier.width(220.dp).background(c.surfaceContainerHighest, RoundedCornerShape(26.dp)).padding(vertical = 6.dp)) {
+                HeaderMenuItem(0, Sym.Edit, "Edit", null, !TemplateImport.saving, { 1f }) {
+                    menu = false; pause(); engine.setSuspended(true); TemplateImport.save(s, onFail = { engine.setSuspended(false) }, onSaved = onEdit) }
+                HeaderMenuItem(1, Sym.FileUpload, "Export", null, !TemplateImport.saving, { 1f }) { menu = false; export() }
+            }
+        }
         ExportPage(s)
     }
 }
