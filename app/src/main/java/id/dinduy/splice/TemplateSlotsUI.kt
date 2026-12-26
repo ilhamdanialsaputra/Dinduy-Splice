@@ -83,10 +83,10 @@ fun panSlotOffset(c: Clip, o: MediaOffset, dx: Double, dy: Double, zoom: Double)
 private val PANEL_HEIGHT = 164.dp
 
 /** Garis sepertiga di dalam bingkai. */
-fun androidx.compose.ui.graphics.drawscope.DrawScope.thirds(x: Float, y: Float, w: Float, h: Float) {
+fun androidx.compose.ui.graphics.drawscope.DrawScope.thirds(x: Float, y: Float, w: Float, h: Float, a: Float = 1f) {
     for (i in 1..2) {
-        drawLine(Color.White.copy(alpha = .55f), androidx.compose.ui.geometry.Offset(x + w * i / 3, y), androidx.compose.ui.geometry.Offset(x + w * i / 3, y + h), 1.dp.toPx())
-        drawLine(Color.White.copy(alpha = .55f), androidx.compose.ui.geometry.Offset(x, y + h * i / 3), androidx.compose.ui.geometry.Offset(x + w, y + h * i / 3), 1.dp.toPx())
+        drawLine(Color.White.copy(alpha = .55f * a), androidx.compose.ui.geometry.Offset(x + w * i / 3, y), androidx.compose.ui.geometry.Offset(x + w * i / 3, y + h), 1.dp.toPx())
+        drawLine(Color.White.copy(alpha = .55f * a), androidx.compose.ui.geometry.Offset(x, y + h * i / 3), androidx.compose.ui.geometry.Offset(x + w, y + h * i / 3), 1.dp.toPx())
     }
 }
 

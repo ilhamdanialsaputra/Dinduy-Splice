@@ -1,6 +1,7 @@
 package id.dinduy.splice
 
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -202,30 +203,52 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, aspect: Float, own: Boolean
                 val g by animateFloatAsState(if (moving) 1f else 0f, tween(if (moving) 140 else 320, delayMillis = if (moving) 0 else 450), label = "crop")
                 Box(with(d) { Modifier.size(vw.toDp(), vh.toDp()) }.clip(RoundedCornerShape(16.dp)), Alignment.Center) {
                     AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.fillMaxSize())
-                    Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+                    Canvas(Modifier.fillMaxSize().pointerInput(vw, vh, fw, fh) {
                         awaitEachGesture {
-                            val pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
-                            awaitFirstDown(false, pass)
-                            do { val ev = awaitPointerEvent(pass) } while (ev.changes.any { it.pressed })
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val s0 = o.s.toFloat(); val w0 = fw / s0; val h0 = fh / s0
+                            val left = vw * (.5f - o.x.toFloat() / s0) - w0 / 2; val top = vh * (.5f - o.y.toFloat() / s0) - h0 / 2
+                            // sudut yang dipegang (kalau ada); sudut seberangnya jadi jangkar
+                            var corner = listOf(0 to 0, 1 to 0, 0 to 1, 1 to 1)
+                                .map { it to (down.position - Offset(left + it.first * w0, top + it.second * h0)).getDistance() }
+                                .filter { it.second < 32.dp.toPx() }.minByOrNull { it.second }?.first
+                            var pt = corner?.let { Offset(left + it.first * w0, top + it.second * h0) } ?: Offset.Zero
+                            val ax = if (corner?.first == 0) left + w0 else left
+                            val ay = if (corner?.second == 0) top + h0 else top
+                            var moved = 0f
+                            do {
+                                val ev = awaitPointerEvent()
+                                if (ev.changes.size > 1) corner = null
+                                val pan = ev.calculatePan(); val k = ev.calculateZoom()
+                                moved += pan.getDistance() + abs(k - 1f) * size.width
+                                pt += pan
+                                if (moved > viewConfiguration.touchSlop) {
+                                    moving = true
+                                    val held2 = corner
+                                    if (held2 != null) {
+                                        val dx = if (held2.first == 1) 1f else -1f; val dy = if (held2.second == 1) 1f else -1f
+                                        val lim = minOf(fw, if (dx > 0) vw - ax else ax, (if (dy > 0) vh - ay else ay) * aspect)
+                                        val w = max((pt.x - ax) * dx, (pt.y - ay) * dy * aspect).coerceIn(min(fw / 4, lim), lim)
+                                        val s = (fw / w).coerceIn(1f, 4f)
+                                        o = MediaOffset(((.5f - (ax + dx * w / 2) / vw) * s).toDouble(), ((.5f - (ay + dy * w / aspect / 2) / vh) * s).toDouble(), s.toDouble())
+                                    } else {
+                                        val s = (o.s / k).coerceIn(1.0, 4.0); val z = s / o.s.coerceAtLeast(1.0)
+                                        val rx = ((s - fw / vw) / 2).coerceAtLeast(0.0); val ry = ((s - fh / vh) / 2).coerceAtLeast(0.0)
+                                        o = MediaOffset((o.x * z - pan.x * s / vw).coerceIn(-rx, rx), (o.y * z - pan.y * s / vh).coerceIn(-ry, ry), s)
+                                    }
+                                    ev.changes.forEach { it.consume() }
+                                }
+                            } while (ev.changes.any { it.pressed })
                             moving = false
                         }
-                    }.pointerInput(vw, vh, fw, fh) {
-                        detectTransformGestures { _, pan, k, _ ->
-                            moving = true
-                            val s = (o.s * k).coerceIn(1.0, 4.0); val z = s / o.s.coerceAtLeast(1.0)
-                            val rx = ((s - fw / vw) / 2).coerceAtLeast(0.0); val ry = ((s - fh / vh) / 2).coerceAtLeast(0.0)
-                            // kotak mengikuti jari
-                            o = MediaOffset((o.x * z - pan.x * s / vw).coerceIn(-rx, rx), (o.y * z - pan.y * s / vh).coerceIn(-ry, ry), s)
-                        }
-                    }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { o = MediaOffset() }, onTap = { held = !held; flash++ }) }
-                        .graphicsLayer { alpha = g }) {
+                    }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { o = MediaOffset() }, onTap = { held = !held; flash++ }) }) {
                         val s = o.s.toFloat(); val w = fw / s; val h = fh / s
                         val x = (size.width * (.5f - o.x.toFloat() / s) - w / 2).coerceIn(0f, max(0f, size.width - w))
                         val y = (size.height * (.5f - o.y.toFloat() / s) - h / 2).coerceIn(0f, max(0f, size.height - h))
-                        val dim = Color.Black.copy(alpha = .68f)
+                        val dim = Color.Black.copy(alpha = .8f + .06f * g)
                         drawRect(dim, Offset.Zero, Size(size.width, y)); drawRect(dim, Offset(0f, y + h), Size(size.width, max(0f, size.height - y - h)))
                         drawRect(dim, Offset(0f, y), Size(x, h)); drawRect(dim, Offset(x + w, y), Size(max(0f, size.width - x - w), h))
-                        thirds(x, y, w, h)
+                        thirds(x, y, w, h, g)
                         drawRect(Color.White, Offset(x, y), Size(w, h), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
                         // siku tebal di empat sudut, ditarik ke dalam supaya tidak terpotong tepi
                         val t = 5.dp.toPx(); val len = minOf(24.dp.toPx(), w / 3, h / 3)
@@ -345,9 +368,9 @@ private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Dou
                 }
             }
             val leftHandle = left - gap - hw; val rightHandle = left + window + gap
-            segment(-outer, leftHandle - gap, 0f, 0f, true)
+            segment(-outer, left, 0f, 0f, true)
             segment(left, left + window, inner, inner, false)
-            segment(rightHandle + hw + gap, width + outer, 0f, 0f, true)
+            segment(left + window, width + outer, 0f, 0f, true)
             // satu kotak pilihan utuh: bingkai tebal membulat + gagang di kiri kanan
             val bt = 6.dp.toPx()
             val box = Path().apply {
