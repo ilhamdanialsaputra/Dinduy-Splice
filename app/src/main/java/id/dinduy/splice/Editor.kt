@@ -191,11 +191,13 @@ enum class HitKind { None, Ruler, Head, Join, Handle, Kd, Clip, Open, Nav }
 class Hit(val kind: HitKind, val clip: Clip? = null, val side: Char = 'r', val kfT: Double = 0.0, val nav: Int = -1)
 
 class EditorState(override val app: AppState, first: Project) : ExportHost {
-    /** sheet "Ganti Media Sekaligus" */
+    /** sheet "Quick Replace" */
     var batchSheet by mutableStateOf(false)
     /** Replace klip satuan: id yang meminta picker, lalu video yang menunggu dipangkas */
     var replaceAsk by mutableStateOf<String?>(null)
     var trim by mutableStateOf<TrimReq?>(null)
+    /** posisi geser halaman trim (0..1): editor di bawahnya ikut terdorong */
+    var trimSlide by mutableFloatStateOf(0f)
     val hist = History(first)
     override var project by mutableStateOf(first); private set
     var t by mutableDoubleStateOf(0.0); private set
@@ -3862,6 +3864,11 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             }
         }
         val stTop = statusTop()
+        // halaman trim mendorong editor di bawahnya, persis seperti Settings mendorong beranda
+        Box(Modifier.fillMaxSize()
+            .drawBehind { if (ed.trimSlide > 0f) drawRect(androidx.compose.ui.graphics.Color.Black) }
+            .parallaxUnder { ed.trimSlide }
+            .drawBehind { if (ed.trimSlide > 0f) drawRect(cs.surface) }) {
         Column(Modifier.fillMaxSize()) {
             // transisi dari New project: top bar turun, wadah stage menunggu wadah morph tiba
             // ruang header (isinya digambar di lapisan atas, lihat EditorTop): normal = tinggi penuh; preview besar ATAU rasio vertikal = tinggal celah status bar
@@ -4028,6 +4035,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         EditorTop(ed, { bleedT.coerceIn(0f, 1f) }, zoom, { MorphHub.barsIn() }, onBack)
         PreparingPill(ed, Modifier.align(Alignment.TopCenter).padding(top = statusTop() + 62.dp))
         OptimizingOverlay(ed)
+        }
         if (ed.batchSheet) BatchReplaceSheet(ed)
         ReplaceClipHost(ed)
         ExportPage(ed)
@@ -4431,7 +4439,7 @@ private fun EditorTop(ed: EditorState, bleed: () -> Float, zoom: () -> Float, in
                 Column(Modifier.align(Alignment.TopStart).padding(top = 40.dp).width(cardW)) {
                     HeaderMenuItem(0, Sym.AspectRatio, "Canvas ratio", null, open, { mp.value }) { hap.tick(); open = false; openRatioPanel(ed) }
                     HeaderMenuItem(1, Sym.Palette, "Canvas background", null, open, { mp.value }) { hap.tick(); open = false; openBackgroundPanel(ed) }
-                    HeaderMenuItem(2, Sym.SwapHoriz, "Ganti Media Sekaligus", null, open, { mp.value }) { hap.tick(); open = false; if (ed.playing) ed.pause(); ed.batchSheet = true }
+                    HeaderMenuItem(2, Sym.SwapHoriz, "Quick Replace", null, open, { mp.value }) { hap.tick(); open = false; if (ed.playing) ed.pause(); ed.batchSheet = true }
                     HeaderMenuItem(3, Sym.FileUpload, "Export", null, open, { mp.value }) { hap.tick(); open = false; openExportPanel(ed) }
                     HeaderMenuItem(4, Sym.LibraryAdd, "Export as template", null, open, { mp.value }) { hap.tick(); open = false; exportAsTemplate(ed.app, ed.project) }
                     HeaderMenuItem(5, Sym.Edit, "Rename", null, open, { mp.value },

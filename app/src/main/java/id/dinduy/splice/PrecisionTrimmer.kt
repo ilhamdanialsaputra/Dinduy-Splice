@@ -11,10 +11,14 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.view.TextureView
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -22,15 +26,21 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -87,11 +97,11 @@ fun ReplaceClipHost(ed: EditorState) {
     val req = ed.trim ?: return
     val clip = ed.clipOf(req.clipId) ?: return
     DisposableEffect(req) { ed.pause(); ed.engine.hold(); onDispose { ed.engine.unhold() } }
-    PrecisionTrimmerScreen(req.asset, clip, ed.project.fps, { ed.trim = null; drop(req.asset) }) { inn -> ed.trim = null; apply(req.clipId, req.asset, inn) }
+    PrecisionTrimmerScreen(req.asset, clip, { ed.trimSlide = it }, { ed.trim = null; drop(req.asset) }) { inn -> ed.trim = null; apply(req.clipId, req.asset, inn) }
 }
 
 @Composable
-fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> Unit, onConfirm: (Double) -> Unit) {
+fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, onSlide: (Float) -> Unit, onCancel: () -> Unit, onConfirm: (Double) -> Unit) {
     val c = MaterialTheme.colorScheme; val ctx = LocalContext.current
     val span = clipSrcSpan(clip)                      // detik SUMBER yang dipakai klip (speed 1x = durasi klip)
     val maxInn = (asset.dur - span).coerceAtLeast(0.0)
@@ -104,11 +114,15 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
     val m = LocalMotion.current; val scope = rememberCoroutineScope()
     val hap = LocalHaptics.current
     LaunchedEffect((inn * 2).toInt()) { if (dragging) hap.tick() }
-    val hk by androidx.compose.animation.core.animateFloatAsState(if (held) 1f else 0f, m.bounce(2), label = "hk")
-    val a = remember { androidx.compose.animation.core.Animatable(0f) }
+    val hk by animateFloatAsState(if (held) 1f else 0f, m.bounce(2), label = "hk")
+    // geseran sama dengan halaman Settings (pegas, sudut, dan parallax halaman di bawahnya)
+    val a = remember { Animatable(0f) }; val back = remember { Animatable(0f) }
+    val slideSpec = remember { spring<Float>(.92f, 300f, .001f) }
     var leaving by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { a.animateTo(1f, m.spatial(3)) }
-    fun leave(then: () -> Unit) { if (!leaving) { leaving = true; scope.launch { a.animateTo(0f, m.eff(2)); then() } } }
+    LaunchedEffect(Unit) { withFrameNanos { }; withFrameNanos { }; a.animateTo(1f, slideSpec) }
+    LaunchedEffect(Unit) { snapshotFlow { a.value.coerceIn(0f, 1f) * (1f - back.value * .9f) }.collect { onSlide(it) } }
+    DisposableEffect(Unit) { onDispose { onSlide(0f) } }
+    fun leave(then: () -> Unit) { if (!leaving) { leaving = true; scope.launch { a.animateTo(0f, slideSpec); then() } } }
     val player = remember(asset.id) {
         ExoPlayer.Builder(ctx).build().apply { setMediaItem(MediaItem.fromUri(Uri.fromFile(File(asset.path!!)))); prepare() }
     }
@@ -136,61 +150,70 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
         }
     }
     LaunchedEffect(inn) { player.seekTo((inn * 1000).toLong()) }
-    BackHandler { leave(onCancel) }
+    PredictiveBackHandler { flow ->
+        try {
+            flow.collect { back.snapTo(it.progress) }
+            leave(onCancel)
+            back.animateTo(0f, tween(160))
+        } catch (e: CancellationException) { back.animateTo(0f); throw e }
+    }
 
-    Column(Modifier.fillMaxSize().graphicsLayer { alpha = (a.value * 2f).coerceIn(0f, 1f) }.background(c.surface)
-        .pointerInput(Unit) { detectTapGestures { } }.padding(top = statusTop() + 8.dp)) {
-        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IBtn(Sym.Close, { leave(onCancel) }, tonal = true)
-            Text("Trim replacement", Modifier.padding(start = 12.dp), fontSize = 22.sp, fontWeight = FontWeight(800))
-        }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(16.dp), Alignment.Center) {
-            val ratio = if (asset.w > 0 && asset.h > 0) asset.w.toFloat() / asset.h else 16f / 9f
-            val h = minOf(maxHeight, maxWidth / ratio)
-            Box(Modifier.size(h * ratio, h).graphicsLayer {
-                val q = a.value; scaleX = .8f + .2f * q; scaleY = .8f + .2f * q
-                this.clip = true; shape = androidx.compose.foundation.shape.RoundedCornerShape((28f + 56f * (1f - q) + 28f * hk).coerceAtLeast(0f).dp)
-            }.pointerInput(Unit) {
-                detectTransformGestures { _, d, k, _ ->
-                    z = (z * k).coerceIn(1f, 4f)
-                    val mx = size.width * (z - 1) / 2; val my = size.height * (z - 1) / 2
-                    shift = Offset((shift.x + d.x).coerceIn(-mx, mx), (shift.y + d.y).coerceIn(-my, my))
-                }
-            }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { z = 1f; shift = Offset.Zero }, onTap = { held = !held }) }, Alignment.Center) {
-                AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.fillMaxSize().graphicsLayer { scaleX = z; scaleY = z; translationX = shift.x; translationY = shift.y })
-                if (held) IBtn(Sym.PlayArrow, { held = false }, size = 72.dp, bg = c.primaryContainer, tint = c.onPrimaryContainer)
+    Column(Modifier.fillMaxSize().graphicsLayer {
+        val q = a.value.coerceIn(0f, 1f); val p = back.value
+        translationX = (1f - q) * size.width + p * size.width * .05f
+        val k = 1f - .1f * p; scaleX = k; scaleY = k
+        val l = ((1f - q) * 44f).dp; val r = (p * 32f).dp
+        this.clip = true; shape = RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r)
+    }.background(c.surface).pointerInput(Unit) { detectTapGestures { } }) {
+        Column(Modifier.fillMaxSize().graphicsLayer { translationX = (1f - a.value.coerceIn(0f, 1f)) * size.width * .16f }.padding(top = statusTop() + 8.dp)) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IBtn(Sym.ArrowBack, { leave(onCancel) })
+                Text("Trim", Modifier.padding(start = 8.dp), fontSize = 22.sp, fontWeight = FontWeight(800))
             }
-        }
-        Column(Modifier.fillMaxWidth().graphicsLayer { translationY = (1f - a.value) * size.height }
-            .background(c.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
-            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = navBottom() + 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Start" to inn, "Length" to span, "End" to inn + span).forEachIndexed { i, (name, v) ->
-                    val rr by androidx.compose.animation.core.animateDpAsState(if (dragging) 12.dp else if (i == 1) 32.dp else 20.dp, m.bounce(2), label = "rr")
-                    Column(Modifier.weight(1f).jelly(!dragging).background(if (i == 1) c.primaryContainer else c.surfaceContainerHighest, androidx.compose.foundation.shape.RoundedCornerShape(rr.coerceAtLeast(0.dp))).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        val fg = if (i == 1) c.onPrimaryContainer else c.onSurface
-                        RollText("${sec(v)} s", 20.sp, fg)
-                        Text(name, color = fg, fontSize = 12.sp)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(16.dp), Alignment.Center) {
+                val ratio = if (asset.w > 0 && asset.h > 0) asset.w.toFloat() / asset.h else 16f / 9f
+                val h = minOf(maxHeight, maxWidth / ratio)
+                Box(Modifier.size(h * ratio, h).graphicsLayer {
+                    this.clip = true; shape = RoundedCornerShape((28f + 28f * hk).coerceAtLeast(0f).dp)
+                }.pointerInput(Unit) {
+                    detectTransformGestures { _, d, k, _ ->
+                        z = (z * k).coerceIn(1f, 4f)
+                        val mx = size.width * (z - 1) / 2; val my = size.height * (z - 1) / 2
+                        shift = Offset((shift.x + d.x).coerceIn(-mx, mx), (shift.y + d.y).coerceIn(-my, my))
                     }
+                }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { z = 1f; shift = Offset.Zero }, onTap = { held = !held }) }, Alignment.Center) {
+                    AndroidView({ TextureView(it).also { v -> player.setVideoTextureView(v) } }, Modifier.fillMaxSize().graphicsLayer { scaleX = z; scaleY = z; translationX = shift.x; translationY = shift.y })
+                    if (held) IBtn(Sym.PlayArrow, { held = false }, size = 72.dp, bg = c.primaryContainer, tint = c.onPrimaryContainer)
                 }
             }
-            Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).pointerInput(Unit) {
-                // cubit dua jari: perbesar timeline bertingkat
-                val pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
-                awaitEachGesture {
-                    awaitFirstDown(false, pass); var k = 1f
-                    do {
-                        val ev = awaitPointerEvent(pass)
-                        if (ev.changes.size > 1) { k *= ev.calculateZoom(); ev.changes.forEach { it.consume() } }
-                        if (k > 1.25f || k < .8f) { val to = if (k > 1f) frac + .2f else frac - .2f; frac = to.coerceIn(.35f, .75f); k = 1f }
-                    } while (ev.changes.any { it.pressed })
+            Column(Modifier.fillMaxWidth()
+                .background(c.surfaceContainer, RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
+                .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = navBottom() + 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    RollText("${sec(inn)} s", 15.sp, c.onSurface, Modifier.align(Alignment.CenterStart))
+                    Box(Modifier.align(Alignment.Center).background(c.primaryContainer, RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 6.dp)) {
+                        Text("${sec(span)} s", color = c.onPrimaryContainer, fontSize = 18.sp, fontWeight = FontWeight(800))
+                    }
+                    RollText("${sec(inn + span)} s", 15.sp, c.onSurface, Modifier.align(Alignment.CenterEnd))
                 }
-            }) {
-                TrimStrip(asset, span, maxInn, { inn }, { inn = it }, frac, { head }) { dragging = it }
+                Box(Modifier.pointerInput(Unit) {
+                    // cubit dua jari: perbesar timeline bertingkat
+                    val pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                    awaitEachGesture {
+                        awaitFirstDown(false, pass); var k = 1f
+                        do {
+                            val ev = awaitPointerEvent(pass)
+                            if (ev.changes.size > 1) { k *= ev.calculateZoom(); ev.changes.forEach { it.consume() } }
+                            if (k > 1.25f || k < .8f) { val to = if (k > 1f) frac + .2f else frac - .2f; frac = to.coerceIn(.35f, .75f); k = 1f }
+                        } while (ev.changes.any { it.pressed })
+                    }
+                }) {
+                    TrimStrip(asset, span, maxInn, { inn }, { inn = it }, frac, { head }) { dragging = it }
+                }
+                if (maxInn > .01) TrimOverview(asset.dur, span, maxInn, { inn }, { inn = it }) { dragging = it }
+                Btn("Replace", { leave { onConfirm(inn) } }, Modifier.fillMaxWidth(), icon = Sym.Check)
             }
-            Text("Drag to trim · pinch to zoom", color = c.onSurfaceVariant, fontSize = 12.sp)
-            Btn("Use this part", { leave { onConfirm(inn) } }, Modifier.fillMaxWidth(), icon = Sym.Check)
         }
     }
 }
@@ -199,11 +222,11 @@ fun PrecisionTrimmerScreen(asset: Asset, clip: Clip, fps: Int, onCancel: () -> U
 @Composable
 private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Double, onInn: (Double) -> Unit, frac: Float, head: () -> Double, onDrag: (Boolean) -> Unit) {
     val c = MaterialTheme.colorScheme
-    BoxWithConstraints(Modifier.fillMaxWidth().height(80.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(96.dp)) {
         val width = constraints.maxWidth.toFloat()
         val window = width * frac; val left = (width - window) / 2
         val pps = window / span.coerceAtLeast(.1)
-        val tile = with(LocalDensity.current) { 48.dp.toPx() }
+        val tile = with(LocalDensity.current) { 52.dp.toPx() }
         val tileSec = tile / pps
         val count = ceil(asset.dur / tileSec).toInt()
         fun visible(): IntRange = floor((inn() - left / pps) / tileSec).toInt().coerceAtLeast(0)..
@@ -231,35 +254,72 @@ private fun TrimStrip(asset: Asset, span: Double, maxInn: Double, inn: () -> Dou
             onInn(next); ((old - next) * pps).toFloat()
         }
         LaunchedEffect(scroll.isScrollInProgress) { onDrag(scroll.isScrollInProgress) }
-        val grow by androidx.compose.animation.core.animateFloatAsState(if (scroll.isScrollInProgress) 1f else 0f, LocalMotion.current.bounce(2), label = "grip")
+        val grow by animateFloatAsState(if (scroll.isScrollInProgress) 1f else 0f, LocalMotion.current.bounce(2), label = "grip")
+        val shapePath = remember { Path() }
+        // Bahasa slider Material 3 Expressive: trek terbelah (sebelum | terpilih | sesudah) dengan celah, dipisahkan dua gagang kapsul yang lebih tinggi dari trek
         Canvas(Modifier.fillMaxSize().scrollable(scroll, Orientation.Horizontal)) {
-            for (i in visible()) {
-                val x = left + ((i * tileSec - inn()) * pps).toFloat()
-                val w = min(tile, ((asset.dur - i * tileSec) * pps).toFloat())
-                if (w <= 0f) continue
-                clipRect(x, 0f, x + w, size.height) {
-                    val im = frames[i]
-                    if (im == null) drawRect(c.surfaceContainerHighest, Offset(x, 0f), Size(w, size.height))
-                    else {
-                        val k = max(tile / im.width, size.height / im.height)
-                        drawImage(im, dstOffset = IntOffset((x + (tile - im.width * k) / 2).toInt(), ((size.height - im.height * k) / 2).toInt()),
-                            dstSize = IntSize((im.width * k).toInt(), (im.height * k).toInt()))
+            val top = 10.dp.toPx(); val stripH = size.height - top * 2
+            val hw = (8f + 4f * grow).coerceAtLeast(4f).dp.toPx(); val gap = 5.dp.toPx()
+            val inner = 6.dp.toPx(); val outer = 20.dp.toPx()
+            val range = visible()
+            val videoStart = left - (inn() * pps).toFloat(); val videoEnd = left + ((asset.dur - inn()) * pps).toFloat()
+            fun segment(from: Float, to: Float, startR: Float, endR: Float, dim: Boolean) {
+                val x0 = max(from, videoStart); val x1 = min(to, videoEnd)
+                if (x1 - x0 < 1f) return
+                shapePath.reset()
+                shapePath.addRoundRect(RoundRect(x0, top, x1, top + stripH, CornerRadius(startR), CornerRadius(endR), CornerRadius(endR), CornerRadius(startR)))
+                clipPath(shapePath) {
+                    drawRect(c.surfaceContainerHighest, Offset(x0, top), Size(x1 - x0, stripH))
+                    for (i in range) {
+                        val x = left + ((i * tileSec - inn()) * pps).toFloat()
+                        val w = min(tile, ((asset.dur - i * tileSec) * pps).toFloat())
+                        if (w <= 0f || x + w < x0 || x > x1) continue
+                        val im = frames[i] ?: continue
+                        clipRect(x, top, x + w, top + stripH) {
+                            val k = max(tile / im.width, stripH / im.height)
+                            drawImage(im, dstOffset = IntOffset((x + (tile - im.width * k) / 2).toInt(), (top + (stripH - im.height * k) / 2).toInt()),
+                                dstSize = IntSize((im.width * k).toInt(), (im.height * k).toInt()))
+                        }
                     }
+                    if (dim) drawRect(c.surfaceContainer.copy(alpha = .68f), Offset(x0, top), Size(x1 - x0, stripH))
                 }
             }
-            val dim = c.surface.copy(alpha = .65f)
-            drawRect(dim, Offset.Zero, Size(left, size.height))
-            drawRect(dim, Offset(left + window, 0f), Size(width - left - window, size.height))
-            val bar = (12f + 6f * grow).dp.toPx(); val edge = (3f + 2f * grow).dp.toPx()
-            val round = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx())
-            drawRect(c.primary, Offset(left, 0f), Size(window, edge))
-            drawRect(c.primary, Offset(left, size.height - edge), Size(window, edge))
-            for (x in floatArrayOf(left - bar, left + window)) {
-                drawRoundRect(c.primary, Offset(x, 0f), Size(bar, size.height), round)
-                drawRoundRect(c.onPrimary, Offset(x + bar / 2 - 2.dp.toPx(), size.height * .32f), Size(4.dp.toPx(), size.height * .36f), round)
-            }
-            val hx = left + ((head() - inn()) * pps).toFloat().coerceIn(0f, window)
-            drawRoundRect(c.tertiary, Offset(hx - 3.dp.toPx(), 0f), Size(6.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+            val leftHandle = left - gap - hw; val rightHandle = left + window + gap
+            segment(-outer, leftHandle - gap, outer, inner, true)
+            segment(left, left + window, inner, inner, false)
+            segment(rightHandle + hw + gap, width + outer, inner, outer, true)
+            for (x in floatArrayOf(leftHandle, rightHandle)) drawRoundRect(c.primary, Offset(x, 0f), Size(hw, size.height), CornerRadius(hw / 2))
+            val px = (left + ((head() - inn()) * pps).toFloat()).coerceIn(left + 6.dp.toPx(), left + window - 6.dp.toPx())
+            val pw = 4.dp.toPx(); val edge = 1.dp.toPx()
+            drawRoundRect(Color.Black.copy(alpha = .35f), Offset(px - pw / 2 - edge, top + 7.dp.toPx()), Size(pw + edge * 2, stripH - 14.dp.toPx()), CornerRadius(pw))
+            drawRoundRect(Color.White, Offset(px - pw / 2, top + 8.dp.toPx()), Size(pw, stripH - 16.dp.toPx()), CornerRadius(pw / 2))
         }
+    }
+}
+
+/** Peta seluruh video: kapsul = bagian yang dipakai. Ketuk atau geser untuk loncat jauh tanpa menggulir strip. */
+@Composable
+private fun TrimOverview(dur: Double, span: Double, maxInn: Double, inn: () -> Double, onInn: (Double) -> Unit, onDrag: (Boolean) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val put by rememberUpdatedState(onInn); val drag by rememberUpdatedState(onDrag)
+    var down by remember { mutableStateOf(false) }
+    val grow by animateFloatAsState(if (down) 1f else 0f, LocalMotion.current.bounce(2), label = "ov")
+    Canvas(Modifier.fillMaxWidth().height(28.dp).pointerInput(dur, maxInn) {
+        awaitEachGesture {
+            val first = awaitFirstDown(); first.consume(); down = true; drag(true)
+            val pw = max(28.dp.toPx(), (size.width * span / dur).toFloat()).coerceAtMost(size.width.toFloat())
+            val free = (size.width - pw).coerceAtLeast(1f)
+            fun move(x: Float) = put(((x - pw / 2) / free).coerceIn(0f, 1f) * maxInn)
+            move(first.position.x)
+            try {
+                do { val ev = awaitPointerEvent(); ev.changes.forEach { if (it.pressed) move(it.position.x); it.consume() } } while (ev.changes.any { it.pressed })
+            } finally { down = false; drag(false) }
+        }
+    }) {
+        val track = 8.dp.toPx(); val th = (14f + 6f * grow).coerceAtLeast(8f).dp.toPx()
+        val pw = max(28.dp.toPx(), (size.width * span / dur).toFloat()).coerceAtMost(size.width)
+        val x = ((inn() / maxInn).toFloat().coerceIn(0f, 1f)) * (size.width - pw)
+        drawRoundRect(c.surfaceContainerHighest, Offset(0f, (size.height - track) / 2), Size(size.width, track), CornerRadius(track / 2))
+        drawRoundRect(c.primary, Offset(x, (size.height - th) / 2), Size(pw, th), CornerRadius(th / 2))
     }
 }

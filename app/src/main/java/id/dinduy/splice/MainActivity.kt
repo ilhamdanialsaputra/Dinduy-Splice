@@ -39,6 +39,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -70,8 +72,8 @@ sealed class Page(val origin: Rect?) {
     var closing by mutableStateOf(false)
     /** progress of a slide page (0 = off-screen, 1 = in place): the layer below reads it for its parallax / dim / scale */
     var slideP by mutableFloatStateOf(0f)
-    /** Settings & Diagnostics slide in horizontally over the page below instead of rising from the bottom */
-    val slide: Boolean get() = this is Prefs || this is Diagnostics
+    /** Halaman yang masuk menggeser dari kanan di atas halaman di bawahnya: Settings, Diagnostics, preview template, dan editor yang dibuka dari template */
+    val slide: Boolean get() = this is Prefs || this is Diagnostics || this is Template || (this is Edit && pushing)
     val fromColor: androidx.compose.ui.graphics.Color? = MorphHub.takeColor()
     val fromRadius: Float = MorphHub.takeRadius()
     val ghost: (@Composable () -> Unit)? = MorphHub.takeGhost()
@@ -81,7 +83,11 @@ sealed class Page(val origin: Rect?) {
     /** New project: system photo picker already returned [uris]; the files are imported and optimized, then the editor opens. */
     class New(val uris: List<Uri>) : Page(null)
     /** instant = langsung penuh tanpa animasi masuk (project baru: halaman "New project" sudah menutupi layar). */
-    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null, val restored: Boolean = false) : Page(origin) { var stage by mutableStateOf<Rect?>(null) }
+    class Edit(val project: Project, origin: Rect?, val shared: Rect? = MorphHub.take(), val instant: Boolean = false, val fromNew: NewMorph? = null, val restored: Boolean = false, push: Boolean = false) : Page(origin) {
+        var stage by mutableStateOf<Rect?>(null)
+        /** true selama editor masih menggeser masuk di atas preview template */
+        var pushing by mutableStateOf(push)
+    }
     class Pick(origin: Rect?) : Page(origin)
     class Diagnostics(origin: Rect?) : Page(origin)
     class Prefs(origin: Rect?) : Page(origin)
@@ -214,7 +220,7 @@ private fun Root() {
                             }
                             is Page.Pick -> MediaPickerPage(app, { close(page) }) { list -> editor?.addAssets(list); close(page) }
                             is Page.Diagnostics -> DiagnosticsPage { close(page) }
-                            is Page.Template -> TemplatePreviewScreen(page.session ?: TemplateSession(app, page.install).also { page.session = it }, { close(page) }) { open(Page.Edit(it, null, null, instant = true)) }
+                            is Page.Template -> TemplatePreviewScreen(page.session ?: TemplateSession(app, page.install).also { page.session = it }, { close(page) }) { open(Page.Edit(it, null, null, push = true)) }
                             is Page.Prefs -> SettingsPage(app, { close(page) }) { open(Page.Diagnostics(null)) }
                         }
                     }
@@ -244,7 +250,7 @@ private fun Root() {
 }
 
 /** Layer di bawah halaman slide: bergeser ke kiri (parallax), mengecil sedikit, sudutnya membulat dan meredup selagi halaman baru menutupinya. */
-private fun Modifier.parallaxUnder(u: () -> Float): Modifier = this.graphicsLayer {
+internal fun Modifier.parallaxUnder(u: () -> Float): Modifier = this.graphicsLayer {
     val q = u().coerceIn(0f, 1f)
     if (q > 0f) {
         translationX = -size.width * .26f * q
@@ -255,6 +261,21 @@ private fun Modifier.parallaxUnder(u: () -> Float): Modifier = this.graphicsLaye
     drawContent()
     val q = u().coerceIn(0f, 1f)
     if (q > 0f) drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = .34f * q))
+}
+
+/**
+ * Geseran ala Settings (masuk dari kanan, sudut depan membulat lalu lurus) yang hanya mengubah GAMBAR: boundsInRoot di dalam halaman tidak ikut
+ * bergeser, jadi posisi stage yang dicatat preview template / editor (dipakai animasi export dan tutup) tetap benar.
+ */
+private fun Modifier.slideDrawn(on: Boolean, q: () -> Float, back: Float): Modifier = drawWithContent {
+    val p = if (on) q().coerceIn(0f, 1f) else 1f
+    if (!on || (p >= 1f && back <= 0f)) { drawContent(); return@drawWithContent }
+    val l = CornerRadius((1f - p) * 44.dp.toPx()); val r = CornerRadius(back * 32.dp.toPx())
+    val path = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, l, r, r, l)) }
+    val k = 1f - .1f * back
+    translate((1f - p) * size.width + back * size.width * .05f, 0f) {
+        scale(k, k, center) { clipPath(path) { this@drawWithContent.drawContent() } }
+    }
 }
 
 /** Wadah morph dengan radius tiap sudut sendiri: sudut ikut melar/tertinggal bersama dua sisi yang membentuknya. */
@@ -372,6 +393,8 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
     val instant = edit?.instant == true
     val restored = edit?.restored == true   // dipulihkan setelah proses dimatikan sistem: langsung penuh, tanpa animasi masuk apa pun
     val slide = page.slide; val focus = page is Page.New
+    // halaman yang berisi preview video digeser di fase GAMBAR (lihat slideDrawn), bukan lewat translationX layer
+    val drawnSlide = page is Page.Template || edit?.pushing == true
     // slide: spring hampir kritis (nyaris tanpa overshoot, supaya tepi halaman tidak membuka celah); lainnya: pegas ekspresif bawaan
     val spec: FiniteAnimationSpec<Float> = if (slide) remember { spring<Float>(.92f, 300f, .001f) } else m.spatial(3)
     val nm = edit?.fromNew
@@ -406,7 +429,12 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                     withTimeoutOrNull(700) { snapshotFlow { thumb?.live?.invoke() ?: true }.first { it } }
                     if (MorphHub.nm === nm) { nm.ovA.animateTo(0f, tween(180)); if (MorphHub.nm === nm) onHandoff(true) }
                 } else { enter.animateTo(1f, m.eff(2)); if (!page.closing) onHandoff(true) }   // pilih media -> editor: setelah editor tampil penuh, halaman pilih media dilepas
-            } else local.animateTo(1f, spec)
+            } else {
+                // halaman berat (preview template / editor): beri komposisi pertamanya waktu dulu, supaya awal geseran tidak terlewat
+                if (drawnSlide) { withFrameNanos { }; withFrameNanos { } }
+                local.animateTo(1f, spec)
+                if (edit?.pushing == true && !page.closing) { edit.pushing = false; onHandoff(true) }
+            }
         }
         snapshotFlow { page.closing }.first { it }
         seq.cancel()
@@ -415,7 +443,7 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
         if (!page.closing) return@LaunchedEffect
         // pre-warm beranda berhenti (snapshotFlow di HomeTab melihat flag ini); mulai dari sini urusan menutup yang memegang beranda
         MorphHub.closing = true
-        if (instant && nm == null) onHandoff(false)   // ditutup sebelum animasi masuk selesai: halaman pilih media jangan muncul lagi
+        if ((instant && nm == null) || edit?.pushing == true) onHandoff(false)   // ditutup sebelum animasi masuk selesai: halaman pilih media jangan muncul lagi
         if (nm != null && MorphHub.nm === nm) { nm.finishNow(); onHandoff(false) }
         // 1) Editor masih menutupi layar: simpan (daftar beranda dipasang seketika, tanpa menunggu Room), lalu rapikan beranda (INSTAN, tak terlihat) sampai kartu tujuan utuh di dalam layar.
         //    Pre-warm selama editor terbuka biasanya sudah merapikannya: `moved` = false, jadi tidak ada satu frame pun yang menunggu.
@@ -435,6 +463,7 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
             }
         }
         if (morph) {
+            edit?.pushing = false
             val s = snapshotFlow { win.value }.first { it.width > 0 }
             // 3) pra-muat thumbnail yang akan digambar sebagai preview terbang. Kalau belum ter-decode, preview kosong sementara stage sudah disembunyikan -> seluruh layar berkedip.
             //    Biasanya sudah siap (tidak menunggu apa pun); hanya kalau belum, tunggu (maks 300 ms). Frame tambahan HANYA kalau beranda tadi bergeser (supaya layout hasil auto-scroll diam).
@@ -483,18 +512,13 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 shape = RubberShape(cr, cornerR(fr, (rb.l.value + rb.t.value) / 2f) + bk, cornerR(fr, (rb.r.value + rb.t.value) / 2f) + bk,
                     cornerR(fr, (rb.r.value + rb.b.value) / 2f) + bk, cornerR(fr, (rb.l.value + rb.b.value) / 2f) + bk)
                 clip = true; scaleX = bs; scaleY = bs
+            } else if (drawnSlide) {
+                // digambar oleh slideDrawn di bawah
             } else if (slide) {
                 // geser horizontal dari tepi kanan; sudut depan membulat lalu meluruskan saat tiba
                 val q = local.value.coerceIn(0f, 1f); val rr = ((1f - q) * 44f).dp; val br = (backP * 32f).dp
                 translationX = (1f - q) * W + backP * W * .05f; scaleX = bs; scaleY = bs
                 clip = true; shape = RoundedCornerShape(topStart = rr, bottomStart = rr, topEnd = br, bottomEnd = br)
-            } else if (page is Page.Template) {
-                // morph: squircle di tengah mekar jadi halaman; lebar mendahului tinggi supaya terasa kenyal
-                val q = local.value.coerceIn(0f, 1f); val d = 128f * dn
-                val w = d + (W - d) * (1f - (1f - q) * (1f - q)); val h = d + (H - d) * q * q * (3f - 2f * q)
-                val rr = ((1f - q) * 64f + backP * 28f) * dn
-                shape = RubberShape(Rect((W - w) / 2, (H - h) / 2, (W + w) / 2, (H + h) / 2), rr, rr, rr, rr)
-                clip = true; alpha = (q * 5f).coerceIn(0f, 1f); scaleX = bs; scaleY = bs
             } else if (focus) {
                 // layar persiapan: tumbuh dari tengah (fade-through + sedikit membal), tanpa naik dari bawah
                 val q = local.value
@@ -505,14 +529,16 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 translationY = (1f - q) * H * .12f; alpha = q.coerceIn(0f, 1f); scaleX = bs; scaleY = bs
                 clip = true; shape = RoundedCornerShape(((1f - q) * 28f + backP * 28f).coerceAtLeast(0f).dp)
             }
-        }.drawBehind { if (nm != null && MorphHub.nm != null) Unit else drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else if (instant && nm == null) surface.copy(alpha = enter.value.coerceIn(0f, 1f)) else surface) }
+        }.slideDrawn(drawnSlide, { local.value }, backP).drawBehind { if (nm != null && MorphHub.nm != null) Unit else drawRect(if (morph) androidx.compose.ui.graphics.lerp(fromC ?: fallback, surface, (rb.main.value * 2.2f).coerceIn(0f, 1f)) else if (instant && nm == null) surface.copy(alpha = enter.value.coerceIn(0f, 1f)) else surface) }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 alpha = if (morph) sstep(.22f, .86f, rb.main.value) else enter.value
                 // isi halaman slide tertinggal sedikit di belakang tepinya: ada kedalaman, bukan satu papan datar
-                if (slide) translationX = (1f - local.value.coerceIn(0f, 1f)) * size.width * .16f
+                if (slide && !drawnSlide) translationX = (1f - local.value.coerceIn(0f, 1f)) * size.width * .16f
             }.drawWithContent {
-                val (dx, dy, s) = xf(size.width, size.height)
+                val (mx, dy, s) = xf(size.width, size.height)
+                // isi tertinggal sedikit di belakang tepi halaman, sama seperti Settings
+                val dx = if (drawnSlide) mx + (1f - local.value.coerceIn(0f, 1f)) * size.width * .16f else mx
                 if (dx == 0f && dy == 0f && s == 1f) drawContent()
                 else translate(dx, dy) { scale(s, s, Offset(size.width / 2f, size.height / 2f)) { this@drawWithContent.drawContent() } }
             }) {
@@ -532,7 +558,7 @@ private fun PageLayer(page: Page, backP: Float, under: () -> Float, thumb: Thumb
                 val w = win.value; liveO()?.let { rb.rect(it, w.width.toFloat(), w.height.toFloat()).center } ?: sr.center
             }, { rb.main.value }, wg, { q -> 1f - sstep(0f, .05f, q) })
             // gambar terbang menempel DI DALAM wadah: dipotong bentuk wadah itu sendiri (tidak pernah keluar dari wadah, sinkron dengan sisinya yang melar, apa pun rasionya)
-            if (thumb != null && nm == null) FlyPreview(page, thumb, { morph }, { local.value }, liveFrame, xf)
+            if (thumb != null && nm == null && !drawnSlide) FlyPreview(page, thumb, { morph }, { local.value }, liveFrame, xf)
         }
         // selagi menutup: lapisan penelan sentuhan di ATAS isi editor, jadi preview / tombol di bawahnya tidak menerima sentuhan baru sama sekali
         if (page.closing) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })

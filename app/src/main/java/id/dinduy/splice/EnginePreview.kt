@@ -944,7 +944,9 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
 
     private fun sourceFor(ch: PvChain, now: Long, allowRet: Boolean): PvSource? {
         if (suspended) return null
-        val ex = srcs[ch.head]
+        var ex = srcs[ch.head]
+        // id klip tetap sama setelah Replace, tetapi file-nya beda: decoder lama tidak boleh dipakai lagi
+        if (ex != null && ex.chain.path != ch.path) { dropSource(ex); ex = null }
         if (ex != null) {
             if (!ex.failed) { ex.chain = ch; ex.lastUse = now; if (allowRet) ex.lastDraw = now; return ex }
             if (ex.isHw) badPaths[ch.path] = now + 5_000L // sementara: coba lagi 5 dtk lagi, bukan permanen
@@ -971,7 +973,11 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
     }
 
     private fun ensureChains(p: Project) {
-        if (p !== chainProj) { chains = buildChains(p); chainProj = p; lastScan = 0L; comp.prune(p) }
+        if (p !== chainProj) {
+            chains = buildChains(p); chainProj = p; lastScan = 0L; comp.prune(p)
+            var i = srcList.size - 1
+            while (i >= 0) { val s = srcList[i]; val n = chains[s.key]; if (n != null && n.path != s.chain.path) dropSource(s); i-- }
+        }
     }
 
     private fun scanPreroll(p: Project, t: Double, now: Long) {

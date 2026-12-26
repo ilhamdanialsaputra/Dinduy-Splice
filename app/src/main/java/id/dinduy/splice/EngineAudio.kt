@@ -655,7 +655,7 @@ internal class AudioMixer(private val clockOf: () -> MasterClock?) {
 internal class LegacyAudio(private val ctx: Context, private val clockOf: () -> MasterClock?) {
     private val th = HandlerThread("SpliceAudioLegacy").also { it.start() }
     private val h = Handler(th.looper)
-    private class Ap(val player: ExoPlayer) { var playing = false; var posed = false; var adj = 0; var speed = 1f; var touch = 0L }
+    private class Ap(val player: ExoPlayer, val path: String) { var playing = false; var posed = false; var adj = 0; var speed = 1f; var touch = 0L }
     private val players = HashMap<String, Ap>()
     private val hasAudio = HashMap<String, Boolean>()
     private var gen = 0
@@ -711,7 +711,11 @@ internal class LegacyAudio(private val ctx: Context, private val clockOf: () -> 
     }
 
     private fun ensure(c: Clip): Ap? {
-        val ex = players[c.id]; if (ex != null) return ex
+        val ex = players[c.id]
+        if (ex != null) {
+            if (ex.path == c.m?.path) return ex
+            runCatching { ex.player.release() }; players.remove(c.id)   // media klip diganti
+        }
         val m = c.m ?: return null
         val path = m.path ?: return null
         if (c.type != "media" || (m.kind != "video" && m.kind != "audio")) return null
@@ -723,7 +727,7 @@ internal class LegacyAudio(private val ctx: Context, private val clockOf: () -> 
         val pl = ExoPlayer.Builder(ctx).setLooper(th.looper).build()
         pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
         pl.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path)))); pl.playWhenReady = false; pl.prepare()
-        val ap = Ap(pl); players[c.id] = ap
+        val ap = Ap(pl, path); players[c.id] = ap
         return ap
     }
 
