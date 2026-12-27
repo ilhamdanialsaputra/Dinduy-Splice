@@ -115,7 +115,8 @@ private fun expandProps(c: Clip, names: List<String>): Set<String> {
         n == "efx" || n.startsWith("efx:") -> {
             val type = n.substringAfter(':', "")
             for (e in c.efx) if (type.isEmpty() || e.type == type)
-                for (p in efxDef(e.type)?.params.orEmpty()) if (!isCurvePosition(e.type, p.k)) out.add(efxKey(e.id, p.k))
+                // efek katalog (fmt terisi): hanya kekuatannya yang diskalakan, bukan kecepatan / pilihan / benih
+                for (p in efxDef(e.type)?.params.orEmpty()) if (!isCurvePosition(e.type, p.k) && (p.fmt.isEmpty() || p.k == "amt" || p.k == "shutter")) out.add(efxKey(e.id, p.k))
         }
         else -> out.add(n)
     }
@@ -169,7 +170,11 @@ fun applyControls(p: Project): Project {
         var out = c
         for (ctl in active) {
             val m = ctl.multiplier()
-            for (tg in ctl.targets) if (tg.matches(c)) for (k in expandProps(out, tg.props)) out = scaleProp(out, k, tg, m)
+            for (tg in ctl.targets) if (tg.matches(c)) {
+                for (k in expandProps(out, tg.props)) if (k != "motion") out = scaleProp(out, k, tg, m)
+                // "motion" = kekuatan preset gerak masuk / keluar / ulang (lihat MotionFx.kt)
+                if ("motion" in tg.props) out = out.copy(mo = out.mo?.let { it.copy(amt = (it.amt * m).coerceIn(0.0, 3.0)) })
+            }
         }
         out
     }

@@ -179,7 +179,7 @@ internal class RichPaint {
         var pad = max(size * .25f, (2.0 / rs).toFloat())
         st.stroke?.let { pad += it.w * (if (it.join == 0) it.miter else 1f) }
         st.shadow?.let { pad += it.blur * 2f + max(abs(it.dx), abs(it.dy)) }
-        if (st.anim != null) pad += size * 1.2f
+        st.anim?.let { pad += size * max(1.2f, it.dist.toFloat() * 2f + .6f) }
         if (st.path != null) pad += size
         out.set(-bw / 2 - pad, -bh / 2 - pad, bw / 2 + pad, bh / 2 + pad)
     }
@@ -262,9 +262,20 @@ internal class RichPaint {
             val u = unitOf[i]; val ua = states[u]
             if (!ua.show) continue
             if (ua.identity) { drawRun(cv, g.s, x, y, 1f, c); continue }
-            mtx.reset(); mtx.postTranslate(-cxs[u], -cys[u]); mtx.postScale(ua.scale, ua.scale); mtx.postTranslate(cxs[u] + ua.dx, cys[u] + ua.dy)
+            mtx.reset(); mtx.postTranslate(-cxs[u], -cys[u]); mtx.postScale(ua.scale * ua.sx, ua.scale * ua.sy)
+            if (ua.rot != 0f) mtx.postRotate(ua.rot)
+            mtx.postTranslate(cxs[u] + ua.dx, cys[u] + ua.dy)
+            unitPaint(ua)
             drawWith(cv, mtx, g.s, x, y, ua.alpha, c)
+            unitPaint(null)
         }
+    }
+
+    /** blur / warna pengganti milik satu unit animasi; null = bersihkan. */
+    private fun unitPaint(u: UnitAnim?) {
+        val mf = if (u != null && u.blur >= .3f) android.graphics.BlurMaskFilter(u.blur, android.graphics.BlurMaskFilter.Blur.NORMAL) else null
+        val cf = if (u != null && u.tint != 0) android.graphics.PorterDuffColorFilter(u.tint, android.graphics.PorterDuff.Mode.SRC_IN) else null
+        fp.maskFilter = mf; sp.maskFilter = mf; fp.colorFilter = cf; sp.colorFilter = cf
     }
 
     private fun unitIndex(an: TextAnim?, lo: RLayout): IntArray {
@@ -302,9 +313,15 @@ internal class RichPaint {
             val px = pos[0] + tan[0] * (s - sc); val py = pos[1] + tan[1] * (s - sc)
             val ang = Math.toDegrees(atan2(tan[1].toDouble(), tan[0].toDouble())).toFloat()
             mtx.reset()
-            if (ua != null) { mtx.postTranslate(0f, -cy0); mtx.postScale(ua.scale, ua.scale); mtx.postTranslate(ua.dx, cy0 + ua.dy) }
+            if (ua != null) {
+                mtx.postTranslate(0f, -cy0); mtx.postScale(ua.scale * ua.sx, ua.scale * ua.sy)
+                if (ua.rot != 0f) mtx.postRotate(ua.rot)
+                mtx.postTranslate(ua.dx, cy0 + ua.dy)
+            }
             mtx.postRotate(ang); mtx.postTranslate(px, py)
+            unitPaint(ua)
             drawWith(cv, mtx, g.s, -g.adv / 2f, g.line * lo.lhPx, ua?.alpha ?: 1f, c)
+            unitPaint(null)
         }
     }
 

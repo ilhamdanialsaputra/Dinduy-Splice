@@ -56,6 +56,21 @@ private fun grade(c: FloatArray, light: List<Float>? = null, color: List<Float>?
 /** Angkat hitam dan redam putih. */
 private fun fade(c: FloatArray, lo: Float, hi: Float) { for (i in 0..2) c[i] = lo + c[i] * (hi - lo) }
 
+/**
+ * Resep "look": mono -> Light/Color (rumus yang sama dengan efek Light & Color) -> kurva S -> fade -> warna bayangan / terang.
+ * Di-bake jadi LUT seperti preset lain, jadi preview = export.
+ */
+private fun look(id: String, name: String, exp: Float, bright: Float, contrast: Float, hi: Float, sh: Float, sat: Float, vib: Float, hue: Float, temp: Float, tint: Float,
+                 lift: Float, white: Float, sr: Float, sg: Float, sb: Float, hr: Float, hg: Float, hb: Float, curve: Float, mono: Boolean = false) = ColorPreset(id, name) { c ->
+    if (mono) { val l = luma(c); c.fill(l) }
+    grade(c, light = listOf(exp, bright, contrast, hi, sh))
+    if (!mono) grade(c, color = listOf(sat, vib, hue, temp, tint))
+    if (curve > 0f) for (i in 0..2) { val v = c[i]; c[i] = c01(v + (v * v * (3f - 2f * v) - v) * curve * 2f) }
+    if (lift != 0f || white != 1f) fade(c, lift, white)
+    val l = luma(c); val s = 1f - smooth(0f, .6f, l); val h = smooth(.4f, 1f, l)
+    c[0] = c01(c[0] + sr * s + hr * h); c[1] = c01(c[1] + sg * s + hg * h); c[2] = c01(c[2] + sb * s + hb * h)
+}
+
 val COLOR_PRESETS: List<ColorPreset> = listOf(
     ColorPreset("bw", "B&W") { c -> val l = luma(c); c.fill(l) },
     ColorPreset("noir", "Noir") { c -> val l = luma(c); c.fill(l); grade(c, light = listOf(0f, -.02f, 1.35f, 0f, -.25f)) },
@@ -74,6 +89,54 @@ val COLOR_PRESETS: List<ColorPreset> = listOf(
         c[0] = c01(c[0] - .07f * s + .08f * h); c[1] = c01(c[1] + .02f * s + .02f * h); c[2] = c01(c[2] + .08f * s - .08f * h)
         grade(c, light = listOf(0f, 0f, 1.1f, 0f, 0f))
     },
+    look("film_gold", "Film Gold", 0f, 0f, 1.05f, 0f, 0f, 1.08f, 0f, 0f, 0.28f, 0f, 0.04f, 0.97f, 0.01f, 0f, -0.02f, 0.05f, 0.02f, -0.05f, 0f),
+    look("film_400", "Film 400", 0f, 0f, 1.08f, 0f, 0f, 0.92f, 0f, 0f, 0.08f, 0f, 0.06f, 0.95f, -0.02f, 0.01f, 0.02f, 0.03f, 0.01f, -0.02f, 0f),
+    look("portra", "Portrait Film", 0.08f, 0f, 0.95f, 0f, 0f, 0.94f, 0f, 0f, 0.16f, 0.04f, 0.05f, 0.98f, 0f, 0f, 0f, 0.03f, 0.01f, -0.01f, 0f),
+    look("fuji", "Green Film", 0f, 0f, 1.04f, 0f, 0f, 0.98f, 0f, 0f, -0.08f, -0.08f, 0.03f, 1f, -0.02f, 0.03f, 0.01f, 0.01f, 0.02f, -0.01f, 0f),
+    look("kodachrome", "Chrome 64", 0f, 0f, 1.18f, 0f, -0.1f, 1.15f, 0f, 0f, 0.12f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0.15f),
+    look("polaroid", "Instant", 0.05f, 0f, 0.9f, 0f, 0f, 0.86f, 0f, 0f, 0.2f, 0.06f, 0.11f, 0.93f, 0f, 0f, 0.04f, 0.04f, 0.02f, -0.05f, 0f),
+    look("expired", "Expired Film", 0f, 0f, 0.92f, 0f, 0f, 0.8f, 0f, 0f, 0.18f, -0.12f, 0.1f, 0.92f, -0.01f, 0.05f, 0.02f, 0.06f, 0.01f, -0.07f, 0f),
+    look("lomo", "Lomo", 0f, 0f, 1.25f, 0f, -0.2f, 1.22f, 0f, 0f, 0.1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0.2f),
+    look("retro70", "Retro 70s", 0f, 0f, 0.95f, 0f, 0f, 0.9f, 0f, 0f, 0.35f, 0.05f, 0.08f, 0.92f, 0.04f, -0.01f, -0.04f, 0.06f, 0.03f, -0.09f, 0f),
+    look("retro90", "Retro 90s", 0f, 0f, 1.06f, 0f, 0f, 1.1f, 0f, 0f, -0.05f, 0.12f, 0.05f, 1f, 0.02f, -0.02f, 0.06f, 0.03f, 0f, 0.01f, 0f),
+    look("tealorange", "Teal Orange", 0f, 0f, 1.1f, 0f, 0f, 1.08f, 0f, 0f, 0f, 0f, 0f, 1f, -0.08f, 0.02f, 0.09f, 0.09f, 0.01f, -0.08f, 0f),
+    look("blockbuster", "Blockbuster", 0f, 0f, 1.2f, 0f, -0.15f, 0.95f, 0f, 0f, 0f, 0f, 0f, 1f, -0.1f, 0.01f, 0.1f, 0.11f, 0.02f, -0.11f, 0f),
+    look("moody", "Moody", -0.18f, 0f, 1.14f, -0.2f, -0.12f, 0.78f, 0f, 0f, -0.1f, 0f, 0.03f, 1f, -0.02f, 0.01f, 0.03f, 0f, 0f, 0f, 0f),
+    look("dark_green", "Dark Forest", -0.12f, 0f, 1.1f, 0f, 0f, 0.8f, 0f, 0f, 0f, -0.18f, 0.02f, 1f, -0.04f, 0.03f, 0f, 0.02f, 0.01f, -0.04f, 0f),
+    look("matrix", "Matrix", 0f, 0f, 1.15f, 0f, 0f, 0.6f, 0f, 0f, 0f, -0.35f, 0f, 1f, -0.05f, 0.06f, -0.03f, -0.04f, 0.08f, -0.04f, 0f),
+    look("cyberpunk", "Cyberpunk", 0f, 0f, 1.15f, 0f, 0f, 1.3f, 0f, 0f, -0.2f, 0.2f, 0f, 1f, 0.02f, -0.05f, 0.14f, 0.12f, -0.04f, 0.04f, 0f),
+    look("neon_night", "Neon Night", -0.05f, 0f, 1.2f, 0f, 0f, 1.35f, 0f, 0f, -0.25f, 0f, 0f, 1f, 0.05f, -0.03f, 0.12f, -0.05f, 0.05f, 0.08f, 0f),
+    look("vaporwave", "Vaporwave", 0f, 0f, 0.95f, 0f, 0f, 1.1f, 0f, 0f, 0f, 0f, 0.08f, 1f, 0.08f, -0.02f, 0.14f, 0.1f, -0.02f, 0.05f, 0f),
+    look("sunset", "Sunset", 0.05f, 0f, 1.08f, 0f, 0f, 1.18f, 0f, 0f, 0.42f, 0.14f, 0f, 1f, 0.05f, -0.02f, 0f, 0.08f, 0.02f, -0.07f, 0f),
+    look("golden", "Golden Hour", 0.1f, 0f, 1.02f, 0f, 0f, 1.1f, 0f, 0f, 0.5f, 0f, 0.03f, 1f, 0f, 0f, 0f, 0.06f, 0.04f, -0.08f, 0f),
+    look("blue_hour", "Blue Hour", -0.05f, 0f, 1.05f, 0f, 0f, 1.02f, 0f, 0f, -0.5f, 0.08f, 0f, 1f, -0.03f, 0f, 0.07f, 0f, 0f, 0f, 0f),
+    look("arctic", "Arctic", 0.12f, 0f, 1.06f, 0f, 0f, 0.82f, 0f, 0f, -0.6f, 0f, 0.04f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("summer", "Summer", 0.1f, 0f, 1.08f, 0f, 0f, 1.2f, 0.3f, 0f, 0.18f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("spring", "Spring", 0.14f, 0f, 0.96f, 0f, 0f, 1.08f, 0.35f, 0f, 0f, 0.06f, 0.05f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("autumn", "Autumn", 0f, 0f, 1.1f, 0f, 0f, 1.05f, 0f, -8f, 0.35f, 0f, 0f, 1f, 0.02f, -0.01f, -0.04f, 0.06f, 0f, -0.08f, 0f),
+    look("winter", "Winter", 0f, 0f, 1.04f, 0f, 0f, 0.75f, 0f, 0f, -0.35f, 0f, 0.08f, 0.97f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("pastel", "Pastel", 0.16f, 0f, 0.86f, 0f, 0f, 0.86f, 0.2f, 0f, 0f, 0f, 0.12f, 1f, 0f, 0f, 0f, 0.02f, 0f, 0.03f, 0f),
+    look("dreamy", "Dreamy", 0.18f, 0f, 0.85f, 0f, 0f, 1.05f, 0f, 0f, 0.1f, 0.12f, 0.1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("cream", "Creamy", 0.1f, 0f, 0.92f, 0f, 0f, 0.88f, 0f, 0f, 0.22f, 0f, 0.09f, 0.96f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("peach", "Peach", 0.08f, 0f, 0.96f, 0f, 0f, 1.02f, 0f, 0f, 0.2f, 0.16f, 0.05f, 1f, 0f, 0f, 0f, 0.05f, 0.01f, -0.01f, 0f),
+    look("clean", "Clean Bright", 0.22f, 0f, 1.06f, -0.08f, 0.22f, 1.04f, 0.2f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("crisp", "Crisp", 0f, 0f, 1.22f, -0.1f, 0.1f, 1.1f, 0.2f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0.1f),
+    look("hdr", "HDR Pop", 0f, 0f, 1.12f, -0.45f, 0.5f, 1.15f, 0.35f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("punch", "Punch", 0f, 0f, 1.3f, 0f, 0f, 1.25f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0.15f),
+    look("matte", "Matte", 0f, 0f, 0.9f, 0f, 0f, 0.92f, 0f, 0f, 0f, 0f, 0.14f, 0.92f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("bleach_look", "Silver Retain", 0f, 0f, 1.35f, 0f, 0f, 0.45f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0.2f),
+    look("food", "Tasty", 0.1f, 0f, 1.1f, 0f, 0f, 1.2f, 0.3f, 0f, 0.2f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("skin", "Soft Skin", 0.12f, 0f, 0.93f, -0.1f, 0.15f, 1f, 0f, 0f, 0.08f, 0.05f, 0.03f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("infrared", "Infrared", 0f, 0f, 1.1f, 0f, 0f, 1.25f, 0f, -110f, 0.1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("acid", "Acid", 0f, 0f, 1.2f, 0f, 0f, 1.5f, 0f, 65f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    look("purple_haze", "Purple Haze", 0f, 0f, 1.02f, 0f, 0f, 0.95f, 0f, 0f, -0.15f, 0.45f, 0.06f, 1f, 0.04f, -0.03f, 0.09f, 0f, 0f, 0f, 0f),
+    look("red_room", "Red Room", 0f, 0f, 1.2f, 0f, 0f, 0.7f, 0f, 0f, 0f, 0f, 0f, 1f, 0.1f, -0.04f, -0.04f, 0.16f, -0.05f, -0.06f, 0f),
+    look("silver", "Silver B&W", 0f, 0f, 1.08f, 0f, 0.08f, 1f, 0f, 0f, 0f, 0f, 0.03f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, mono = true),
+    look("ink", "Ink B&W", 0f, 0f, 1.55f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0.25f, mono = true),
+    look("soft_bw", "Soft B&W", 0.08f, 0f, 0.88f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0.1f, 0.95f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, mono = true),
+    look("selenium", "Selenium", 0f, 0f, 1.12f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0.01f, -0.01f, 0.05f, 0.02f, 0f, 0f, 0f, mono = true),
+    look("coffee", "Coffee", 0f, 0f, 1.05f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0.04f, 1f, 0.07f, 0.02f, -0.03f, 0.08f, 0.04f, -0.04f, 0f, mono = true),
+    look("cyanotype", "Cyanotype", 0f, 0f, 1.1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, -0.08f, 0.02f, 0.18f, -0.04f, 0.03f, 0.06f, 0f, mono = true),
 )
 fun colorPreset(id: String) = COLOR_PRESETS.firstOrNull { it.id == id }
 

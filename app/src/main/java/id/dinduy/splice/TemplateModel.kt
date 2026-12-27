@@ -18,7 +18,7 @@ import kotlinx.serialization.Serializable
  *
  * props   : nama properti keyframe ("x", "s", "r", "mw", "w0x", "e:<idEfek>:rad", ...) atau alias:
  *           "move" (x, y), "transform" (x, y, s, r, ar, skx, sky), "warp" (semua titik warp), "efx" (semua parameter efek),
- *           "efx:<tipe>" (semua parameter efek bertipe itu, mis. "efx:blur").
+ *           "efx:<tipe>" (semua parameter efek bertipe itu, mis. "efx:blur"), "motion" (kekuatan preset gerak).
  * clipIds / slotIds : klip yang kena. slotIds cocok dengan slotId ATAU textSlotId. Keduanya kosong = semua klip.
  * pivot   : titik diam perkalian: "auto" (keyframe: nilai key terakhir; efek & warp: nilai netral), "first", "rest" (key terakhir),
  *           "neutral", atau "value" (pakai [at]).

@@ -1,0 +1,4 @@
+assets/transitions/*.glsl   : gl-transitions (https://github.com/gl-transitions/gl-transitions), lisensi MIT / BSD seperti tertulis di tiap file.
+assets/fx/fnl.glsl          : FastNoiseLite (MIT, Jordan Peck), diubah sedikit untuk GLSL ES 3.00.
+assets/fx/crt.glsl          : port dari crt-lottes (public domain, Timothy Lottes) via libretro/glsl-shaders.
+assets/fx/*.glsl lainnya    : ditulis untuk Dinduy Splice.

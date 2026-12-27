@@ -56,5 +56,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.work.runtime)
     implementation(libs.coroutines.android)
+    // hanya dipakai saat impor stiker Lottie (dipanggang jadi sprite sheet); render preview / export tidak bergantung padanya
+    implementation(libs.lottie)
     testImplementation(libs.junit)
 }

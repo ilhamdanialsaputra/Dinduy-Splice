@@ -1983,6 +1983,8 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         val cid = (ed.sel as? ClipSel)?.id
         cid != null && ed.clipOf(cid)?.type == "text" && !ed.playing && ed.textEditId == null && ed.fxId == null && ed.cropId == null && !ed.stageBig
     } }
+    // saat memipet warna, garis seleksi dan kursor disembunyikan: yang terlihat murni gambarnya
+    val overlayA by androidx.compose.animation.core.animateFloatAsState(if (ed.eyedrop != null) 0f else 1f, tween(160), label = "stage-ov")
     val caretA = remember { Animatable(1f) }
     LaunchedEffect(caretOn, mo.reduced) {
         caretA.snapTo(1f)
@@ -2020,7 +2022,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             factory = { cx -> android.view.TextureView(cx).apply { isOpaque = false; surfaceTextureListener = ed.engine.listener; probe.tv = this } },
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = MorphHub.stageAlpha() },
         )
-        Canvas(Modifier.fillMaxSize().stageInput(ed) { box }) {
+        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = overlayA }.stageInput(ed) { box }) {
             if (ed.glFailed) { app.preview.version.intValue; app.thumbs.version.intValue } // fallback CPU: frame baru siap -> gambar ulang
             // saat preview terbang dari/ke kartu, stage disembunyikan dan baru muncul begitu tiba (gambar yang sama => tanpa lompatan)
             val rv = MorphHub.stageAlpha()
@@ -3421,7 +3423,7 @@ private fun JoinChip(ed: EditorState, c: Clip, selected: Boolean, x: () -> Float
     val sc by animateFloatAsState(if (selected) 1.12f else 1f, m.bounce(1), label = "s")
     val bg by animateColorAsState(if (selected) cs.tertiary else if (has) cs.primary else cs.surface, tween(220), label = "jbg")
     val fg = if (selected) cs.onTertiary else if (has) cs.onPrimary else cs.onSurfaceVariant
-    val name = TRANS.firstOrNull { it.first == tr?.type }?.second ?: ""
+    val name = transName(tr?.type)
     Box(Modifier.zIndex(.5f).offset { IntOffset((x() * ed.pps * density).roundToInt() - (wdt.toPx() / 2f).roundToInt(), ((RT.value + row() * RH.value + (CH.value - 26f) / 2f) * density - ed.sy).roundToInt()) }
         .graphicsLayer { scaleX = sc; scaleY = sc }.size(wdt, 26.dp).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg), Alignment.Center) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -3693,6 +3695,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                         DockTool(Sym.Title, "Text") { ed.selClip?.let { openInspector(ed, it.id, section = "text") } }
                                         DockTool(Sym.Palette, "Style") { ed.selClip?.let { openInspector(ed, it.id, section = "style") } }
                                         DockTool(Sym.Animation, "Animate") { ed.selClip?.let { openInspector(ed, it.id, section = "anim") } }
+                                        DockTool(Sym.Style, "Presets") { ed.selClip?.let { openTextPresets(ed, it.id) } }
                                     }
                                     if (isShp) {
                                         DockTool(Sym.Category, "Shape") { ed.selClip?.let { openShape(ed, it.id) } }
@@ -3708,6 +3711,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                         DockTool(Sym.FilterVintage, "Filters") { ed.selClip?.let { openFilters(ed, it.id) } }
                                         DockTool(Sym.Exposure, "Adjust") { ed.selClip?.let { openAdjust(ed, it.id) } }
                                         DockTool(Sym.AutoAwesome, "Effects") { ed.selClip?.let { openEffects(ed, it.id) } }
+                                        DockTool(Sym.Moving, "Motion") { ed.selClip?.let { openMotion(ed, it.id) } }
                                         DockTool(Sym.Tonality, "Blend") { ed.selClip?.let { openBlend(ed, it.id) } }
                                     }
                                     if (!isAud) {
@@ -3730,6 +3734,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(AIcons.Library, "Audio") { ed.menu = false; onAudio() }
                                     DockTool(Sym.Title, "Text") { ed.menu = false; ed.addText() }
                                     DockTool(Sym.Category, "Shape") { ed.menu = false; ed.addShape() }
+                                    DockTool(Sym.Mood, "Sticker") { ed.menu = false; openStickers(ed) }
                                     DockTool(AIcons.Mic, "Record") { ed.menu = false; onRecord() }
                                 }
                                 6 -> RecBar(ed)
@@ -3740,6 +3745,7 @@ fun Dock(ed: EditorState, onMedia: () -> Unit, onAudio: () -> Unit, onRecord: ()
                                     DockTool(Sym.FilterVintage, "Filters") { ed.selIds.singleOrNull()?.let { openFilters(ed, it) } }
                                     DockTool(Sym.Exposure, "Adjust") { ed.selIds.singleOrNull()?.let { openAdjust(ed, it) } }
                                     DockTool(Sym.AutoAwesome, "Effects") { ed.selIds.singleOrNull()?.let { openEffects(ed, it) } }
+                                    DockTool(Sym.Moving, "Motion") { ed.selIds.singleOrNull()?.let { openMotion(ed, it) } }
                                     DockTool(Sym.Tonality, "Blend") { ed.selIds.singleOrNull()?.let { openBlend(ed, it) } }
                                     DockTool(Sym.LayersClear, "Ungroup") { ed.ungroupSel() }
                                     DockTool(Sym.ContentCopy, "Copy") { ed.copySel() }
@@ -4045,6 +4051,11 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
             }
             SideEffect { view.keepScreenOn = ed.playing || ExportBus.state.value is ExportState.Run }
             val tlIdle: () -> Color = { cs.timelinePanel(ed.scope.isNotEmpty()) }
+            // pipet aktif: sheet meluncur turun dan memudar, preview mengambil seluruh ruangnya
+            val dropK = remember { Animatable(0f) }
+            LaunchedEffect(ed.eyedrop != null) {
+                dropK.animateTo(if (ed.eyedrop != null) 1f else 0f, if (m.reduced) tween(140) else spring<Float>(.86f, 300f, .001f))
+            }
             // bawah: IdleStack menyusun baris kontrol, breadcrumb, timeline, dock, dan transport mini dari ukuran preview (pv); lihat PreviewHandle.kt
             val tl0Dp = (sh * .29f).coerceIn(170f, 256f) + 8f   // timeline lapang: 4-5 baris terlihat
             val tlCDp = 122f
@@ -4054,6 +4065,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
                 SheetRegion(reveal, sheetCh, isMorph, !idleGone, spec != null, ed.panel == null,
                     targetDp = { if (isMorph) mainDp() + (subDp - mainDp()) * sub.value.coerceIn(0f, 1.2f) else sheetH() },
                     panelDp = { if (isMorph) max(mainDp(), subDp) else sheetH() },
+                    away = { dropK.value },
                     idle = {
                         val curveOpen = remember { mutableStateOf(false) }
                         val kfId = (ed.sel as? ClipSel)?.id?.takeIf { ed.clipOf(it) != null }
@@ -4123,7 +4135,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
 @Composable
 private fun SheetRegion(
     reveal: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, ch: MorphChannel, morph: Boolean, idleOn: Boolean, sheetOn: Boolean, closing: Boolean,
-    targetDp: () -> Float, panelDp: () -> Float,
+    targetDp: () -> Float, panelDp: () -> Float, away: () -> Float,
     idle: @Composable () -> Unit, sheet: @Composable () -> Unit,
 ) {
     val held = remember { IntArray(1) }
@@ -4145,16 +4157,22 @@ private fun SheetRegion(
         val r = reveal.value.coerceAtLeast(0f)
         val rr = if (morph) r else r.coerceAtMost(1f)
         val tgt = targetDp() * density
-        val h = (if (sheetOn) held[0] + (tgt - held[0]) * rr else held[0].toFloat()).roundToInt().coerceIn(0, c.maxHeight)
+        val k = if (sheetOn) away().coerceIn(0f, 1f) else 0f
+        val h = ((if (sheetOn) held[0] + (tgt - held[0]) * rr else held[0].toFloat()) * (1f - k)).roundToInt().coerceIn(0, c.maxHeight)
         val spx = (panelDp() * density).roundToInt().coerceAtLeast(1)
         val sp = if (sheetOn) ms[i].measure(androidx.compose.ui.unit.Constraints.fixed(w, spx)) else null
         layout(w, h) {
             if (morph) {
                 // dasar wadah = dasar layar: kedua sisi menempel ke bawah, jadi posisi layar asli & tujuan tiap komponen tetap (hanya morph yang bergerak)
-                if (idleOn) ip.place(0, h - ip.height); sp?.place(0, h - sp.height)
+                if (idleOn) ip.place(0, h - ip.height)
+                // menyingkir: tepi atas panel ikut turun bersama wadah, sambil mengecil dan memudar
+                sp?.placeWithLayer(0, h - (sp.height * (1f - k)).roundToInt()) {
+                    val a = away().coerceIn(0f, 1f); alpha = 1f - sstep(.25f, .95f, a); scaleX = 1f - .1f * a
+                }
             } else {
                 // bottom sheet: sisi atas sheet naik tepat sebesar tinggi sheet x progres (geser murni, tanpa mengubah bentuk)
-                if (idleOn) ip.place(0, 0); sp?.place(0, (h - spx * r.coerceIn(0f, 1f)).roundToInt())
+                if (idleOn) ip.place(0, 0)
+                sp?.placeWithLayer(0, (h - spx * r.coerceIn(0f, 1f) * (1f - k)).roundToInt()) { alpha = 1f - sstep(.25f, .95f, away().coerceIn(0f, 1f)) }
             }
         }
     }

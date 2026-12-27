@@ -51,6 +51,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -80,7 +81,21 @@ private val CHIP_GAP = 6.dp
 /** PropDef untuk parameter efek (dipakai rel dan halaman Motion curve). */
 internal fun efxPropDef(c: Clip, k: String): PropDef? {
     val p = efxParam(c, k) ?: return null
-    return PropDef(k, p.label, p.min, p.max, p.step, efxParamIcon(p.k)) { v -> efxFmt(p.k, v) }
+    return PropDef(k, p.label, p.min, p.max, p.step, efxParamIcon(p.k)) { v -> efxParamFmt(p, v) }
+}
+
+/** Pilihan untuk parameter berjenis daftar (fmt "c=A,B,C"), atau null. */
+internal fun efxChoices(p: EfxParam): List<String>? = if (p.fmt.startsWith("c=")) p.fmt.substring(2).split(',') else null
+
+/** Format angka satu parameter: efek katalog memakai [EfxParam.fmt], efek bawaan memakai [efxFmt]. */
+internal fun efxParamFmt(p: EfxParam, v: Double): String = when (p.fmt.firstOrNull()) {
+    'p' -> "${(v * 100).roundToInt()}%"
+    'd' -> "${v.roundToInt()}°"
+    'x' -> String.format(java.util.Locale.US, "%.2f×", v)
+    'i' -> v.roundToInt().toString()
+    'f' -> String.format(java.util.Locale.US, "%.2f", v)
+    'c' -> efxChoices(p)?.getOrNull(v.roundToInt()) ?: v.roundToInt().toString()
+    else -> efxFmt(p.k, v)
 }
 
 /** Format angka parameter efek (dipakai rel efek, sheet Adjust, dan halaman Motion curve). */
@@ -95,12 +110,21 @@ internal fun efxFmt(k: String, v: Double): String = when (k) {
 internal fun efxParamIcon(k: String) = when (k) {
     "rad" -> Sym.BlurOn; "ex" -> Sym.Exposure; "br" -> Sym.LightMode; "ct" -> Sym.Contrast
     "hi" -> Sym.WbSunny; "sd" -> Sym.DarkMode; "sat" -> Sym.InvertColors; "vib" -> Sym.Colorize
-    "hue" -> Sym.Palette; "tmp" -> Sym.Thermostat; "tnt" -> Sym.Tonality; "amt" -> Sym.Opacity
-    else -> Sym.Timeline
+    "hue", "hueA", "hueB", "hueS", "hueH" -> Sym.Palette; "tmp" -> Sym.Thermostat; "tnt" -> Sym.Tonality; "amt" -> Sym.Opacity
+    "speed", "shutter" -> Sym.Speed; "angle", "rot", "spin" -> Sym.RotateRight; "cx", "cy", "x", "y", "offx", "offy", "pos", "posx" -> Sym.Target
+    "size", "scale", "radius", "width", "len", "dist" -> Sym.Resize; "density", "count", "blocks", "segments", "tiles", "levels", "samples" -> Sym.GridView
+    "blur", "soft" -> Sym.BlurOn; "seed" -> Sym.Shuffle; "noise", "grain", "dust" -> Sym.Airwave; "edge" -> Sym.BorderColor
+    "sway", "drift", "wobble", "move" -> Sym.Moving; "wind" -> Sym.SwapHoriz; "fall" -> Sym.SwapVert; "zoom" -> Sym.ZoomIn
+    else -> Sym.Tune
 }
 private fun efxIcon(type: String) = when (type) {
     EFX_BLUR -> Sym.BlurOn; EFX_BC -> Sym.LightMode; EFX_COLOR -> Sym.Palette
-    EFX_FILTER -> Sym.FilterVintage; EFX_CURVE -> Sym.Timeline; else -> Sym.Gradient
+    EFX_FILTER -> Sym.FilterVintage; EFX_CURVE -> Sym.Timeline; EFX_LUT -> Sym.Gradient
+    else -> catIcon(efxCategory(type))
+}
+internal fun catIcon(cat: String) = when (cat) {
+    "Motion" -> Sym.Moving; "Blur" -> Sym.BlurOn; "Glitch" -> Sym.Shuffle; "Retro" -> Sym.Movie; "Color" -> Sym.Palette
+    "Distort" -> Sym.Gesture; "Stylize" -> Sym.AutoFixHigh; "Light" -> Sym.WbSunny; "Particles" -> Sym.AcUnit; else -> Sym.AutoAwesome
 }
 
 internal fun efxAllowed(ed: EditorState, id: String): Boolean { if (ed.project.isLockedId(id)) { ed.lockedToast(); return false }; return true }
@@ -141,14 +165,14 @@ internal fun openEffectPicker(ed: EditorState, id: String) {
     ed.openChild(PanelSpec(.46f, fromDock = true, dp = SHEET_EFFECTS_DP, flat = true, morph = true, doneBack = true) { PickerPage(ed, id) })
 }
 
-/** Tambah efek [type] lalu langsung buka editornya. [fromChild]: dipanggil dari sheet pemilih, jadi kembali ke daftar dulu supaya Kembali dari editor jatuh ke daftar. */
-private fun addEffect(ed: EditorState, id: String, type: String, fromChild: Boolean) {
+/** Tambah efek [type] lalu langsung buka editornya. [backs] = berapa halaman pemilih yang ditutup sebelum membuka editor efek (supaya Kembali jatuh ke daftar). */
+private fun addEffect(ed: EditorState, id: String, type: String, backs: Int) {
     val c = ed.clipOf(id) ?: return
     if (!efxAllowed(ed, id)) return
     if (c.efx.size >= EFX_MAX) { Toasts.show("Maximum $EFX_MAX effects"); return }
     val nid = uid("e")
     efxEdit(ed, id) { keyNewEfx(addEfx(it, type, nid), nid, ed.t) }
-    if (fromChild) ed.back()
+    repeat(backs) { ed.sheetBack() }
     openEffect(ed, id, nid)
 }
 
@@ -164,7 +188,7 @@ private fun efxSummary(e: Effect): String {
         EFX_CURVE -> "Tone curve"
         else -> {
             val changed = d.params.filter { p -> abs((e.p[p.k] ?: p.def) - p.def) > 1e-6 }
-            if (changed.isEmpty()) "No changes yet" else changed.take(2).joinToString(" · ") { p -> p.label + " " + efxFmt(p.k, e.p[p.k] ?: p.def) }
+            if (changed.isEmpty()) "No changes yet" else changed.take(2).joinToString(" · ") { p -> p.label + " " + efxParamFmt(p, e.p[p.k] ?: p.def) }
         }
     }
 }
@@ -193,7 +217,7 @@ private fun PickerPage(ed: EditorState, id: String) {
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, "Add effect", Sym.AutoAwesome)
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
-            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxSize()) { EffectPicker(ed, id, true) }
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxSize()) { EffectPicker(ed, id) }
         }
     }
 }
@@ -205,6 +229,18 @@ private fun EffectPage(ed: EditorState, id: String, eid: String) {
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val e = c.efx.firstOrNull { it.id == eid }
     if (e == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
+    val groups = fxInfo(e.type)?.params?.map { it.group }?.distinct().orEmpty()
+    if (groups.size >= 2) {
+        // wizard: satu kartu per kelompok parameter + kartu nyala / hapus
+        Column(Modifier.fillMaxSize()) {
+            InspHeader(ed, id, c.type, efxDef(e.type)?.name ?: "Effect", efxIcon(e.type))
+            val cards = groups.map { g -> HubCard(g, g, fxItems(ed, id, c, e, g)) } + HubCard("_fx", "Effect", fxSwitchItems(ed, id, e))
+            CardHub(cards) { card, _ ->
+                ed.openChild(PanelSpec(.46f, fromDock = true, dp = SHEET_EFFECTS_DP, flat = true, morph = true) { FxGroupPage(ed, id, eid, card.key) })
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, efxDef(e.type)?.name ?: "Effect", efxIcon(e.type))
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom()), Alignment.Center) {
@@ -236,49 +272,133 @@ private fun Modifier.efxGrow(ch: MorphChannel?, i: Int): Modifier = graphicsLaye
     }
 }
 
-@Composable
-private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
-    val items = ArrayList<RailItem>()
+/** Item rel untuk parameter efek [e] (semua, atau hanya kelompok [group]). */
+private fun fxItems(ed: EditorState, id: String, c: Clip, e: Effect, group: String?): List<RailItem> {
+    val out = ArrayList<RailItem>()
     efxDef(e.type)?.params?.forEach { p ->
+        if (group != null && p.group != group) return@forEach
         val k = efxKey(e.id, p.k)
-        efxPropDef(c, k)?.let { items += propItem(ed, id, it, c) }
+        val ch = efxChoices(p)
+        if (ch != null) {
+            val cur = valOf(c, k, (ed.tc - c.start).coerceIn(0.0, c.dur)).roundToInt()
+            out += RailItem(k, p.label, efxParamIcon(p.k), cur != p.def.roundToInt()) {
+                ChipStrip(ch.mapIndexed { i, n -> i.toString() to n }, cur.toString(), { s ->
+                    if (efxAllowed(ed, id)) { ed.setProp(id, k, s.toDouble()); ed.hap.click(); ed.commit() }
+                }, Modifier.weight(1f))
+            }
+        } else efxPropDef(c, k)?.let { out += propItem(ed, id, it, c) }
     }
-    if (e.type == EFX_LUT) items.add(0, RailItem("src", "File", Sym.UploadFile, e.ref.isNotEmpty()) { LutRow(ed, id, e, Modifier.weight(1f)) })
-    items += RailItem("on", "Active", if (e.on) Sym.Visibility else Sym.VisibilityOff, !e.on) {
+    return out
+}
+
+private fun fxSwitchItems(ed: EditorState, id: String, e: Effect): List<RailItem> = listOf(
+    RailItem("on", "Active", if (e.on) Sym.Visibility else Sym.VisibilityOff, !e.on) {
         Text(if (e.on) "Effect is on" else "Effect is off", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
         RailToggle(e.on) { efxEdit(ed, id) { toggleEfx(it, e.id) } }
-    }
-    items += RailItem("remove", "Remove", Sym.Delete, false) {
+    },
+    RailItem("remove", "Remove", Sym.Delete, false) {
         Text("Remove effect", Modifier.weight(1f).padding(start = 4.dp), fontSize = 14.sp, fontWeight = FontWeight(650), maxLines = 1)
         IBtn(Sym.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, sel = true, size = 40.dp)
+    },
+)
+
+/** Halaman anak: satu kelompok parameter efek (atau kartu "Effect"). */
+@Composable
+private fun FxGroupPage(ed: EditorState, id: String, eid: String, group: String) {
+    val c = ed.clipOf(id)
+    if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
+    val e = c.efx.firstOrNull { it.id == eid }
+    if (e == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
+    Column(Modifier.fillMaxSize()) {
+        InspHeader(ed, id, c.type, if (group == "_fx") efxDef(e.type)?.name ?: "Effect" else group, efxIcon(e.type))
+        RailPage { RailOf(ed, "$id#efx#$eid#$group", if (group == "_fx") fxSwitchItems(ed, id, e) else fxItems(ed, id, c, e, group)) }
     }
+}
+
+@Composable
+private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
+    val items = ArrayList(fxItems(ed, id, c, e, null))
+    if (e.type == EFX_LUT) items.add(0, RailItem("src", "File", Sym.UploadFile, e.ref.isNotEmpty()) { LutRow(ed, id, e, Modifier.weight(1f)) })
+    items += fxSwitchItems(ed, id, e)
     val ik = "$id#efx#${e.id}"
     var selKey by remember { mutableStateOf(ed.inspSel[ik] ?: items.first().key) }
     val idx = items.indexOfFirst { it.key == selKey }.coerceAtLeast(0)
     PropRail(items, idx, items.size - 2, ed.railOpen, { ed.railOpen = it }) { selKey = items[it].key; ed.inspSel[ik] = selKey }
 }
 
-/** Kisi jenis efek 2 kolom: ikon + nama + satu baris keterangan. Dipakai sebagai pemilih (sheet anak) dan sebagai isi awal saat belum ada efek. */
+/**
+ * Pemilih efek = wizard: kartu kategori (dengan contoh), tiap kategori membuka kisi efeknya.
+ * Tombol Search di bilah bawah (halaman cari yang sama dengan Font) mencari di semua efek.
+ */
 @Composable
-private fun EffectPicker(ed: EditorState, id: String, fromChild: Boolean) {
+private fun EffectPicker(ed: EditorState, id: String) {
     val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val scroll = rememberScrollState()
+    EffectSearch(ed, id, "Add effect", EFX_DEFS, panel, scroll, 1)
+    val cats = remember { FX_CATEGORIES.map { cat -> cat to EFX_DEFS.filter { efxCategory(it.type) == cat } }.filter { it.second.isNotEmpty() } }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }.clipToBounds()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            cats.chunked(2).forEachIndexed { r, row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEachIndexed { k, (cat, list) ->
+                        Box(
+                            Modifier.weight(1f).height(EFX_CARD_H).popIn(r * 2 + k).melar().clip(RoundedCornerShape(20.dp))
+                                .clickable {
+                                    ed.hap.tick()
+                                    ed.openChild(PanelSpec(.46f, fromDock = true, dp = SHEET_EFFECTS_DP, flat = true, morph = true, doneBack = true) { CategoryPage(ed, id, cat) })
+                                },
+                        ) {
+                            EffectThumb(list.first { it.type != EFX_MOBLUR }.type, Modifier.fillMaxSize())
+                            PhotoLabel("$cat ${list.size}", Modifier.align(Alignment.BottomStart))
+                        }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** Halaman anak: semua efek satu kategori, thumbnail dirender dengan shader aslinya. */
+@Composable
+private fun CategoryPage(ed: EditorState, id: String, cat: String) {
+    val c = ed.clipOf(id)
+    if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
+    Column(Modifier.fillMaxSize()) {
+        InspHeader(ed, id, c.type, cat, catIcon(cat))
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxSize()) { CategoryGrid(ed, id, cat) }
+        }
+    }
+}
+
+@Composable
+private fun CategoryGrid(ed: EditorState, id: String, cat: String) {
+    val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val scroll = rememberScrollState()
+    val list = remember(cat) { EFX_DEFS.filter { efxCategory(it.type) == cat } }
+    val keys = remember(cat) { list.map { it.type } }
+    EffectSearch(ed, id, cat, list, panel, scroll, 2)
+    Box(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }.clipToBounds()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp)) {
+            SlideGrid(keys, keys, EFX_CARD_H) { i, type -> EffectCard(list[i].name, type, Modifier.popIn(i)) { ed.hap.tick(); addEffect(ed, id, type, 2) } }
+        }
+    }
+}
+
+/** Daftarkan tombol Search untuk sheet pemilih efek. [backs] = halaman pemilih yang ditutup setelah memilih. */
+@Composable
+private fun EffectSearch(ed: EditorState, id: String, title: String, defs: List<EfxDef>, panel: Array<LayoutCoordinates?>, scroll: ScrollState, backs: Int) {
     val pvF = LocalSheetPv.current
     val headPx = with(LocalDensity.current) { (SheetDims.HEAD + (SheetDims.HEAD_C - SheetDims.HEAD) * pvF().coerceIn(0f, 1f)).dp.toPx() }
     BarSearchSlot(ed) { bar ->
         val grid = panel[0].rootRect(); val cap = bar.capsule.rootRect(); val back = bar.back.rootRect()
         if (grid != null && cap != null && back != null) ed.search = SearchReq(
-            if (fromChild) "Add effect" else "Effects", "Search effects", EFX_DEFS.map { SearchItem(it.type, it.name, it.type) }, EFX_CARD_H, 10.dp,
+            title, "Search effects", defs.map { SearchItem(it.type, it.name, it.type + " " + efxCategory(it.type)) }, EFX_CARD_H, 10.dp,
             // isi ini duduk tepat di bawah header sheet
             Rect(grid.left, grid.top - headPx, grid.right, grid.bottom), grid, cap, back, bar.done.rootRect(), scroll.value, pvF(), true,
-            { type -> addEffect(ed, id, type, fromChild) },
-        ) { type, onClick -> EffectCard(EFX_DEFS.first { it.type == type }.name, type, Modifier, onClick) }
-    }
-    val keys = remember { EFX_DEFS.map { it.type } }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }.clipToBounds()) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp)) {
-            SlideGrid(keys, keys, EFX_CARD_H) { i, type -> EffectCard(EFX_DEFS[i].name, type, Modifier.popIn(i)) { ed.hap.tick(); addEffect(ed, id, type, fromChild) } }
-        }
+            { type -> addEffect(ed, id, type, backs) },
+        ) { type, onClick -> EffectCard(efxDef(type)?.name ?: type, type, Modifier, onClick) }
     }
 }
 

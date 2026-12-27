@@ -24,7 +24,7 @@ internal fun AnimPicker(selected: String, modifier: Modifier, onPick: (String) -
     val t by rememberInfiniteTransition(label = "anim").animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "t")
     Box(modifier, Alignment.Center) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("none" to "None", "fade" to "Fade", "slide" to "Slide", "pop" to "Pop", "type" to "Type").forEachIndexed { n, (key, name) ->
+            (TEXT_ANIM_STYLES + ("loop" to "Loop only")).forEachIndexed { n, (key, name) ->
                 val on = key == selected
                 val rad by animateDpAsState(if (on) 40.dp else 20.dp, spring(.45f, 450f), label = "an-r")
                 val fg = if (on) cs.onPrimaryContainer else cs.onSurface
@@ -36,12 +36,13 @@ internal fun AnimPicker(selected: String, modifier: Modifier, onPick: (String) -
                     Row(Modifier.height(56.dp).clipToBounds(), verticalAlignment = Alignment.CenterVertically) {
                         "Text".forEachIndexed { i, ch ->
                             Text(ch.toString(), Modifier.graphicsLayer {
-                                val q = ((t * 1.8f) - i * .16f).coerceIn(0f, 1f)   // huruf bergiliran, lalu ditahan
-                                when (key) {
-                                    "fade" -> alpha = q
-                                    "slide" -> { alpha = q; translationY = (1f - q) * (1f - q) * 40.dp.toPx() }
-                                    "pop" -> { val k = if (q < .7f) q / .7f * 1.35f else 1.35f - (q - .7f) / .3f * .35f; scaleX = k; scaleY = k }
-                                    "type" -> alpha = if (t * 1.5f > (i + 1) * .22f) 1f else 0f
+                                // contoh = rumus yang sama dengan render (TextAnim.kt), jadi yang terlihat di sini = hasilnya
+                                if (key != "none") {
+                                    val demo = if (key == "loop") TextAnim(style = "none", loop = "wave") else TextAnim(style = key, dur = if (key == "type") .02 else .55, stagger = if (key == "type") .22 else .12)
+                                    val ua = unitAnim(demo, i, 4, t * 1.7, 10.0, 26.sp.toPx())
+                                    alpha = if (ua.show) ua.alpha.coerceIn(0f, 1f) else 0f
+                                    translationX = ua.dx; translationY = ua.dy
+                                    scaleX = ua.scale * ua.sx; scaleY = ua.scale * ua.sy; rotationZ = ua.rot
                                 }
                             }, color = fg, fontSize = 26.sp, fontWeight = FontWeight(800))
                         }

@@ -68,7 +68,12 @@ import kotlin.math.*
 /** Efek tingkat group yang harus tampil sebagai SATU objek (pre-komposisi ke tekstur offscreen): transisi ber-clip/skala/rotasi, atau opacity group. */
 class GroupFx(val id: String, val dx: Double, val dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, val o: Double, val efx: List<FxPass>? = null,
               /** blend mode group (kode BM_*): hasil group dihitung utuh dulu, baru di-blend dengan isi di bawahnya */
-              val bm: Int = BM_NORMAL)
+              val bm: Int = BM_NORMAL,
+              /** group sedang dalam transisi pustaka (gl:...) */
+              val trn: TrnTag? = null)
+
+/** Satu sisi transisi pustaka: [pair] = id klip yang masuk (sama untuk kedua sisi), [p] = progres 0..1. */
+class TrnTag(val pair: String, val type: String, val p: Double, val incoming: Boolean, val params: Map<String, Double>)
 
 /**
  * Satu layer = satu klip DAUN. Transform sudah dikomposisi dengan semua group leluhur (jalur datar / flatten).
@@ -77,7 +82,7 @@ class GroupFx(val id: String, val dx: Double, val dy: Double, val dr: Double, va
  */
 class Layer(
     val c: Clip, var x: Double, var y: Double, var s: Double, var r: Double, var o: Double,
-    var dx: Double, var dy: Double, val dr: Double, val sm: Double, val clip: TrClip?, var z: Int,
+    var dx: Double, var dy: Double, var dr: Double, var sm: Double, val clip: TrClip?, var z: Int,
     val tl: Double, val srcT: Double, val ts: Double, val tw: Double, val ss: Double, val sw: Double,
     val path: List<String> = emptyList(), var gfx: List<GroupFx> = emptyList(),
     /** crop bingkai media [l, t, r, b, q] (pecahan kotak media) atau null = tanpa crop. `var`: mode edit crop mematikannya di preview supaya bagian terpotong tetap terlihat. */
@@ -92,7 +97,13 @@ class Layer(
     var bm: Int = BM_NORMAL,
     /** gaya teks / shape kaya yang sudah dievaluasi (lihat Paints.kt), atau null = klip lama: jalur gambar lama persis */
     val sty: StyleFrame? = null,
+    /** transisi pustaka yang sedang berlangsung pada klip ini */
+    var trn: TrnTag? = null,
 ) {
+    /** motion blur: pose pada sub-waktu di dalam bukaan shutter (lihat [fillMotionBlur]); null = tidak bergerak / tidak aktif */
+    var mb: Array<DoubleArray>? = null
+    /** [shutter dtk, jumlah sampel] bila klip / leluhurnya memakai efek Motion blur */
+    var mbCfg: DoubleArray? = null
     /** Matriks linear layer (tanpa efek transisi): R · K(skx, sky) · S(s, s·ar). */
     fun lin(): DoubleArray = linOf(s, s * ar, skx, sky, r)
     /** Matriks linear akhir untuk digambar: efek transisi (putar `dr`, skala `sm`) dikerjakan DI LUAR transform layer. */
@@ -102,7 +113,42 @@ class Layer(
     }
 }
 
-private class RCtx(val cw: Double, val ch: Double) { val out = ArrayList<Layer>(); val keys = ArrayList<IntArray>() }
+/** [poseOnly] = hanya transform (sampel motion blur): efek, mask, dan gaya tidak dievaluasi. */
+private class RCtx(val cw: Double, val ch: Double, val fps: Int, val poseOnly: Boolean = false) { val out = ArrayList<Layer>(); val keys = ArrayList<IntArray>() }
+
+/** Pengaturan motion blur milik klip ini sendiri, atau null. */
+private fun mblurOf(c: Clip, tl: Double, fps: Int): DoubleArray? {
+    if (c.efx.isEmpty()) return null
+    val e = c.efx.firstOrNull { it.on && it.type == EFX_MOBLUR } ?: return null
+    val angle = evalProp(c, efxKey(e.id, "shutter"), tl)
+    if (angle < 1.0) return null
+    val n = evalProp(c, efxKey(e.id, "samples"), tl).roundToInt().coerceIn(4, 24)
+    return doubleArrayOf(angle / 360.0 / fps.coerceAtLeast(1), n.toDouble())
+}
+
+private fun poseOf(l: Layer) = doubleArrayOf(l.x, l.y, l.s, l.r, l.dx, l.dy, l.dr, l.sm, l.ar, l.skx, l.sky)
+
+/** Isi [Layer.mb]: render ulang transform di beberapa sub-waktu di dalam bukaan shutter. Sampel pertama = pose tengah. */
+private fun fillMotionBlur(p: Project, rows: List<Track>, t: Double, res: List<Layer>) {
+    val wanted = res.filter { it.mbCfg != null }
+    if (wanted.isEmpty()) return
+    for ((key, group) in wanted.groupBy { it.mbCfg!![0] to it.mbCfg!![1].toInt() }) {
+        val (shutter, n) = key
+        val poses = group.map { l -> arrayListOf(poseOf(l)) }
+        for (i in 0 until n) {
+            val ts = t + shutter * (i / (n - 1.0) - .5)
+            val ctx = RCtx(p.canvas.w.toDouble(), p.canvas.h.toDouble(), p.fps, poseOnly = true)
+            renderRows(ctx, rows, ts, emptyList(), IntArray(0), 0, emptyList())
+            val byId = ctx.out.associateBy { it.c.id }
+            group.forEachIndexed { j, l -> poses[j].add(byId[l.c.id]?.let { poseOf(it) } ?: poses[j][0]) }
+        }
+        group.forEachIndexed { j, l ->
+            val c = poses[j][0]
+            val moving = poses[j].any { a -> a.indices.any { k -> abs(a[k] - c[k]) > (if (k == 2 || k == 7 || k == 8) .002 else .25) } }
+            if (moving) { poses[j].removeAt(0); l.mb = poses[j].toTypedArray() }
+        }
+    }
+}
 
 private fun cmpKey(a: IntArray, b: IntArray): Int {
     val n = min(a.size, b.size)
@@ -115,14 +161,16 @@ private fun cmpKey(a: IntArray, b: IntArray): Int {
  * tau = (t - start) + inn, lalu menggabungkan transform group. Urutan z hierarkis (anak group berdempetan di slot z group).
  */
 fun renderFrame(p: Project, t: Double): List<Layer> {
-    val ctx = RCtx(p.canvas.w.toDouble(), p.canvas.h.toDouble())
+    val ctx = RCtx(p.canvas.w.toDouble(), p.canvas.h.toDouble(), p.fps)
     // macro slider template diterapkan di sini (salinan hasil di-cache), data proyek tidak pernah ditimpa
-    renderRows(ctx, resolveControls(p).tracks, t, emptyList(), IntArray(0), 0, emptyList())
+    val rows = resolveControls(p).tracks
+    renderRows(ctx, rows, t, emptyList(), IntArray(0), 0, emptyList())
     val idx = ctx.out.indices.sortedWith { a, b -> cmpKey(ctx.keys[a], ctx.keys[b]) }
     val res = ArrayList<Layer>(idx.size)
     var rank = 0
     for (i in idx) { val l = ctx.out[i]; l.z = rank++; res.add(l) }
     isolateMattes(res)
+    fillMotionBlur(p, rows, t, res)
     return res
 }
 
@@ -148,29 +196,36 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 if (fx != null) { val r = trFx(fx.first, fx.second, if (k == 0) "in" else "out", cw); dx += r.dx; dy += r.dy; dr += r.dr; sm *= r.sm; if (r.clip != null) clip = r.clip }
             }
             val key = zpre + intArrayOf((n - ti) * 10 + (if (fi != null) 2 else if (fo != null) 0 else 1))
+            val motion = motionPose(c.mo, tl, c.dur, cw, ctx.ch)
+            // transisi pustaka: dua sisi ditandai, dicampur shader di GlCompositor
+            var trn: TrnTag? = null
+            if (fi != null && fi.first.startsWith(GL_TR) && ct != null) trn = TrnTag(c.id, fi.first, fi.second.coerceIn(0.0, 1.0), true, ct.p)
+            else if (fo != null && fo.first.startsWith(GL_TR) && next != null && nt != null) trn = TrnTag(next.id, fo.first, fo.second.coerceIn(0.0, 1.0), false, nt.p)
             if (c.type == GROUP) {
                 if (depth >= MAX_DEPTH) return@forEachIndexed
-                val gp = propsAt(c, tl)
+                val gp = applyPose(propsAt(c, tl), motion)
                 val tau = tl.coerceIn(0.0, max(0.0, c.dur - 1e-4)) + c.inn
                 val start = ctx.out.size
                 renderRows(ctx, c.children, tau, parents + (c to gp), key, depth + 1, path + c.id)
                 val count = ctx.out.size - start
                 if (count > 0) {
-                    val needFx = clip != null || dr != 0.0 || sm != 1.0
-                    val gefx = effectsAt(c, tl)
+                    val needFx = clip != null || dr != 0.0 || sm != 1.0 || trn != null
+                    val gefx = effectsAt(c, tl)   // ikut dihitung di sampel motion blur: keputusan FBO harus sama
                     val gbm = c.bmCode
                     // blend mode wajib lewat FBO: isi group harus jadi SATU gambar dulu sebelum di-blend
                     val viaFbo = needFx || gefx != null || gbm != BM_NORMAL || (gp.o < .999 && count >= 2)
-                    val fx = if (viaFbo) GroupFx(c.id, dx, dy, dr, sm, clip, gp.o, gefx, gbm) else null
+                    val fx = if (viaFbo) GroupFx(c.id, dx, dy, dr, sm, clip, gp.o, gefx, gbm, trn) else null
+                    val gmb = if (ctx.poseOnly) null else mblurOf(c, tl, ctx.fps)
                     for (i in start until ctx.out.size) {
                         val l = ctx.out[i]
+                        if (gmb != null && l.mbCfg == null) l.mbCfg = gmb
                         if (fx != null) l.gfx = listOf(fx) + l.gfx
                         else { l.o *= gp.o; l.dx += dx; l.dy += dy }
                     }
                 }
                 return@forEachIndexed
             }
-            var q = parented(rows, c, t)
+            var q = applyPose(parented(rows, c, t), motion)
             for (k in parents.indices.reversed()) { val (g, gp) = parents[k]; q = composeGroupP(g, gp, q) }
             val src = c.m?.let { min(it.srcDur, clipSrcAt(c, tl)) } ?: 0.0
             var cp = if (c.type == "media") cropAt(c, tl) else null
@@ -181,9 +236,10 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
             ctx.out.add(Layer(c, q.x, q.y, q.s, q.r, q.o, dx, dy, dr, sm, clip, 0, tl, src,
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
-                cp = cp, fx = if (c.type == "media") fxAt(fxSrc, tl) else null,
-                ar = q.ar, skx = q.skx, sky = q.sky, efx = effectsAt(c, tl), bm = c.bmCode,
-                sty = if (c.type == "text" || c.type == "shape") styleAt(c, tl) else null))
+                cp = cp, fx = if (c.type == "media" && !ctx.poseOnly) fxAt(fxSrc, tl) else null,
+                ar = q.ar, skx = q.skx, sky = q.sky, efx = if (ctx.poseOnly) null else effectsAt(c, tl), bm = c.bmCode,
+                sty = if ((c.type == "text" || c.type == "shape") && !ctx.poseOnly) styleAt(c, tl) else null, trn = trn)
+                .also { if (!ctx.poseOnly) it.mbCfg = mblurOf(c, tl, ctx.fps) })
             ctx.keys.add(key)
         }
     }
@@ -666,12 +722,15 @@ class Painter {
 
     private fun drawLayer(cv: android.graphics.Canvas, l: Layer, W: Float, H: Float, fp: FrameProvider, thumb: Boolean, blend: Boolean = true) {
         val (bw, bh) = boxOf(l, W, H)
+        // jalur Canvas tidak menjalankan shader transisi: klip masuk memudar di atas klip keluar
+        val tg = l.trn
+        val lo = if (tg != null && tg.incoming) l.o * tg.p else l.o
         cv.save()
         cv.translate(W / 2 + (l.x + l.dx).toFloat(), H / 2 + (l.y + l.dy).toFloat())
         val dl = l.drawLin(); mtx.setValues(floatArrayOf(dl[0].toFloat(), dl[2].toFloat(), 0f, dl[1].toFloat(), dl[3].toFloat(), 0f, 0f, 0f, 1f)); cv.concat(mtx)
         // layer ber-blend: opacity ikut di paint layer; jalur efek (blend = false) sudah membungkusnya dari luar
-        val bl = blend && beginBlend(cv, l.bm, l.o)
-        if (!bl && l.o < .999) cv.saveLayerAlpha(null, (l.o.coerceIn(0.0, 1.0) * 255).roundToInt())
+        val bl = blend && beginBlend(cv, l.bm, lo)
+        if (!bl && lo < .999) cv.saveLayerAlpha(null, (lo.coerceIn(0.0, 1.0) * 255).roundToInt())
         when (val k = l.clip) {
             is Circ -> { tmp.reset(); tmp.addCircle(0f, 0f, (k.pct / 100 * sqrt((bw * bw + bh * bh) / 2.0)).toFloat().coerceAtLeast(0f), Path.Direction.CW); cv.clipPath(tmp) }
             is Inset -> {
@@ -687,7 +746,7 @@ class Painter {
             tmp.reset(); tmp.addRoundRect(rect, cr5[4], cr5[4], Path.Direction.CW); cv.clipPath(tmp)
         }
         drawContent(cv, l, bw, bh, fp, thumb)
-        if (bl || l.o < .999) cv.restore()
+        if (bl || lo < .999) cv.restore()
         cv.restore()
     }
 
@@ -712,7 +771,14 @@ class Painter {
         val bmp = fp.frame(l)
         if (bmp != null) {
             val cover = m.fit != "contain"; val kx = bw / bmp.width; val ky = bh / bmp.height; val k = if (cover) max(kx, ky) else min(kx, ky)
-            val w = bmp.width * k; val h = bmp.height * k; dst.set(-w / 2, -h / 2, w / 2, h / 2); cv.drawBitmap(bmp, null, dst, bmpP)
+            val sp = spriteOf(m.path)
+            if (sp == null) { val w = bmp.width * k; val h = bmp.height * k; dst.set(-w / 2, -h / 2, w / 2, h / 2); cv.drawBitmap(bmp, null, dst, bmpP) }
+            else {
+                val f = spriteFrame(sp, l.tl); val fw = bmp.width / sp[0]; val fh = bmp.height / sp[1]
+                val src = android.graphics.Rect((f % sp[0]) * fw, (f / sp[0]) * fh, (f % sp[0] + 1) * fw, (f / sp[0] + 1) * fh)
+                val kk = if (cover) max(bw / fw, bh / fh) else min(bw / fw, bh / fh)
+                dst.set(-fw * kk / 2, -fh * kk / 2, fw * kk / 2, fh * kk / 2); cv.drawBitmap(bmp, src, dst, bmpP)
+            }
         } else if (fp.missing(l) || m.kind == "audio") {
             fill.color = 0xFF2A2A2A.toInt(); cv.drawRect(-bw / 2, -bh / 2, bw / 2, bh / 2, fill)
             txt.color = 0xFFCCCCCC.toInt(); txt.textSize = bw / 14; txt.typeface = Typeface.DEFAULT_BOLD

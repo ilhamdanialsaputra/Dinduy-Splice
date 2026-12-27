@@ -942,7 +942,8 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     if (section == "anim" && type == "text") {
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
             AnimPicker(animNow, Modifier.fillMaxSize()) { k ->
-                if (k != animNow) pickAnim(ed, id, k)   // yang sudah aktif: langsung edit, nilainya tidak diulang
+                if (k == "loop") pickLoopOnly(ed, id)
+                else if (k != animNow) pickAnim(ed, id, k)   // yang sudah aktif: langsung edit, nilainya tidak diulang
                 if (k != "none" && ed.clipOf(id)?.tx?.ext?.anim != null) ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, "animEdit", false) })
             }
         }
@@ -1005,7 +1006,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
         }
     }
     val animEdit = section == "animEdit"
-    if (animEdit && animNow == "none") { LaunchedEffect(Unit) { ed.sheetBack() }; return }
+    if (animEdit && c.tx?.ext?.anim == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val edit = section.substringBefore('#') == "shapeEdit"
     val (raw, rawCuts) = inspItems(ed, id, c, type, if (edit) "shape" else if (animEdit) "anim" else if (section == "fillType") "styleEdit" else wizBase, tf, fr)
     val typeItem = if (section == "fillType" || wizBase == "styleEdit") raw.firstOrNull { it.key.startsWith("ftype") } else null
@@ -1490,20 +1491,14 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
     val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val cur = c.trans?.type ?: "none"
     var restart by remember { mutableIntStateOf(0) }
-    LaunchedEffect(restart) {
-        var ph = 0.0; var last = androidx.compose.runtime.withFrameNanos { it }
-        while (true) {
-            val now = androidx.compose.runtime.withFrameNanos { it }; ph += (now - last) / 1e9; last = now
-            val cl = ed.clipOf(id) ?: break; val d = cl.trans?.dur ?: .6
-            val s0 = max(0.0, cl.start - d / 2 - .6); val s1 = cl.start + d / 2 + .6; val len = s1 - s0 + .4
-            ed.seekC(min(s1, s0 + ph % len))
-        }
-    }
-    val items = remember { listOf("none" to "None") + TRANS }
+    TransPreview(ed, id, restart)
+    val gl = cur.startsWith(GL_TR)
+    // bawaan + transisi pustaka yang sedang dipakai + pintu ke pustaka dan pengaturannya
+    val items = listOf("none" to "None") + TRANS + (if (gl) listOf(cur to transName(cur), "__set" to "Adjust") else emptyList()) + ("__lib" to "Library")
     val dur = c.trans?.dur ?: .8
     Column(Modifier.fillMaxSize()) {
         SheetHeader(ed, "Transition") {
-            val nm = TRANS.firstOrNull { it.first == cur }?.second
+            val nm = transName(cur).ifEmpty { null }
             StatusLine(if (nm == null) "$prevName → ${c.name}" else "$nm · ${String.format(java.util.Locale.US, "%.2f", dur)}s", nm != null, false)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
@@ -1524,10 +1519,17 @@ fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double)
                                 key(v) {
                                     val pick: () -> Unit = {
                                         hap.click()
-                                        if (v == "none") ed.modify(id) { it.copy(trans = null) } else ed.modify(id) { it.copy(trans = Trans(v, it.trans?.dur ?: min(.8, maxD))) }
-                                        restart++; Unit
+                                        when (v) {
+                                            "__lib" -> openTransLibrary(ed, id, maxD)
+                                            "__set" -> openTransSettings(ed, id, maxD)
+                                            "none" -> { ed.modify(id) { it.copy(trans = null) }; restart++ }
+                                            // mengetuk yang sedang dipakai tidak mereset parameternya
+                                            else -> { if (v != cur) ed.modify(id) { it.copy(trans = Trans(v, it.trans?.dur ?: min(.8, maxD))) }; restart++ }
+                                        }
+                                        Unit
                                     }
-                                    TransTile(TRANS_ICONS[v] ?: Sym.Block, l, v == cur, Modifier.tapWhileScrolling(sc) { pick() }, pick)
+                                    val icon = when { v == "__lib" -> Sym.GridView; v == "__set" -> Sym.Tune; v.startsWith(GL_TR) -> Sym.AutoAwesome; else -> TRANS_ICONS[v] ?: Sym.Block }
+                                    TransTile(icon, l, v == cur, Modifier.tapWhileScrolling(sc) { pick() }, pick)
                                 }
                             }
                         }

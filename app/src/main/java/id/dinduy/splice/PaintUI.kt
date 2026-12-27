@@ -1,5 +1,12 @@
 package id.dinduy.splice
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.PathEffect
@@ -124,8 +131,13 @@ private fun fillItems(ed: EditorState, id: String, v: Clip, fid: String, tag: St
     val f = findFill(v, fid) ?: return emptyList()
     val out = ArrayList<RailItem>()
     out += RailItem("ftype$tag", f.kind.replaceFirstChar { it.uppercase() }, Sym.Gradient, f.kind != "solid") {
+        val scope = rememberCoroutineScope()
         listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial").forEach { (k, name) ->
-            Chip(name, { if (k != f.kind) { ensure(ed, id); ed.modify(id) { setFillKind(it, fid, k) }; ed.commit() }; fillTypeDone() }, Modifier.weight(1f), icon = if (k == f.kind) Sym.Check else Sym.Gradient, on = k == f.kind, height = 88.dp)
+            val first = Color(fillColorNow(ed, v, f))
+            KindTile(paintBrush(k, listOf(first, Color(partnerColor(first.toArgb())))), name, k == f.kind, Modifier.weight(1f).height(88.dp)) {
+                if (k != f.kind) { ensure(ed, id); ed.modify(id) { setFillKind(it, fid, k) }; ed.commit() }
+                scope.launch { delay(340); fillTypeDone() }
+            }
         }
     }
     if (f.kind == "solid") {
@@ -365,9 +377,13 @@ private fun setAnim(ed: EditorState, id: String, f: (TextAnim?) -> TextAnim?) {
 }
 
 internal fun pickAnim(ed: EditorState, id: String, k: String) {
-            if (k == "none") setAnim(ed, id) { null }
+            if (k == "none") setAnim(ed, id) { old -> if (old != null && old.loop != "none") old.copy(style = "none") else null }
             else setAnim(ed, id) { old -> (old ?: TextAnim()).copy(style = k, dur = if (k == "type") .02 else (old?.dur?.takeIf { d -> d > .05 } ?: .6), stagger = if (k == "type") .06 else (old?.stagger ?: .05)) }
 }
+
+/** Animasi ulang saja (tanpa animasi masuk): pertahankan gaya masuk yang sudah ada bila ada. */
+internal fun pickLoopOnly(ed: EditorState, id: String) =
+    setAnim(ed, id) { old -> (old ?: TextAnim(style = "none")).let { if (it.loop == "none") it.copy(loop = "wave") else it } }
 
 /** Item rel teks kaya (setelah Font): Align, Spacing, Lines, Style, Animate, Curve. */
 internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailItem> {
@@ -429,9 +445,21 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
     // ---- Animate ----
     val an = e.anim
     out += RailItem("anim", "Animate", Sym.Animation, an != null) {
-        RailSeg(listOf("none" to "None", "fade" to "Fade", "slide" to "Slide", "pop" to "Pop", "type" to "Type"), an?.style ?: "none", { k -> pickAnim(ed, id, k) }, Modifier.weight(1f))
+        ChipStrip(TEXT_ANIM_STYLES, an?.style ?: "none", { k -> pickAnim(ed, id, k) }, Modifier.weight(1f))
+    }
+    out += RailItem("aloop", "Loop", Sym.Repeat, an != null && an.loop != "none") {
+        ChipStrip(TEXT_ANIM_LOOPS, an?.loop ?: "none", { k ->
+            setAnim(ed, id) { old ->
+                if (k == "none" && (old == null || old.style == "none")) null
+                else (old ?: TextAnim(style = "none")).copy(loop = k)
+            }
+        }, Modifier.weight(1f))
     }
     if (an != null) {
+        if (an.loop != "none") {
+            out += nSlider(ed, id, "aamp", "Loop amount", Sym.Straighten, .1, 3.0, .05, 1.0, { it.tx?.ext?.anim?.amp ?: 1.0 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(amp = v)) } }) { String.format(java.util.Locale.US, "%.2f×", it) }
+            out += nSlider(ed, id, "aspd", "Loop speed", Sym.Timer, .1, 4.0, .05, 1.0, { it.tx?.ext?.anim?.speed ?: 1.0 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(speed = v)) } }) { String.format(java.util.Locale.US, "%.2f×", it) }
+        }
         out += RailItem("aunit", "Unit", Sym.TextFields, an.unit != "char") {
             RailSeg(listOf("char" to "Letters", "word" to "Words", "line" to "Lines"), an.unit, { k -> setAnim(ed, id) { it?.copy(unit = k) } }, Modifier.weight(1f))
         }
@@ -442,8 +470,8 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
                 for ((name, ez) in EASES) Chip(name, { setAnim(ed, id) { it?.copy(ease = ez) } }, on = an.ease == ez, height = 36.dp)
             }
         }
-        if (an.style == "slide") {
-            out += RailItem("adir", "Direction", Sym.SwapVert) {
+        if (an.style in listOf("slide", "rise", "drop", "zoom", "bounce", "scatter")) {
+            if (an.style == "slide") out += RailItem("adir", "Direction", Sym.SwapVert) {
                 RailSeg(listOf("up" to "Up", "down" to "Down", "left" to "Left", "right" to "Right"), an.dir, { k -> setAnim(ed, id) { it?.copy(dir = k) } }, Modifier.weight(1f))
             }
             out += nSlider(ed, id, "adist", "Distance", Sym.Straighten, .1, 3.0, .05, .8, { it.tx?.ext?.anim?.dist ?: .8 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(dist = v)) } }) { String.format(java.util.Locale.US, "%.2f×", it) }
@@ -668,13 +696,41 @@ internal fun editingPaint(ed: EditorState, id: String): Pair<String, List<Color>
 /** Tiga kartu tinggi dengan contoh: dipakai saat menambah paint dan saat ganti jenis. */
 @Composable
 internal fun KindCards(first: Color, second: Color, selected: String?, onPick: (String) -> Unit) {
+    var picked by remember { mutableStateOf(selected) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val pick by rememberUpdatedState(onPick)
     Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial").forEachIndexed { i, (k, name) ->
-            val brush = paintBrush(k, listOf(first, second))
-            Box(Modifier.weight(1f).fillMaxHeight().popIn(i).melar().clip(RoundedCornerShape(22.dp)).background(brush).clickable { onPick(k) }) {
-                if (k == selected) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = .55f)), Alignment.Center) { Ic(Sym.Check, tint = Color.White, size = 18.dp) }
-                PhotoLabel(name, Modifier.align(Alignment.BottomStart))
+            KindTile(paintBrush(k, listOf(first, second)), name, k == picked, Modifier.weight(1f).fillMaxHeight().popIn(i)) {
+                // beri waktu kartunya berubah jadi kapsul sebelum sheet berpindah
+                if (!busy) { busy = true; picked = k; scope.launch { delay(340); pick(k); busy = false } }
             }
+        }
+    }
+}
+
+/** Kartu contoh jenis fill. Terpilih = membulat penuh (kapsul); disentuh / berganti = kenyal. */
+@Composable
+private fun KindTile(brush: Brush, name: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val m = LocalMotion.current; val hap = LocalHaptics.current
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val round by animateFloatAsState(if (on) 1f else if (pressed) .55f else 0f, spring(.38f, 320f), label = "kind-r")
+    val squish by animateFloatAsState(if (pressed) 1f else 0f, spring(.45f, 600f), label = "kind-p")
+    val jelly = remember { Animatable(0f) }
+    var was by remember { mutableStateOf(on) }
+    val scope = rememberCoroutineScope()
+    fun wobble(v: Float) { if (!m.reduced) scope.launch { jelly.animateTo(0f, spring(.24f, 340f), initialVelocity = v) } }
+    LaunchedEffect(on) { if (was != on) { was = on; wobble(if (on) 2.4f else -1.1f) } }
+    Box(
+        modifier.graphicsLayer { val j = jelly.value; val p = squish; scaleX = 1f + j - .05f * p; scaleY = 1f - j * .55f - .05f * p }
+            .clip(RoundedCornerShape((22f + 34f * round).coerceIn(10f, 60f).dp)).background(brush)
+            .clickable(src, LocalIndication.current) { hap.tick(); if (on) wobble(2f); onClick() },
+    ) {
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).graphicsLayer { val j = jelly.value; scaleX = 1f - j * .6f; scaleY = 1f + j * .6f }
+            .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .55f)).padding(horizontal = 12.dp, vertical = 5.dp)) {
+            Text(name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false)
         }
     }
 }

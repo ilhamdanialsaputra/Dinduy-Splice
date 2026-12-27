@@ -59,6 +59,7 @@ import kotlin.math.*
     val unit: String = "char", val style: String = "fade", val dir: String = "up", val order: String = "fwd",
     val dur: Double = .6, val stagger: Double = .05, val ease: Ease = Ease("bezier", listOf(.2, 0.0, 0.0, 1.0)),
     val out: Boolean = false, val dist: Double = .8,
+    /** gerak ulang per unit (lihat [TEXT_ANIM_LOOPS]) */ val loop: String = "none", val amp: Double = 1.0, val speed: Double = 1.0,
 )
 
 /** Tambahan teks. Ada = klip digambar lewat jalur kaya; null = jalur lama persis. fill == null -> pakai TextSpec.color. */
@@ -196,7 +197,7 @@ fun styleAt(c: Clip, tl: Double): StyleFrame? {
         val g = Sig().i(align).f(st.ls).f(st.lh).fill(fill).stroke(stroke).nodes(path).i(if (tx.over) 1 else 0)
         if (shadow != null) g.i(shadow.color).f(shadow.dx).f(shadow.dy).f(shadow.blur).f(shadow.op) else g.i(-4)
         val an = tx.anim
-        if (an != null) g.s(an.unit).s(an.style).s(an.dir).s(an.order).d(an.dur).d(an.stagger).d(an.dist).i(if (an.out) 1 else 0).d(tl).d(c.dur).s(an.ease.t).d(an.ease.z).also { s -> an.ease.p.forEach { s.d(it) } }
+        if (an != null) g.s(an.unit).s(an.style).s(an.dir).s(an.order).s(an.loop).d(an.amp).d(an.speed).d(an.dur).d(an.stagger).d(an.dist).i(if (an.out) 1 else 0).d(tl).d(c.dur).s(an.ease.t).d(an.ease.z).also { s -> an.ease.p.forEach { s.d(it) } }
         return StyleFrame(st, null, g.out())
     }
     val sh = c.sh; val sx = sh?.ext

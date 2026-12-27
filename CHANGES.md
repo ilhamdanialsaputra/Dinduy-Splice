@@ -1,3 +1,24 @@
+# Gabungan dengan text-sheet-v5
+
+Belum dikompilasi dan belum diuji di HP.
+
+- Masuk dari v5: sheet Font + halaman Search, sheet warna / gradient, Curve teks, kursor di kanvas, font Google Sans (`Fonts.kt`).
+- Font memakai katalog v5 (`AppFonts`); daftar font versi paket efek dibuang ("Serif mono" = "Typewriter").
+- Add effect: kartu kategori + tombol Search (semua efek / per kategori).
+
+# Paket efek besar: efek shader, transisi pustaka, motion, teks, stiker
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP. Semua shader sudah di-compile dan dirender di Mesa (GLES, desktop).
+
+- 101 efek shader baru + motion blur (`FxCatalog.kt`, `assets/fx`): motion, blur, glitch, retro (CRT, VHS, noise), color, distort, stylize, light, particles.
+- Motion blur asli dari gerak keyframe / preset (efek "Motion blur" atau dock Motion).
+- 499 transisi gl-transitions dengan parameter otomatis (`TransitionUI.kt`, `GlFxLib.kt`).
+- Dock Motion: In / Out / Loop (`MotionFx.kt`, `MotionUI.kt`). EFX_MAX 8 -> 12.
+- Dock Sticker: emoji, badge (teks sendiri), shape, animasi, gaya teks, impor PNG / GIF / Lottie (`Stickers.kt`, `StickerUI.kt`).
+- Teks: 16 animasi masuk, 11 animasi ulang, 24 preset, 5 font sistem tambahan.
+- Filter: 48 look baru (LUT).
+- Dependensi baru: `com.airbnb.android:lottie` (hanya untuk impor stiker).
+
 # Ganti media di proyek biasa, Export as template
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.

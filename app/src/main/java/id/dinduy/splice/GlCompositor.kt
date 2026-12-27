@@ -165,6 +165,12 @@ internal class GlCompositor(private val env: CompEnv) {
     private var curFbo = 0
     private val fxM = FloatArray(16)
     private var effects: GlEffects? = null
+    /** transisi pustaka (assets/transitions) */
+    private var gltr: GlTransitions? = null
+    /** kotak kanvas penuh dalam UV viewport (boleh di luar 0..1 saat tampilan diperbesar) */
+    private val canvasUv = FloatArray(4)
+    /** selama sampel motion blur: raster teks / shape tidak dibangun ulang */
+    private var mbLock = false
     /** blend mode (Blend.kt): null bila shader gagal dikompilasi -> layer ber-blend digambar sebagai Normal */
     private var blender: GlBlend? = null
     /** waktu bangun ulang raster teks / shape frame ini; bila berat saat playback, tiap layer dibangun ulang bergiliran 2 frame sekali */
@@ -190,6 +196,7 @@ internal class GlCompositor(private val env: CompEnv) {
     private var atlas: ShapeAtlas? = null
     private var atlasFull = false; private var atlasRepackFrame = -1000L; private var atlasBound = false
     private val atlasM = FloatArray(16)
+    private val spriteM = FloatArray(16)
     /** waktu CPU di dalam drawSeq yang dicatat di tahap lain (raster, mask, efek, blend), supaya tahap 'gambar' tidak menghitungnya dua kali */
     private var subNs = 0L
     private val maskTimes = LongArray(3)
@@ -382,6 +389,7 @@ internal class GlCompositor(private val env: CompEnv) {
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         // shader efek gagal dikompilasi -> kompositor tetap jalan, hanya tanpa efek
         effects = runCatching { GlEffects(quad) }.onFailure { Diag.warn("shader efek gagal", it) }.getOrNull()
+        gltr = runCatching { GlTransitions(quad) }.getOrNull()
         blender = runCatching { GlBlend(quad) }.onFailure { Diag.warn("shader blend gagal", it) }.getOrNull()
         gpuMask = if (USE_GPU_MASK) runCatching { GlMask(quad).also { it.init() } }.getOrNull()?.takeIf { it.ok } else null
         gpuVec = if (USE_GPU_VEC) runCatching { GlVec(quad).also { it.init() } }.getOrNull()?.takeIf { it.ok } else null
@@ -401,6 +409,7 @@ internal class GlCompositor(private val env: CompEnv) {
         runCatching { releaseFbos() }
         runCatching { effects?.release() }; effects = null
         runCatching { blender?.release() }; blender = null
+        runCatching { gltr?.release() }; gltr = null
         runCatching { gpuMask?.release() }; gpuMask = null
         runCatching { gpuVec?.release() }; gpuVec = null
         runCatching { gpuRich?.release() }; gpuRich = null
@@ -408,7 +417,7 @@ internal class GlCompositor(private val env: CompEnv) {
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; blender = null; gpuMask = null; gpuVec = null; gpuRich = null; atlas = null; curFbo = 0; curProg = null }
+    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; gltr = null; blender = null; gpuMask = null; gpuVec = null; gpuRich = null; atlas = null; curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -442,6 +451,8 @@ internal class GlCompositor(private val env: CompEnv) {
         val hw = (if (st.raw) st.aw else min(st.aw, W)) / 2f * k; val hh = (if (st.raw) st.ah else min(st.ah, H)) / 2f * k
         val x0 = floor(st.cx - hw).toInt().coerceIn(0, vw); val x1 = ceil(st.cx + hw).toInt().coerceIn(0, vw)
         val y0 = floor(st.cy - hh).toInt().coerceIn(0, vh); val y1 = ceil(st.cy + hh).toInt().coerceIn(0, vh)
+        canvasUv[0] = (st.cx - W / 2f * k) / vw; canvasUv[1] = (vh - (st.cy + H / 2f * k)) / vh
+        canvasUv[2] = (st.cx + W / 2f * k) / vw; canvasUv[3] = (vh - (st.cy - H / 2f * k)) / vh
         if (x1 > x0 && y1 > y0) {
             sc[0] = x0; sc[1] = vh - y1; sc[2] = x1 - x0; sc[3] = y1 - y0
             GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(sc[0], sc[1], sc[2], sc[3])
@@ -527,13 +538,68 @@ internal class GlCompositor(private val env: CompEnv) {
     private fun drawSeq(ls: List<Layer>, depth: Int, W: Float, H: Float, st: GlStage) {
         var i = 0
         while (i < ls.size) {
-            val l = ls[i]
-            if (l.gfx.size <= depth) { drawLayer(l, W, H, st); i++; continue }
-            val gid = l.gfx[depth].id; var j = i + 1
-            while (j < ls.size && ls[j].gfx.size > depth && ls[j].gfx[depth].id == gid) j++
-            drawGroup(ls.subList(i, j), l.gfx[depth], depth, W, H, st)
+            val j = unitEnd(ls, i, depth)
+            val tg = unitTrn(ls[i], depth)
+            if (tg != null && !tg.incoming && j < ls.size) {
+                // sisi keluar diikuti sisi masuk (z berurutan): digambar terpisah lalu dicampur shader transisi
+                val n = unitTrn(ls[j], depth)
+                if (n != null && n.incoming && n.pair == tg.pair) {
+                    val e = unitEnd(ls, j, depth)
+                    if (drawTransition(ls.subList(i, j), ls.subList(j, e), tg, depth, W, H, st)) { i = e; continue }
+                }
+            }
+            drawUnit(ls.subList(i, j), depth, W, H, st)
             i = j
         }
+    }
+
+    /** Akhir satu "objek" pada kedalaman `depth`: satu layer, atau seluruh anak sebuah group ber-FBO. */
+    private fun unitEnd(ls: List<Layer>, i: Int, depth: Int): Int {
+        val l = ls[i]
+        if (l.gfx.size <= depth) return i + 1
+        val gid = l.gfx[depth].id; var j = i + 1
+        while (j < ls.size && ls[j].gfx.size > depth && ls[j].gfx[depth].id == gid) j++
+        return j
+    }
+
+    private fun unitTrn(l: Layer, depth: Int): TrnTag? = if (l.gfx.size > depth) l.gfx[depth].trn else l.trn
+
+    private fun drawUnit(run: List<Layer>, depth: Int, W: Float, H: Float, st: GlStage) {
+        val l = run[0]
+        if (l.gfx.size <= depth) drawLayer(l, W, H, st) else drawGroup(run, l.gfx[depth], depth, W, H, st)
+    }
+
+    private fun clearBound() {
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(sc[0], sc[1], sc[2], sc[3])
+    }
+
+    private fun visibleUv() = floatArrayOf((sc[0] + .5f) / vw, (sc[1] + .5f) / vh, (sc[0] + sc[2] - .5f) / vw, (sc[1] + sc[3] - .5f) / vh)
+
+    private fun drawTransition(a: List<Layer>, b: List<Layer>, tg: TrnTag, depth: Int, W: Float, H: Float, st: GlStage): Boolean {
+        val tr = gltr ?: return false
+        if (depth >= 4) return false
+        val parent = curFbo
+        val ba = tr.buffer(depth * 2, vw, vh, parent) ?: return false
+        val bb = tr.buffer(depth * 2 + 1, vw, vh, parent) ?: return false
+        bbPush()
+        try {
+            bindFbo(ba.fbo); clearBound(); drawUnit(a, depth, W, H, st)
+            bindFbo(bb.fbo); clearBound(); drawUnit(b, depth, W, H, st)
+            bindFbo(parent)
+            GLES20.glViewport(0, 0, vw, vh)
+            GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(sc[0], sc[1], sc[2], sc[3])
+            tr.draw(tg.type, ba.tex, bb.tex, tg.p, tg.params, canvasUv, visibleUv(), W / H)
+            curProg = null
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        } finally {
+            bindFbo(parent)
+            fxVisKnown = false
+            endLayerVis()
+        }
+        return true
     }
 
     private fun drawGroup(run: List<Layer>, fx: GroupFx, depth: Int, W: Float, H: Float, st: GlStage) {
@@ -618,12 +684,14 @@ internal class GlCompositor(private val env: CompEnv) {
     private fun applyEffects(src: Int, passes: List<FxPass>?, st: GlStage): Int {
         val fxr = effects
         val run = passes != null && fxr != null
-        setVis(USE_LAYER_BOUNDS && bbOn && !bbFull, if (passes != null) effectReach(passes, st.k) else 0f)
+        // efek katalog (partikel, gerak, dll) bisa mengisi di luar kotak layer: seluruh kanvas
+        val wide = passes != null && passes.any { fxInfo(it.type) != null }
+        setVis(USE_LAYER_BOUNDS && bbOn && !bbFull && !wide, if (passes != null) effectReach(passes, st.k) else 0f)
         var out = src
         if (run) {
             val bounds = floatArrayOf((sc[0] + .5f) / vw, (sc[1] + .5f) / vh, (sc[0] + sc[2] - .5f) / vw, (sc[1] + sc[3] - .5f) / vh)
             val n0 = System.nanoTime()
-            out = fxr!!.apply(src, vw, vh, bounds, passes!!, st.k, fxG)
+            out = fxr!!.apply(src, vw, vh, bounds, passes!!, st.k, fxG, canvasUv)
             stageSub(ST_FX, n0)
         }
         bindFbo(curFbo)
@@ -637,20 +705,20 @@ internal class GlCompositor(private val env: CompEnv) {
     /** Layer ber-efek: gambar dulu ke tangkapan (opacity 1), olah, baru tempel dengan opacity layer. */
     private fun drawWithEffects(l: Layer, W: Float, H: Float, st: GlStage) {
         val bm = if (blender != null) l.bm else BM_NORMAL
-        if (bm == BM_NORMAL && l.efx != null) {
+        if (bm == BM_NORMAL && l.efx != null && l.mb == null) {
             // efek warna saja: dijalankan di shader layer (satu gambar, tanpa tangkapan / pass / komposit)
             val ops = inlineOpsOf(l.efx)
             if (ops != null) { inl = ops; try { drawLayer0(l, W, H, st) } finally { inl = null }; return }
         }
         // Screen (dan Multiply di atas latar opak) bisa dihitung blending bawaan GPU: tanpa FBO tangkapan, tanpa salin backdrop, hasil sama.
-        if (l.efx == null && (bm == BM_SCREEN || bm == BM_MULTIPLY && curFbo == rootFbo && rootOpaque)) {
+        if (l.efx == null && l.mb == null && (bm == BM_SCREEN || bm == BM_MULTIPLY && curFbo == rootFbo && rootOpaque)) {
             val srcF = if (bm == BM_SCREEN) GLES20.GL_ONE else GLES20.GL_DST_COLOR
             val dstF = if (bm == BM_SCREEN) GLES20.GL_ONE_MINUS_SRC_COLOR else GLES20.GL_ONE_MINUS_SRC_ALPHA
             GLES20.glBlendFuncSeparate(srcF, dstF, GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             try { drawLayer0(l, W, H, st) } finally { GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA) }
             return
         }
-        val cap = if (l.efx != null) effects?.capture(vw, vh) else if (bm != BM_NORMAL) blender?.capture(vw, vh) else null
+        val cap = if (l.efx != null || l.mb != null) effects?.capture(vw, vh) else if (bm != BM_NORMAL) blender?.capture(vw, vh) else null
         if (cap == null) { drawLayer0(l, W, H, st); return }
         bbPush()
         try { drawCaptured(l, W, H, st, cap, bm) } finally { endLayerVis() }
@@ -663,13 +731,35 @@ internal class GlCompositor(private val env: CompEnv) {
         GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         val o = l.o
-        try { l.o = 1.0; drawLayer0(l, W, H, st) } finally { l.o = o; bindFbo(parent) }
+        try { l.o = 1.0; if (l.mb != null) drawMotion(l, W, H, st) else drawLayer0(l, W, H, st) } finally { l.o = o; bindFbo(parent) }
         val tex = applyEffects(cap.second, l.efx, st)
         if (visEmpty()) return   // seluruh layer di luar kanvas: tidak ada yang perlu ditempel
         // layer ber-blend: hasil (sudah ber-efek) di-blend dengan isi di bawahnya; gagal -> ditempel Normal
         if (bm != BM_NORMAL && blendTo(tex, bm, o)) return
         val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, null, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         composite(tex, ly, o, W, H, st)
+    }
+
+    /** Motion blur: rata-rata beberapa pose di dalam bukaan shutter (penjumlahan berbobot sama di buffer kosong). */
+    private fun drawMotion(l: Layer, W: Float, H: Float, st: GlStage) {
+        val poses = l.mb ?: return
+        val x = l.x; val y = l.y; val s = l.s; val r = l.r; val dx = l.dx; val dy = l.dy; val dr = l.dr; val sm = l.sm
+        val ar = l.ar; val skx = l.skx; val sky = l.sky
+        try {
+            l.o = 1.0 / (poses.size + 1)
+            drawLayer0(l, W, H, st)     // pose tengah dulu: raster dibangun dari sini
+            mbLock = true
+            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
+            for (a in poses) {
+                l.x = a[0]; l.y = a[1]; l.s = a[2]; l.r = a[3]; l.dx = a[4]; l.dy = a[5]; l.dr = a[6]; l.sm = a[7]
+                l.ar = a[8]; l.skx = a[9]; l.sky = a[10]
+                drawLayer0(l, W, H, st)
+            }
+        } finally {
+            mbLock = false
+            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            l.x = x; l.y = y; l.s = s; l.r = r; l.dx = dx; l.dy = dy; l.dr = dr; l.sm = sm; l.ar = ar; l.skx = skx; l.sky = sky
+        }
     }
 
     fun clearCaches() {
@@ -913,9 +1003,13 @@ internal class GlCompositor(private val env: CompEnv) {
         if (im == null) { im = PvImg(); imgs[path] = im; startLoad(path, im) }
         val (mw, mh) = mediaBox(m, W, H)
         if (im.state == 1) {
-            val kx = mw / im.w; val ky = mh / im.h; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
-            val hw = im.w * k / 2; val hh = im.h * k / 2
-            issue(p2d, false, im.tex, GL_FLIP, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, mw / 2, mh / 2, l, mw, mh)
+            // stiker beranimasi: satu lembar sprite, bingkai dipilih dari waktu klip (preview = export)
+            val sp = spriteOf(path)
+            val iw = im.w.toFloat() / (sp?.get(0) ?: 1); val ih = im.h.toFloat() / (sp?.get(1) ?: 1)
+            val uv = if (sp == null) GL_FLIP else spriteM.also { spriteMatrix(sp, spriteFrame(sp, l.tl), it) }
+            val kx = mw / iw; val ky = mh / ih; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
+            val hw = iw * k / 2; val hh = ih * k / 2
+            issue(p2d, false, im.tex, uv, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, mw / 2, mh / 2, l, mw, mh)
         } else if (im.state == 2) {
             env.addMissing(path); drawRaster(l, W, H, curSt, alpha)
         } else {
@@ -1014,6 +1108,7 @@ internal class GlCompositor(private val env: CompEnv) {
         var ent = rasters[c.id]
         if (ent == null) { ent = PvRaster(); rasters[c.id] = ent }
         ent.used = frameNo
+        if (mbLock && ent.valid) return ent
         if (!rasterPlan(l, W, H, st, ent)) return null
         if (planStale(ent) && !((c.type == "text" || c.type == "shape") && deferRaster(ent, c.id))) {
             val n0 = System.nanoTime(); buildRaster(ent, l, W, H, planIdx); val dn = System.nanoTime() - n0

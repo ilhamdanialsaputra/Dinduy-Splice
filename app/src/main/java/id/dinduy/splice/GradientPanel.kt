@@ -34,7 +34,8 @@ import kotlin.math.*
 
 /* =====================================================================================
  * GradientPanel.kt — geometri gradasi saja (warna & titik ada di ColorPanel).
- *   linear : dial arah bergelombang + 8 arah cepat
+ *   linear : dial arah bergelombang (menempel tiap 45 derajat)
+ *   (kurva gerak diatur dari timeline)
  *   radial : bidang pusat (dengan titik magnet 3x3) + slider radius tebal
  * ===================================================================================== */
 
@@ -57,18 +58,6 @@ internal fun GradientPanel(ed: EditorState, id: String, fid: String) {
     val g = readGeo(ed, id, fid) ?: return
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (g.radial) RadialControls(ed, id, fid, g) else AngleControls(ed, id, fid, g)
-    }
-}
-
-/** tombol kurva gerak, muncul hanya bila nilainya sedang berada di antara dua keyframe */
-@Composable
-private fun CurveKey(ed: EditorState, id: String, keys: List<String>, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val c = ed.clipOf(id) ?: return
-    val tl = (ed.tc - c.start).coerceIn(0.0, c.dur)
-    val hit = keys.firstNotNullOfOrNull { k -> val s = segAt(c, k, tl); if (s >= 0) k to s else null } ?: return
-    Box(modifier.size(40.dp).melar().clip(CircleShape).background(cs.secondaryContainer).clickable { ed.hap.click(); openCurve(ed, id, hit.first, hit.second) }, Alignment.Center) {
-        Ic(Sym.ShowChart, tint = cs.onSecondaryContainer, size = 20.dp)
     }
 }
 
@@ -157,22 +146,6 @@ private fun ColumnScope.AngleControls(ed: EditorState, id: String, fid: String, 
                 onType = {}, onDone = { t -> t.toIntOrNull()?.let { write(it.toFloat()); ed.commit() } },
             )
         }
-        CurveKey(ed, id, listOf(key), Modifier.align(Alignment.TopEnd))
-    }
-    // 8 arah cepat, grup tombol tersambung; yang aktif membulat penuh
-    Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        for (i in 0 until 8) {
-            val a = i * 45
-            val on = shownAngle == a
-            val inner by animateDpAsState(if (on) 20.dp else 6.dp, spring(.55f, 500f), label = "dir-r")
-            val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(160), label = "dir-bg")
-            val grow by animateFloatAsState(if (on) 1.35f else 1f, spring(.55f, 500f), label = "dir-w")
-            val l = if (i == 0) 20.dp else inner.coerceAtLeast(0.dp); val r = if (i == 7) 20.dp else inner.coerceAtLeast(0.dp)
-            Box(Modifier.weight(grow.coerceAtLeast(.5f)).fillMaxHeight().melar().clip(RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r))
-                .background(bg).clickable { hap.click(); write(a.toFloat()); ed.commit() }, Alignment.Center) {
-                Ic(Sym.ArrowForward, Modifier.graphicsLayer { rotationZ = a.toFloat() }, tint = if (on) cs.onPrimary else cs.onSurfaceVariant, size = 18.dp)
-            }
-        }
     }
 }
 
@@ -239,7 +212,6 @@ private fun ColumnScope.RadialControls(ed: EditorState, id: String, fid: String,
             drawPath(body, Color.White)
             drawCircle(cs.primary, r * .48f, at)
         }
-        CurveKey(ed, id, listOf("f:$fid:cx", "f:$fid:cy"), Modifier.align(Alignment.TopEnd))
     }
     RadiusSlider(ed, id, fid, g.rad, holdRad) { holdRad = it }
 }

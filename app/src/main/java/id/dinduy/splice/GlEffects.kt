@@ -208,6 +208,8 @@ internal class GlEffects(private val quad: GlQuad) {
     private var f2Bounds = 0; private var f2Step = 0; private var f2Sigma = 0; private var f2Taps = 0
     private val opM = IntArray(4); private val opV = FloatArray(20); private val opA = FloatArray(4)
     private var grpDrew = false
+    /** efek katalog (assets/fx), dikompilasi saat pertama dipakai */
+    private val lib = GlFxLib()
     // scissor ke kotak kanvas (preview: kanvas biasanya lebih kecil dari layar; export: sama dengan viewport)
     private var clipOn = false; private var cx0 = 0; private var cy0 = 0; private var cx1 = 0; private var cy1 = 0; private var fullW = 1; private var fullH = 1
 
@@ -276,10 +278,21 @@ internal class GlEffects(private val quad: GlQuad) {
      * sampel di luar kanvas diteruskan dari tepi, supaya preview sama dengan export.
      * Mengubah program, framebuffer, viewport, blend, dan scissor: pemanggil wajib memulihkannya.
      */
-    fun apply(src: Int, vw: Int, vh: Int, bounds: FloatArray, passes: List<FxPass>, k: Float, clip: IntArray? = null): Int =
-        if (prog2 != 0) apply2(src, vw, vh, bounds, passes, k, clip) else applyOld(src, vw, vh, bounds, passes, k)
+    fun apply(src: Int, vw: Int, vh: Int, bounds: FloatArray, passes: List<FxPass>, k: Float, clip: IntArray? = null, canvas: FloatArray = bounds): Int =
+        if (prog2 != 0) apply2(src, vw, vh, bounds, passes, k, clip, canvas) else applyOld(src, vw, vh, bounds, passes, k, canvas)
 
-    private fun applyOld(src: Int, vw: Int, vh: Int, bounds: FloatArray, passes: List<FxPass>, k: Float): Int {
+    /** Satu efek katalog ke [dst]. [canvas] = kotak kanvas penuh (UV), [bounds] = bagian yang terlihat; ukuran dikirim dalam piksel kanvas. */
+    private fun custom(src: Int, dst: Buf, p: FxPass, vw: Int, vh: Int, bounds: FloatArray, canvas: FloatArray, k: Float, clip: Boolean, back: Int): Boolean {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, dst.fbo)
+        GLES20.glViewport(0, 0, dst.w, dst.h)
+        if (clip) clipFor(dst.w, dst.h) else GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        val kk = max(k, 1e-4f)
+        val ok = lib.draw(quad, src, p, canvas, bounds, (canvas[2] - canvas[0]) * vw / kk, (canvas[3] - canvas[1]) * vh / kk)
+        GLES20.glUseProgram(back)
+        return ok
+    }
+
+    private fun applyOld(src: Int, vw: Int, vh: Int, bounds: FloatArray, passes: List<FxPass>, k: Float, canvas: FloatArray): Int {
         GLES20.glDisable(GLES20.GL_BLEND); GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glUseProgram(prog)
         GLES20.glUniform4f(uBounds, bounds[0], bounds[1], bounds[2], bounds[3])
@@ -292,7 +305,7 @@ internal class GlEffects(private val quad: GlQuad) {
                 EFX_BC, EFX_COLOR -> { GLES20.glUniform1fv(uV, 5, p.v.toFloatArray(), 0); pass(cur, dst, if (p.type == EFX_BC) 2 else 3); true }
                 EFX_CURVE -> { bindCurve(p.v); pass(cur, dst, 4); true }
                 EFX_FILTER, EFX_LUT -> if (bindLut(p.ref)) { GLES20.glUniform1f(uAmt, p.a); pass(cur, dst, 5); true } else false
-                else -> false
+                else -> custom(cur, dst, p, vw, vh, bounds, canvas, k, false, prog)
             }
             if (done) { cur = dst.tex; n++ }
         }
@@ -328,7 +341,7 @@ internal class GlEffects(private val quad: GlQuad) {
      * Sama dengan applyOld, tapi: (1) efek warna berturutan digabung jadi satu pass, (2) blur memakai tap berpasangan, (3) semua pass dibatasi
      * ke kotak kanvas ([clip], x y w h dalam piksel GL). Di luar kanvas tidak pernah ada yang melihat / mencuplik (cuplikan dijepit ke [bounds]).
      */
-    private fun apply2(src: Int, vw: Int, vh: Int, bounds: FloatArray, passes: List<FxPass>, k: Float, clip: IntArray?): Int {
+    private fun apply2(src: Int, vw: Int, vh: Int, bounds: FloatArray, passes: List<FxPass>, k: Float, clip: IntArray?, canvas: FloatArray): Int {
         GLES20.glDisable(GLES20.GL_BLEND)
         setClip(clip, vw, vh)
         GLES20.glUseProgram(prog2)
@@ -343,7 +356,7 @@ internal class GlEffects(private val quad: GlQuad) {
             when (p.type) {
                 EFX_BLUR -> done = blur2(cur, dst, vw, vh, p.a * k * .5f)
                 EFX_BC, EFX_COLOR, EFX_CURVE, EFX_FILTER, EFX_LUT -> { used = colorGroup(passes, i, cur, dst); done = grpDrew }
-                else -> {}
+                else -> done = custom(cur, dst, p, vw, vh, bounds, canvas, k, true, prog2)
             }
             if (done) { cur = dst.tex; n++ }
             i += max(1, used)
@@ -491,6 +504,7 @@ internal class GlEffects(private val quad: GlQuad) {
         bufs.clear()
         for (t in luts.values) GLES20.glDeleteTextures(1, intArrayOf(t), 0)
         luts.clear()
+        lib.release()
         if (curveTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(curveTex), 0); curveTex = 0 }
         GLES20.glDeleteProgram(prog)
         if (prog2 != 0) { GLES20.glDeleteProgram(prog2); prog2 = 0 }

@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.sp
 /** Preview efek di atas foto contoh; bergerak bolak-balik antara asli (0) dan efek penuh (1). */
 @Composable
 internal fun EffectThumb(type: String, modifier: Modifier, res: Int = R.drawable.fx_model, on: Boolean = true) {
+    // efek katalog: dirender dengan shader aslinya (motion blur tidak punya shader: pakai contoh blur searah)
+    if (fxInfo(type) != null) { FxThumbImage(if (type == EFX_MOBLUR) "dirblur" else type, modifier); return }
     val img = ImageBitmap.imageResource(res)
     // Blur SUNGGUHAN: kecilkan sedikit (96 px), kaburkan dengan box blur 3 lintasan (mendekati Gaussian), lalu gambar dengan interpolasi halus.
     // Dulu: dikecilkan ke 16 px lalu dibesarkan = kotak-kotak resolusi rendah, bukan blur.

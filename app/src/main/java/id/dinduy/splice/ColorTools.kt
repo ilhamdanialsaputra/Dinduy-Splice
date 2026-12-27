@@ -27,6 +27,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
@@ -154,12 +155,10 @@ internal class Eyedrop(val initial: Int, val onPick: (Int) -> Unit)
 @Composable
 internal fun EyedropOverlay(ed: EditorState, req: Eyedrop, tv: TextureView?) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    // satu potret preview saat pipet dibuka: lup mulus, dan warna yang diambil tidak berubah di tengah jalan
-    val shot: Bitmap? = remember(req) {
-        tv?.takeIf { it.isAvailable && it.width > 0 && it.height > 0 }?.let { runCatching { it.getBitmap(it.width, it.height) }.getOrNull() }
-    }
-    if (shot == null) { LaunchedEffect(req) { Toasts.show("Color picker needs the GPU preview"); ed.eyedrop = null }; return }
-    val image = remember(shot) { shot.asImageBitmap() }
+    if (tv == null) { LaunchedEffect(req) { Toasts.show("Color picker needs the GPU preview"); ed.eyedrop = null }; return }
+    // potret diambil saat jari menyentuh (bukan saat pipet dibuka): waktu itu kanvas sudah selesai membesar
+    val buf = remember(req) { arrayOfNulls<Bitmap>(1) }
+    var shot by remember(req) { mutableStateOf<ImageBitmap?>(null) }
     BackHandler { ed.eyedrop = null }
     var at by remember(req) { mutableStateOf<Offset?>(null) }
     var col by remember(req) { mutableIntStateOf(req.initial or (0xFF shl 24)) }
@@ -169,9 +168,13 @@ internal fun EyedropOverlay(ed: EditorState, req: Eyedrop, tv: TextureView?) {
         Canvas(Modifier.fillMaxSize().pointerInput(req) {
             awaitEachGesture {
                 val d = awaitFirstDown()
+                if (!tv.isAvailable || tv.width <= 0 || tv.height <= 0) return@awaitEachGesture
+                val bmp = buf[0]?.takeIf { it.width == tv.width && it.height == tv.height } ?: Bitmap.createBitmap(tv.width, tv.height, Bitmap.Config.ARGB_8888)
+                if (runCatching { tv.getBitmap(bmp) }.isFailure) return@awaitEachGesture
+                buf[0] = bmp; shot = bmp.asImageBitmap()
                 fun sample(p: Offset) {
-                    val x = p.x.toInt().coerceIn(0, shot.width - 1); val y = p.y.toInt().coerceIn(0, shot.height - 1)
-                    val c = shot.getPixel(x, y)
+                    val x = p.x.toInt().coerceIn(0, bmp.width - 1); val y = p.y.toInt().coerceIn(0, bmp.height - 1)
+                    val c = bmp.getPixel(x, y)
                     // di luar kanvas (transparan) warna terakhir dipertahankan
                     if ((c ushr 24) > 8) { val n = c or (0xFF shl 24); if (n != col) col = n }
                     at = Offset(x.toFloat(), y.toFloat())
@@ -185,19 +188,21 @@ internal fun EyedropOverlay(ed: EditorState, req: Eyedrop, tv: TextureView?) {
             }
         }) {
             val k = intro.value
-            val p = at ?: Offset(size.width / 2, size.height / 2)
+            val image = shot; val p = at
+            // lup baru muncul begitu jari menyentuh
+            if (image == null || p == null) return@Canvas
             val r = 50.dp.toPx() * k.coerceAtLeast(0f)
             if (r < 4f) return@Canvas
             // lup di atas jari; pindah ke bawah bila mentok tepi atas
             val up = p.y - r * 2 - 20.dp.toPx() >= 0f
-            val c = Offset(p.x.coerceIn(r + 8.dp.toPx(), max(r + 8.dp.toPx(), size.width - r - 8.dp.toPx())), if (at == null) p.y else if (up) p.y - r - 34.dp.toPx() else p.y + r + 34.dp.toPx())
+            val c = Offset(p.x.coerceIn(r + 8.dp.toPx(), max(r + 8.dp.toPx(), size.width - r - 8.dp.toPx())), if (up) p.y - r - 34.dp.toPx() else p.y + r + 34.dp.toPx())
             drawCircle(Color.Black.copy(alpha = .25f), r + 5.dp.toPx(), c + Offset(0f, 3.dp.toPx()))
             val src = 13
-            val sx = (p.x.toInt() - src / 2).coerceIn(0, max(0, shot.width - src)); val sy = (p.y.toInt() - src / 2).coerceIn(0, max(0, shot.height - src))
+            val sx = (p.x.toInt() - src / 2).coerceIn(0, max(0, image.width - src)); val sy = (p.y.toInt() - src / 2).coerceIn(0, max(0, image.height - src))
             val disc = Path().apply { addOval(androidx.compose.ui.geometry.Rect(c, r)) }
             clipPath(disc) {
                 drawRect(cs.surface)
-                drawImage(image, IntOffset(sx, sy), IntSize(min(src, shot.width), min(src, shot.height)),
+                drawImage(image, IntOffset(sx, sy), IntSize(min(src, image.width), min(src, image.height)),
                     IntOffset((c.x - r).roundToInt(), (c.y - r).roundToInt()), IntSize((2 * r).roundToInt(), (2 * r).roundToInt()), filterQuality = FilterQuality.None)
             }
             val cell = 2 * r / src
@@ -206,13 +211,11 @@ internal fun EyedropOverlay(ed: EditorState, req: Eyedrop, tv: TextureView?) {
             drawCircle(Color(col), r, c, style = Stroke(11.dp.toPx()))
             drawCircle(Color.White, r + 5.5.dp.toPx(), c, style = Stroke(1.5.dp.toPx()))
             drawCircle(Color.Black.copy(alpha = .3f), r - 5.5.dp.toPx(), c, style = Stroke(1.dp.toPx()))
-            if (at != null) {
-                drawCircle(Color.Black.copy(alpha = .5f), 7.dp.toPx(), p, style = Stroke(3.5.dp.toPx()))
-                drawCircle(Color.White, 7.dp.toPx(), p, style = Stroke(1.5.dp.toPx()))
-            }
+            drawCircle(Color.Black.copy(alpha = .5f), 7.dp.toPx(), p, style = Stroke(3.5.dp.toPx()))
+            drawCircle(Color.White, 7.dp.toPx(), p, style = Stroke(1.5.dp.toPx()))
         }
         // petunjuk + batal
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).graphicsLayer { val k = intro.value; scaleX = k; scaleY = k }
+        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp + navBottom()).graphicsLayer { val k = intro.value; scaleX = k; scaleY = k }
             .height(44.dp).clip(RoundedCornerShape(22.dp)).background(cs.inverseSurface).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             MorphSwatch(col, Modifier.size(26.dp))
             Text("#" + String.format(java.util.Locale.US, "%06X", col and 0xFFFFFF), Modifier.padding(start = 8.dp, end = 10.dp), color = cs.inverseOnSurface, fontSize = 14.sp, fontWeight = FontWeight(800))

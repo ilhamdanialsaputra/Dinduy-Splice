@@ -190,7 +190,7 @@ internal fun sanitizeTemplate(p: Project, warn: MutableList<String>): Project {
         }
         val efx = c.efx.filter { efxDef(it.type) != null }
         if (efx.size < c.efx.size) warn.add("Skipped unknown effects")
-        val trans = c.trans?.takeIf { t -> t.dur > 0 && TRANS.any { it.first == t.type } }
+        val trans = c.trans?.takeIf { t -> t.dur > 0 && isKnownTrans(t.type) }
         if (trans == null && c.trans != null && c.trans.type != "none") warn.add("Skipped unknown transition \"${c.trans.type}\"")
         if (c.dur <= 0) warn.add("A clip has no duration, using 3 s")
         return c.copy(
@@ -204,6 +204,7 @@ internal fun sanitizeTemplate(p: Project, warn: MutableList<String>): Project {
             tm = c.tm?.let { it.copy(ramp = cleanRamp(it.ramp)) }.norm(),
             slotId = c.slotId?.takeIf { it.isNotBlank() }, textSlotId = c.textSlotId?.takeIf { it.isNotBlank() },
             baseOffset = c.baseOffset?.let { it.copy(s = it.s.coerceIn(1.0, OFFSET_MAX_ZOOM)) },
+            mo = c.mo?.sane(),
         )
     }
 
@@ -322,7 +323,8 @@ fun resolveAssets(p: Project, lookup: AssetLookup, probe: AssetProbe, importLut:
         }
         return m.copy(
             path = file.absolutePath, thumb = thumb,
-            w = if (info.w > 0) info.w else m.w, h = if (info.h > 0) info.h else m.h,
+            // stiker sprite: w/h = ukuran SATU bingkai, bukan ukuran lembarnya
+            w = if (info.w > 0 && spriteOf(file.name) == null) info.w else m.w, h = if (info.h > 0 && spriteOf(file.name) == null) info.h else m.h,
             srcDur = if (m.kind == "image") 3600.0 else if (info.dur > 0) info.dur else m.srcDur,
             label = m.label.ifBlank { file.nameWithoutExtension },
         )

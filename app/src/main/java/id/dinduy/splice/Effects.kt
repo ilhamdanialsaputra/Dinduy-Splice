@@ -15,7 +15,9 @@ import kotlin.math.abs
 @Serializable data class Effect(val id: String, val type: String, val on: Boolean = true, val p: Map<String, Double> = emptyMap(), val ref: String = "")
 
 /** [def] = nilai netral (titik reset slider), [init] = nilai saat efek baru ditambahkan. */
-class EfxParam(val k: String, val label: String, val min: Double, val max: Double, val step: Double, val def: Double, val init: Double = def)
+class EfxParam(val k: String, val label: String, val min: Double, val max: Double, val step: Double, val def: Double, val init: Double = def,
+               /** format efek katalog: p | d | x | i | f | c=A,B,C (lihat FxCatalog.kt); "" = efek bawaan */ val fmt: String = "",
+               /** grup wizard di sheet efek; "" = satu rel */ val group: String = "")
 class EfxDef(val type: String, val name: String, val params: List<EfxParam>)
 
 const val EFX_BLUR = "blur"
@@ -24,7 +26,7 @@ const val EFX_COLOR = "col"
 const val EFX_FILTER = "flt"
 const val EFX_CURVE = "crv"
 const val EFX_LUT = "lut"
-const val EFX_MAX = 8
+const val EFX_MAX = 12
 
 val EFX_DEFS: List<EfxDef> = listOf(
     EfxDef(EFX_BLUR, "Blur", listOf(EfxParam("rad", "Blur radius", 0.0, 100.0, 1.0, 0.0, 16.0))),
@@ -52,8 +54,9 @@ val EFX_DEFS: List<EfxDef> = listOf(
         }
     }),
     EfxDef(EFX_LUT, "LUT", listOf(EfxParam("amt", "Strength", 0.0, 1.0, .01, 0.0, 1.0))),
-)
-fun efxDef(type: String): EfxDef? = EFX_DEFS.firstOrNull { it.type == type }
+) + FX_CATALOG.map { EfxDef(it.type, it.name, it.params) }
+private val EFX_BY_TYPE: Map<String, EfxDef> by lazy { EFX_DEFS.associateBy { it.type } }
+fun efxDef(type: String): EfxDef? = EFX_BY_TYPE[type]
 
 fun efxKey(id: String, param: String) = "e:$id:$param"
 fun isEfxKey(k: String) = k.startsWith("e:")
@@ -162,7 +165,7 @@ fun moveCurvePoint(c: Clip, effectId: String, ch: String, i: Int, x: Double, y: 
 
 /** Satu langkah render yang sudah dievaluasi. */
 /** [a] = radius blur / kekuatan filter, [v] = nilai efek warna, [ref] = LUT. */
-data class FxPass(val type: String, val a: Float = 0f, val v: List<Float> = emptyList(), val ref: String = "")
+data class FxPass(val type: String, val a: Float = 0f, val v: List<Float> = emptyList(), val ref: String = "", /** waktu lokal klip (dtk) untuk efek shader beranimasi */ val t: Float = 0f)
 
 /** Langkah render pada waktu lokal tl; null bila tidak ada yang perlu digambar. */
 fun effectsAt(c: Clip, tl: Double): List<FxPass>? {
@@ -179,7 +182,14 @@ fun effectsAt(c: Clip, tl: Double): List<FxPass>? {
                 if (ps.indices.all { abs(vals[it] - ps[it].def) < .005 }) null else FxPass(e.type, v = vals.map { it.toFloat() })
             }
             EFX_FILTER, EFX_LUT -> { val amt = v("amt"); if (amt < .005 || e.ref.isEmpty()) null else FxPass(e.type, amt.toFloat(), ref = e.ref) }
-            else -> null
+            else -> {
+                // efek shader katalog; param pertama "amt" = kekuatan (0 = tidak digambar). Motion blur tidak punya shader: dibaca renderFrame.
+                val info = fxInfo(e.type)
+                if (info == null || info.shader.isEmpty()) null else {
+                    val vals = info.params.map { v(it.k).toFloat() }
+                    if (vals.isEmpty() || vals[0] < .005f) null else FxPass(e.type, vals[0], vals, t = tl.toFloat())
+                }
+            }
         } ?: continue
         (out ?: ArrayList<FxPass>().also { out = it }).add(pass)
     }

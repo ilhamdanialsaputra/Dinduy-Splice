@@ -67,10 +67,30 @@ efek dan warp dikalikan intensitasnya. Transform tanpa keyframe tidak diubah (it
 | `transform` | x, y, s, r, ar, skx, sky |
 | `warp` | semua titik mesh warp |
 | `efx`, `efx:<tipe>` | parameter efek |
+| `motion` | kekuatan preset gerak (`mo.amt`) |
 | nama properti (`r`, `o`, `mw`, `e:blur1:rad`, ...) | properti itu saja |
 
 `pivot`: `auto` (keyframe: key terakhir; efek / warp: netral), `first`, `rest`, `neutral`, `value` (+ `at`).
 `clipIds` / `slotIds` kosong = semua klip.
+
+Efek katalog (shader): `efx` / `efx:<tipe>` hanya menskalakan `amt` (dan `shutter` motion blur), bukan kecepatan,
+pilihan, atau benih.
+
+## Efek, transisi, motion, teks, stiker di project.json
+
+```json
+{ "efx": [ { "id": "e1", "type": "vhs", "on": true, "p": { "amt": 1.0 } },
+           { "id": "e2", "type": "mblur", "p": { "shutter": 180, "samples": 10 } } ],
+  "trans": { "type": "gl:cube", "dur": 0.8, "p": { "persp": 0.7, "_ease": 1 } },
+  "mo": { "enter": "pop", "exit": "slide_left", "loop": "float", "inDur": 0.6, "outDur": 0.5, "amt": 1.0 } }
+```
+
+- `type` efek: lihat `FxCatalog.kt`. Parameter yang tidak ditulis memakai bawaannya.
+- `trans.type`: bawaan (`slide`, `zoom`, ...) atau `gl:<nama>` = `assets/transitions/<nama>.glsl`.
+- `mo`: lihat `MOTION_IN` / `MOTION_LOOP` di `MotionFx.kt`.
+- Teks: `tx.ext.anim` punya `style`, `loop`, `amp`, `speed`.
+- Stiker = klip media gambar. Stiker beranimasi = lembar sprite bernama `..__spr_<kolom>_<baris>_<jumlah>_<fps>.png`
+  (nama file harus dipertahankan); `w` / `h` = ukuran satu bingkai.
 
 ## Fallback saat impor
 

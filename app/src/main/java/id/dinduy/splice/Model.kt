@@ -29,7 +29,10 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
 @Serializable data class Kf(val t: Double, val v: Double, @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val ease: Ease = Ease())
 /** Transform dasar. `s` = skala X; skala Y = s · ar (ar = rasio, 1 = proporsional); skx/sky = skew (derajat). Field baru punya default, proyek lama tetap terbaca. */
 @Serializable data class Base(val x: Double = 0.0, val y: Double = 0.0, val s: Double = 1.0, val r: Double = 0.0, val o: Double = 1.0, val ar: Double = 1.0, val skx: Double = 0.0, val sky: Double = 0.0)
-@Serializable data class Trans(val type: String, val dur: Double)
+@kotlin.OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@Serializable data class Trans(val type: String, val dur: Double,
+    /** parameter transisi pustaka (type "gl:..."): nama uniform -> nilai (vektor: "nama.0", "nama.1"; warna: ARGB di "nama"), plus "_ease". Kosong = bawaan. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val p: Map<String, Double> = emptyMap())
 @Serializable data class MediaRef(
     val kind: String, val path: String? = null, val thumb: String? = null, val hue: Int = 0, val label: String = "",
     val srcDur: Double = 3600.0, val w: Int = 0, val h: Int = 0,
@@ -83,6 +86,8 @@ val E_STD = listOf(.4, 0.0, .2, 1.0)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val textSlotId: String? = null,
     /** pan / zoom manual user di dalam bingkai media; tidak menyentuh animasi ([base] + [kf]). */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val baseOffset: MediaOffset? = null,
+    /** preset gerak masuk / keluar / ulang (lihat MotionFx.kt). null = tidak ada. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val mo: MotionSpec? = null,
 )
 /** LEGACY (format lama): group struktur. Hanya dibaca oleh migrasi ([migrateLegacyGroups]); selalu kosong di model hidup. */
 @Serializable data class Grp(
@@ -639,6 +644,12 @@ data class Inset(val top: Double, val right: Double, val bottom: Double, val lef
 class Fx(var dx: Double = 0.0, var dy: Double = 0.0, var dr: Double = 0.0, var sm: Double = 1.0, var clip: TrClip? = null)
 
 val TRANS = listOf("slide" to "Slide", "push" to "Push", "expand" to "Expand", "iris" to "Iris", "wipe" to "Wipe", "spin" to "Spin", "zoom" to "Zoom")
+/** Awalan transisi pustaka gl-transitions (assets/transitions/<nama>.glsl). */
+const val GL_TR = "gl:"
+fun isKnownTrans(type: String): Boolean = TRANS.any { it.first == type } || (type.startsWith(GL_TR) && type.length > GL_TR.length)
+fun transName(type: String?): String = if (type == null) "" else if (type.startsWith(GL_TR)) spacedName(type.removePrefix(GL_TR)) else TRANS.firstOrNull { it.first == type }?.second ?: ""
+/** "ZoomWipeLeft" -> "Zoom Wipe Left" */
+fun spacedName(s: String): String = s.replace(Regex("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"), " ")
 private fun lerpD(a: Double, b: Double, t: Double) = a + (b - a) * t
 
 fun trFx(type: String, p: Double, role: String, cw: Double): Fx {
@@ -947,9 +958,10 @@ fun splitClip(p: Project, t: Double, selId: String?, scope: List<String> = empty
     // inn kedua belahan sadar waktu: klip mundur (reverse) / berkurva menyambung tepat di sumber (lihat TimeMap.kt)
     val isMed = c.type == "media"
     val (leftInn, rightInn) = if (isMed) splitInns(c, cut) else (c.inn to (if (c.type == GROUP) c.inn + cut * c.speed else c.inn))
-    val left = c.copy(dur = r3(cut), inn = leftInn, kf = lk, au = c.au.copy(fo = 0.0))
+    // preset gerak: "Out" tinggal di belahan kanan, "In" di belahan kiri (tidak muncul di titik potong)
+    val left = c.copy(dur = r3(cut), inn = leftInn, kf = lk, au = c.au.copy(fo = 0.0), mo = c.mo?.copy(exit = "none"))
     val base = if (c.type == GROUP) deepCopy(c) else c.copy(id = uid("c"))
-    val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = rightInn, kf = rk, au = c.au.copy(fi = 0.0))
+    val right = base.copy(trans = null, start = r3(t), dur = r3(c.dur - cut), inn = rightInn, kf = rk, au = c.au.copy(fi = 0.0), mo = c.mo?.copy(enter = "none"))
     val nr = rows.mapIndexed { i, tk -> if (i != fti) tk else tk.copy(clips = tk.clips.flatMap { if (it.id == c.id) listOf(left, right) else listOf(it) }) }
     return p.withRowsAt(scope, nr).aliasControlTargets(idPairs(c, right)) to right.id
 }
