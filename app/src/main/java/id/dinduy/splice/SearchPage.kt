@@ -150,16 +150,19 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun close(picked: String? = null) {
         if (closing) return
-        closing = true; keyboard?.hide(); focus.clearFocus()
-        if (picked != null && !req.pickAfterClose) req.onPick(picked)
-        q = ""
+        closing = true
         scope.launch {
+            // keyboard ditutup LEBIH DULU, sama persis dengan menutupnya manual. Selama ia bergerak fokus dan teks tidak
+            // disentuh: melepas fokus / mengganti teks di tengah animasi memutus sambungan input dan merusak gerak keyboard.
+            if (ime.getBottom(d) > nav.getBottom(d)) {
+                keyboard?.hide()
+                kotlinx.coroutines.withTimeoutOrNull(700) { snapshotFlow { ime.getBottom(d) <= nav.getBottom(d) }.first { it } }
+            }
+            focus.clearFocus(); q = ""
             launch { scroll.animateScrollTo(req.scroll, tween(260)) }
-            // bidang menutup seirama dengan turunnya keyboard, lalu tunggu keyboard benar-benar hilang sebelum dilepas
-            p.animateTo(0f, if (m.reduced) tween(120) else tween(360, 40, CubicBezierEasing(.2f, 0f, 0f, 1f)))
-            kotlinx.coroutines.withTimeoutOrNull(450) { snapshotFlow { ime.getBottom(d) <= nav.getBottom(d) }.first { it } }
+            p.animateTo(0f, if (m.reduced) tween(120) else tween(340, 0, CubicBezierEasing(.2f, 0f, 0f, 1f)))
             ed.search = null
-            if (picked != null && req.pickAfterClose) req.onPick(picked)
+            if (picked != null) req.onPick(picked)
         }
     }
     BackHandler { close() }
@@ -197,7 +200,8 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
             Rect(0f, mixF(grid.top, status.getTop(d) + px(64.dp), t()), w, rowTop() - px(12.dp))
         }.clipToBounds()) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = req.gridTop, bottom = 16.dp)) {
-                SlideGrid(keys, shown, req.cellH) { _, k -> req.cell(k) { close(k) } }
+                SlideGrid(keys, shown, req.cellH) { _, k -> // font: pilih lalu tetap di sini (ditutup manual lewat Back). Efek: menutup, lalu sheet berganti ke editornya.
+                    req.cell(k) { if (req.pickAfterClose) close(k) else req.onPick(k) } }
             }
             androidx.compose.animation.AnimatedVisibility(
                 shown.isEmpty(), Modifier.align(Alignment.Center),

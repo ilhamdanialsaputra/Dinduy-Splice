@@ -841,6 +841,8 @@ class EditorState(override val app: AppState, first: Project) : ExportHost {
     /** Preview jatuh ke jalur Canvas (GL gagal): mask, key warna, dan warp tidak digambar. Beri tahu user (throttle 4 dtk). */
     /** id klip teks yang sedang diketik dari preview */
     var textEditId by mutableStateOf<String?>(null)
+    /** pipet warna aktif di atas preview; null = tidak */
+    internal var eyedrop by mutableStateOf<Eyedrop?>(null)
     /** halaman cari (tumbuh dari sheet Font / Add effect); null = tertutup */
     internal var search by mutableStateOf<SearchReq?>(null)
     /** tombol Search bilah bawah yang didaftarkan isi sheet */
@@ -2163,6 +2165,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         Column(Modifier.align(Alignment.Center).graphicsLayer { scaleX = es; scaleY = es }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Ic(Sym.Movie, tint = c.onSurfaceVariant, size = 40.dp); Text("Your canvas is empty", color = c.onSurfaceVariant, fontWeight = FontWeight(650), fontSize = 15.sp)
         }
+        ed.eyedrop?.let { EyedropOverlay(ed, it, probe.tv) }
     }
 }
 
