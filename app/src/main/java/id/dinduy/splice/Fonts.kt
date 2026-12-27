@@ -30,11 +30,6 @@ internal val FONTS = listOf(
     FontDef("cursive", "Script", "cursive handwriting", "cursive"),
 )
 
-internal fun searchFonts(q: String): List<FontDef> {
-    val s = q.trim()
-    return if (s.isEmpty()) FONTS else FONTS.filter { it.name.contains(s, true) || it.tags.contains(s, true) }
-}
-
 internal object AppFonts {
     /** diisi App.onCreate; null (uji JVM) = varian Google Sans jatuh ke sans */
     var res: Resources? = null

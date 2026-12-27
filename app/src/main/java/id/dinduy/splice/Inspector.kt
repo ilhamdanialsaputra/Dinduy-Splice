@@ -304,7 +304,7 @@ fun InspectorPanel(ed: EditorState, id: String, section: String, focus: Boolean,
  * Pasangan morph: play <- tombol play idle ("tile"), judul <- label tombol dock yang dipencet ("title").
  */
 @Composable
-internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () -> Unit) {
+internal fun SheetHeader(ed: EditorState, title: String, noTitle: Boolean = false, status: @Composable () -> Unit) {
     val sch = LocalSheetMorph.current
     val pvF = LocalSheetPv.current
     // Tiga bagian ditata satu Layout supaya bentuknya berubah MULUS mengikuti pegangan (sv): normal = seekbar / play / judul bertumpuk;
@@ -347,7 +347,7 @@ internal fun SheetHeader(ed: EditorState, title: String, status: @Composable () 
         layout(w, hdr) {
             sk.place(seekX, seekY)
             ps.place(playX, playY)
-            tt.placeWithLayer(0, titleY) { alpha = 1f - sstep(0f, .45f, cp) }
+            tt.placeWithLayer(0, titleY) { alpha = if (noTitle) 0f else 1f - sstep(0f, .45f, cp) }
         }
     }
 }
@@ -1044,7 +1044,7 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     val shown = cards.filter { it.items.isNotEmpty() }
     if (group.isEmpty() && shown.isNotEmpty()) {
         CardHub(shown, columns = true) { card, i ->
-            fun child(to: String, title: String) = ed.openChild(PanelSpec(.40f, fromDock = true, dp = SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, to, false, title) }.also { it.wizIdx = i })
+            fun child(to: String, title: String) = ed.openChild(PanelSpec(.40f, fromDock = true, dp = if (card.key == "color") SHEET_EFFECTS_DP else SHEET_TOOL_DP, flat = true, morph = true) { InspectorPanel(ed, id, to, false, title) }.also { it.wizIdx = i })
             when {
                 card.key == "type" -> child(if (edit) "shape" else "fillType", "Type")
                 card.key == "points" -> openVec(ed, id, false)
@@ -1052,6 +1052,15 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
             }
         }
         return
+    }
+    if (wizBase == "styleEdit" && group == "color") {
+        val x = viewOf(c).sh?.ext; val sel = paintSel["$id#s"]
+        val fid = if (x != null) x.strokes.firstOrNull { it.id == sel }?.fill?.id ?: x.fills.firstOrNull { it.id == sel }?.id ?: x.fills.firstOrNull()?.id
+            else viewOf(c).tx?.ext?.let { if (paintSel["$id#t"] == "stroke") it.stroke?.fill?.id else it.fill?.id ?: "f0" }
+        if (fid != null) {
+            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) { ColorPanel(ed, id, fid) }
+            return
+        }
     }
     val all = shown.firstOrNull { it.key == group }?.items ?: full
     // pilihan chip diingat per bagian: kembali dari halaman Motion curve (sub-halaman) tetap di chip yang sama, bukan reset ke yang pertama

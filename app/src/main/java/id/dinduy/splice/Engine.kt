@@ -514,7 +514,7 @@ class Painter {
         val st = l.sty?.text
         if (st != null) return rich.caret(t, st, size, typeface(t.font, l.tw))
         setupText(l); val lines = t.text.split('\n'); val lh = size * 1.1f
-        return floatArrayOf(txt.measureText(lines.last()) / 2f + size * .06f, -lines.size * lh / 2 + (lines.size - .5f) * lh, size * .52f, 0f)
+        return floatArrayOf(txt.measureText(lines.last()) / 2f, -lines.size * lh / 2 + (lines.size - .5f) * lh, size * .48f, 0f)
     }
 
     fun boxOf(l: Layer, W: Float, H: Float): Pair<Float, Float> = when (l.c.type) {

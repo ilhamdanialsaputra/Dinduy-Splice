@@ -568,20 +568,23 @@ private fun capInfo(l: String): Pair<ImageVector, String> {
     }
 }
 
-/** Deretan bulatan warna yang bisa digeser. Yang terpilih: cincin + bentuknya menyempit (tanpa centang). */
+/** Strip palet tersambung selebar ruang yang ada (tanpa geser). Yang terpilih melebar, meninggi, dan jadi kapsul penuh. */
 @Composable
 internal fun RailSwatches(cur: Int?, onPick: (Int?) -> Unit, modifier: Modifier = Modifier, none: Boolean = false, list: List<Int> = PAL) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    val all: List<Int?> = if (none) listOf<Int?>(null) + list else list
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        all.forEach { col ->
-            val on = cur == col
-            val r by animateDpAsState(if (on) 10.dp else 15.dp, tween(220, easing = RAIL_EASE), label = "sw-r")
-            val ringC by animateColorAsState(if (on) cs.primary else Color.Transparent, tween(200), label = "sw-ring")
-            Box(Modifier.size(sicon(42f)).clip(CircleShape).border(2.dp, ringC, CircleShape).clickable { hap.tick(); onPick(col) }, Alignment.Center) {
-                Box(Modifier.size(sicon(30f)).clip(RoundedCornerShape(r)).background(if (col == null) cs.surfaceContainerHighest else Color(col)), Alignment.Center) {
-                    if (col == null) Ic(Sym.Block, tint = cs.onSurface, size = 18.dp)
-                }
+    val all: List<Int?> = if (none) listOf<Int?>(null) + list.distinct() else list.distinct()
+    Row(modifier.height(52.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        all.forEachIndexed { i, col ->
+            val on = col != null && cur == col
+            val k by animateFloatAsState(if (on) 1f else 0f, spring(.6f, 480f), label = "sw-k")
+            val kc = k.coerceIn(0f, 1f)
+            val a = (if (i == 0) 20f else 6f); val b = (if (i == all.lastIndex) 20f else 6f)
+            val l = (a + (26f - a) * kc).dp; val r = (b + (26f - b) * kc).dp
+            val shape = RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r)
+            Box(Modifier.weight(1f + .9f * k.coerceAtLeast(0f)).height((40f + 12f * kc).dp).clip(shape)
+                .background(if (col == null) cs.surfaceContainerHighest else Color(col)).border(1.dp, cs.onSurface.copy(alpha = .16f), shape)
+                .clickable { hap.tick(); onPick(col) }, Alignment.Center) {
+                if (col == null) Ic(Sym.Block, tint = cs.onSurface, size = 18.dp)
             }
         }
     }

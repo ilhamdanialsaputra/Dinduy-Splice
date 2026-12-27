@@ -6,7 +6,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -18,7 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -56,9 +55,6 @@ private fun unlocked(ed: EditorState, id: String): Boolean { if (ed.project.isLo
 
 /* ================= Font ================= */
 
-/** [from] = bidang sheet, [fab] = tombol cari; keduanya titik awal morph ke halaman penuh. */
-internal class FontPageReq(val id: String, val from: Rect, val fab: Rect)
-
 internal fun openFontSheet(ed: EditorState, id: String, wizIdx: Int) =
     ed.openChild(textChild(wizIdx, SHEET_EFFECTS_DP) { FontSheet(ed, id) })
 
@@ -72,154 +68,49 @@ private fun FontSheet(ed: EditorState, id: String) {
     val exists by remember(id) { derivedStateOf { ed.clipOf(id)?.tx != null } }
     if (!exists) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val fab = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val area = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val scroll = rememberScrollState()
+    val pvF = LocalSheetPv.current
     val tx = ed.clipOf(id)?.tx ?: return
+    BarSearchSlot(ed) { bar ->
+        val sheet = panel[0].rootRect(); val grid = area[0].rootRect(); val cap = bar.capsule.rootRect(); val back = bar.back.rootRect()
+        if (sheet != null && grid != null && cap != null && back != null) ed.search = SearchReq(
+            "Font", "Search fonts", FONTS.map { SearchItem(it.key, it.name, it.tags) }, FONT_CARD_H, 8.dp,
+            sheet, grid, cap, back, bar.done.rootRect(), scroll.value, pvF(), false, { k -> pickFont(ed, id, k) },
+        ) { k, onClick ->
+            val cur = ed.clipOf(id)?.tx
+            if (cur != null) FontCard(FONTS.first { it.key == k }, sampleOf(cur.text), cur.font == k, Modifier, onClick)
+        }
+    }
     Column(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }) {
         InspHeader(ed, id, "text", "Font", Sym.CustomTypography)
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
-            Box(Modifier.fillMaxSize()) {
-                val sample = sampleOf(tx.text)
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FONTS.chunked(2).forEachIndexed { r, pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            pair.forEachIndexed { k, d -> FontCard(d, sample, tx.font == d.key, Modifier.weight(1f).popIn(r * 2 + k)) { pickFont(ed, id, d.key) } }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                    Spacer(Modifier.height(64.dp))
+            Box(Modifier.fillMaxSize().onGloballyPositioned { area[0] = it }.clipToBounds()) {
+                val sample = sampleOf(tx.text); val keys = remember { FONTS.map { it.key } }
+                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
+                    SlideGrid(keys, keys, FONT_CARD_H) { i, k -> FontCard(FONTS[i], sample, tx.font == k, Modifier.popIn(i)) { pickFont(ed, id, k) } }
                 }
-                val cs = MaterialTheme.colorScheme
-                Box(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 8.dp).popIn(3).onGloballyPositioned { fab[0] = it }.size(56.dp).melar()
-                    .clip(RoundedCornerShape(18.dp)).background(cs.primaryContainer).clickable {
-                        val p = panel[0]; val f = fab[0]
-                        if (p != null && f != null && p.isAttached && f.isAttached) { ed.hap.click(); ed.fontPage = FontPageReq(id, p.boundsInRoot(), f.boundsInRoot()) }
-                    }, Alignment.Center) { Ic(Sym.Search, tint = cs.onPrimaryContainer, size = 26.dp) }
             }
         }
     }
 }
+
+private val FONT_CARD_H = 96.dp
 
 private fun sampleOf(text: String) = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(12) ?: "Aa"
 
 @Composable
 private fun FontCard(d: FontDef, sample: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    val r by animateDpAsState(if (on) 36.dp else 20.dp, m.bounce(1), label = "font-r")
-    val bg by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainerHigh, tween(220), label = "font-bg")
-    val fg = if (on) cs.onPrimaryContainer else cs.onSurface
-    val check by animateFloatAsState(if (on) 1f else 0f, m.bounce(1), label = "font-ok")
+    // terpilih = kapsul penuh tanpa sudut; tidak terpilih = kartu bersudut 20dp
+    val r by animateDpAsState(if (on) FONT_CARD_H / 2 else 20.dp, m.bounce(1), label = "font-r")
+    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(220), label = "font-bg")
+    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "font-fg")
     val family = remember(d.key) { FontFamily(androidx.compose.ui.text.font.Typeface(AppFonts.face(d.key, 600))) }
-    Box(modifier.height(96.dp).melar().clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text(sample, color = fg, fontSize = 26.sp, fontFamily = family, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            Text(d.name, Modifier.padding(top = 4.dp), color = if (on) fg else cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(700), maxLines = 1)
-        }
-        Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp).graphicsLayer { scaleX = check; scaleY = check; alpha = check.coerceIn(0f, 1f) }
-            .clip(CircleShape).background(cs.primary), Alignment.Center) { Ic(Sym.Check, tint = cs.onPrimary, size = 14.dp) }
-    }
-}
-
-/** Tempatkan di rect yang berubah tiap frame (dibaca di fase layout, tanpa recomposition). */
-private fun Modifier.rect(r: () -> Rect): Modifier = layout { m, c ->
-    val b = r(); val p = m.measure(Constraints.fixed(b.width.roundToInt().coerceAtLeast(0), b.height.roundToInt().coerceAtLeast(0)))
-    layout(c.maxWidth, c.maxHeight) { p.place(b.left.roundToInt(), b.top.roundToInt()) }
-}
-
-private fun mix(a: Rect, b: Rect, t: Float) = Rect(
-    a.left + (b.left - a.left) * t, a.top + (b.top - a.top) * t, a.right + (b.right - a.right) * t, a.bottom + (b.bottom - a.bottom) * t)
-
-/** Halaman cari font: bidang sheet MEMBESAR jadi satu halaman, tombol kaca pembesar MEMANJANG jadi bilah cari. */
-@Composable
-internal fun FontPageHost(ed: EditorState) {
-    val req = ed.fontPage ?: return
-    key(req) { FontPage(ed, req) }
-}
-
-@Composable
-private fun FontPage(ed: EditorState, req: FontPageReq) {
-    val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    val p = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val fr = remember { FocusRequester() }; val focus = LocalFocusManager.current
-    var origin by remember { mutableStateOf<Offset?>(null) }
-    var q by remember { mutableStateOf("") }
-    var closing by remember { mutableStateOf(false) }
-    fun close() {
-        if (closing) return
-        closing = true; focus.clearFocus()
-        scope.launch {
-            p.animateTo(0f, if (m.reduced) tween(120) else spring(.95f, 500f, .001f))
-            ed.fontPage = null
-        }
-    }
-    BackHandler { close() }
-    LaunchedEffect(origin != null) {
-        if (origin == null) return@LaunchedEffect
-        p.animateTo(1f, if (m.reduced) tween(140) else spring(.82f, 340f, .001f))
-        if (!closing) runCatching { fr.requestFocus() }
-    }
-    val tx = ed.clipOf(req.id)?.tx
-    if (tx == null) { LaunchedEffect(Unit) { ed.fontPage = null }; return }
-    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
-        val o = origin ?: return@BoxWithConstraints
-        val d = androidx.compose.ui.platform.LocalDensity.current
-        val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
-        val statusPx = WindowInsets.statusBars.getTop(d).toFloat()
-        val from = req.from.translate(-o.x, -o.y).let { Rect(it.left, it.top, it.right, h) }
-        val fab = req.fab.translate(-o.x, -o.y)
-        val bar = with(d) { Rect(64.dp.toPx(), statusPx + 8.dp.toPx(), w - 16.dp.toPx(), statusPx + 64.dp.toPx()) }
-        fun t() = p.value
-        // latar belakang meredup; sentuhan tidak tembus ke editor
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = t().coerceIn(0f, 1f) }.background(Color.Black.copy(.32f))
-            .clickable(remember { MutableInteractionSource() }, null) {})
-        Box(Modifier.rect { mix(from, Rect(0f, 0f, w, h), t()) }.graphicsLayer {
-            val rr = 32.dp.toPx() * (1f - t().coerceIn(0f, 1f)); clip = true; shape = RoundedCornerShape(rr, rr, 0f, 0f)
-        }.background(cs.surface).clickable(remember { MutableInteractionSource() }, null) {})
-        // isi halaman: muncul menyusul setelah bidangnya cukup besar
-        Column(Modifier.fillMaxSize().padding(top = with(d) { (statusPx + 72.dp.toPx()).toDp() }).imePadding().graphicsLayer {
-            val a = sstep(.35f, .9f, t()); alpha = a; translationY = (1f - a) * 40.dp.toPx()
-        }) {
-            val list = searchFonts(q)
-            val sample = sampleOf(tx.text)
-            if (list.isEmpty()) Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                Ic(Sym.SearchOff, tint = cs.onSurfaceVariant, size = 40.dp)
-                Text("No fonts match “$q”", Modifier.padding(top = 12.dp, bottom = 16.dp), color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(700))
-                Chip("Clear search", { q = "" }, icon = Sym.Close)
-            } else LazyVerticalGrid(
-                GridCells.Fixed(2), Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + navBottom()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(list, key = { it.key }) { f ->
-                    FontCard(f, sample, tx.font == f.key, Modifier.animateItem()) { pickFont(ed, req.id, f.key); close() }
-                }
-            }
-        }
-        val backTop = with(d) { statusPx + 12.dp.toPx() }
-        Box(Modifier.graphicsLayer {
-            translationX = 8.dp.toPx(); translationY = backTop
-            val a = sstep(.55f, 1f, t()); alpha = a; scaleX = a; scaleY = a
-        }) { IBtn(Sym.ArrowBack, { close() }) }
-        // tombol cari -> bilah cari (satu wadah yang sama)
-        Box(Modifier.rect { mix(fab, bar, t()) }.graphicsLayer {
-            clip = true; shape = RoundedCornerShape(18.dp.toPx() + 10.dp.toPx() * t().coerceIn(0f, 1f))
-        }.drawBehind { drawRect(lerp(cs.primaryContainer, cs.surfaceContainerHigh, t().coerceIn(0f, 1f))) }) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-                Ic(Sym.Search, tint = cs.onSurfaceVariant, size = 26.dp)
-                Box(Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = sstep(.5f, 1f, t()) }) {
-                    if (q.isEmpty()) Text("Search fonts", color = cs.onSurfaceVariant, fontSize = 16.sp, maxLines = 1)
-                    BasicTextField(
-                        q, { q = it }, Modifier.fillMaxWidth().focusRequester(fr), singleLine = true,
-                        textStyle = TextStyle(fontFamily = UiFont, color = cs.onSurface, fontSize = 16.sp), cursorBrush = SolidColor(cs.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                    )
-                }
-                androidx.compose.animation.AnimatedVisibility(q.isNotEmpty(),
-                    enter = androidx.compose.animation.scaleIn(spring(.6f, 500f)), exit = androidx.compose.animation.scaleOut(tween(100))) {
-                    IBtn(Sym.Close, { q = "" }, size = 40.dp)
-                }
-            }
-        }
+    Column(modifier.height(FONT_CARD_H).melar().clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick).padding(horizontal = 18.dp),
+        Arrangement.Center, Alignment.CenterHorizontally) {
+        Text(sample, color = fg, fontSize = 26.sp, fontFamily = family, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(d.name, Modifier.padding(top = 4.dp), color = fg.copy(alpha = .75f), fontSize = 12.sp, fontWeight = FontWeight(700), maxLines = 1)
     }
 }
 

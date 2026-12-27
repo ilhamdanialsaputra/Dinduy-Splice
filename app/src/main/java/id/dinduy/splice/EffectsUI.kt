@@ -1,5 +1,9 @@
 package id.dinduy.splice
 
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.CornerRadius
@@ -257,22 +261,34 @@ private fun EffectRail(ed: EditorState, id: String, c: Clip, e: Effect) {
 /** Kisi jenis efek 2 kolom: ikon + nama + satu baris keterangan. Dipakai sebagai pemilih (sheet anak) dan sebagai isi awal saat belum ada efek. */
 @Composable
 private fun EffectPicker(ed: EditorState, id: String, fromChild: Boolean) {
-    val cs = MaterialTheme.colorScheme; val sch = LocalSheetMorph.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        EFX_DEFS.chunked(2).forEachIndexed { r, pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEachIndexed { k, d ->
-                    Box(
-                        Modifier.weight(1f).height(112.dp).popIn(r * 2 + k).melar().clip(RoundedCornerShape(20.dp))
-                            .clickable { ed.hap.tick(); addEffect(ed, id, d.type, fromChild) },
-                    ) {
-                        EffectThumb(d.type, Modifier.fillMaxSize())
-                        PhotoLabel(d.name, Modifier.align(Alignment.BottomStart))
-                    }
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
-            }
+    val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val scroll = rememberScrollState()
+    val pvF = LocalSheetPv.current
+    val headPx = with(LocalDensity.current) { (SheetDims.HEAD + (SheetDims.HEAD_C - SheetDims.HEAD) * pvF().coerceIn(0f, 1f)).dp.toPx() }
+    BarSearchSlot(ed) { bar ->
+        val grid = panel[0].rootRect(); val cap = bar.capsule.rootRect(); val back = bar.back.rootRect()
+        if (grid != null && cap != null && back != null) ed.search = SearchReq(
+            if (fromChild) "Add effect" else "Effects", "Search effects", EFX_DEFS.map { SearchItem(it.type, it.name, it.type) }, EFX_CARD_H, 10.dp,
+            // isi ini duduk tepat di bawah header sheet
+            Rect(grid.left, grid.top - headPx, grid.right, grid.bottom), grid, cap, back, bar.done.rootRect(), scroll.value, pvF(), true,
+            { type -> addEffect(ed, id, type, fromChild) },
+        ) { type, onClick -> EffectCard(EFX_DEFS.first { it.type == type }.name, type, Modifier, onClick) }
+    }
+    val keys = remember { EFX_DEFS.map { it.type } }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }.clipToBounds()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp)) {
+            SlideGrid(keys, keys, EFX_CARD_H) { i, type -> EffectCard(EFX_DEFS[i].name, type, Modifier.popIn(i)) { ed.hap.tick(); addEffect(ed, id, type, fromChild) } }
         }
+    }
+}
+
+private val EFX_CARD_H = 112.dp
+
+@Composable
+private fun EffectCard(name: String, type: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.height(EFX_CARD_H).melar().clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)) {
+        EffectThumb(type, Modifier.fillMaxSize())
+        PhotoLabel(name, Modifier.align(Alignment.BottomStart))
     }
 }
 

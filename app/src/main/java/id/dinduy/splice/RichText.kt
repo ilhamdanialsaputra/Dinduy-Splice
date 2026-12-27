@@ -145,14 +145,14 @@ internal class RichPaint {
             val pm = PathMeasure(tmpP, false); val len = pm.length
             if (len < 1f) return null
             val lw = lo.lineW[li]
-            val end = when (st.align) { 0 -> lw; 2, 3 -> len; else -> (len + lw) / 2f } + size * .06f
+            val end = when (st.align) { 0 -> lw; 2, 3 -> len; else -> (len + lw) / 2f }
             val sc = end.coerceIn(0f, len)
             pm.getPosTan(sc, pos, tan)
             val px = pos[0] + tan[0] * (end - sc); val py = pos[1] + tan[1] * (end - sc)
             val down = li * lo.lhPx - size * .3f
-            return floatArrayOf(px - tan[1] * down, py + tan[0] * down, size * .52f, Math.toDegrees(atan2(tan[1].toDouble(), tan[0].toDouble())).toFloat())
+            return floatArrayOf(px - tan[1] * down, py + tan[0] * down, size * .48f, Math.toDegrees(atan2(tan[1].toDouble(), tan[0].toDouble())).toFloat())
         }
-        return floatArrayOf(lo.lineOff[li] + lo.lineW[li] + size * .06f, -lo.h / 2 + li * lo.lhPx + lo.lhPx / 2, size * .52f, 0f)
+        return floatArrayOf(lo.lineOff[li] + lo.lineW[li], -lo.h / 2 + li * lo.lhPx + lo.lhPx / 2, size * .48f, 0f)
     }
 
     /* ---------------- kotak & batas ---------------- */

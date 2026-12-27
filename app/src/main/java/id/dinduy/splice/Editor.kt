@@ -100,6 +100,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -840,8 +841,10 @@ class EditorState(override val app: AppState, first: Project) : ExportHost {
     /** Preview jatuh ke jalur Canvas (GL gagal): mask, key warna, dan warp tidak digambar. Beri tahu user (throttle 4 dtk). */
     /** id klip teks yang sedang diketik dari preview */
     var textEditId by mutableStateOf<String?>(null)
-    /** halaman cari font (morph dari sheet Font); null = tertutup */
-    internal var fontPage by mutableStateOf<FontPageReq?>(null)
+    /** halaman cari (tumbuh dari sheet Font / Add effect); null = tertutup */
+    internal var search by mutableStateOf<SearchReq?>(null)
+    /** tombol Search bilah bawah yang didaftarkan isi sheet */
+    internal val barSearch = mutableStateListOf<BarSearch>()
 
     fun warnBasicPreview(always: Boolean = false) {
         if (!glFailed) return
@@ -1888,8 +1891,26 @@ fun StageView(ed: EditorState, modifier: Modifier) {
     val aw by animateFloatAsState(cv.w.toFloat(), mo.bounce(3), label = "aw")
     val ah by animateFloatAsState(cv.h.toFloat(), mo.bounce(3), label = "ah")
     val primary = c.primary; val tertiary = c.tertiary; val onPrimary = c.onPrimary
-    // outline preview: netral (putih / hitam), baru berwarna saat dimanipulasi
-    val idle = c.onSurface; val halo = c.surface.copy(alpha = .45f)
+    // outline preview: putih / hitam mengikuti terang-gelap GAMBAR di bawahnya (bukan tema), baru berwarna saat dimanipulasi
+    val idle = c.onSurface
+    val probe = remember { StageProbe() }
+    var underDark by remember { mutableStateOf<Boolean?>(null) }
+    var caretDark by remember { mutableStateOf<Boolean?>(null) }
+    val inkDark = Color(0xFF111114)
+    val line by androidx.compose.animation.animateColorAsState(when (underDark) { null -> idle; true -> Color.White; false -> inkDark }, tween(220), label = "line")
+    val caretColor by androidx.compose.animation.animateColorAsState(when (caretDark ?: underDark) { null -> idle; true -> Color.White; false -> inkDark }, tween(160), label = "caret-c")
+    val halo = if (line.luminance() > .4f) Color.Black.copy(alpha = .3f) else Color.White.copy(alpha = .4f)
+    val probing by remember { derivedStateOf { ed.sel != null && ed.fxId == null && ed.cropId == null } }
+    val pageLuma = .2126f * c.surface.red + .7152f * c.surface.green + .0722f * c.surface.blue
+    LaunchedEffect(probing, pageLuma) {
+        while (probing) {
+            probe.read(pageLuma)?.let { (a, b) ->
+                a?.let { underDark = StageProbe.dark(underDark, it) }
+                caretDark = b?.let { StageProbe.dark(caretDark, it) }
+            }
+            delay(if (ed.playing) 500L else 160L)
+        }
+    }
     val manip by animateFloatAsState(if (ed.stageGest != 0) 1f else 0f, mo.bounce(1), label = "manip")
     val fxManip by animateFloatAsState(if (ed.fxTouch) 1f else 0f, mo.bounce(1), label = "fx-manip")
     val cropIn by animateFloatAsState(if (ed.cropId != null) 1f else 0f, mo.bounce(2), label = "crop-in")
@@ -1994,7 +2015,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
         }) {
         // GL stage; saat preview terbang dari/ke kartu, disembunyikan dan baru muncul begitu tiba
         if (!ed.glFailed) androidx.compose.ui.viewinterop.AndroidView(
-            factory = { cx -> android.view.TextureView(cx).apply { isOpaque = false; surfaceTextureListener = ed.engine.listener } },
+            factory = { cx -> android.view.TextureView(cx).apply { isOpaque = false; surfaceTextureListener = ed.engine.listener; probe.tv = this } },
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = MorphHub.stageAlpha() },
         )
         Canvas(Modifier.fillMaxSize().stageInput(ed) { box }) {
@@ -2007,6 +2028,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
             val t = if (needScene) ed.t else 0.0
             val vw0 = if (box.width > 0) box.width.toFloat() else size.width; val vh0 = if (box.height > 0) box.height.toFloat() else size.height
             val g = PointView.geo(stageGeo(p, vw0, vh0, stagePad(density), aw, ah), vw0, vh0); val k = g.k
+            probe.begin(g.cx - W * k / 2, g.cy - H * k / 2, g.cx + W * k / 2, g.cy + H * k / 2)
             val layers: List<Layer> = if (!needScene) emptyList()
             else if (!ed.glFailed && ed.cropId == null && layerCache[0] === p && layerCache[1] == t) (layerCache[2] as List<Layer>)
             else renderFrame(p, t).also { layerCache[0] = p; layerCache[1] = t; layerCache[2] = it }
@@ -2044,25 +2066,38 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val n1 = hypot(lm[0], lm[1]).coerceAtLeast(1e-6); val n2 = hypot(lm[2], lm[3]).coerceAtLeast(1e-6)
                 val nm = androidx.compose.ui.graphics.Matrix().apply { values[0] = (lm[0] / n1).toFloat(); values[1] = (lm[1] / n1).toFloat(); values[4] = (lm[2] / n2).toFloat(); values[5] = (lm[3] / n2).toFloat() }
                 val skx = n1.toFloat() * k; val sky = n2.toFloat() * k
-                val fx0 = ed.fr5[0] * skx; val fy0 = ed.fr5[1] * sky; val fx1 = ed.fr5[2] * skx; val fy1 = ed.fr5[3] * sky; val ww = fx1 - fx0; val hh = fy1 - fy0
+                // teks diberi napas: kursor di ujung baris jatuh DI DALAM kotak, bukan menempel / di luar garis
+                val isText = l.c.type == "text"
+                val inX = if (isText) TEXT_BOX_X.dp.toPx() else 0f; val inY = if (isText) TEXT_BOX_Y.dp.toPx() else 0f
+                val fx0 = ed.fr5[0] * skx - inX; val fy0 = ed.fr5[1] * sky - inY; val fx1 = ed.fr5[2] * skx + inX; val fy1 = ed.fr5[3] * sky + inY; val ww = fx1 - fx0; val hh = fy1 - fy0
+                val ox = g.cx + l.x.toFloat() * k; val oy = g.cy + l.y.toFloat() * k
+                // ruang kotak (px) -> px stage, untuk titik sampel warna
+                val va = nm.values[0]; val vb = nm.values[1]; val vc = nm.values[4]; val vd = nm.values[5]
+                fun sx(x: Float, y: Float) = ox + va * x + vc * y
+                fun sy(x: Float, y: Float) = oy + vb * x + vd * y
+                probe.edge(sx(fx0, fy0), sy(fx0, fy0), sx(fx1, fy0), sy(fx1, fy0)); probe.edge(sx(fx1, fy0), sy(fx1, fy0), sx(fx1, fy1), sy(fx1, fy1))
+                probe.edge(sx(fx1, fy1), sy(fx1, fy1), sx(fx0, fy1), sy(fx0, fy1)); probe.edge(sx(fx0, fy1), sy(fx0, fy1), sx(fx0, fy0), sy(fx0, fy0))
                 clipRect(g.cx - W * k / 2 - 1.5.dp.toPx(), g.cy - H * k / 2 - 1.5.dp.toPx(), g.cx + W * k / 2 + 1.5.dp.toPx(), g.cy + H * k / 2 + 1.5.dp.toPx()) {
-                withTransform({ translate(g.cx + l.x.toFloat() * k, g.cy + l.y.toFloat() * k); transform(nm) }) {
-                    stageBox(Offset(fx0, fy0), Size(ww, hh), stageTint(idle, primary, manip), halo, manip, selIn.value)
+                withTransform({ translate(ox, oy); transform(nm) }) {
+                    stageBox(Offset(fx0, fy0), Size(ww, hh), stageTint(line, primary, manip), halo, manip, selIn.value)
                     if (caretOn) painter.caretOf(l)?.let { cr ->
-                        val a = Math.toRadians(cr[3].toDouble())
-                        val ux = (kotlin.math.sin(a) * cr[2]).toFloat(); val uy = (kotlin.math.cos(a) * cr[2]).toFloat()
-                        val top = Offset((cr[0] + ux) * skx, (cr[1] - uy) * sky); val bot = Offset((cr[0] - ux) * skx, (cr[1] + uy) * sky)
-                        val al = caretA.value
-                        drawLine(Color.Black.copy(alpha = .45f * al), top, bot, 5.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
-                        drawLine(primary.copy(alpha = al), top, bot, 2.5.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
-                        drawCircle(primary.copy(alpha = al), 4.dp.toPx(), bot)
+                        val ang = Math.toRadians(cr[3].toDouble())
+                        val cos = kotlin.math.cos(ang).toFloat(); val sin = kotlin.math.sin(ang).toFloat()
+                        var x = cr[0] * skx + 3.dp.toPx() * cos; val y = cr[1] * sky + 3.dp.toPx() * sin
+                        x = x.coerceIn(fx0 + 3.dp.toPx(), (fx1 - 3.dp.toPx()).coerceAtLeast(fx0 + 3.dp.toPx()))
+                        var top = Offset(x + sin * cr[2] * skx, y - cos * cr[2] * sky); var bot = Offset(x - sin * cr[2] * skx, y + cos * cr[2] * sky)
+                        if (cr[3] == 0f) {
+                            top = Offset(top.x, top.y.coerceAtLeast(fy0 + 4.dp.toPx())); bot = Offset(bot.x, bot.y.coerceAtMost(fy1 - 4.dp.toPx()))
+                        }
+                        probe.caret(sx(x, y), sy(x, y))
+                        if (bot.y > top.y || cr[3] != 0f) drawLine(caretColor.copy(alpha = caretA.value), top, bot, 2.5.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
                     }
                 }
                 }
-                val (hox, hoy) = linApply(lm, ed.fr5[2].toDouble(), ed.fr5[3].toDouble())
-                val hw0 = clampHandle(g.cx + l.x.toFloat() * k + (hox * k).toFloat(), g.cy + l.y.toFloat() * k + (hoy * k).toFloat(), vw0, vh0, 20.dp.toPx())
+                val (hox, hoy) = linApply(lm, (ed.fr5[2] + inX / skx).toDouble(), (ed.fr5[3] + inY / sky).toDouble())
+                val hw0 = clampHandle(ox + (hox * k).toFloat(), oy + (hoy * k).toFloat(), vw0, vh0, 20.dp.toPx())
                 withTransform({ translate(hw0.x, hw0.y); rotate(l.r.toFloat(), Offset.Zero) }) {
-                    stageHandle(Offset.Zero, stageTint(idle, primary, manip), stageTint(c.surface, onPrimary, manip), halo, manip, selIn.value)
+                    stageHandle(Offset.Zero, stageTint(line, primary, manip), stageTint(if (line.luminance() > .4f) inkDark else Color.White, onPrimary, manip), halo, manip, selIn.value)
                 }
             }
             // scope aktif: garis putus halus mengelilingi isi group (objek di luar tetap tampil sebagai konteks, tetapi tidak bisa disentuh)
@@ -2070,7 +2105,7 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val ob = ed.boundsOf(ed.rows.flatMap { r -> r.clips.map { it.id } })
                 if (ob != null) {
                     val pd = 8.dp.toPx(); val x0 = g.cx + ob[0] * k - pd; val y0 = g.cy + ob[1] * k - pd; val x1 = g.cx + ob[2] * k + pd; val y1 = g.cy + ob[3] * k + pd
-                    drawRoundRect(stageTint(idle, primary, manip).copy(alpha = .55f), Offset(x0, y0), Size(x1 - x0, y1 - y0), CornerRadius(14.dp.toPx()), style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))))
+                    drawRoundRect(stageTint(line, primary, manip).copy(alpha = .55f), Offset(x0, y0), Size(x1 - x0, y1 - y0), CornerRadius(14.dp.toPx()), style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))))
                 }
             }
             // group / pilihan banyak: kotak pembatas dunia per item, pivot + gagang untuk group
@@ -2082,14 +2117,15 @@ fun StageView(ed: EditorState, modifier: Modifier) {
                 val pad = 4.dp.toPx(); val sw2 = 2.5.dp.toPx()
                 for (id in items) {
                     val b = ed.boundsOf(listOf(id)) ?: continue
-                    val col = stageTint(idle, if (ssel is MultiSel) tertiary else primary, manip)
+                    val col = stageTint(line, if (ssel is MultiSel) tertiary else primary, manip)
                     val x0 = g.cx + b[0] * k - pad; val y0 = g.cy + b[1] * k - pad; val x1 = g.cx + b[2] * k + pad; val y1 = g.cy + b[3] * k + pad
+                    probe.edge(x0, y0, x1, y0); probe.edge(x1, y0, x1, y1); probe.edge(x1, y1, x0, y1); probe.edge(x0, y1, x0, y0)
                     clipRect(g.cx - W * k / 2 - 1.5.dp.toPx(), g.cy - H * k / 2 - 1.5.dp.toPx(), g.cx + W * k / 2 + 1.5.dp.toPx(), g.cy + H * k / 2 + 1.5.dp.toPx()) { stageBox(Offset(x0, y0), Size(x1 - x0, y1 - y0), col, halo, manip, selIn.value, if (ed.clipOf(id)?.isGroup == true) dash else null) }
                     if (ed.project.isLockedId(id)) drawCircle(col, 9.dp.toPx(), Offset(x1, y0))
                     if (selIsGroup) {
                         val pv = ed.pivotWorld(id)
-                        if (pv != null) { val pc = Offset(g.cx + pv.first.toFloat() * k, g.cy + pv.second.toFloat() * k); drawCircle(col, 6.dp.toPx(), pc); drawCircle(stageTint(c.surface, onPrimary, manip), 2.5.dp.toPx(), pc) }
-                        stageHandle(clampHandle(x1, y1, vw0, vh0, 20.dp.toPx()), col, stageTint(c.surface, onPrimary, manip), halo, manip, selIn.value)
+                        if (pv != null) { val pc = Offset(g.cx + pv.first.toFloat() * k, g.cy + pv.second.toFloat() * k); drawCircle(col, 6.dp.toPx(), pc); drawCircle(stageTint(if (line.luminance() > .4f) inkDark else Color.White, onPrimary, manip), 2.5.dp.toPx(), pc) }
+                        stageHandle(clampHandle(x1, y1, vw0, vh0, 20.dp.toPx()), col, stageTint(if (line.luminance() > .4f) inkDark else Color.White, onPrimary, manip), halo, manip, selIn.value)
                     }
                 }
             }
@@ -2187,7 +2223,11 @@ fun Modifier.stageInput(ed: EditorState, vis: () -> androidx.compose.ui.unit.Int
                 else {
                     val l = ed.layerOf(single)
                     if (l != null) { val W = ed.project.canvas.w.toFloat(); val H = ed.project.canvas.h.toFloat(); ed.painter.frameOf(l, W, H, ed.fr5)
-                        val (hox, hoy) = linApply(l.lin(), ed.fr5[2].toDouble(), ed.fr5[3].toDouble())
+                        // gagang teks ikut kotak yang diberi napas (sama dengan yang digambar)
+                        val lm = l.lin(); val isText = l.c.type == "text"
+                        val ex = if (isText) TEXT_BOX_X * dn / (hypot(lm[0], lm[1]).coerceAtLeast(1e-6) * k) else 0.0
+                        val ey = if (isText) TEXT_BOX_Y * dn / (hypot(lm[2], lm[3]).coerceAtLeast(1e-6) * k) else 0.0
+                        val (hox, hoy) = linApply(lm, ed.fr5[2] + ex, ed.fr5[3] + ey)
                         hx = g.cx + l.x.toFloat() * k + (hox * k).toFloat(); hy = g.cy + l.y.toFloat() * k + (hoy * k).toFloat()
                     } else { hx = -1e6f; hy = -1e6f }
                 }
@@ -4065,7 +4105,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         OptimizingOverlay(ed)
         }
         if (ed.batchSheet) BatchReplaceSheet(ed)
-        FontPageHost(ed)
+        SearchPageHost(ed)
         ReplaceClipHost(ed)
         ExportPage(ed)
     }
@@ -4187,7 +4227,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             // SATU bilah bawah untuk seluruh rantai sheet: Batal -> Back, Selesai menyusut, undo / redo tumbuh (tidak diganti, tidak diulang animasinya)
                             if (!spec.page) {
                                 val cur = shownSp
-                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways, cur.action, cur.bare, cur.middle)
+                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways, cur.action, cur.bare, cur.middle, ed.barSearch.lastOrNull { it.owner === cur })
                             }
                         }
                     }
@@ -4317,7 +4357,7 @@ private fun MiniSeek(ed: EditorState, modifier: Modifier = Modifier) {
 private class MidHold { var f: (@Composable () -> Unit)? = null }
 
 @Composable
-private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false, action: SheetAction? = null, bare: Boolean = false, middle: (@Composable () -> Unit)? = null) {
+private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false, action: SheetAction? = null, bare: Boolean = false, middle: (@Composable () -> Unit)? = null, search: BarSearch? = null) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val mo = LocalMotion.current
     // s: 0 = sheet induk, 1 = sheet anak (pegas cepat, hampir kritis: berbobot tapi tidak goyang)
     val s by animateFloatAsState(if (solo) 1f else 0f, if (mo.reduced) tween(120) else spring(.86f, 620f), label = "bar-solo")
@@ -4342,10 +4382,15 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
     val midK = midA.value
     val lastMid = remember { MidHold() }; if (middle != null) lastMid.f = middle
     val mid = if (middle != null || midK > .02f) lastMid.f else null
+    // kapsul Search (sheet Font / Add effect): tumbuh di sisi kanan, sebaris dengan Back
+    val findK by animateFloatAsState(if (search != null) 1f else 0f, if (mo.reduced) tween(120) else spring(.72f, 420f), label = "bar-find")
+    val lastFind = remember { arrayOfNulls<BarSearch>(1) }; if (search != null) lastFind[0] = search
+    val find = if (search != null || findK > .02f) lastFind[0] else null
+    val backAt = remember { arrayOfNulls<LayoutCoordinates>(1) }; val doneAt = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Box(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(start = (16f - 6f * sc).dp, end = (16f - 4f * sc).dp, top = 12.dp, bottom = 12.dp + navBottom()),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        MorphFrame(sch, "dock", true, Modifier.height(48.dp).melar(), bg = { cs.surfaceContainerHighest.copy(alpha = 1f - s.coerceIn(0f, 1f)) }, radius = 24.dp) {
+        MorphFrame(sch, "dock", true, Modifier.height(48.dp).onGloballyPositioned { backAt[0] = it }.melar(), bg = { cs.surfaceContainerHighest.copy(alpha = 1f - s.coerceIn(0f, 1f)) }, radius = 24.dp) {
             Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable(remember { MutableInteractionSource() }, null) { hap.click(); if (solo) onBack() else onCancel() }
                 .padding(horizontal = (26f - 10f * sc - 6f * midK.coerceIn(0f, 1f)).dp).morphInAt(sch, 2), Alignment.Center) {
                 Text("Batal", Modifier.shrinkW { 1f - s }.graphicsLayer { alpha = 1f - sstep(0f, .55f, s) }, color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(600), maxLines = 1, softWrap = false)
@@ -4360,6 +4405,13 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
         Row(Modifier.zIndex(2f), verticalAlignment = Alignment.CenterVertically) {
             UndoSlot(showUndo, Sym.Undo) { undone = true; ed.undo() }
             UndoSlot(showRedo, Sym.Redo) { ed.redo() }
+            if (find != null) Box(Modifier.shrinkW { findK }.padding(end = (8f * rk()).dp).graphicsLayer { val k = findK.coerceAtLeast(0f); scaleX = .6f + .4f * k; scaleY = .6f + .4f * k; alpha = k.coerceIn(0f, 1f) }) {
+                Row(Modifier.height(48.dp).onGloballyPositioned { find.capsule = it }.melar().clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
+                    .then(if (search != null) Modifier.clickable { hap.click(); find.back = backAt[0]; find.done = if (rk() > .6f) doneAt[0] else null; find.onClick(find) } else Modifier).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Ic(Sym.Search, tint = cs.onPrimaryContainer, size = 22.dp); Spacer(Modifier.width(8.dp))
+                    Text("Search", color = cs.onPrimaryContainer, fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+                }
+            }
             // AKAR MASALAH undo / redo yang "tidak bisa dipencet" di sheet anak: [shrinkW] hanya mengecilkan kotak layout Selesai ke lebar 0, tapi isinya tetap
             // selebar aslinya dan terpusat di kotak itu, jadi meluber ~56dp ke kiri, tepat di atas slot undo / redo (anak terakhir Row = z paling atas).
             // clickable(enabled = false) TETAP menjadi node pointer-input yang kena hit-test, jadi ia menelan sentuhan tanpa melakukan apa-apa.
@@ -4369,7 +4421,7 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
             MorphPart(sch, "done", true, (if (doneLive) Modifier.melar() else Modifier).shrinkW(rk)) {
                 val act = actK.coerceIn(0f, 1f)
                 Box(Modifier.graphicsLayer { val q = 1f - rk(); alpha = (1f - sstep(0f, .6f, q)) * (1f - act + act * actA); val k = 1f - .2f * q; scaleX = k; scaleY = k }
-                    .height(48.dp).onGloballyPositioned { if (action != null) ed.actBounds = it.boundsInRoot() }.clip(RoundedCornerShape(24.dp)).background(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, act))
+                    .height(48.dp).onGloballyPositioned { if (action != null) ed.actBounds = it.boundsInRoot(); doneAt[0] = it }.clip(RoundedCornerShape(24.dp)).background(androidx.compose.ui.graphics.lerp(cs.onSurface, cs.primary, act))
                     .then(if (doneLive) Modifier.clickable(remember { MutableInteractionSource() }, null) { hap.confirm(); if (action != null) action.onClick() else onDone() } else Modifier)
                     .padding(horizontal = (28f - 8f * midK.coerceIn(0f, 1f)).dp), Alignment.Center) {
                     Text(shownAct?.label?.invoke() ?: "Selesai", color = androidx.compose.ui.graphics.lerp(cs.surface, cs.onPrimary, act), fontSize = 16.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
@@ -4745,6 +4797,10 @@ fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTextSafe(tm: androidx.c
     drawText(r, topLeft = topLeft)
 }
 
+/** napas kotak seleksi teks (dp) */
+private const val TEXT_BOX_X = 9f
+private const val TEXT_BOX_Y = 5f
+
 private fun stageTint(idle: Color, hot: Color, f: Float) = androidx.compose.ui.graphics.lerp(idle, hot, f.coerceIn(0f, 1f))
 
 /** Kotak seleksi: sudut membulat, ada halo supaya terbaca di latar apa pun, muncul dengan pegas. */
@@ -4752,6 +4808,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.stageBox(o: Offset,
     val p = (8f * (1f - intro)).dp.toPx()
     val tl = o - Offset(p, p); val sz = Size(s.width + 2 * p, s.height + 2 * p); val r = CornerRadius(5.dp.toPx())
     val w = (2f + hot).dp.toPx()
+    // bayangan tipis berwarna lawan: tetap terbaca saat latar di bawah kotak setengah terang setengah gelap
+    drawRoundRect(halo, tl, sz, r, style = Stroke(w + 2.dp.toPx(), pathEffect = dash))
     drawRoundRect(col, tl, sz, r, style = Stroke(w, pathEffect = dash))
 }
 
