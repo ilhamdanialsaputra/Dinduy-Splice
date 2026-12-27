@@ -25,20 +25,20 @@ import kotlin.math.*
 }
 
 val MOTION_IN: List<Pair<String, String>> = listOf(
-    "none" to "None", "fade" to "Fade", "rise" to "Rise", "sink" to "Sink", "slide_left" to "From left", "slide_right" to "From right",
-    "slide_up" to "From top", "slide_down" to "From bottom", "zoom_in" to "Zoom in", "zoom_out" to "Zoom out", "pop" to "Pop",
+    "none" to "None", "fade" to "Fade", "rise" to "Rise", "sink" to "Sink", "slide_left" to "Left", "slide_right" to "Right",
+    "slide_up" to "Top", "slide_down" to "Bottom", "zoom_in" to "Grow", "zoom_out" to "Shrink", "pop" to "Pop",
     "elastic" to "Elastic", "bounce" to "Bounce", "drop" to "Drop", "spin" to "Spin", "spiral" to "Spiral", "roll" to "Roll",
     "swing" to "Swing", "flip_x" to "Flip", "flip_y" to "Tumble", "stretch" to "Stretch", "squash" to "Squash", "whip" to "Whip", "glitch" to "Glitch",
 )
 val MOTION_LOOP: List<Pair<String, String>> = listOf(
-    "none" to "None", "float" to "Float", "pulse" to "Pulse", "breathe" to "Breathe", "heartbeat" to "Heartbeat", "wiggle" to "Wiggle",
+    "none" to "None", "float" to "Float", "pulse" to "Pulse", "breathe" to "Breathe", "heartbeat" to "Beat", "wiggle" to "Wiggle",
     "shake" to "Shake", "swing" to "Swing", "bounce" to "Bounce", "jelly" to "Jelly", "spin" to "Spin", "orbit" to "Orbit",
     "drift" to "Drift", "flip" to "Flip", "flicker" to "Flicker", "tada" to "Tada",
 )
 
 class Pose(var dx: Double = 0.0, var dy: Double = 0.0, var sx: Double = 1.0, var sy: Double = 1.0, var rot: Double = 0.0, var alpha: Double = 1.0)
 
-private fun motionEase(e: String, p: Double): Double = when (e) {
+internal fun motionEase(e: String, p: Double): Double = when (e) {
     "linear" -> p
     "snappy" -> if (p >= 1.0) 1.0 else 1.0 - 2.0.pow(-10.0 * p)
     "overshoot" -> { val q = p - 1.0; 1.0 + 2.70158 * q * q * q + 1.70158 * q * q }

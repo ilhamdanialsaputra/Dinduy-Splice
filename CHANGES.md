@@ -1,3 +1,14 @@
+# Rombak sheet Motion (Material 3 Expressive)
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Induk: In / Out / Loop sebagai tiga kartu tinggi dengan animasi hidup, Adjust / Blur sebagai dua pil (tidak ada lagi slot bolong).
+- In / Out / Loop: 2 kolom, tombol Search (pola sheet Font), bentuk morph dengan jejak gerak.
+- Adjust jadi wizard: Timing, Strength, Easing (4 kartu kurva, tanpa deretan chip), Reset motion.
+- Blur: ilustrasi coretan tangan + sakelar; anak Shutter dan Quality (keyframe dan kurva tetap jalan).
+- Judul dan gambar kartu terbang ke sheet anaknya. Nama preset dipersingkat (kunci data tidak berubah).
+- File: `MotionUI.kt` (ditulis ulang), `MotionArt.kt` (baru), `MotionFx.kt`.
+
 # Gabungan dengan text-sheet-v5
 
 Belum dikompilasi dan belum diuji di HP.
