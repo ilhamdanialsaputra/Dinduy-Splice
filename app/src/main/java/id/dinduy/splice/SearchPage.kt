@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.*
 
@@ -145,14 +146,18 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
     var q by remember { mutableStateOf("") }
     var closing by remember { mutableStateOf(false) }
     val scroll = rememberScrollState(req.scroll)
+    val ime = WindowInsets.ime; val nav = WindowInsets.navigationBars; val status = WindowInsets.statusBars
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun close(picked: String? = null) {
         if (closing) return
-        closing = true; focus.clearFocus()
+        closing = true; keyboard?.hide(); focus.clearFocus()
         if (picked != null && !req.pickAfterClose) req.onPick(picked)
         q = ""
         scope.launch {
             launch { scroll.animateScrollTo(req.scroll, tween(260)) }
-            p.animateTo(0f, if (m.reduced) tween(120) else spring(1f, 420f, .001f))
+            // bidang menutup seirama dengan turunnya keyboard, lalu tunggu keyboard benar-benar hilang sebelum dilepas
+            p.animateTo(0f, if (m.reduced) tween(120) else tween(360, 40, CubicBezierEasing(.2f, 0f, 0f, 1f)))
+            kotlinx.coroutines.withTimeoutOrNull(450) { snapshotFlow { ime.getBottom(d) <= nav.getBottom(d) }.first { it } }
             ed.search = null
             if (picked != null && req.pickAfterClose) req.onPick(picked)
         }
@@ -172,7 +177,6 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
     }
     val keys = remember { req.items.map { it.key } }
     val headerOn by remember { derivedStateOf { p.value < .5f } }
-    val ime = WindowInsets.ime; val nav = WindowInsets.navigationBars; val status = WindowInsets.statusBars
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         val o = origin ?: return@BoxWithConstraints
         val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
@@ -181,7 +185,8 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
         val sheet = req.sheet.local(); val grid = req.grid.local(); val cap = req.capsule.local(); val back = req.back.local(); val done = req.done?.local()
         fun t() = p.value.coerceIn(0f, 1f)
         fun inset() = maxOf(ime.getBottom(d), nav.getBottom(d)).toFloat()
-        fun rowTop() = mixF(cap.top, h - inset() - px(60.dp), t())
+        // baris bawah SELALU duduk di atas keyboard (tidak dikalikan progres): naik-turunnya persis mengikuti keyboard
+        fun rowTop() = cap.top - (inset() - nav.getBottom(d))
         fun top() = mixF(sheet.top, 0f, t())
         // kanvas di atas sheet meredup; sentuhan tidak tembus ke editor
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = t() }.background(Color.Black.copy(.32f)).clickable(remember { MutableInteractionSource() }, null) {})
@@ -189,7 +194,7 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
         Box(Modifier.rect { Rect(0f, top(), w, h) }.background(cs.surface).clickable(remember { MutableInteractionSource() }, null) {})
         // kisi: viewport yang sama dengan di sheet, hanya memanjang
         Box(Modifier.rect {
-            Rect(0f, mixF(grid.top, status.getTop(d) + px(64.dp), t()), w, mixF(grid.bottom, h - inset() - px(72.dp), t()))
+            Rect(0f, mixF(grid.top, status.getTop(d) + px(64.dp), t()), w, rowTop() - px(12.dp))
         }.clipToBounds()) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = req.gridTop, bottom = 16.dp)) {
                 SlideGrid(keys, shown, req.cellH) { _, k -> req.cell(k) { close(k) } }

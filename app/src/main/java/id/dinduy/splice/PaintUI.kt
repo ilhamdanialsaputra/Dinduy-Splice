@@ -71,7 +71,7 @@ internal fun viewOf(c: Clip): Clip = when (c.type) {
     else -> c
 }
 
-private fun ensure(ed: EditorState, id: String) {
+internal fun ensure(ed: EditorState, id: String) {
     val c = ed.clipOf(id) ?: return
     if (viewOf(c) != c) ed.modify(id) { viewOf(it) }
 }
@@ -103,7 +103,7 @@ private fun RowScope.Note(t: String) = Text(t, Modifier.weight(1f).padding(start
 
 /* ================= fill (dipakai teks, outline, shape fill, shape stroke) ================= */
 
-private fun writeColor(ed: EditorState, id: String, fid: String, col: Int, stop: String?) {
+internal fun writeColor(ed: EditorState, id: String, fid: String, col: Int, stop: String?) {
     ensure(ed, id)
     val p = if (stop == null) "f:$fid" else "f:$fid:$stop"
     val kv = arrayListOf("$p:r" to ((col shr 16) and 255) / 255.0, "$p:g" to ((col shr 8) and 255) / 255.0, "$p:b" to (col and 255) / 255.0)
@@ -111,7 +111,7 @@ private fun writeColor(ed: EditorState, id: String, fid: String, col: Int, stop:
     ed.setProps(id, kv)
 }
 
-private fun fillColorNow(ed: EditorState, v: Clip, f: Fill): Int {
+internal fun fillColorNow(ed: EditorState, v: Clip, f: Fill): Int {
     val tl = (ed.tc - v.start).coerceIn(0.0, v.dur)
     return fillNow(v, f, tl)?.colors?.firstOrNull() ?: f.color
 }
@@ -277,96 +277,6 @@ private fun AlignTrack(cur: String, onPick: (String) -> Unit, modifier: Modifier
         val pw = (slot - 2 * pad + stretch).coerceAtMost(size.width - pad - x)
         drawRoundRect(cs.primary, Offset(x, pad), Size(pw, h - 2 * pad), CornerRadius(h / 2))
         alignGlyph(Offset(x + pw / 2, h / 2), pos.coerceIn(0f, 3f), cs.onPrimary)
-    }
-}
-
-/* ================= warna ================= */
-
-/** Trek warna bergradien; [value] 0..1. Ketuk / geser langsung ke posisi jari. */
-@Composable
-private fun ColorTrack(label: String, value: Float, colors: List<Color>, onChange: (Float) -> Unit, onDone: () -> Unit) {
-    val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    val change by rememberUpdatedState(onChange); val done by rememberUpdatedState(onDone)
-    var down by remember { mutableStateOf(false) }
-    val grow by animateFloatAsState(if (down) 1f else 0f, spring(.55f, 600f), label = "ct-g")
-    Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(44.dp), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight(700), maxLines = 1)
-        Canvas(Modifier.weight(1f).fillMaxHeight().pointerInput(Unit) {
-            awaitEachGesture {
-                val d = awaitFirstDown()
-                val pad = 15.dp.toPx()
-                fun push(x: Float) = change(((x - pad) / (size.width - 2 * pad)).coerceIn(0f, 1f))
-                var live = false; var x = d.position.x
-                while (true) {
-                    val ch = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break
-                    x = ch.position.x
-                    if (!ch.pressed) { if (!live) { push(x); hap.tick() }; live = true; ch.consume(); break }
-                    if (ch.isConsumed) break   // gestur gulir vertikal mengambil alih
-                    if (!live && abs(x - d.position.x) > viewConfiguration.touchSlop) { live = true; down = true; hap.tick() }
-                    if (live) { push(x); ch.consume() }
-                }
-                down = false
-                if (live) done()
-            }
-        }) {
-            val pad = 15.dp.toPx(); val h = 22.dp.toPx(); val cy = size.height / 2
-            drawRoundRect(Brush.horizontalGradient(colors, startX = pad, endX = size.width - pad), Offset(0f, cy - h / 2), Size(size.width, h), CornerRadius(h / 2))
-            val x = pad + value.coerceIn(0f, 1f) * (size.width - 2 * pad)
-            val tw = (8f - 3f * grow).dp.toPx(); val th = (30f + 4f * grow).dp.toPx()
-            drawRoundRect(cs.surface, Offset(x - tw / 2 - 3.dp.toPx(), cy - th / 2), Size(tw + 6.dp.toPx(), th), CornerRadius(tw))
-            drawRoundRect(cs.onSurface, Offset(x - tw / 2, cy - th / 2), Size(tw, th), CornerRadius(tw / 2))
-        }
-    }
-}
-
-private fun hsvColor(h: Float, s: Float, v: Float, a: Int = 255) = android.graphics.Color.HSVToColor(a, floatArrayOf(h, s, v))
-
-/** Sheet anak "Color": strip palet + rona / pekat / terang (gradient: ditambah bar titik). Tanpa geser mendatar. */
-@Composable
-internal fun ColorPanel(ed: EditorState, id: String, fid: String) {
-    val c0 = ed.clipOf(id) ?: return
-    val v = viewOf(c0); val f = findFill(v, fid) ?: return
-    val solid = f.kind == "solid"
-    val gk = "$id#g$fid"
-    val stop = if (solid) null else f.stops.firstOrNull { it.id == paintSel[gk] } ?: f.stops.first()
-    val tl = (ed.tc - v.start).coerceIn(0.0, v.dur)
-    val col = if (stop == null) fillColorNow(ed, v, f) else {
-        val at = f.stops.sortedBy { valOf(v, "f:$fid:${it.id}:p", tl) }.indexOfFirst { it.id == stop.id }
-        fillNow(v, f, tl)?.colors?.getOrNull(at) ?: stop.color
-    }
-    // HSV disimpan sendiri: rona tidak hilang saat pekat / terang nol
-    val hsv = remember(fid, stop?.id) { FloatArray(3).also { android.graphics.Color.colorToHSV(col, it) } }
-    val wrote = remember(fid, stop?.id) { intArrayOf(col) }
-    var tick by remember { mutableIntStateOf(0) }
-    if (wrote[0] != col) { wrote[0] = col; android.graphics.Color.colorToHSV(col, hsv) }   // diubah dari luar (palet, undo, playhead)
-    val alpha = col ushr 24
-    fun set(i: Int, x: Float) {
-        hsv[i] = x
-        val next = hsvColor(hsv[0], hsv[1], hsv[2], alpha)
-        tick++
-        writeColor(ed, id, fid, next, stop?.id)
-        // warna yang benar-benar tersimpan bisa berbeda tipis (pembulatan): ikuti nilai dari proyek
-        ed.clipOf(id)?.let { viewOf(it) }?.let { nv -> findFill(nv, fid)?.let { nf ->
-            val tt = (ed.tc - nv.start).coerceIn(0.0, nv.dur)
-            val at = if (stop == null) 0 else nf.stops.sortedBy { valOf(nv, "f:$fid:${it.id}:p", tt) }.indexOfFirst { it.id == stop.id }
-            wrote[0] = fillNow(nv, nf, tt)?.colors?.getOrNull(at) ?: next
-        } }
-    }
-    Box(Modifier.fillMaxSize(), Alignment.Center) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (stop != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                GradientBar(ed, id, fid, gk)
-                IBtn(Sym.Delete, {
-                    if (f.stops.size > 2) { ensure(ed, id); ed.modify(id) { removeStop(it, fid, stop.id) }; paintSel.remove(gk); ed.commit(); ed.hap.click() }
-                }, tonal = true, enabled = f.stops.size > 2, size = 40.dp)
-            }
-            RailSwatches(col, { c -> if (c != null) { writeColor(ed, id, fid, c, stop?.id); ed.commit() } }, Modifier.fillMaxWidth())
-            tick.let { _ ->
-                ColorTrack("Hue", hsv[0] / 360f, (0..6).map { Color(hsvColor(it * 60f, 1f, 1f)) }, { set(0, it * 360f) }, { ed.commit() })
-                ColorTrack("Vivid", hsv[1], listOf(Color(hsvColor(hsv[0], 0f, hsv[2])), Color(hsvColor(hsv[0], 1f, hsv[2]))), { set(1, it) }, { ed.commit() })
-                ColorTrack("Light", hsv[2], listOf(Color.Black, Color(hsvColor(hsv[0], hsv[1], 1f))), { set(2, it) }, { ed.commit() })
-            }
-        }
     }
 }
 

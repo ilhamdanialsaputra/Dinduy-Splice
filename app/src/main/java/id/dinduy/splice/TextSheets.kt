@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,14 +103,32 @@ private fun sampleOf(text: String) = text.lineSequence().firstOrNull { it.isNotB
 @Composable
 private fun FontCard(d: FontDef, sample: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current
-    // terpilih = kapsul penuh tanpa sudut; tidak terpilih = kartu bersudut 20dp
-    val r by animateDpAsState(if (on) FONT_CARD_H / 2 else 20.dp, m.bounce(1), label = "font-r")
-    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(220), label = "font-bg")
-    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(220), label = "font-fg")
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    // sudut: pegas longgar. Ditekan sudah mulai membulat, terpilih = kapsul penuh.
+    val round by animateFloatAsState(if (on) 1f else if (pressed) .6f else 0f, spring(.38f, 320f), label = "font-r")
+    val squish by animateFloatAsState(if (pressed) 1f else 0f, spring(.45f, 600f), label = "font-p")
+    // kenyal: begitu status terpilih berubah, kartu didorong lalu bergetar melebar-meninggi sampai diam
+    val jelly = remember { Animatable(0f) }
+    var was by remember { mutableStateOf(on) }
+    LaunchedEffect(on) {
+        if (was == on) return@LaunchedEffect
+        was = on
+        if (!m.reduced) jelly.animateTo(0f, spring(.24f, 360f), initialVelocity = if (on) 2.6f else -1.1f)
+    }
+    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(200), label = "font-bg")
+    val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurface, tween(200), label = "font-fg")
     val family = remember(d.key) { FontFamily(androidx.compose.ui.text.font.Typeface(AppFonts.face(d.key, 600))) }
-    Column(modifier.height(FONT_CARD_H).melar().clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg).clickable(onClick = onClick).padding(horizontal = 18.dp),
-        Arrangement.Center, Alignment.CenterHorizontally) {
-        Text(sample, color = fg, fontSize = 26.sp, fontFamily = family, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    Column(
+        modifier.height(FONT_CARD_H)
+            .graphicsLayer { val j = jelly.value; val p = squish; scaleX = 1f + j - .05f * p; scaleY = 1f - j * .9f - .07f * p }
+            .clip(RoundedCornerShape((20f + 28f * round).coerceIn(8f, 48f).dp)).background(bg)
+            .clickable(src, LocalIndication.current, onClick = onClick).padding(horizontal = 18.dp),
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        // isinya menyusul dengan arah berlawanan, seperti benda lunak
+        Text(sample, Modifier.graphicsLayer { val j = jelly.value; scaleX = 1f - j * .35f; scaleY = 1f + j * .8f },
+            color = fg, fontSize = 26.sp, fontFamily = family, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         Text(d.name, Modifier.padding(top = 4.dp), color = fg.copy(alpha = .75f), fontSize = 12.sp, fontWeight = FontWeight(700), maxLines = 1)
     }
 }
