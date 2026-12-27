@@ -1,3 +1,12 @@
+# Motion: induk dirapikan, ilustrasi blur baru, container transform
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Induk: daftar berkelompok (In, Out, Loop) + pasangan Adjust | Blur.
+- Blur: ilustrasi coretan tangan diganti bentuk expressive yang meluncur dengan jejak (ikut Shutter dan Quality).
+- Transisi induk / anak / cucu: kartu yang diketuk melar jadi halaman (`motionNav`); preview video menunggu transisi selesai.
+- File: `MotionUI.kt`, `MotionArt.kt`, `Editor.kt` (`PanelSpec.layer`), `SheetMorph.kt` (`LocalPageDeeper`).
+
 # Rombak sheet Motion (Material 3 Expressive)
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.

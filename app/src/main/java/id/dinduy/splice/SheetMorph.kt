@@ -308,6 +308,8 @@ fun Modifier.morphInAt(ch: MorphChannel?, i: Int = 0): Modifier = if (ch == null
 
 class PageRole(val ch: MorphChannel, val isB: Boolean)
 val LocalPage = staticCompositionLocalOf<PageRole?> { null }
+/** Container transform: true bila halaman ini lebih dalam (anak) daripada pasangan transisinya. */
+val LocalPageDeeper = compositionLocalOf { false }
 
 /** Elemen yang sama persis di induk dan anak: salinan sisi asal tak terlihat, salinan tujuan diam di tempat. */
 @Composable

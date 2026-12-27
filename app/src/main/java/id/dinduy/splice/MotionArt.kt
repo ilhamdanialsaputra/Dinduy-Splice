@@ -1,14 +1,17 @@
 package id.dinduy.splice
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
@@ -86,22 +89,6 @@ internal fun MotionStage(kind: String, key: String, color: Color, clock: () -> F
     }
 }
 
-/** Slot kosong: garis bentuk yang berubah-ubah pelan dengan tanda tambah. */
-@Composable
-internal fun EmptyBlob(color: Color, clock: () -> Float, modifier: Modifier) {
-    val path = remember { Path() }
-    Canvas(modifier) {
-        val time = clock(); val r = min(size.width, size.height) * .30f
-        morphing(path, time * .6f, r)
-        withTransform({ translate(center.x, center.y); rotate(time * 18f, Offset.Zero) }) {
-            drawPath(path, color.copy(alpha = .5f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-        }
-        val a = r * .32f
-        drawLine(color, center - Offset(a, 0f), center + Offset(a, 0f), 2.5.dp.toPx(), StrokeCap.Round)
-        drawLine(color, center - Offset(0f, a), center + Offset(0f, a), 2.5.dp.toPx(), StrokeCap.Round)
-    }
-}
-
 /** Dua batang waktu yang memanjang bergantian. */
 @Composable
 internal fun TimingArt(color: Color, clock: () -> Float, modifier: Modifier) {
@@ -146,76 +133,45 @@ internal fun EaseArt(ease: String, color: Color, clock: () -> Float, modifier: M
     }
 }
 
-/** Lingkaran "gambar tangan": jari-jari sedikit goyah dan ujungnya menyilang. */
-private fun DrawScope.sketchRing(path: Path, c: Offset, r: Float, seed: Int, color: Color, width: Float) {
-    path.reset()
-    val n = 22; val start = seed % 7 * .5f
-    for (i in 0..n + 2) {
-        val a = start + i * 2f * PI.toFloat() / n
-        val q = r * (1f + sketchNoise(i + seed * 31) * .11f) + (i - n).coerceAtLeast(0) * 1.2.dp.toPx()
-        val x = c.x + cos(a) * q; val y = c.y + sin(a) * q
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-    drawPath(path, color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+private val TRAVEL = CubicBezierEasing(.3f, 0f, 0f, 1f)
+
+/** Posisi 0..1 bolak-balik: meluncur 1 detik (emphasized), diam .4 detik. */
+private fun shuttle(at: Float): Float {
+    val leg = floor(at / 1.4f).toInt()
+    val e = TRAVEL.transform((at - leg * 1.4f).coerceIn(0f, 1f))
+    return if (leg % 2 == 0) e else 1f - e
 }
 
-private fun sketchNoise(i: Int): Float { val s = sin(i * 12.9898f) * 43758.547f; return s - floor(s) - .5f }
-
 /**
- * Ilustrasi motion blur bergaya coretan tangan: bola memantul; makin besar [shutter] makin panjang jejak dan garis lajunya,
- * makin tinggi [samples] makin rapat bayangannya. Goresan bergetar tiap 120 ms (line boil).
+ * Ilustrasi motion blur: bentuk expressive meluncur sambil berputar dan morph. Jejaknya disampel dari posisi beberapa saat
+ * sebelumnya, persis cara kerja motion blur: [shutter] = panjang rentang waktu, [samples] = jumlah sampel.
  */
 @Composable
 internal fun BlurArt(on: Boolean, shutter: Double, samples: Double, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
-    val amount by animateFloatAsState(if (on) (shutter / 360.0).toFloat().coerceIn(0f, 2f) else 0f, spring(.6f, 200f), label = "blur-k")
+    val amount by animateFloatAsState(if (on) (shutter / 360.0).toFloat().coerceIn(0f, 2f) else 0f, spring(.8f, 220f), label = "blur-k")
+    val bg by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainerHigh, spring(1f, 300f), label = "blur-bg")
+    val ink by animateColorAsState(if (on) cs.primary else cs.onSurfaceVariant, spring(1f, 300f), label = "blur-ink")
     val clock = rememberClock()
     val path = remember { Path() }
-    Canvas(modifier.clipToBounds()) {
-        val time = clock(); val boil = (time / .12f).toInt()
-        val u = (time * .42f) % 1f
-        val r = min(size.height * .17f, 22.dp.toPx())
-        val w = min(size.width * .82f, 320.dp.toPx()); val x0 = (size.width - w) / 2
-        val floorY = size.height * .86f; val amp = (floorY - r * 2.4f).coerceAtLeast(0f)
-        fun at(v: Float) = Offset(x0 + w * v, floorY - r - amp * abs(sin(v * 2f * PI.toFloat())))
-        fun jit(i: Int) = sketchNoise(i + boil * 97) * 2.4.dp.toPx()
-        val fade = sstep(0f, .08f, u) * (1f - sstep(.92f, 1f, u))
-
-        // lantai: dua goresan yang tidak persis sama
-        for (pass in 0..1) drawLine(cs.outline.copy(alpha = if (pass == 0) .8f else .35f),
-            Offset(x0 + jit(pass), floorY + jit(pass + 2) + pass * 2.dp.toPx()), Offset(x0 + w + jit(pass + 4), floorY + jit(pass + 6)),
-            1.8.dp.toPx(), StrokeCap.Round)
-
-        val k = amount.coerceAtLeast(0f)
-        val spread = .16f * k
-        val ghosts = (samples / 3.5).roundToInt().coerceIn(2, 7)
-        if (k > .02f) {
-            for (g in ghosts downTo 1) {
-                val v = u - spread * g / ghosts
-                if (v < 0f) continue
-                val a = (.62f * (1f - g / (ghosts + 1f)) * fade).coerceIn(0f, 1f)
-                sketchRing(path, at(v), r * (1f - .12f * g / ghosts), boil + g * 5, cs.primary.copy(alpha = a), 1.6.dp.toPx())
-            }
-            // garis laju di belakang bola, mengikuti lengkung lintasan
-            for (line in -1..1) {
-                path.reset(); var started = false
-                for (i in 0..8) {
-                    val v = u - spread * .35f - spread * 1.3f * i / 8f
-                    if (v < 0f) break
-                    val q = at(v) + Offset(jit(i + line * 20) * .7f, line * r * .7f + jit(i + line * 40) * .7f)
-                    if (!started) { path.moveTo(q.x, q.y); started = true } else path.lineTo(q.x, q.y)
-                }
-                if (started) drawPath(path, cs.primary.copy(alpha = (.75f - .2f * abs(line)) * fade * k.coerceAtMost(1f)), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    Canvas(modifier.clip(RoundedCornerShape(28.dp)).background(bg)) {
+        val time = clock()
+        val r = min(size.height * .3f, 38.dp.toPx())
+        val x0 = r * 1.7f; val travel = (size.width - 2 * x0).coerceAtLeast(0f)
+        fun shape(at: Float, alpha: Float) {
+            val u = shuttle(at)
+            blob(path, 0, 2, u, r)
+            withTransform({ translate(x0 + travel * u, size.height / 2); rotate(u * 180f, Offset.Zero) }) { drawPath(path, ink, alpha = alpha) }
+        }
+        drawLine(ink.copy(alpha = .16f), Offset(x0, size.height / 2), Offset(x0 + travel, size.height / 2), 6.dp.toPx(), StrokeCap.Round)
+        val window = .22f * amount.coerceAtLeast(0f)
+        if (window > .004f) {
+            val n = samples.roundToInt().coerceIn(4, 24)
+            for (i in n downTo 1) {
+                val k = i.toFloat() / n
+                shape(time - window * k, (1.8f / n * (1.15f - k)).coerceIn(0f, 1f))
             }
         }
-        // bola utama: isi tonal, arsiran, lalu dua lintasan pensil
-        val c = at(u)
-        drawCircle(cs.primaryContainer.copy(alpha = fade), r * .92f, c)
-        for (i in -1..1) {
-            val o = i * r * .34f
-            drawLine(cs.primary.copy(alpha = .7f * fade), c + Offset(-r * .38f + o + jit(60 + i), r * .34f + o), c + Offset(r * .34f + o, -r * .38f + o + jit(70 + i)), 1.4.dp.toPx(), StrokeCap.Round)
-        }
-        sketchRing(path, c, r, boil, cs.onSurface.copy(alpha = fade), 2.4.dp.toPx())
-        sketchRing(path, c, r * .98f, boil + 3, cs.onSurface.copy(alpha = .4f * fade), 1.3.dp.toPx())
+        shape(time, 1f)
     }
 }
