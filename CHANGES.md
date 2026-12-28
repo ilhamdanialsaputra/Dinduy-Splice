@@ -1,3 +1,16 @@
+# Transition: satu sheet untuk semua, dirombak total (Material 3 Expressive)
+
+Belum dikompilasi (tanpa Android SDK / Compose) dan belum diuji di HP. File transisi hanya dicek tipenya terhadap tiruan signature Compose, jadi build asli masih bisa menemukan kesalahan. Test logika kategori sudah dijalankan.
+
+- None, 7 transisi bawaan, dan 499 transisi pustaka ada di satu sheet, dikelompokkan per kategori. Tile "Library" dan halaman kotak kategori dibuang.
+- Sheet setinggi sheet Effects: header satu baris, tombol Search dan None, tab kategori dengan ikon bentuk bergerak, kisi 2 kolom, geser samping untuk pindah kategori.
+- Search membuka halaman cari semua transisi yang tumbuh dari sheet.
+- Kartu: mengecil lalu memantul saat diketuk; yang terpilih bingkainya morph jadi bulat lonjong dan namanya menebal. Transisi bawaan punya pratinjau hidup (rumus yang sama dengan render video).
+- Bawah: slider durasi tebal (ketuk dua kali = bawaan) + tombol Adjust. Adjust hanya untuk transisi pustaka (semuanya minimal punya Easing).
+- Adjust bergaya wizard: Easing (kartu kurva), Settings, Axes, Colors, Options; kartu yang diketuk membelah jadi halaman berikutnya. Transisi yang hanya punya Easing langsung membuka kartu kurvanya.
+- Memilih transisi yang sedang dipakai tidak mereset parameternya. Format data project tidak berubah.
+- File: `TransitionUI.kt` (ditulis ulang), `TransitionAdjust.kt` dan `TransitionSearch.kt` (baru), `TransitionLib.kt`, `FxThumbs.kt` (thumbnail memudar masuk), `Inspector.kt` (panel transisi lama dihapus), `Editor.kt` (host halaman cari), `FxLibTest.kt`.
+
 # Rombak sheet Effects (Material 3 Expressive)
 
 Belum dikompilasi (tanpa Android SDK / kotlinc) dan belum diuji di HP. Baru dicek dengan baca kode dan cek pasangan kurung.

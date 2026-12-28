@@ -7,6 +7,8 @@ import android.graphics.Matrix
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -124,11 +126,14 @@ internal fun FxThumbImage(type: String, modifier: Modifier) {
     }
 }
 
+/** Pratinjau transisi pustaka (shader asli); hanya dirender saat benar-benar tampil, lalu memudar masuk. */
 @Composable
 internal fun TransitionThumbImage(name: String, modifier: Modifier) {
     val ctx = LocalContext.current
     val img by produceState(FxThumbs.peek("t:$name"), name) { value = FxThumbs.peek("t:$name") ?: FxThumbs.transition(ctx, name) }
+    // sudah ada di cache = langsung penuh; baru dirender = memudar masuk
+    val a by animateFloatAsState(if (img != null) 1f else 0f, tween(180), label = "tr-thumb")
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        img?.let { Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+        img?.let { Image(it, null, Modifier.matchParentSize(), alpha = a, contentScale = ContentScale.Crop) }
     }
 }

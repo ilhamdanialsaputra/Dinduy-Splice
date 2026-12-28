@@ -84,3 +84,21 @@ fun trCategory(name: String): String {
 /** Nama-nama transisi satu kategori ("Popular" = pilihan tetap, sisanya dari nama). */
 fun trNamesIn(all: List<String>, cat: String): List<String> =
     if (cat == "Popular") all.filter { n -> TR_POPULAR.any { it.equals(n, true) } } else all.filter { trCategory(it) == cat }
+
+/* ---------- isi sheet: bawaan dan pustaka jadi satu, dikelompokkan per kategori ---------- */
+
+/** Transisi bawaan (lihat TRANS) di kategorinya; ditaruh paling depan. */
+private val TR_BUILTIN: Map<String, List<String>> = mapOf(
+    "Wipe" to listOf("wipe"), "Slide & push" to listOf("slide", "push"), "Zoom" to listOf("zoom", "expand"),
+    "3D & spin" to listOf("spin"), "Shapes" to listOf("iris"),
+)
+
+/** Nama kategori yang muat di tab. */
+fun trShortName(cat: String): String = when (cat) { "Slide & push" -> "Slide"; "3D & spin" -> "3D"; "Dissolve" -> "Fade"; else -> cat }
+
+/** Isi satu kategori sebagai nilai Trans.type: bawaan dulu, lalu pustaka ("gl:nama"). */
+fun trTypesIn(all: List<String>, cat: String): List<String> = TR_BUILTIN[cat].orEmpty() + trNamesIn(all, cat).map { GL_TR + it }
+
+/** Kategori asal sebuah Trans.type (bukan "Popular"). null = None / tipe tak dikenal. */
+fun trCategoryOfType(type: String): String? =
+    if (type.startsWith(GL_TR)) trCategory(type.removePrefix(GL_TR)) else TR_BUILTIN.entries.firstOrNull { type in it.value }?.key

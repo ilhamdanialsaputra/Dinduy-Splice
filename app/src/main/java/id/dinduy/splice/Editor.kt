@@ -851,6 +851,8 @@ class EditorState(override val app: AppState, first: Project) : ExportHost {
     internal var eyedrop by mutableStateOf<Eyedrop?>(null)
     /** halaman cari (tumbuh dari sheet Font / Add effect); null = tertutup */
     internal var search by mutableStateOf<SearchReq?>(null)
+    /** halaman cari transisi (tumbuh dari sheet Transition); null = tertutup */
+    internal var trSearch by mutableStateOf<TrSearchReq?>(null)
     /** tombol Search bilah bawah yang didaftarkan isi sheet */
     internal val barSearch = mutableStateListOf<BarSearch>()
 
@@ -4127,6 +4129,7 @@ fun EditorScreen(ed: EditorState, onBack: () -> Unit, onStage: (androidx.compose
         }
         if (ed.batchSheet) BatchReplaceSheet(ed)
         SearchPageHost(ed)
+        TransSearchHost(ed)
         ReplaceClipHost(ed)
         ExportPage(ed)
     }

@@ -35,6 +35,22 @@ class FxLibTest {
         assertEquals("Zoom Wipe Left", spacedName("ZoomWipeLeft"))
     }
 
+    @Test fun builtInAndLibraryTransitionsShareTheCategories() {
+        val all = listOf("fade", "wipeLeft", "cube", "ZoomWipe")
+        val tabs = TR_CATEGORIES.associateWith { trTypesIn(all, it) }
+        // setiap transisi bawaan ada di tepat satu kategori, dan kategorinya bisa dicari balik
+        for ((id, _) in TRANS) {
+            val inTabs = tabs.filterValues { id in it }.keys
+            assertEquals(id, 1, inTabs.size)
+            assertEquals(inTabs.first(), trCategoryOfType(id))
+        }
+        for (n in all) assertTrue(n, GL_TR + n in tabs.getValue(trCategoryOfType(GL_TR + n)!!))
+        assertEquals("slide", tabs.getValue("Slide & push").first())
+        assertNull(trCategoryOfType("none"))
+        assertEquals("Slide", trShortName("Slide & push"))
+        assertEquals("3D", trShortName("3D & spin"))
+    }
+
     @Test fun spriteInfoComesFromTheFileName() {
         assertArrayEquals(intArrayOf(4, 4, 16, 12), spriteOf("/x/a__spr_4_4_16_12.png"))
         assertNull(spriteOf("/x/a.png"))

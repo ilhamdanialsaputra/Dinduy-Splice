@@ -145,11 +145,6 @@ val XPD: Map<String, PropDef> = listOf(
 ) .plus(FX_PROPS).associateBy { it.k }
 fun propDef(k: String): PropDef? = PROPS.firstOrNull { it.k == k } ?: XPD[k]
 
-val TRANS_ICONS: Map<String, ImageVector> = mapOf(
-    "none" to Sym.Block, "slide" to Sym.SwapHoriz, "push" to Sym.KeyboardDoubleArrowRight, "expand" to Sym.OpenInFull,
-    "iris" to Sym.RadioButtonChecked, "wipe" to Sym.Compare, "spin" to Sym.Autorenew, "zoom" to Sym.ZoomIn,
-)
-
 /* ---------- potongan umum ---------- */
 
 @Composable
@@ -1456,101 +1451,6 @@ internal fun CurveEditorBody(ed: EditorState, id: String, k: String, i: Int, all
             }
         }
         Spacer(Modifier.height(8.dp))
-    }
-}
-
-/* ================= transition panel ================= */
-
-fun openTransition(ed: EditorState, id: String) {
-    val f = ed.project.find(id) ?: return; val prev = ed.project.rowsAt(f.path).getOrNull(f.ti)?.clips?.getOrNull(f.ci - 1) ?: return
-    if (ed.playing) ed.pause(); val t0 = ed.t
-    val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
-    if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
-    // langsung sheet (gaya sheet alat: header + rel ubin + slider), tanpa kapsul dock di antaranya
-    ed.openPanel(PanelSpec(.40f, onClose = { ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0) }, fromDock = false, dp = SHEET_TOOL_DP, flat = true, morph = true) { TransitionPanel(ed, id, prev.name, maxD) })
-}
-
-/** Satu ubin transisi: ikon dalam bentuk yang membulat penuh bila terpilih (sama dengan ubin Filters). */
-@Composable
-private fun TransTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, mod: Modifier = Modifier, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val src = remember { MutableInteractionSource() }; val pr by src.collectIsPressedAsState()
-    val round = sdp(35f)
-    val r by animateDpAsState(if (pr && !selected) 12.dp else if (selected) round else 18.dp, spring(.7f, 520f), label = "tt-r")
-    val bg by animateColorAsState(if (selected) cs.primary else cs.surfaceContainerHigh, tween(220), label = "tt-b")
-    val fg = if (selected) cs.onPrimary else cs.onSurface
-    Column(mod.width(sdp(78f)).melar().clickable(src, null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(sdp(70f)).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg), Alignment.Center) { Ic(icon, tint = fg, size = sicon(28f)) }
-        Text(label, Modifier.padding(top = 6.dp).fillMaxWidth(), fontSize = ssp(12f), fontWeight = FontWeight(if (selected) 800 else 600),
-            color = if (selected) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
-fun TransitionPanel(ed: EditorState, id: String, prevName: String, maxD: Double) {
-    val c = ed.clipOf(id) ?: return; val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
-    val cur = c.trans?.type ?: "none"
-    var restart by remember { mutableIntStateOf(0) }
-    TransPreview(ed, id, restart)
-    val gl = cur.startsWith(GL_TR)
-    // bawaan + transisi pustaka yang sedang dipakai + pintu ke pustaka dan pengaturannya
-    val items = listOf("none" to "None") + TRANS + (if (gl) listOf(cur to transName(cur), "__set" to "Adjust") else emptyList()) + ("__lib" to "Library")
-    val dur = c.trans?.dur ?: .8
-    Column(Modifier.fillMaxSize()) {
-        SheetHeader(ed, "Transition") {
-            val nm = transName(cur).ifEmpty { null }
-            StatusLine(if (nm == null) "$prevName → ${c.name}" else "$nm · ${String.format(java.util.Locale.US, "%.2f", dur)}s", nm != null, false)
-        }
-        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-            MorphPart(LocalSheetMorph.current, "rail", true, Modifier.pageBody().fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth()) {
-                    val sc = rememberScrollState(); val first = remember { BooleanArray(1) { true } }
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val dn = LocalDensity.current.density; val vw = constraints.maxWidth.toFloat()
-                        val cellW = 78f * LocalSheetScale.current * dn; val gap = 6f * dn; val lead = 12f * dn
-                        val idx = items.indexOfFirst { it.first == cur }.coerceAtLeast(0)
-                        RegisterRailSwipe(sc)
-                        LaunchedEffect(idx, vw) {
-                            val t = (lead + idx * (cellW + gap) + cellW / 2f - vw / 2f).roundToInt().coerceAtLeast(0)
-                            if (first[0]) { first[0] = false; sc.scrollTo(t) } else sc.animateScrollTo(t, spring(1f, 320f))
-                        }
-                        Row(Modifier.horizontalScroll(sc).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items.forEach { (v, l) ->
-                                key(v) {
-                                    val pick: () -> Unit = {
-                                        hap.click()
-                                        when (v) {
-                                            "__lib" -> openTransLibrary(ed, id, maxD)
-                                            "__set" -> openTransSettings(ed, id, maxD)
-                                            "none" -> { ed.modify(id) { it.copy(trans = null) }; restart++ }
-                                            // mengetuk yang sedang dipakai tidak mereset parameternya
-                                            else -> { if (v != cur) ed.modify(id) { it.copy(trans = Trans(v, it.trans?.dur ?: min(.8, maxD))) }; restart++ }
-                                        }
-                                        Unit
-                                    }
-                                    val icon = when { v == "__lib" -> Sym.GridView; v == "__set" -> Sym.Tune; v.startsWith(GL_TR) -> Sym.AutoAwesome; else -> TRANS_ICONS[v] ?: Sym.Block }
-                                    TransTile(icon, l, v == cur, Modifier.tapWhileScrolling(sc) { pick() }, pick)
-                                }
-                            }
-                        }
-                    }
-                    // durasi: slider ekspresif selebar sheet (sama dengan slider kekuatan di Filters)
-                    Box(Modifier.fillMaxWidth().height(sdp(54f)), Alignment.Center) {
-                        val sl = RailSlider({ ed.clipOf(id)?.trans?.dur ?: .8 }, .2, max(.25, maxD), .05, min(.8, maxD),
-                            { v -> if (ed.clipOf(id)?.trans != null) ed.modify(id) { it.copy(trans = it.trans!!.copy(dur = v)) } },
-                            { restart++; ed.commit() }, { String.format(java.util.Locale.US, "%.2fs", ed.clipOf(id)?.trans?.dur ?: .8) })
-                        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (cur == "none") .38f else 1f }) {
-                            ExpressiveSlider(sl, Modifier.fillMaxSize(), inset = 44.dp)
-                            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Ic(Sym.Timer, tint = cs.onSurfaceVariant, size = sicon(22f))
-                                Text(sl.text(), Modifier.widthIn(min = sdp(44f)), fontSize = ssp(15f), fontWeight = FontWeight(800), maxLines = 1, textAlign = TextAlign.End)
-                            }
-                            if (cur == "none") Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {})
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
