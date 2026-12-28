@@ -63,13 +63,13 @@ private val TR_EASES = listOf("Linear", "Smooth", "Ease in", "Ease out")   // in
 private fun paramLabel(q: TrParam) = spacedName(q.name.replaceFirstChar { it.uppercase() }).replace('_', ' ')
 
 private fun trChild(ed: EditorState, layer: Int, content: @Composable () -> Unit) =
-    ed.openChild(PanelSpec(.46f, fromDock = false, dp = SHEET_EFFECTS_DP, flat = true, morph = true, doneBack = true, content = content).also { it.layer = layer })
+    ed.openChild(PanelSpec(.46f, fromDock = false, dp = SHEET_EFFECTS_DP, flat = true, morph = true, doneBack = true, content = content).also { it.layer = layer; it.fast = true })
 
-internal fun openTrAdjust(ed: EditorState, id: String, st: TrSheet) {
+internal fun openTrAdjust(ed: EditorState, id: String, st: TrSheet, from: TrOrigin? = null) {
     val type = ed.clipOf(id)?.trans?.type ?: return
     if (type == "none") return
-    val spec = PanelSpec(.46f, fromDock = false, dp = SHEET_EFFECTS_DP, flat = true, morph = true, doneBack = true) { TrAdjustHub(ed, id, st) }
-    spec.layer = 2
+    val spec = PanelSpec(.46f, fromDock = false, dp = SHEET_EFFECTS_DP, flat = true, morph = true, doneBack = true) { TrAdjustHub(ed, id, st, from) }
+    spec.layer = 2; spec.fast = true
     spec.middle = { TrReset(ed, id, st) }   // sebaris Back / undo / redo
     ed.openChild(spec)
 }
@@ -116,10 +116,10 @@ private fun TrPage(ed: EditorState, id: String, title: String, restart: Int, bod
     val cs = MaterialTheme.colorScheme
     val name = tr.type.removePrefix(GL_TR)
     Column(Modifier.fillMaxSize()) {
-        TrHeader(ed, title)
+        Spacer(Modifier.height(10.dp))
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.fillMaxSize().trNav().padding(start = 16.dp, end = 16.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.trLag(0, true).fillMaxWidth().height(40.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, color = cs.onSurface, fontSize = 22.sp, fontWeight = FontWeight(800), letterSpacing = (-.3).sp, maxLines = 1)
                     Text(transName(tr.type), Modifier.weight(1f).padding(start = 12.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(600),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -133,22 +133,34 @@ private fun TrPage(ed: EditorState, id: String, title: String, restart: Int, bod
 /* ================= Adjust (induk wizard) ================= */
 
 @Composable
-private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet) {
+private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet, from: TrOrigin?) {
     val clock = rememberClock()
     TrPage(ed, id, "Adjust", st.restart) { tr, name ->
         val cs = MaterialTheme.colorScheme
         val lib = tr.type.startsWith(GL_TR)   // bawaan hanya punya durasi
         val params = remember(name) { if (lib) FxAssets.paramsOf(name) else emptyList() }
-        TrDurationSlider(
+        val groups = TrGroup.values().filter { lib && it == TrGroup.Easing || trParamsOf(params, it).isNotEmpty() }
+        // durasi satu-satunya slider di sheet ini: jadikan tokoh utama
+        val solo = groups.size <= 2 && TrGroup.Settings !in groups && TrGroup.Axes !in groups
+        val r24 = with(LocalDensity.current) { 28.dp.toPx() }
+        val split = if (from == null) Modifier else Modifier.trSplit(from, cs.surfaceContainerHigh, { r24 })
+        if (solo) HeroSlider(
+            "Duration",
+            RailSlider(
+                { ed.clipOf(id)?.trans?.dur ?: tr.dur }, .1, max(.25, st.maxD), .05, min(.8, st.maxD),
+                { v -> ed.modify(id) { it.copy(trans = it.trans?.copy(dur = v)) } }, { st.restart++; ed.commit() },
+                { String.format(Locale.US, "%.2fs", ed.clipOf(id)?.trans?.dur ?: tr.dur) },
+            ),
+            Modifier.weight(1f).fillMaxWidth().then(split).clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer),
+        ) else TrDurationSlider(
             value = tr.dur, min = .1, max = max(.25, st.maxD), step = .05, def = min(.8, st.maxD), enabled = true,
             onChange = { v -> ed.modify(id) { it.copy(trans = it.trans?.copy(dur = v)) } },
             onEnd = { st.restart++; ed.commit() },
-            modifier = Modifier.fillMaxWidth().height(56.dp).trLag(0),
+            modifier = Modifier.fillMaxWidth().height(56.dp).then(split).trLag(0),
         )
-        val groups = TrGroup.values().filter { lib && it == TrGroup.Easing || trParamsOf(params, it).isNotEmpty() }
         // jumlah ganjil: Easing selebar penuh, sisanya berpasangan
         val rows = if (groups.isEmpty()) emptyList() else if (groups.size % 2 == 1) listOf(listOf(groups[0])) + groups.drop(1).chunked(2) else groups.chunked(2)
-        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (rows.isNotEmpty()) Column(if (solo) Modifier.height(72.dp).fillMaxWidth() else Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             rows.forEachIndexed { r, row ->
                 Row(Modifier.weight(1f).fillMaxWidth().trLag(r), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { g ->
@@ -162,7 +174,9 @@ private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet) {
                             TrGroup.Colors -> if (list.size == 1) paramLabel(list[0]) else "${list.size} colors"
                             TrGroup.Options -> if (list.size == 1) paramLabel(list[0]) else "${list.size} switches"
                         }
-                        TrHubCard(ed, g.title, sub, changed, Modifier.weight(1f).fillMaxHeight(), { o ->
+                        val hubBg = if (changed) cs.primaryContainer else cs.surfaceContainerHigh
+                        val hubSplit = if (from == null) Modifier else Modifier.trSplit(from, hubBg, { r24 }, .05f * (r + 1))
+                        TrHubCard(ed, g.title, sub, changed, Modifier.weight(1f).fillMaxHeight().then(hubSplit), { o ->
                             trChild(ed, 3) {
                                 when (g) {
                                     TrGroup.Easing -> TrEasingPage(ed, id, o)
@@ -189,7 +203,7 @@ private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet) {
 
 /** Kartu pintu ke satu kelompok; saat diketuk menjadi asal belahan halaman berikutnya. */
 @Composable
-private fun TrHubCard(
+internal fun TrHubCard(
     ed: EditorState, title: String, sub: String, changed: Boolean, modifier: Modifier,
     onOpen: (TrOrigin) -> Unit, art: @Composable (Modifier) -> Unit,
 ) {
@@ -378,6 +392,21 @@ private fun TrSliderPage(ed: EditorState, id: String, group: Any, origin: TrOrig
         val list = remember(name, g) { trParamsOf(FxAssets.paramsOf(name), g) }
         if (list.isEmpty()) { LaunchedEffect(Unit) { ed.sheetBack() }; return@TrPage }
         val axes = g == TrGroup.Axes
+        val only = list.singleOrNull()?.takeIf { it.def.size == 1 }
+        if (only != null) {
+            val cs = MaterialTheme.colorScheme
+            val k = only.key(0); val (lo, hi) = only.range(0)
+            val r = with(LocalDensity.current) { 28.dp.toPx() }
+            fun now() = ed.clipOf(id)?.trans?.p?.get(k) ?: only.def[0]
+            HeroSlider(
+                paramLabel(only),
+                RailSlider(::now, lo, hi, if (only.isInt) 1.0 else if (hi - lo > 20) .5 else .01, only.def[0],
+                    { v -> trPut(ed, id, k, v) }, { ed.commit() },
+                    { if (only.isInt) now().roundToInt().toString() else String.format(Locale.US, "%.2f", now()) }),
+                Modifier.weight(1f).fillMaxWidth().trSplit(origin, cs.surfaceContainerHigh, { r }).clip(RoundedCornerShape(28.dp)),
+            )
+            return@TrPage
+        }
         val tallest = list.maxOf { it.def.size }
         TrCardStack(list.size, if (axes) (44 + 74 * tallest).dp else 96.dp, if (axes) (64 + 82 * tallest).dp else 132.dp, origin) { n ->
             val q = list[n]
@@ -420,7 +449,7 @@ private fun TrColorPage(ed: EditorState, id: String, origin: TrOrigin?) {
         val list = remember(name) { trParamsOf(FxAssets.paramsOf(name), TrGroup.Colors) }
         if (list.isEmpty()) { LaunchedEffect(Unit) { ed.sheetBack() }; return@TrPage }
         val q = list.firstOrNull { it.name == which } ?: list[0]
-        if (list.size > 1) Row(Modifier.fillMaxWidth().height(52.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (list.size > 1) Row(Modifier.trLag(0, true).fillMaxWidth().height(52.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             list.forEach { p ->
                 val on = p.name == q.name
                 val r by animateDpAsState(if (on) 26.dp else 16.dp, spring(.5f, 420f), label = "trk-r")

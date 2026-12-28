@@ -628,7 +628,7 @@ private fun BlurSlider(ed: EditorState, id: String, k: String, title: String, mo
     val s = item.slider ?: return
     val seg = item.curveSeg?.invoke() ?: -1
     Box(modifier) {
-        SliderBody(ed, title, s.value(), s.min, s.max, s.step, s.def ?: s.min, s.text(), s.onChange, s.onEnd,
+        HeroSlider(title, s, Modifier.fillMaxSize(),
             if (seg >= 0) ({ item.onCurve?.invoke(seg); Unit }) else null)
     }
 }

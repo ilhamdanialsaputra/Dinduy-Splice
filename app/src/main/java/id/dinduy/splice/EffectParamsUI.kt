@@ -267,7 +267,7 @@ private fun FxParam(
  * ketuk dua kali = reset, magnet di titik default. Geseran vertikal dilepas ke gulir.
  */
 @Composable
-private fun FxSlider(sl: RailSlider, modifier: Modifier, trackH: Dp) {
+internal fun FxSlider(sl: RailSlider, modifier: Modifier, trackH: Dp) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val slS by rememberUpdatedState(sl)
     val value = sl.value()

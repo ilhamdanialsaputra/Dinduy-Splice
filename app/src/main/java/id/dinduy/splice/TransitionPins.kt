@@ -52,9 +52,9 @@ internal fun TrPinSheet(type: String, pics: TrPics, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose, sheetState = state, containerColor = cs.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             TrCard(type, transName(type), false, pics, Modifier.width(184.dp)) {}
-            Text(if (pinned) "Lepas pin transisi ini?" else "Pin transisi ini?", Modifier.padding(top = 18.dp),
+            Text(if (pinned) "Unpin this transition?" else "Pin this transition?", Modifier.padding(top = 18.dp),
                 color = cs.onSurface, fontSize = 24.sp, fontWeight = FontWeight(800), textAlign = TextAlign.Center)
-            Text(if (pinned) "Transisi akan hilang dari kategori Pinned." else "Transisi akan muncul di kategori Pinned, di samping Popular.",
+            Text(if (pinned) "It will be removed from Pinned." else "It will appear in Pinned, the first category.",
                 Modifier.padding(top = 6.dp), color = cs.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center)
             Row(Modifier.fillMaxWidth().padding(top = 22.dp).height(56.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 @Composable fun RowScope.half(label: String, main: Boolean, shape: Shape, onClick: () -> Unit) = Box(
@@ -62,8 +62,8 @@ internal fun TrPinSheet(type: String, pics: TrPics, onClose: () -> Unit) {
                         .clickable(onClick = onClick),
                     Alignment.Center,
                 ) { Text(label, color = if (main) cs.onPrimary else cs.onSecondaryContainer, fontSize = 16.sp, fontWeight = FontWeight(750)) }
-                half("Batal", false, RoundedCornerShape(28.dp, 8.dp, 8.dp, 28.dp)) { close() }
-                half(if (pinned) "Lepas pin" else "Pin transisi", true, RoundedCornerShape(8.dp, 28.dp, 28.dp, 8.dp)) { TrPins.toggle(type); close() }
+                half("Cancel", false, RoundedCornerShape(28.dp, 8.dp, 8.dp, 28.dp)) { close() }
+                half(if (pinned) "Unpin" else "Pin transition", true, RoundedCornerShape(8.dp, 28.dp, 28.dp, 8.dp)) { TrPins.toggle(type); close() }
             }
         }
     }

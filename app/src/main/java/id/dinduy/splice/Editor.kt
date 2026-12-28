@@ -167,6 +167,7 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
     var wizIdx: Int? = null
     /** > 0 = halaman ikut container transform (kedalaman: induk 1, anak 2, cucu 3); halaman sendiri yang menggambar morph-nya */
     var layer: Int = 0
+    var fast: Boolean = false   // pegas halaman yang lebih sigap (sheet Transition)
     /** true = halaman ini membelah keluar dari kartu di sheet induknya (lihat LocalPageSplit) */
     var split = false
     /** tombol hapus di kanan bilah bawah (sebaris Back / undo / redo); null = tidak ada */
@@ -4230,7 +4231,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             prevSp = shownSp; shownSp = spec; pc.snapTo(0f)
                             // halaman tujuan langsung bisa disentuh begitu morph hampir sampai (97%); ekor pegas jalan sendiri tanpa menahan apa pun
                             kotlinx.coroutines.coroutineScope {
-                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else if (boxed) (if (maxOf(spec.layer, prevSp?.layer ?: 0) <= 2) spring<Float>(.86f, 460f, .001f) else spring<Float>(.8f, 480f, .001f)) else if (soft) spring<Float>(1f, 380f, .005f) else spring<Float>(.88f, 430f, .01f)) }
+                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else if (spec.fast && prevSp?.fast == true) spring<Float>(.78f, 700f, .001f) else if (boxed) (if (maxOf(spec.layer, prevSp?.layer ?: 0) <= 2) spring<Float>(.86f, 460f, .001f) else spring<Float>(.8f, 480f, .001f)) else if (soft) spring<Float>(1f, 380f, .005f) else spring<Float>(.88f, 430f, .01f)) }
                                 snapshotFlow { pc.value }.first { it >= .97f }
                                 prevSp = null
                             }

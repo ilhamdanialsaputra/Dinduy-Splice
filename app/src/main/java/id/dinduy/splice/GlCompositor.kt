@@ -48,7 +48,7 @@ internal class PvRaster {
     var slot = -1; var cw = 0; var ch = 0; var noAtlasFrame = -1L
 }
 
-internal class PvImg { var tex = 0; var w = 0; var h = 0; var state = 0 }
+internal class PvImg { var tex = 0; var w = 0; var h = 0; var state = 0; var tries = 0 }
 
 /** SDF jalur pen (tekstur R16F) untuk satu klip */
 internal class PvPen { var tex = 0; var sig = 0; var tw = 0; var th = 0; /** isi yang sedang terunggah (SdfKey) */ var key: Any? = null }
@@ -1019,7 +1019,7 @@ internal class GlCompositor(private val env: CompEnv) {
 
     private fun startLoad(path: String, im: PvImg) {
         env.loadImage(path) { b ->
-            if (b == null) im.state = 2
+            if (b == null) { if (++im.tries < 3 && java.io.File(path).exists()) startLoad(path, im) else im.state = 2 }
             else {
                 try {
                     val bb = if (b.config == Bitmap.Config.ARGB_8888) b else b.copy(Bitmap.Config.ARGB_8888, false)

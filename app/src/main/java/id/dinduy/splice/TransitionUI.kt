@@ -85,11 +85,11 @@ internal class TrSheet(val maxD: Double, current: String) {
     init {
         val all = FxAssets.transitions
         val pairs = TR_CATEGORIES.map { it to trTypesIn(all, it) }.filter { it.second.isNotEmpty() }.toMutableList()
-        pairs.add(1, TR_PINNED to emptyList())   // di samping Popular; isinya dari TrPins
+        pairs.add(0, TR_PINNED to emptyList())   // paling kiri, sebelum Popular; isinya dari TrPins
         cats = pairs.map { it.first }; types = pairs.map { it.second }
     }
     /** kategori yang sedang dibuka: ingat tempat terakhir memilih, kalau tidak ada pakai kategori asalnya */
-    var page = cats.indexOf(TrPins.lastCat(current)).let { if (it >= 0 && current in typesAt(it)) it else pageOf(current).coerceAtLeast(0) }
+    var page = cats.indexOf(TrPins.lastCat(current)).let { if (it >= 0 && current in typesAt(it)) it else pageOf(current).let { p -> if (p >= 0) p else 1 } }   // 1 = Popular
     /** dinaikkan untuk memutar ulang pratinjau video */
     var restart by mutableIntStateOf(0)
     /** dipilih lewat Search: sheet meluncur ke kategorinya */
@@ -111,7 +111,6 @@ fun openTransition(ed: EditorState, id: String) {
     val f = ed.project.find(id) ?: return; val prev = ed.project.rowsAt(f.path).getOrNull(f.ti)?.clips?.getOrNull(f.ci - 1) ?: return
     if (ed.playing) ed.pause(); val t0 = ed.t
     TrPins.load(ed.app.ctx)
-    val had = f.c.trans != null && f.c.trans?.type != "none"
     val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
     if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
     val st = TrSheet(maxD, ed.clipOf(id)?.trans?.type ?: "none")
@@ -119,9 +118,8 @@ fun openTransition(ed: EditorState, id: String) {
         PanelSpec(.46f, onClose = {
             ed.trSearch = null
             ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0)
-        }, fromDock = false, dp = SHEET_EFFECTS_DP, flat = true, morph = true) { TransitionPanel(ed, id, st) }.also { it.layer = 1 },
+        }, fromDock = false, dp = SHEET_EFFECTS_DP, flat = true, morph = true) { TransitionPanel(ed, id, st) }.also { it.layer = 1; it.fast = true },
     )
-    if (had) openTrAdjust(ed, id, st)   // sudah punya transisi: langsung ke Adjust-nya
 }
 
 /** Pasang transisi [type] ("none" = tanpa). Memilih yang sedang dipakai tidak menyentuh apa pun (parameternya tetap). */
@@ -169,19 +167,22 @@ internal fun Modifier.trNav(): Modifier {
     val peak = LocalPagePeak.current
     return graphicsLayer {
         val q = trOpen(page, deeper)
-        if (peak <= 2) translationX = (size.width + 24.dp.toPx()) * (if (deeper) 1f - q else -q)
-        else if (!deeper) { alpha = 1f - sstep(0f, .35f, q); val k = 1f - .06f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k }
+        // halaman dangkal surut; isi halaman dalam membelah sendiri dari kartu asal (trSplit)
+        if (!deeper) { alpha = 1f - sstep(0f, .3f, q); val k = 1f - .08f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k }
     }
 }
 
-/** Saat geser induk <-> anak, baris bawah sedikit tertinggal. */
+/** Baris-baris halaman dalam menyusul naik bergiliran (pegasnya boleh memantul). */
 @Composable
-internal fun Modifier.trLag(row: Int): Modifier {
+internal fun Modifier.trLag(row: Int, fade: Boolean = false): Modifier {
     val page = LocalPage.current ?: return this
     val deeper = LocalPageDeeper.current
-    val peak = LocalPagePeak.current
     return graphicsLayer {
-        if (peak <= 2) { val q = trOpen(page, deeper); translationX = (if (deeper) 1f - q else q) * 28.dp.toPx() * row.coerceAtMost(3) }
+        if (deeper) {
+            val q = trOpen(page, true)
+            translationY = (1f - q) * (14 + 12 * row.coerceAtMost(3)).dp.toPx()
+            if (fade) alpha = sstep(.2f, .7f, q)
+        }
     }
 }
 
@@ -193,7 +194,7 @@ internal fun Modifier.trSplit(origin: TrOrigin?, color: Color, radius: () -> Flo
     val peak = LocalPagePeak.current
     val at = remember { arrayOf(Offset.Zero) }
     fun progress(): Float =
-        if (origin == null || page == null || !deeper || peak < 3) 1f else ((trOpen(page, true) - delay) / (1f - delay)).coerceAtLeast(0f)
+        if (origin == null || page == null || !deeper || peak < 2) 1f else ((trOpen(page, true) - delay) / (1f - delay)).coerceAtLeast(0f)
     return onGloballyPositioned { at[0] = it.positionInRootSafe() }
         .drawBehind {
             val k = progress()
@@ -207,7 +208,7 @@ internal fun Modifier.trSplit(origin: TrOrigin?, color: Color, radius: () -> Flo
         }
         .graphicsLayer {
             val k = progress().coerceIn(0f, 1f)
-            alpha = sstep(.55f, .95f, k); translationY = (1f - k) * 14.dp.toPx()
+            alpha = sstep(.3f, .8f, k); translationY = (1f - k) * 14.dp.toPx()
         }
 }
 
@@ -242,12 +243,6 @@ internal fun Modifier.jellyScale(k: () -> Float): Modifier = graphicsLayer { val
 
 /* ================= induk ================= */
 
-/** Header ringkas (play + seekbar satu baris) supaya ruang kisinya lega. Komponennya sama dengan sheet lain, hanya selalu padat. */
-@Composable
-internal fun TrHeader(ed: EditorState, title: String) {
-    CompositionLocalProvider(LocalSheetPv provides { 1f }) { SheetHeader(ed, title) {} }
-}
-
 @Composable
 internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
     val c = ed.clipOf(id)
@@ -271,21 +266,29 @@ internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
     val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val find = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var pin by remember { mutableStateOf<String?>(null) }
+    val gridAt = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val cardBg = MaterialTheme.colorScheme.primaryContainer
+    val cardR = with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.toPx() }
 
     fun choose(type: String) {
         ed.hap.click(); TrPins.remember(type, st.cats[pager.currentPage])
         trPick(ed, id, st, type); st.restart++
     }
-    fun tap(type: String) { if (type == cur && type != "none") { ed.hap.tick(); openTrAdjust(ed, id, st) } else choose(type) }
+    fun tap(type: String, from: Rect?) {
+        if (type == cur && type != "none") { ed.hap.tick(); openTrAdjust(ed, id, st, from?.let { TrOrigin(it, cardBg, cardR) }) } else choose(type)
+    }
     fun search() {
         val sheet = panel[0].rootRect() ?: return; val button = find[0].rootRect() ?: return
         ed.hap.tick()
-        val items = st.allTypes().map { TrSearchItem(it, transName(it), trCategoryOfType(it)?.let(::trShortName) ?: "") }
-        ed.trSearch = TrSearchReq(id, sheet, button, items, pics) { choose(it); st.reveal = it }
+        val grid = gridAt[0].rootRect() ?: return
+        val gs = st.grid(pager.currentPage)
+        // kartu halaman ini duluan, jadi kisi hasil mulai persis sama dengan kisi di sheet
+        val items = (st.typesAt(pager.currentPage) + st.allTypes()).distinct().map { TrSearchItem(it, transName(it), trCategoryOfType(it)?.let(::trShortName) ?: "") }
+        ed.trSearch = TrSearchReq(id, sheet, button, grid, gs.firstVisibleItemIndex, gs.firstVisibleItemScrollOffset, items, pics) { choose(it); st.reveal = it }
     }
 
     Column(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }) {
-        TrHeader(ed, "Transition")
+        Spacer(Modifier.height(10.dp))
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.fillMaxSize().trNav()) {
                 Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -296,7 +299,7 @@ internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
                     TrTabs(st.cats.map(::trShortName), pager, Modifier.weight(1f))
                 }
                 HorizontalPager(
-                    pager, Modifier.weight(1f).fillMaxWidth(), key = { st.cats[it] },
+                    pager, Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { gridAt[0] = it }, key = { st.cats[it] },
                     flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spring(.9f, 480f)),
                 ) { p ->
                     val types = st.typesAt(p)
@@ -306,10 +309,12 @@ internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(types, key = { it }) { type ->
-                            TrCard(type, transName(type), cur == type, pics, Modifier.animateItem(), { ed.hap.confirm(); pin = type }, true) { tap(type) }
+                            val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                            TrCard(type, transName(type), cur == type, pics, Modifier.animateItem().onGloballyPositioned { at[0] = it },
+                                { ed.hap.confirm(); pin = type }, true) { tap(type, at[0].rootRect()) }
                         }
                         if (types.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text("Tahan lama sebuah transisi untuk menambahkannya ke sini", Modifier.fillMaxWidth().padding(top = 40.dp, start = 24.dp, end = 24.dp),
+                            Text("Long-press a transition to add it here", Modifier.fillMaxWidth().padding(top = 40.dp, start = 24.dp, end = 24.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center)
                         }
                     }

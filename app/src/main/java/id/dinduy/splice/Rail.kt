@@ -176,6 +176,19 @@ internal fun PropRail(items: List<RailItem>, sel: Int, split: Int, open: Boolean
     val m = LocalMotion.current
     val si = sel.coerceIn(0, n - 1)
     val pvF = LocalSheetPv.current
+    val solo = items.singleOrNull()
+    val one = solo?.slider
+    if (solo != null && one != null) {
+        val seg = solo.curveSeg?.invoke() ?: -1
+        // tinggi sama dengan rel biasa (dial + panggung), ikut menggepeng
+        HeroSlider(solo.label, one, Modifier.fillMaxWidth().layout { m, c ->
+            val k = pvF().coerceIn(0f, 1f)
+            val h = (SheetDims.DIAL_H + SheetDims.STAGE_H - k * (SheetDims.DIAL_H - SheetDims.DIAL_C + SheetDims.STAGE_H - SheetDims.STAGE_C)).dp.roundToPx()
+            val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+            layout(p.width, h) { p.place(0, 0) }
+        }, if (seg >= 0) ({ solo.onCurve?.invoke(seg); Unit }) else null)
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         ToolDial(items, si, cuts) { i -> if (i != si) { hap.tick(); onSel(i) } }
         // tinggi panggung menyusut saat sheet menggepeng; isi tetap diukur penuh dan hanya dipotong (slider tidak berubah)

@@ -474,7 +474,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
             if (closing) { done(null); return }
             try {
                 imgExec.execute {
-                    val b: Bitmap? = try { decodeImage(path, 1536) } catch (e: Throwable) { null }
+                    val b: Bitmap? = try { decodeImage(path, 1536) } catch (e: Throwable) { Diag.warn("decode gambar gagal: $path", e); null }
                     handler.post { done(b) }
                 }
             } catch (e: Throwable) { done(null) }

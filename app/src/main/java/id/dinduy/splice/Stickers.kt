@@ -81,15 +81,16 @@ fun drawSticker(cv: Canvas, d: StickerDef, color: Int, t: Float, w: Float) {
 }
 
 private fun stickerDir(ctx: Context) = File(ctx.filesDir, "stickers").apply { mkdirs() }
-private fun savePng(b: Bitmap, f: File) { val tmp = File(f.path + ".tmp"); tmp.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }; if (!tmp.renameTo(f)) throw IOException("Cannot save sticker") }
+private fun readable(f: File): Boolean = f.length() > 0 && BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(f.path, it) }.outWidth > 0
+private fun savePng(b: Bitmap, f: File) { val tmp = File(f.path + ".tmp"); val ok = tmp.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }; if (!ok || !tmp.renameTo(f) || !readable(f)) throw IOException("Cannot save sticker") }
 
 /** Stiker bawaan: [id] = StickerDef.id atau kode Noto. */
 suspend fun makeSticker(ctx: Context, id: String, name: String, color: Int): Asset = withContext(Dispatchers.Default) {
     val d = STICKER_DRAWN.firstOrNull { it.id == id }
-    if (d != null) bakeSheet(ctx, name, 100, 100, 2.0, "${id}_${Integer.toHexString(color)}") { cv, p, fw, _ -> drawSticker(cv, d, color, p, fw.toFloat()) }
+    if (d != null) bakeSheet(ctx, name, 100, 100, 2.0, "v2_${id}_${Integer.toHexString(color)}") { cv, p, fw, _ -> drawSticker(cv, d, color, p, fw.toFloat()) }
     else {
         val comp = notoComp(ctx, id); val drawable = LottieDrawable().apply { setComposition(comp) }
-        bakeSheet(ctx, name, comp.bounds.width(), comp.bounds.height(), min(3.0, comp.duration / 1000.0), "noto_$id") { cv, p, fw, fh ->
+        bakeSheet(ctx, name, comp.bounds.width(), comp.bounds.height(), min(3.0, comp.duration / 1000.0), "v2_noto_$id") { cv, p, fw, fh ->
             drawable.setProgress(p); drawable.setBounds(0, 0, fw, fh); drawable.draw(cv)
         }
     }
@@ -97,13 +98,13 @@ suspend fun makeSticker(ctx: Context, id: String, name: String, color: Int): Ass
 
 /** Panggang animasi (dipakai Lottie / GIF) menjadi lembar sprite + thumbnail. */
 private fun bakeSheet(ctx: Context, name: String, srcW: Int, srcH: Int, durSec: Double, key: String? = null, frame: (Canvas, Float, Int, Int) -> Unit): Asset {
-    val n = (durSec * 30).roundToInt().coerceIn(1, 90)
+    val n = (durSec * 24).roundToInt().coerceIn(1, 64)
     val cols = ceil(sqrt(n.toDouble())).toInt(); val rows = (n + cols - 1) / cols
-    // anggaran 6 juta piksel (~24 MB) per lembar
-    val side = min(384, sqrt(6_000_000.0 / (cols * rows)).toInt())
+    // sisi lembar maks 2048 px (aman untuk decoder dan tekstur GPU)
+    val side = min(256, 2048 / max(cols, rows))
     val k = side.toFloat() / max(1, max(srcW, srcH))
     val fw = max(8, (srcW * k).roundToInt()); val fh = max(8, (srcH * k).roundToInt())
-    if (key != null) stickerDir(ctx).listFiles()?.firstOrNull { it.name.startsWith("${key}__spr_") && it.name.endsWith(".png") }?.let {
+    if (key != null) stickerDir(ctx).listFiles()?.firstOrNull { it.name.startsWith("${key}__spr_") && it.name.endsWith(".png") }?.takeIf { readable(it) && readable(File(it.parentFile, "${key}_t.png")) }?.let {
         return Asset(uid("a"), name, "image", it.path, File(it.parentFile, "${key}_t.png").path, 3.0, fw, fh)
     }
     val sheet = Bitmap.createBitmap(fw * cols, fh * rows, Bitmap.Config.ARGB_8888)

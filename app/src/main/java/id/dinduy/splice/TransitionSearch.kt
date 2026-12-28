@@ -1,5 +1,6 @@
 package id.dinduy.splice
 
+import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.min
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.RoundRect
@@ -60,7 +61,7 @@ import kotlin.math.*
 internal class TrSearchItem(val type: String, val name: String, val cat: String)
 
 internal class TrSearchReq(
-    val id: String, val sheet: Rect, val button: Rect, val items: List<TrSearchItem>, val pics: TrPics, val onPick: (String) -> Unit,
+    val id: String, val sheet: Rect, val button: Rect, val grid: Rect, val index: Int, val offset: Int, val items: List<TrSearchItem>, val pics: TrPics, val onPick: (String) -> Unit,
 )
 
 @Composable
@@ -88,12 +89,15 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
     var origin by remember { mutableStateOf<Offset?>(null) }
     var q by remember { mutableStateOf("") }
     var closing by remember { mutableStateOf(false) }
-    val grid = rememberLazyGridState()
+    val grid = rememberLazyGridState(req.index, req.offset)
+    var gone by remember { mutableStateOf(false) }
+    val hint by remember { derivedStateOf { p.value < .2f } }
     val dragged by grid.interactionSource.collectIsDraggedAsState()
     val ime = WindowInsets.ime; val nav = WindowInsets.navigationBars; val status = WindowInsets.statusBars
     fun close(picked: String? = null) {
         if (closing) return
         closing = true
+        gone = picked != null
         // diterapkan lebih dulu: kartunya terlihat morph jadi bulat, dan sheet di bawah sudah berada di kategorinya
         if (picked != null) req.onPick(picked)
         scope.launch {
@@ -104,6 +108,7 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
                 withTimeoutOrNull(700) { snapshotFlow { ime.getBottom(d) <= nav.getBottom(d) }.first { it } }
             }
             focus.clearFocus()
+            if (picked == null) { q = ""; launch { grid.animateScrollToItem(req.index, req.offset) } }
             p.animateTo(0f, if (m.reduced) tween(120) else tween(360, 0, CubicBezierEasing(.2f, 0f, 0f, 1f)))
             ed.trSearch = null
         }
@@ -111,46 +116,43 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
     BackHandler { close() }
     LaunchedEffect(origin != null) {
         if (origin == null) return@LaunchedEffect
-        p.animateTo(1f, if (m.reduced) tween(140) else spring(.8f, 300f, .001f))
+        p.animateTo(1f, if (m.reduced) tween(140) else spring(.86f, 420f, .001f))
         if (!closing) runCatching { fr.requestFocus() }
     }
     LaunchedEffect(dragged) { if (dragged) keyboard?.hide() }
     val lastQ = remember { arrayOf("") }
-    LaunchedEffect(q) { if (q != lastQ[0]) { lastQ[0] = q; grid.scrollToItem(0) } }
+    LaunchedEffect(q) { if (q != lastQ[0]) { lastQ[0] = q; if (!closing) grid.scrollToItem(0) } }
     val shown = remember(q) {
         val s = q.trim()
         if (s.isEmpty()) req.items else req.items.filter { it.name.contains(s, true) || it.type.contains(s, true) || it.cat.contains(s, true) }
     }
     val cur = ed.clipOf(req.id)?.trans?.type ?: "none"
     var pin by remember { mutableStateOf<String?>(null) }
-    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.graphicsLayer { alpha = if (gone) sstep(0f, .45f, p.value) else 1f }) {
         val o = origin ?: return@BoxWithConstraints
         val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
         fun px(x: Dp) = with(d) { x.toPx() }
         val sheet = req.sheet.translate(-o.x, -o.y); val button = req.button.translate(-o.x, -o.y)
+        val from = req.grid.translate(-o.x, -o.y)
         fun t() = p.value.coerceIn(0f, 1f)
         fun barTop() = status.getTop(d) + px(8.dp)
         // editor di belakang meredup; sentuhan tidak tembus
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = t() }.background(Color.Black.copy(.32f)).clickable(remember { MutableInteractionSource() }, null) {})
-        Box(Modifier.trPlace {
-            val x = t()
-            Rect(trMix(button.left, 0f, x), trMix(button.top, 0f, x), trMix(button.right, w, x), trMix(button.bottom, h, x))
-        }.graphicsLayer { alpha = sstep(0f, .1f, t()); shape = RoundedCornerShape(40.dp.toPx() * (1f - t())); clip = true }
+        // bidang halaman = bidang sheet yang tepi atasnya naik lurus (seperti pemilih font / cari efek)
+        Box(Modifier.trPlace { Rect(0f, trMix(sheet.top, 0f, t()), w, h) }.graphicsLayer { alpha = sstep(0f, .08f, t()) }
             .background(cs.surface).clickable(remember { MutableInteractionSource() }, null) {})
-        // hasil
-        Box(Modifier.trPlace { Rect(0f, barTop() + px(60.dp), w, h - maxOf(ime.getBottom(d), nav.getBottom(d))) }) {
+        // hasil: viewport kisi yang sama dengan di sheet, hanya memanjang
+        Box(Modifier.trPlace {
+            Rect(0f, trMix(from.top, barTop() + px(68.dp), t()), w, trMix(from.bottom, h - maxOf(ime.getBottom(d), nav.getBottom(d)), t()))
+        }.clipToBounds()) {
             LazyVerticalGrid(
                 GridCells.Fixed(2), Modifier.fillMaxSize(), state = grid,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                itemsIndexed(shown, key = { _, it -> it.type }) { i, item ->
-                    // baris demi baris naik mengikuti wadah
-                    val lag = min(i / 2, 3) * .09f
-                    TrCard(item.type, item.name, item.type == cur, req.pics, Modifier.animateItem().graphicsLayer {
-                        val k = sstep(.3f + lag, .73f + lag, t())
-                        alpha = k; translationY = (1f - k) * 48.dp.toPx(); scaleX = .9f + .1f * k; scaleY = scaleX
-                    }, { ed.hap.confirm(); focus.clearFocus(); pin = item.type }) { ed.hap.tick(); close(item.type) }
+                itemsIndexed(shown, key = { _, it -> it.type }) { _, item ->
+                    TrCard(item.type, item.name, item.type == cur, req.pics, Modifier.animateItem(),
+                        { ed.hap.confirm(); focus.clearFocus(); pin = item.type }, hint) { ed.hap.tick(); close(item.type) }
                 }
             }
             if (shown.isEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -159,7 +161,7 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
             }
         }
         // Back
-        Box(Modifier.trPlace { Rect(px(8.dp), barTop() + px(2.dp), px(56.dp), barTop() + px(50.dp)) }
+        Box(Modifier.trPlace { Rect(px(8.dp), barTop() + px(4.dp), px(56.dp), barTop() + px(52.dp)) }
             .graphicsLayer { val a = sstep(.35f, .9f, t()); alpha = a; val k = .7f + .3f * a; scaleX = k; scaleY = k }) {
             IBtn(Sym.ArrowBack, { ed.hap.click(); close() }, size = 48.dp)
         }
@@ -167,7 +169,7 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
         Box(Modifier.trPlace {
             val k = p.value.coerceAtLeast(0f); val x = k.coerceAtMost(1f)
             val l = trMix(button.left, px(60.dp), x); val tp = trMix(button.top, barTop(), k)
-            Rect(l, tp, trMix(button.right, w - px(12.dp), x), tp + trMix(button.height, px(52.dp), x))
+            Rect(l, tp, trMix(button.right, w - px(12.dp), x), tp + trMix(button.height, px(56.dp), x))
         }.drawBehind {
             val full = size.height / 2f
             val a = CornerRadius(trMix(22.dp.toPx(), full, t())); val b = CornerRadius(trMix(6.dp.toPx(), full, t()))
