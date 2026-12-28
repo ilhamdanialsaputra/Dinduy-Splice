@@ -25,14 +25,16 @@ import kotlin.math.*
 @Composable
 internal fun rememberClock(): () -> Float {
     val still = LocalMotion.current.reduced
-    val t = remember { mutableFloatStateOf(.75f) }
+    // jam bersama (bukan mulai dari nol): gambar yang sama di dua halaman berada di pose yang persis sama
+    val t = remember { mutableFloatStateOf(clockNow) }
     LaunchedEffect(still) {
         if (still) return@LaunchedEffect
-        val start = withFrameNanos { it }
-        while (true) withFrameNanos { t.floatValue = (it - start) / 1e9f }
+        while (true) withFrameNanos { clockNow = (it % 1_400_000_000_000L) / 1e9f; t.floatValue = clockNow }
     }
     return remember { { t.floatValue } }
 }
+
+private var clockNow = .75f
 
 private const val SEG = 72
 /** Bentuk expressive (cookie, bintang lembut, persegi, segi enam) sebagai jari-jari per sudut, sudah dinormalkan. */

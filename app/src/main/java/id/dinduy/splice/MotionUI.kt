@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -44,7 +45,9 @@ import kotlin.math.*
  *           ├─ Adjust ─┬─ Timing / Strength : slider besar
  *           │          └─ Easing            : 4 kartu kurva
  *           └─ Blur   ─── Shutter / Quality : ilustrasi + slider
- * Transisi = container transform: kartu yang diketuk melar jadi halaman anaknya (lihat [motionNav]).
+ * Transisi:  induk <-> anak        = geser horizontal ([motionNav], [slideLag])
+ *            Adjust <-> cucunya    = kartu membelah keluar dari kartu yang diketuk ([splitFrom])
+ *            Blur <-> Shutter/Quality = ilustrasi diam, hanya dok di bawahnya yang melebur jadi satu bar ([BlurDock])
  * Gambar bergerak ada di MotionArt.kt.
  * ===================================================================================== */
 
@@ -81,52 +84,71 @@ private fun mulText(v: Double) = String.format(java.util.Locale.US, "%.2f×", v)
 
 /* ================= kerangka & transisi ================= */
 
-/**
- * Container transform. Halaman anak tumbuh dari kartu asalnya (bidang + sudut + warna melebur, isi menyusul);
- * halaman di belakangnya mundur sedikit sambil memudar. Kembali = kebalikannya. Semua dari satu pegas.
- */
+private enum class Nav { SPLIT, DOCK }
+
+/** Keterbukaan transisi (0 = halaman dangkal, 1 = halaman dalam), sama nilainya di kedua halaman. */
+private fun openness(page: PageRole, deeper: Boolean) = if (page.isB == deeper) page.ch.p() else 1f - page.ch.p()
+
+/** Badan halaman. Induk <-> anak: geser penuh. Anak <-> cucu: halaman diam, komponennya sendiri yang morph. */
 @Composable
-private fun Modifier.motionNav(origin: Origin?): Modifier {
+private fun Modifier.motionNav(third: Nav): Modifier {
     val page = LocalPage.current ?: return this
     val deeper = LocalPageDeeper.current
-    val surface = MaterialTheme.colorScheme.surface
+    val peak = LocalPagePeak.current
+    return graphicsLayer {
+        val q = openness(page, deeper)
+        if (peak <= 2) translationX = (size.width + 24.dp.toPx()) * (if (deeper) 1f - q else -q)
+        else if (!deeper) {
+            if (third == Nav.SPLIT) { alpha = 1f - sstep(0f, .35f, q); val k = 1f - .06f * q.coerceIn(0f, 1f); scaleX = k; scaleY = k }
+            // dok digambar halaman dalam; halaman ini kembali terlihat tepat sebelum ia dilepas
+            else alpha = if (q < .04f) 1f else 0f
+        }
+    }
+}
+
+/** Saat geser, baris bawah sedikit tertinggal: gerak terasa lentur, bukan satu papan kaku. */
+@Composable
+private fun Modifier.slideLag(row: Int): Modifier {
+    val page = LocalPage.current ?: return this
+    val deeper = LocalPageDeeper.current
+    val peak = LocalPagePeak.current
+    return graphicsLayer {
+        if (peak <= 2) { val q = openness(page, deeper); translationX = (if (deeper) 1f - q else q) * 26.dp.toPx() * row.coerceAtMost(2) }
+    }
+}
+
+/** Kartu yang membelah keluar dari kartu asal: bidangnya morph (posisi, ukuran, sudut, warna), isinya menyusul. */
+@Composable
+private fun Modifier.splitFrom(origin: Origin, color: Color, radius: Dp, delay: Float = 0f): Modifier {
+    val page = LocalPage.current
+    val deeper = LocalPageDeeper.current
+    val peak = LocalPagePeak.current
     val at = remember { arrayOf(Offset.Zero) }
-    fun open() = if (page.isB) page.ch.p() else 1f - page.ch.p()
+    fun progress(): Float =
+        if (page == null || !deeper || peak < 3) 1f else ((openness(page, true) - delay) / (1f - delay)).coerceAtLeast(0f)
     return onGloballyPositioned { at[0] = it.positionInRoot() }
-        .drawWithContent {
-            val q = open()
-            if (!deeper || origin == null || q >= .999f) { drawContent(); return@drawWithContent }
-            val box = lerp(origin.rect.translate(-at[0].x, -at[0].y), Rect(Offset.Zero, size), q.coerceIn(-.02f, 1f))
-            val radius = CornerRadius(20.dp.toPx() + 8.dp.toPx() * q.coerceIn(0f, 1f))
-            val color = lerp(origin.color, surface, sstep(.05f, .65f, q))
-            drawRoundRect(color.copy(alpha = sstep(0f, .16f, q)), box.topLeft, box.size, radius)
-            clipPath(Path().apply { addRoundRect(RoundRect(box, radius)) }) { this@drawWithContent.drawContent() }
+        .drawBehind {
+            val k = progress()
+            val box = lerp(origin.rect.translate(-at[0].x, -at[0].y), Rect(Offset.Zero, size), k)
+            val c = k.coerceIn(0f, 1f)
+            val r = (24.dp.toPx() * (1f - c) + radius.toPx() * c).coerceAtLeast(0f)
+            drawRoundRect(lerp(origin.color, color, sstep(0f, .7f, c)).copy(alpha = sstep(0f, .12f, c)), box.topLeft, box.size, CornerRadius(r))
         }
         .graphicsLayer {
-            val q = open().coerceIn(0f, 1f)
-            if (deeper && origin != null) {
-                if (q >= .999f) return@graphicsLayer
-                val c = origin.rect.center - at[0]
-                alpha = sstep(.2f, .72f, q)
-                translationX = (c.x - size.width / 2) * (1f - q); translationY = (c.y - size.height / 2) * (1f - q)
-                val k = .86f + .14f * q; scaleX = k; scaleY = k
-            } else {
-                val away = 1f - q
-                alpha = 1f - sstep(0f, .6f, away)
-                val k = 1f - .07f * away; scaleX = k; scaleY = k
-            }
+            val k = progress().coerceIn(0f, 1f)
+            alpha = sstep(.5f, .95f, k); translationY = (1f - k) * 16.dp.toPx()
         }
 }
 
 /** Header + badan setinggi sheet. */
 @Composable
-private fun MotionPage(ed: EditorState, id: String, title: String, origin: Origin?, body: @Composable ColumnScope.() -> Unit) {
+private fun MotionPage(ed: EditorState, id: String, title: String, third: Nav, body: @Composable ColumnScope.() -> Unit) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     Column(Modifier.fillMaxSize()) {
         InspHeader(ed, id, c.type, title, Sym.Moving)
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
-            Column(Modifier.fillMaxSize().motionNav(origin).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = body)
+            Column(Modifier.fillMaxSize().motionNav(third).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = body)
         }
     }
 }
@@ -197,12 +219,18 @@ private fun PairItem(
     val cs = MaterialTheme.colorScheme
     val out = 24.dp; val inner = 6.dp
     NavSurface(ed, cs.surfaceContainerHigh, modifier, if (first) out else inner, if (first) inner else out, if (first) inner else out, if (first) out else inner, onOpen) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TileIcon(icon, on)
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(title, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
-                SwapText(sub, if (on) cs.primary else cs.onSurfaceVariant)
-            }
+        PairBody(title, sub, icon, on)
+    }
+}
+
+@Composable
+private fun PairBody(title: String, sub: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        TileIcon(icon, on)
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(title, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
+            SwapText(sub, if (on) cs.primary else cs.onSurfaceVariant)
         }
     }
 }
@@ -218,15 +246,15 @@ private fun MotionPanel(ed: EditorState, id: String) {
     val m = c.mo ?: MotionSpec()
     val blurOn = c.efx.any { it.type == EFX_MOBLUR && it.on }
     val clock = rememberClock()
-    MotionPage(ed, id, "Motion", null) {
+    MotionPage(ed, id, "Motion", Nav.SPLIT) {
         Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val rows = listOf(Triple("in", "In", Sym.ArrowForward), Triple("out", "Out", Sym.ArrowUpward), Triple("loop", "Loop", Sym.Repeat))
             rows.forEachIndexed { i, (kind, title, icon) ->
                 val cur = when (kind) { "in" -> m.enter; "out" -> m.exit; else -> m.loop }
                 val on = cur != "none"
                 val top = if (i == 0) 24.dp else 6.dp; val bottom = if (i == rows.lastIndex) 24.dp else 6.dp
-                NavSurface(ed, cs.surfaceContainerHigh, Modifier.weight(1f).fillMaxWidth(), top, top, bottom, bottom,
-                    onOpen = { o -> child(ed, 2) { MotionPresets(ed, id, kind, o) } }) {
+                NavSurface(ed, cs.surfaceContainerHigh, Modifier.weight(1f).fillMaxWidth().slideLag(i), top, top, bottom, bottom,
+                    onOpen = { child(ed, 2) { MotionPresets(ed, id, kind) } }) {
                     Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         val r by animateDpAsState(if (on) 13.dp else 20.dp, spring(.45f, 420f), label = "av-r")
                         val avatar by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainerHighest, spring(1f, 500f), label = "av-bg")
@@ -244,9 +272,9 @@ private fun MotionPanel(ed: EditorState, id: String) {
                 }
             }
         }
-        Row(Modifier.height(64.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            PairItem(ed, "Adjust", "Fine-tune", Sym.Tune, false, true, Modifier.weight(1f).fillMaxHeight()) { o -> child(ed, 2) { MotionAdjust(ed, id, o) } }
-            PairItem(ed, "Blur", if (blurOn) "On" else "Off", Sym.Moving, blurOn, false, Modifier.weight(1f).fillMaxHeight()) { o -> child(ed, 2) { MotionBlurPage(ed, id, o) } }
+        Row(Modifier.height(64.dp).fillMaxWidth().slideLag(2), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            PairItem(ed, "Adjust", "Fine-tune", Sym.Tune, false, true, Modifier.weight(1f).fillMaxHeight()) { child(ed, 2) { MotionAdjust(ed, id) } }
+            PairItem(ed, "Blur", if (blurOn) "On" else "Off", Sym.Moving, blurOn, false, Modifier.weight(1f).fillMaxHeight()) { child(ed, 2) { MotionBlurPage(ed, id) } }
         }
     }
 }
@@ -256,7 +284,7 @@ private fun MotionPanel(ed: EditorState, id: String) {
 private fun MotionPreview(ed: EditorState, id: String, kind: String, restart: Int) {
     LaunchedEffect(kind, restart) {
         // seek video + decode di tengah transisi membuat morph patah: tunggu dulu
-        if (restart == 0) delay(520)
+        if (restart == 0) delay(420)
         var ph = 0.0; var last = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }; ph += (now - last) / 1e9; last = now
@@ -274,7 +302,7 @@ private fun MotionPreview(ed: EditorState, id: String, kind: String, restart: In
 /* ================= In / Out / Loop ================= */
 
 @Composable
-private fun MotionPresets(ed: EditorState, id: String, kind: String, origin: Origin) {
+private fun MotionPresets(ed: EditorState, id: String, kind: String) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val m = c.mo ?: MotionSpec()
@@ -312,11 +340,11 @@ private fun MotionPresets(ed: EditorState, id: String, kind: String, origin: Ori
     Column(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }) {
         InspHeader(ed, id, c.type, title, Sym.Moving)
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
-            Box(Modifier.fillMaxSize().onGloballyPositioned { area[0] = it }.motionNav(origin).clipToBounds()) {
+            Box(Modifier.fillMaxSize().onGloballyPositioned { area[0] = it }.motionNav(Nav.SPLIT).clipToBounds()) {
                 val keys = remember { list.map { it.first } }
                 Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
                     SlideGrid(keys, keys, PRESET_H) { i, k ->
-                        PresetCard(kind, k, list[i].second, cur == k, clock, Modifier) { pick(k) }
+                        PresetCard(kind, k, list[i].second, cur == k, clock, Modifier.slideLag(i / 2)) { pick(k) }
                     }
                 }
             }
@@ -363,14 +391,14 @@ private fun PresetCard(
 /* ================= Adjust ================= */
 
 @Composable
-private fun MotionAdjust(ed: EditorState, id: String, origin: Origin) {
+private fun MotionAdjust(ed: EditorState, id: String) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val cs = MaterialTheme.colorScheme
     val m = c.mo ?: MotionSpec()
     val clock = rememberClock()
     MotionPreview(ed, id, "all", 0)
-    MotionPage(ed, id, "Adjust", origin) {
+    MotionPage(ed, id, "Adjust", Nav.SPLIT) {
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val cell = Modifier.weight(1f).fillMaxHeight()
             HubTile(ed, "Timing", secText(m.inDur), m.inDur != .6 || m.outDur != .6, cell,
@@ -394,16 +422,15 @@ private fun MotionAdjust(ed: EditorState, id: String, origin: Origin) {
     }
 }
 
-/** Kartu slider besar: judul + angka besar (ketuk angka = kembali ke bawaan) + trek tebal. */
+/** Isi bar slider: judul + angka besar (ketuk angka = kembali ke bawaan) + trek tebal. */
 @Composable
-private fun SliderCard(
+private fun SliderBody(
     ed: EditorState, title: String, value: Double, min: Double, max: Double, step: Double, def: Double,
-    text: String, set: (Double) -> Unit, end: () -> Unit, modifier: Modifier, curve: (() -> Unit)? = null,
+    text: String, set: (Double) -> Unit, end: () -> Unit, curve: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val changed = abs(value - def) > 1e-6
-    val radius by animateDpAsState(if (changed) 34.dp else 24.dp, spring(.55f, 380f), label = "sc-r")
-    Column(modifier.clip(RoundedCornerShape(radius.coerceAtLeast(0.dp))).background(cs.surfaceContainerHigh).padding(horizontal = 18.dp), Arrangement.Center) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp), Arrangement.Center) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
             if (curve != null) IBtn(Sym.ShowChart, curve, size = 36.dp, tonal = true)
@@ -419,17 +446,29 @@ private fun SliderCard(
 }
 
 @Composable
+private fun SliderCard(
+    ed: EditorState, title: String, value: Double, min: Double, max: Double, step: Double, def: Double,
+    text: String, set: (Double) -> Unit, end: () -> Unit, modifier: Modifier, origin: Origin, delay: Float,
+) {
+    val cs = MaterialTheme.colorScheme
+    val radius by animateDpAsState(if (abs(value - def) > 1e-6) 34.dp else 24.dp, spring(.55f, 380f), label = "sc-r")
+    Box(modifier.splitFrom(origin, cs.surfaceContainerHigh, radius, delay).clip(RoundedCornerShape(radius.coerceAtLeast(0.dp)))) {
+        SliderBody(ed, title, value, min, max, step, def, text, set, end)
+    }
+}
+
+@Composable
 private fun MotionTiming(ed: EditorState, id: String, origin: Origin) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val m = c.mo ?: MotionSpec()
     val maxD = max(.2, min(5.0, c.dur))
     MotionPreview(ed, id, "all", 0)
-    MotionPage(ed, id, "Timing", origin) {
+    MotionPage(ed, id, "Timing", Nav.SPLIT) {
         SliderCard(ed, "In", m.inDur, .1, maxD, .05, .6, secText(m.inDur), { v -> setMotion(ed, id) { it.copy(inDur = v) } }, { ed.commit() },
-            Modifier.weight(1f).fillMaxWidth())
+            Modifier.weight(1f).fillMaxWidth(), origin, 0f)
         SliderCard(ed, "Out", m.outDur, .1, maxD, .05, .6, secText(m.outDur), { v -> setMotion(ed, id) { it.copy(outDur = v) } }, { ed.commit() },
-            Modifier.weight(1f).fillMaxWidth())
+            Modifier.weight(1f).fillMaxWidth(), origin, .08f)
     }
 }
 
@@ -439,11 +478,11 @@ private fun MotionStrength(ed: EditorState, id: String, origin: Origin) {
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
     val m = c.mo ?: MotionSpec()
     MotionPreview(ed, id, "all", 0)
-    MotionPage(ed, id, "Strength", origin) {
+    MotionPage(ed, id, "Strength", Nav.SPLIT) {
         SliderCard(ed, "Amount", m.amt, 0.0, 3.0, .05, 1.0, mulText(m.amt), { v -> setMotion(ed, id) { it.copy(amt = v) } }, { ed.commit() },
-            Modifier.weight(1f).fillMaxWidth())
+            Modifier.weight(1f).fillMaxWidth(), origin, 0f)
         SliderCard(ed, "Loop speed", m.speed, .1, 4.0, .05, 1.0, mulText(m.speed), { v -> setMotion(ed, id) { it.copy(speed = v) } }, { ed.commit() },
-            Modifier.weight(1f).fillMaxWidth())
+            Modifier.weight(1f).fillMaxWidth(), origin, .08f)
     }
 }
 
@@ -455,7 +494,7 @@ private fun MotionEasing(ed: EditorState, id: String, origin: Origin) {
     var restart by remember { mutableIntStateOf(0) }
     val clock = rememberClock()
     MotionPreview(ed, id, "all", restart)
-    MotionPage(ed, id, "Easing", origin) {
+    MotionPage(ed, id, "Easing", Nav.SPLIT) {
         MOTION_EASES.chunked(2).forEachIndexed { r, pair ->
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEachIndexed { k, (key, name) ->
@@ -465,7 +504,7 @@ private fun MotionEasing(ed: EditorState, id: String, origin: Origin) {
                     val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(200), label = "ea-bg")
                     val fg = if (on) cs.onPrimary else cs.onSurface
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().melar().clip(RoundedCornerShape(radius.coerceAtLeast(0.dp))).background(bg)
+                        Modifier.weight(1f).fillMaxHeight().melar().splitFrom(origin, bg, radius, (r * 2 + k) * .04f).clip(RoundedCornerShape(radius.coerceAtLeast(0.dp)))
                             .clickable { ed.hap.click(); setMotion(ed, id) { it.copy(ease = key) }; ed.commit(); restart++ }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -487,53 +526,100 @@ private fun blurParam(ed: EditorState, id: String, k: String, def: Double): Doub
     return evalProp(c, efxKey(e.id, k), (ed.tc - c.start).coerceIn(0.0, c.dur))
 }
 
-/** Induk blur: ilustrasi + sakelar; saat aktif muncul dua kartu anak (Shutter, Quality). */
+private val BLUR_DOCK_H = 136.dp   // sakelar 64 + jarak 8 + pasangan 64 = tinggi bar parameter
+
+/** Induk blur: ilustrasi + dok (sakelar, lalu Shutter | Quality). */
 @Composable
-private fun MotionBlurPage(ed: EditorState, id: String, origin: Origin) {
+private fun MotionBlurPage(ed: EditorState, id: String) = BlurLayout(ed, id, null, "Blur")
+
+@Composable
+private fun MotionBlurParam(ed: EditorState, id: String, k: String, title: String) = BlurLayout(ed, id, k, title)
+
+/** Tata letak bersama induk dan parameter, jadi ilustrasinya tidak bergeser sepiksel pun saat pindah. */
+@Composable
+private fun BlurLayout(ed: EditorState, id: String, param: String?, title: String) {
     val c = ed.clipOf(id)
     if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
+    val on = c.efx.any { it.type == EFX_MOBLUR && it.on }
+    if (!isArmed(c)) MotionPreview(ed, id, "all", 0)
+    MotionPage(ed, id, title, Nav.DOCK) {
+        BlurArt(on || param != null, blurParam(ed, id, "shutter", 180.0), blurParam(ed, id, "samples", 10.0), Modifier.weight(1f).fillMaxWidth())
+        BlurDock(ed, id, param, title)
+    }
+}
+
+/**
+ * Dok bawah. [param] null = sakelar + dua tombol; selain itu ketiga bidang sudah MELEBUR jadi satu bar parameter.
+ * Halaman parameter menggambar seluruh morph-nya (isi lama memudar, slider muncul), maju maupun mundur.
+ */
+@Composable
+private fun BlurDock(ed: EditorState, id: String, param: String?, title: String) {
+    val c = ed.clipOf(id) ?: return
     val cs = MaterialTheme.colorScheme
     val e = c.efx.firstOrNull { it.type == EFX_MOBLUR }
     val on = e?.on == true
-    val shutter = blurParam(ed, id, "shutter", 180.0)
-    val samples = blurParam(ed, id, "samples", 10.0)
+    val page = LocalPage.current
+    val deeper = LocalPageDeeper.current
+    val peak = LocalPagePeak.current
+    fun open(): Float = if (param == null) 0f else if (page == null || !deeper || peak < 3) 1f else openness(page, true).coerceIn(0f, 1f)
+    val settled by remember(page, deeper, peak) { derivedStateOf { param != null && open() >= .999f } }
+    val h by animateDpAsState(if (on || param != null) BLUR_DOCK_H else 64.dp, spring(.75f, 380f), label = "dock-h")
+    val round by animateDpAsState(if (on || param != null) 32.dp else 24.dp, spring(.55f, 380f), label = "dock-r")
+    val path = remember { Path() }
     fun toggle() {
         if (e != null) efxEdit(ed, id) { toggleEfx(it, e.id) }
         else if (c.efx.size >= EFX_MAX) Toasts.show("Maximum $EFX_MAX effects")
         else { val nid = uid("e"); efxEdit(ed, id) { addEfx(it, EFX_MOBLUR, nid) } }
     }
-    if (!isArmed(c)) MotionPreview(ed, id, "all", 0)
-    MotionPage(ed, id, "Blur", origin) {
-        BlurArt(on, shutter, samples, Modifier.weight(1f).fillMaxWidth())
-        val r by animateDpAsState(if (on) 34.dp else 24.dp, spring(.55f, 380f), label = "bl-r")
-        Row(
-            Modifier.fillMaxWidth().height(64.dp).melar().clip(RoundedCornerShape(r.coerceAtLeast(0.dp)))
-                .background(cs.surfaceContainerHigh).clickable { toggle() }.padding(start = 20.dp, end = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Motion blur", Modifier.weight(1f), color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(750))
-            DSwitch(on) { toggle() }
-        }
-        AnimatedVisibility(
-            on,
-            enter = expandVertically(spring(.75f, 380f)) + fadeIn(tween(220, 60)) + scaleIn(spring(.65f, 380f), .9f),
-            exit = shrinkVertically(spring(1f, 500f)) + fadeOut(tween(120)),
-        ) {
+
+    Box(
+        Modifier.fillMaxWidth().height(h.coerceAtLeast(64.dp)).drawBehind {
+            val q = open()
+            fun mix(a: Float, b: Float) = a + (b - a) * q
+            fun piece(l: Float, t: Float, r: Float, b: Float, tl: Float, tr: Float, br: Float, bl: Float) =
+                path.addRoundRect(RoundRect(l, t, r, b, CornerRadius(tl), CornerRadius(tr), CornerRadius(br), CornerRadius(bl)))
+            val w = size.width; val outer = 28.dp.toPx(); val card = 24.dp.toPx(); val inner = 6.dp.toPx(); val gap = 1.dp.toPx()
+            val top = round.toPx()
+            path.reset()
+            // bidang sakelar turun, dua tombol naik; sudut di sambungan menjadi nol sehingga menyatu
+            piece(0f, 0f, w, mix(64.dp.toPx(), 68.dp.toPx()) + q, mix(top, outer), mix(top, outer), mix(top, 0f), mix(top, 0f))
+            val y = mix(72.dp.toPx(), 68.dp.toPx()) - q
+            if (size.height > y + 2.dp.toPx()) {
+                val mid = w / 2
+                piece(0f, y, mix(mid - gap, mid + gap), size.height, mix(card, 0f), mix(inner, 0f), mix(inner, 0f), mix(card, outer))
+                piece(mix(mid + gap, mid - gap), y, w, size.height, mix(inner, 0f), mix(card, 0f), mix(card, outer), mix(inner, 0f))
+            }
+            drawPath(path, cs.surfaceContainerHigh)
+        }.clipToBounds(),
+    ) {
+        if (!settled) Column(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer { alpha = 1f - sstep(0f, .35f, open()) }) {
+            Row(
+                Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(round.coerceAtLeast(0.dp)))
+                    .clickable(enabled = param == null) { toggle() }.padding(start = 20.dp, end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Motion blur", Modifier.weight(1f), color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(750))
+                DSwitch(on || param != null) { toggle() }
+            }
+            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth().height(64.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                PairItem(ed, "Shutter", "${shutter.roundToInt()}°", Sym.Speed, false, true, Modifier.weight(1f).fillMaxHeight()) { o ->
-                    child(ed, 3) { MotionBlurParam(ed, id, "shutter", "Shutter", o) }
-                }
-                PairItem(ed, "Quality", "${samples.roundToInt()}", Sym.Tune, false, false, Modifier.weight(1f).fillMaxHeight()) { o ->
-                    child(ed, 3) { MotionBlurParam(ed, id, "samples", "Quality", o) }
+                for ((k, name) in listOf("shutter" to "Shutter", "samples" to "Quality")) {
+                    val v = blurParam(ed, id, k, if (k == "shutter") 180.0 else 10.0).roundToInt()
+                    Box(Modifier.weight(1f).fillMaxHeight().melar().clip(RoundedCornerShape(24.dp)).clickable(enabled = param == null && on) {
+                        ed.hap.tick(); child(ed, 3) { MotionBlurParam(ed, id, k, name) }
+                    }) { PairBody(name, if (k == "shutter") "$v°" else "$v", if (k == "shutter") Sym.Speed else Sym.Tune, false) }
                 }
             }
         }
+        if (param != null) BlurSlider(ed, id, param, title, Modifier.fillMaxSize().graphicsLayer {
+            val q = open(); alpha = sstep(.45f, .95f, q); translationY = (1f - q) * 16.dp.toPx()
+        })
     }
 }
 
-/** Satu parameter blur. Slider memakai [propItem], jadi keyframe dan kurva tetap jalan. */
+/** Slider memakai [propItem], jadi keyframe dan kurva tetap jalan. */
 @Composable
-private fun MotionBlurParam(ed: EditorState, id: String, k: String, title: String, origin: Origin) {
+private fun BlurSlider(ed: EditorState, id: String, k: String, title: String, modifier: Modifier) {
     val c = ed.clipOf(id)
     val e = c?.efx?.firstOrNull { it.type == EFX_MOBLUR }
     val def = if (c != null && e != null) efxPropDef(c, efxKey(e.id, k)) else null
@@ -541,10 +627,8 @@ private fun MotionBlurParam(ed: EditorState, id: String, k: String, title: Strin
     val item = propItem(ed, id, def, c)
     val s = item.slider ?: return
     val seg = item.curveSeg?.invoke() ?: -1
-    if (!isArmed(c)) MotionPreview(ed, id, "all", 0)
-    MotionPage(ed, id, title, origin) {
-        BlurArt(true, blurParam(ed, id, "shutter", 180.0), blurParam(ed, id, "samples", 10.0), Modifier.weight(1f).fillMaxWidth())
-        SliderCard(ed, title, s.value(), s.min, s.max, s.step, s.def ?: s.min, s.text(), s.onChange, s.onEnd,
-            Modifier.fillMaxWidth().height(108.dp), if (seg >= 0) ({ item.onCurve?.invoke(seg); Unit }) else null)
+    Box(modifier) {
+        SliderBody(ed, title, s.value(), s.min, s.max, s.step, s.def ?: s.min, s.text(), s.onChange, s.onEnd,
+            if (seg >= 0) ({ item.onCurve?.invoke(seg); Unit }) else null)
     }
 }

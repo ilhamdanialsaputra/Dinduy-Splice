@@ -4223,7 +4223,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             prevSp = shownSp; shownSp = spec; pc.snapTo(0f)
                             // halaman tujuan langsung bisa disentuh begitu morph hampir sampai (97%); ekor pegas jalan sendiri tanpa menahan apa pun
                             kotlinx.coroutines.coroutineScope {
-                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else if (boxed) spring<Float>(.86f, 300f, .001f) else if (soft) spring<Float>(1f, 380f, .005f) else spring<Float>(.88f, 430f, .01f)) }
+                                launch { pc.animateTo(1f, if (mo.reduced) tween(160) else if (boxed) (if (maxOf(spec.layer, prevSp?.layer ?: 0) <= 2) spring<Float>(.86f, 460f, .001f) else spring<Float>(.8f, 480f, .001f)) else if (soft) spring<Float>(1f, 380f, .005f) else spring<Float>(.88f, 430f, .01f)) }
                                 snapshotFlow { pc.value }.first { it >= .97f }
                                 prevSp = null
                             }
@@ -4237,7 +4237,8 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                                     val role = remember(isB) { PageRole(pcCh, isB) }
                                     val other = if (isB) prevSp else shownSp
                                     val deeper = remember { BooleanArray(1) }
-                                    if (other != null && other !== sp) deeper[0] = sp.layer > other.layer
+                                    val peak = remember { IntArray(1) }
+                                    if (other != null && other !== sp) { deeper[0] = sp.layer > other.layer; peak[0] = maxOf(sp.layer, other.layer) }
                                     // pv milik halaman ini sendiri (halaman titik selalu padat = 1, lainnya ikut pegangan sv); halaman tujuan meluncur dari pv asal (pvFrom)
                                     val pagePv: () -> Float = remember(sp, isB) {
                                         {
@@ -4245,7 +4246,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                                             if (isB) { val q = pc.value.coerceIn(0f, 1f); pvFrom[0] + (own - pvFrom[0]) * q } else own
                                         }
                                     }
-                                    CompositionLocalProvider(LocalPage provides role, LocalPageDeeper provides deeper[0], LocalWizTitle provides sp.wizIdx, LocalSheetPv provides pagePv) {
+                                    CompositionLocalProvider(LocalPage provides role, LocalPageDeeper provides deeper[0], LocalPagePeak provides peak[0], LocalWizTitle provides sp.wizIdx, LocalSheetPv provides pagePv) {
                                         // ada elemen yang terbang ke halaman tujuan: halaman asal memudar sedikit lebih lambat supaya elemen itu tetap terlihat selama terbang
                                         Box(Modifier.fillMaxSize().zIndex(if (deeper[0] && sp.layer > 0) 1f else 0f).graphicsLayer { if (!isB && !(sp.layer > 0 && shownSp.layer > 0)) alpha = 1f - (if (pcCh.anyPaired()) sstep(.14f, .42f, pc.value) else sstep(0f, .26f, pc.value)) }.deadTouch(!isB)) { sp.content() }
                                     }

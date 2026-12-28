@@ -310,6 +310,8 @@ class PageRole(val ch: MorphChannel, val isB: Boolean)
 val LocalPage = staticCompositionLocalOf<PageRole?> { null }
 /** Container transform: true bila halaman ini lebih dalam (anak) daripada pasangan transisinya. */
 val LocalPageDeeper = compositionLocalOf { false }
+/** Kedalaman terbesar dari pasangan transisi (2 = induk <-> anak, 3 = anak <-> cucu). */
+val LocalPagePeak = compositionLocalOf { 0 }
 
 /** Elemen yang sama persis di induk dan anak: salinan sisi asal tak terlihat, salinan tujuan diam di tempat. */
 @Composable

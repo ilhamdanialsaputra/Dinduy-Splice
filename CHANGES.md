@@ -1,3 +1,12 @@
+# Motion: transisi baru (geser, belah kartu, dok melebur)
+
+Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
+
+- Induk <-> anak: geser horizontal, baris bawah sedikit tertinggal (container transform dibuang).
+- Adjust <-> Timing / Strength / Easing: kartu yang diketuk membelah jadi kartu-kartu halaman anaknya.
+- Blur <-> Shutter / Quality: ilustrasi diam; sakelar dan dua tombol melebur jadi satu bar parameter.
+- File: `MotionUI.kt`, `MotionArt.kt`, `Editor.kt`, `SheetMorph.kt` (`LocalPagePeak`).
+
 # Motion: induk dirapikan, ilustrasi blur baru, container transform
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.
