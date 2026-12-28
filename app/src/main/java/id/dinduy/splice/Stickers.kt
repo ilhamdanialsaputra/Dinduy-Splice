@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.*
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.airbnb.lottie.LottieComposition
 import com.airbnb.lottie.LottieCompositionFactory
+import com.airbnb.lottie.RenderMode
 import com.airbnb.lottie.LottieDrawable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,9 +47,8 @@ private fun fillP(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color 
 private fun lineP(color: Int, width: Float = 9f) = fillP(color).apply { style = Paint.Style.STROKE; strokeWidth = width; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
 private fun onColor(c: Int) = if ((Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000 > 150) 0xFF111111.toInt() else Color.WHITE
 private fun Canvas.label(s: String, size: Float, color: Int) = drawText(s, 50f, 50f + size * .36f, fillP(color).apply { textSize = size; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD) })
-private fun spring(x: Float) = if (x <= 0f) 0f else 1f - exp(-6f * x) * cos(13f * x)
-/** masuk membal, keluar dengan ancang-ancang; awal dan akhir = 0 sehingga loop nyambung */
-private fun pop(t: Float): Float { if (t < .84f) return spring(t * 2f); val k = (t - .84f) / .16f; return spring(1.68f) * (1f - k * k * (2.7f * k - 1.7f)) }
+/** ease-out biasa, tanpa memantul */
+private fun spring(x: Float) = 1f - (1f - x.coerceIn(0f, 1f)).pow(3)
 private fun wob(t: Float) = sin((t - .4f) * 30f) * exp(-(t - .4f).coerceAtLeast(0f) * 9f) * if (t > .4f) 1f else 0f
 private fun path(vararg v: Float) = Path().apply { moveTo(v[0], v[1]); for (i in 2 until v.size step 2) lineTo(v[i], v[i + 1]) }
 private fun Canvas.drawOn(p: Path, t: Float, paint: Paint) { val m = PathMeasure(p, false); val out = Path(); m.getSegment(0f, m.length * spring((t - .08f) * 1.6f).coerceIn(0f, 1f), out, true); drawPath(out, paint) }
@@ -76,8 +77,12 @@ val STICKER_DRAWN: List<StickerDef> = listOf(
 fun notoList(ctx: Context): List<Pair<String, String>> = ctx.assets.open("noto/index.txt").bufferedReader().readLines().map { it.substringBefore('|') to it.substringAfter('|') }
 fun notoComp(ctx: Context, code: String) = LottieCompositionFactory.fromJsonInputStreamSync(ctx.assets.open("noto/$code.json"), "noto_$code").value ?: throw IOException("Sticker asset is broken")
 
+/** Jalur "software" Lottie (dipakai emoji ber-mask banyak) salah posisi di kanvas yang digeser: paksa gambar langsung. */
+@Suppress("DEPRECATION")
+fun lottieOf(comp: LottieComposition) = LottieDrawable().apply { enableMergePathsForKitKatAndAbove(true); setRenderMode(RenderMode.HARDWARE); setComposition(comp) }
+
 fun drawSticker(cv: Canvas, d: StickerDef, color: Int, t: Float, w: Float) {
-    cv.save(); cv.scale(w / 100f, w / 100f); val s = pop(t); cv.scale(s, s, 50f, 50f); d.draw(cv, t, color); cv.restore()
+    cv.save(); cv.scale(w / 100f, w / 100f); d.draw(cv, t, color); cv.restore()
 }
 
 private fun stickerDir(ctx: Context) = File(ctx.filesDir, "stickers").apply { mkdirs() }
@@ -87,10 +92,10 @@ private fun savePng(b: Bitmap, f: File) { val tmp = File(f.path + ".tmp"); val o
 /** Stiker bawaan: [id] = StickerDef.id atau kode Noto. */
 suspend fun makeSticker(ctx: Context, id: String, name: String, color: Int): Asset = withContext(Dispatchers.Default) {
     val d = STICKER_DRAWN.firstOrNull { it.id == id }
-    if (d != null) bakeSheet(ctx, name, 100, 100, 2.0, "v2_${id}_${Integer.toHexString(color)}") { cv, p, fw, _ -> drawSticker(cv, d, color, p, fw.toFloat()) }
+    if (d != null) bakeSheet(ctx, name, 100, 100, 2.0, "v3_${id}_${Integer.toHexString(color)}") { cv, p, fw, _ -> drawSticker(cv, d, color, p, fw.toFloat()) }
     else {
-        val comp = notoComp(ctx, id); val drawable = LottieDrawable().apply { setComposition(comp) }
-        bakeSheet(ctx, name, comp.bounds.width(), comp.bounds.height(), min(3.0, comp.duration / 1000.0), "v2_noto_$id") { cv, p, fw, fh ->
+        val comp = notoComp(ctx, id); val drawable = lottieOf(comp)
+        bakeSheet(ctx, name, comp.bounds.width(), comp.bounds.height(), min(3.0, comp.duration / 1000.0), "v3_noto_$id") { cv, p, fw, fh ->
             drawable.setProgress(p); drawable.setBounds(0, 0, fw, fh); drawable.draw(cv)
         }
     }
@@ -109,10 +114,14 @@ private fun bakeSheet(ctx: Context, name: String, srcW: Int, srcH: Int, durSec: 
     }
     val sheet = Bitmap.createBitmap(fw * cols, fh * rows, Bitmap.Config.ARGB_8888)
     val cv = Canvas(sheet)
+    val one = Bitmap.createBitmap(fw, fh, Bitmap.Config.ARGB_8888); val oc = Canvas(one)
+    val inner = Rect(1, 1, fw - 1, fh - 1)   // tepi 1 px kosong: bingkai tetangga tidak merembes
     for (i in 0 until n) {
-        cv.save(); cv.translate((i % cols) * fw.toFloat(), (i / cols) * fh.toFloat()); cv.clipRect(1, 1, fw - 1, fh - 1)
-        frame(cv, i / n.toFloat(), fw, fh); cv.restore()
+        one.eraseColor(0); oc.save(); frame(oc, i / n.toFloat(), fw, fh); oc.restore()
+        val x = (i % cols) * fw; val y = (i / cols) * fh
+        cv.drawBitmap(one, inner, Rect(x + 1, y + 1, x + fw - 1, y + fh - 1), null)
     }
+    one.recycle()
     val dir = stickerDir(ctx); val id = key ?: uid("a")
     val fps = (n / max(durSec, .05)).roundToInt().coerceIn(1, 60)
     val f = File(dir, "${id}__spr_${cols}_${rows}_${n}_$fps.png")
@@ -144,8 +153,7 @@ suspend fun importAnimatedSticker(ctx: Context, uri: Uri): Asset = withContext(D
         val result = if (zipped) LottieCompositionFactory.fromZipStreamSync(ZipInputStream(bytes.inputStream()), null)
                      else LottieCompositionFactory.fromJsonInputStreamSync(bytes.inputStream(), null)
         val comp = result.value ?: throw IOException("Not a Lottie animation")
-        val drawable = LottieDrawable()
-        drawable.setComposition(comp)
+        val drawable = lottieOf(comp)
         bakeSheet(ctx, title, comp.bounds.width(), comp.bounds.height(), comp.duration / 1000.0) { cv, p, fw, fh ->
             drawable.setProgress(p); drawable.setBounds(0, 0, fw, fh); drawable.draw(cv)
         }

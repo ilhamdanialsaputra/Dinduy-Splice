@@ -51,23 +51,49 @@ import kotlinx.coroutines.withContext
 private var stickerColor by mutableIntStateOf(0xFFFF3B30.toInt())
 private var stickerBusy by mutableStateOf<String?>(null)
 private val PRESETS = listOf(0xFFFF3B30, 0xFFFF9500, 0xFFFFC928, 0xFF34A853, 0xFF1A73E8, 0xFFAF52DE, 0xFFFFFFFF).map { it.toInt() }
-private val thumbs = android.util.LruCache<String, ImageBitmap>(120)
+private const val EPX = 128
+private const val ECOLS = 6
+private class Emoji(val bmp: ImageBitmap, val frames: Int, val period: Float)
+private val strips = object : android.util.LruCache<String, Emoji>(32 * 1024 * 1024) { override fun sizeOf(key: String, value: Emoji) = value.bmp.width * value.bmp.height * 4 }
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private val stripQueue = Dispatchers.Default.limitedParallelism(1)   // satu per satu: gulir tetap mulus
 
-/** Satu gambar diam per emoji: kisi tidak lagi memutar puluhan Lottie sekaligus. */
-private fun notoThumb(ctx: android.content.Context, code: String): ImageBitmap = thumbs.get(code) ?: run {
-    val d = LottieDrawable().apply { setComposition(notoComp(ctx, code)) }
-    val b = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
-    d.setProgress(0f); d.setBounds(0, 0, 160, 160); d.draw(android.graphics.Canvas(b))
-    b.asImageBitmap().also { thumbs.put(code, it) }
+private fun renderEmoji(ctx: android.content.Context, code: String, n: Int): Emoji {
+    val comp = notoComp(ctx, code); val d = lottieOf(comp)
+    val sheet = Bitmap.createBitmap(EPX * minOf(n, ECOLS), EPX * ((n + ECOLS - 1) / ECOLS), Bitmap.Config.ARGB_8888)
+    val one = Bitmap.createBitmap(EPX, EPX, Bitmap.Config.ARGB_8888)
+    val cv = android.graphics.Canvas(sheet); val oc = android.graphics.Canvas(one)
+    d.setBounds(0, 0, EPX, EPX)
+    for (i in 0 until n) {
+        one.eraseColor(0); d.setProgress(if (n == 1) .5f else i / n.toFloat()); d.draw(oc)
+        cv.drawBitmap(one, (i % ECOLS) * EPX.toFloat(), (i / ECOLS) * EPX.toFloat(), null)
+    }
+    one.recycle(); sheet.prepareToDraw()
+    return Emoji(sheet.asImageBitmap(), n, comp.duration.coerceIn(500f, 3000f) / 1000f)
 }
 
+/** Gambar diam dulu (cepat), strip animasinya menyusul. */
 @Composable
-private fun rememberThumb(code: String): ImageBitmap? {
+private fun rememberEmoji(code: String): Emoji? {
     val ctx = LocalContext.current
-    val pic by produceState<ImageBitmap?>(thumbs.get(code), code) {
-        if (value == null) value = withContext(Dispatchers.Default) { runCatching { notoThumb(ctx, code) }.getOrNull() }
+    val e by produceState<Emoji?>(strips.get(code), code) {
+        if (value == null) {
+            value = withContext(Dispatchers.Default) { runCatching { renderEmoji(ctx, code, 1) }.getOrNull() }
+            withContext(stripQueue) { runCatching { renderEmoji(ctx, code, 24) }.getOrNull() }?.let { strips.put(code, it); value = it }
+        }
     }
-    return pic
+    return e
+}
+
+/** Nomor bingkai berubah ~8-12x per detik, jadi kanvasnya hanya digambar ulang saat itu. */
+@Composable
+private fun EmojiFrame(e: Emoji, clock: () -> Float, modifier: Modifier) {
+    val i by remember(e) { derivedStateOf { ((clock() / e.period % 1f) * e.frames).toInt().coerceIn(0, e.frames - 1) } }
+    Canvas(modifier) {
+        val side = size.minDimension.toInt()
+        drawImage(e.bmp, IntOffset((i % ECOLS) * EPX, (i / ECOLS) * EPX), IntSize(EPX, EPX),
+            IntOffset((size.width.toInt() - side) / 2, (size.height.toInt() - side) / 2), IntSize(side, side))
+    }
 }
 
 private fun stickerSpec(layer: Int, onClose: () -> Unit = {}, content: @Composable () -> Unit) =
@@ -118,39 +144,20 @@ private fun StickerPage(title: String, sub: String, origin: TrOrigin?, trailing:
 }
 
 @Composable
-private fun StickerSearch(ed: EditorState, all: List<Pair<String, String>>, sheet: () -> LayoutCoordinates?) {
-    val pv = LocalSheetPv.current
-    BarSearchSlot(ed) { bar ->
-        val s = sheet().rootRect(); val cap = bar.capsule.rootRect(); val back = bar.back.rootRect()
-        if (s != null && cap != null && back != null) ed.search = SearchReq(
-            "Sticker", "Search stickers", all.map { SearchItem(it.first, it.second) }, 120.dp, 8.dp,
-            s, s, cap, back, bar.done.rootRect(), 0, pv(), true, { k -> add(ed, k, all.first { it.first == k }.second) },
-        ) { k, onClick -> Tile(k, false, onClick) }
-    }
-}
-
-@Composable
 private fun StickerHub(ed: EditorState) {
     val ctx = LocalContext.current
     val noto = remember { notoList(ctx) }
-    val all = remember { STICKER_DRAWN.map { it.id to it.name } + noto }
-    val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val cs = MaterialTheme.colorScheme
     val clock = rememberClock()
-    val face = noto.firstOrNull()?.let { rememberThumb(it.first) }
-    StickerSearch(ed, all) { panel[0] }
-    Column(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }) {
+    val face = noto.firstOrNull()?.let { rememberEmoji(it.first) }
+    Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(10.dp))
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.fillMaxSize().trNav().padding(start = 16.dp, end = 16.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Stickers", Modifier.padding(horizontal = 4.dp).height(36.dp), color = cs.onSurface, fontSize = 22.sp, fontWeight = FontWeight(800))
                 TrHubCard(ed, "Emoji", "${noto.size} animated", false, Modifier.weight(1.2f).fillMaxWidth(),
                     { o -> ed.openChild(stickerSpec(2) { EmojiPage(ed, noto, o) }) }) { art ->
-                    Canvas(art) {
-                        val side = size.minDimension
-                        val y = kotlin.math.sin(clock() * 2.4f) * side * .05f
-                        face?.let { drawImage(it, dstOffset = IntOffset(((size.width - side) / 2).toInt(), ((size.height - side) / 2 + y).toInt()), dstSize = IntSize(side.toInt(), side.toInt())) }
-                    }
+                    face?.let { EmojiFrame(it, clock, art) }
                 }
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TrHubCard(ed, "Callouts", "Pick any color", false, Modifier.weight(1f).fillMaxHeight(),
@@ -175,14 +182,11 @@ private fun StickerHub(ed: EditorState) {
 
 @Composable
 private fun EmojiPage(ed: EditorState, noto: List<Pair<String, String>>, origin: TrOrigin) {
-    val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    StickerSearch(ed, noto) { panel[0] }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }) {
-        StickerPage("Emoji", "Noto by Google, CC BY 4.0", origin) {
-            LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(noto, key = { it.first }) { Tile(it.first, false) { add(ed, it.first, it.second) } }
-            }
+    val clock = rememberClock()
+    StickerPage("Emoji", "Noto by Google, CC BY 4.0", origin) {
+        LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(noto, key = { it.first }) { Tile(it.first, clock) { add(ed, it.first, it.second) } }
         }
     }
 }
@@ -192,6 +196,7 @@ private fun CalloutPage(ed: EditorState, origin: TrOrigin) {
     val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val cs = MaterialTheme.colorScheme
     val radius = with(LocalDensity.current) { 18.dp.toPx() }
+    val clock = rememberClock()
     StickerPage("Callouts", "", origin, {
         Row(Modifier.height(40.dp).onGloballyPositioned { at[0] = it }.melar().clip(CircleShape).background(cs.surfaceContainerHigh)
             .clickable {
@@ -205,27 +210,25 @@ private fun CalloutPage(ed: EditorState, origin: TrOrigin) {
     }) {
         LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(STICKER_DRAWN, key = { it.id }) { Tile(it.id, true) { add(ed, it.id, it.name) } }
+            items(STICKER_DRAWN, key = { it.id }) { Tile(it.id, clock) { add(ed, it.id, it.name) } }
         }
     }
 }
 
 @Composable
-private fun Tile(id: String, live: Boolean, onClick: () -> Unit) {
+private fun Tile(id: String, clock: () -> Float, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val d = remember(id) { STICKER_DRAWN.firstOrNull { it.id == id } }
-    val pic = if (d == null) rememberThumb(id) else null
-    val clock = if (live) rememberClock() else null
+    val emoji = if (d == null) rememberEmoji(id) else null
     val src = remember { MutableInteractionSource() }
     val jelly = rememberJelly(src, .86f)
     val busy = stickerBusy == id
     val corner by animateDpAsState(if (busy) 48.dp else 20.dp, spring(.5f, 500f), label = "stk-r")
     Box(Modifier.fillMaxWidth().aspectRatio(1f).jellyScale(jelly).clip(RoundedCornerShape(corner.coerceAtLeast(0.dp)))
         .background(cs.surfaceContainerHigh).clickable(src, null, onClick = onClick), Alignment.Center) {
-        Canvas(Modifier.fillMaxSize().padding(10.dp).graphicsLayer { alpha = if (busy) .25f else 1f }) {
-            if (d != null) drawIntoCanvas { drawSticker(it.nativeCanvas, d, stickerColor, clock?.let { c -> (c() % 2f) / 2f } ?: .5f, size.width) }
-            else pic?.let { drawImage(it, dstSize = IntSize(size.width.toInt(), size.height.toInt())) }
-        }
+        val art = Modifier.fillMaxSize().padding(10.dp).graphicsLayer { alpha = if (busy) .25f else 1f }
+        if (d != null) Canvas(art) { drawIntoCanvas { drawSticker(it.nativeCanvas, d, stickerColor, (clock() % 2f) / 2f, size.width) } }
+        else emoji?.let { EmojiFrame(it, clock, art) }
         if (busy) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
     }
 }
