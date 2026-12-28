@@ -1,3 +1,9 @@
+# Stickers: dirombak (belum dikompilasi, belum diuji di HP)
+
+- Satu grid 3 kolom: 14 stiker bergerak yang bisa diwarnai (bertitik) + stiker Noto animasi. Search, Your own, satu tombol warna.
+- Lembar sprite 30 fps, maks 3 detik, dibatasi ~24 MB; preview dan export memakai lembar yang sama.
+- Gradle task fetchStickers mengunduh paket npm pihak ketiga optio-emoji-animated 0.1.0 (Lottie Noto, CC BY 4.0), cek SHA-256, gagal bila unduhan gagal.
+
 # Transition: satu sheet untuk semua, dirombak total (Material 3 Expressive)
 
 Belum dikompilasi (tanpa Android SDK / Compose) dan belum diuji di HP. File transisi hanya dicek tipenya terhadap tiruan signature Compose, jadi build asli masih bisa menemukan kesalahan. Test logika kategori sudah dijalankan.

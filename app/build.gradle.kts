@@ -1,3 +1,7 @@
+import java.net.URI
+import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -60,3 +64,33 @@ dependencies {
     implementation(libs.lottie)
     testImplementation(libs.junit)
 }
+
+// Stiker Noto animasi (CC BY 4.0): versi dikunci + checksum; daftar di app/stickers.txt
+val stickerOut = layout.buildDirectory.dir("generated/stickers")
+val fetchStickers = tasks.register("fetchStickers") {
+    val url = "https://registry.npmjs.org/optio-emoji-animated/-/optio-emoji-animated-0.1.0.tgz"
+    val sha = "dc55ede72934288c0f485492a47d6428e1b2cb12fe38135e4c073ca74405bc5d"
+    val list = file("stickers.txt")
+    inputs.file(list); inputs.property("sha", sha); outputs.dir(stickerOut)
+    doLast {
+        val tgz = temporaryDir.resolve("noto.tgz")
+        try { URI(url).toURL().openStream().use { i -> tgz.outputStream().use { i.copyTo(it) } } }
+        catch (e: Exception) { throw GradleException("Sticker download failed: $url (${e.message})") }
+        val got = MessageDigest.getInstance("SHA-256").digest(tgz.readBytes()).joinToString("") { "%02x".format(it) }
+        if (got != sha) throw GradleException("Sticker checksum mismatch: $got")
+        val tmp = temporaryDir.resolve("x"); tmp.deleteRecursively()
+        project.copy { from(project.tarTree(project.resources.gzip(tgz))); into(tmp) }
+        val out = stickerOut.get().asFile; out.deleteRecursively()
+        val noto = out.resolve("noto").apply { mkdirs() }
+        list.readLines().forEach { line ->
+            val code = line.substringBefore('|')
+            val src = tmp.resolve("package/lottie/$code.json.gz")
+            if (!src.isFile) throw GradleException("Sticker $code is not in the package")
+            GZIPInputStream(src.inputStream()).use { i -> noto.resolve("$code.json").outputStream().use { i.copyTo(it) } }
+        }
+        list.copyTo(noto.resolve("index.txt"))
+        listOf("LICENSE", "NOTICE").forEach { tmp.resolve("package/$it").copyTo(out.resolve("licenses/noto-$it.txt")) }
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(stickerOut)
+tasks.named("preBuild") { dependsOn(fetchStickers) }

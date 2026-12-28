@@ -266,7 +266,7 @@ private fun SwatchGrid(cur: Int, onPick: (Int) -> Unit, onDone: () -> Unit) {
 /* ---------------- Custom ---------------- */
 
 @Composable
-private fun SvField(hue: Float, s: Float, va: Float, col: Int, modifier: Modifier, onChange: (Float, Float) -> Unit, onDone: () -> Unit) {
+internal fun SvField(hue: Float, s: Float, va: Float, col: Int, modifier: Modifier, onChange: (Float, Float) -> Unit, onDone: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val change by rememberUpdatedState(onChange); val done by rememberUpdatedState(onDone)
     var down by remember { mutableStateOf(false) }
@@ -310,7 +310,7 @@ private fun SvField(hue: Float, s: Float, va: Float, col: Int, modifier: Modifie
 }
 
 @Composable
-private fun HueBar(hue: Float, onChange: (Float) -> Unit, onDone: () -> Unit) {
+internal fun HueBar(hue: Float, onChange: (Float) -> Unit, onDone: () -> Unit) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current
     val change by rememberUpdatedState(onChange); val done by rememberUpdatedState(onDone)
     var down by remember { mutableStateOf(false) }
