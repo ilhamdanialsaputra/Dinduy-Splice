@@ -2,6 +2,10 @@
 
 package id.dinduy.splice
 
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -80,11 +84,12 @@ internal class TrSheet(val maxD: Double, current: String) {
     private val types: List<List<String>>
     init {
         val all = FxAssets.transitions
-        val pairs = TR_CATEGORIES.map { it to trTypesIn(all, it) }.filter { it.second.isNotEmpty() }
+        val pairs = TR_CATEGORIES.map { it to trTypesIn(all, it) }.filter { it.second.isNotEmpty() }.toMutableList()
+        pairs.add(1, TR_PINNED to emptyList())   // di samping Popular; isinya dari TrPins
         cats = pairs.map { it.first }; types = pairs.map { it.second }
     }
-    /** kategori yang sedang dibuka */
-    var page = pageOf(current).coerceAtLeast(0)
+    /** kategori yang sedang dibuka: ingat tempat terakhir memilih, kalau tidak ada pakai kategori asalnya */
+    var page = cats.indexOf(TrPins.lastCat(current)).let { if (it >= 0 && current in typesAt(it)) it else pageOf(current).coerceAtLeast(0) }
     /** dinaikkan untuk memutar ulang pratinjau video */
     var restart by mutableIntStateOf(0)
     /** dipilih lewat Search: sheet meluncur ke kategorinya */
@@ -92,12 +97,12 @@ internal class TrSheet(val maxD: Double, current: String) {
     private val grids = HashMap<Int, LazyGridState>()
     private val first = current
 
-    fun typesAt(p: Int): List<String> = types[p]
+    fun typesAt(p: Int): List<String> = if (cats[p] == TR_PINNED) TrPins.list.filter { t -> types.any { t in it } } else types[p]
     fun allTypes(): List<String> = types.flatten().distinct()
     fun pageOf(type: String): Int = trCategoryOfType(type)?.let { cats.indexOf(it) } ?: -1
     /** posisi gulir per kategori; saat pertama dibuka, transisi yang dipakai sudah terlihat */
     fun grid(p: Int): LazyGridState = grids.getOrPut(p) {
-        val i = types[p].indexOf(first).coerceAtLeast(0)
+        val i = typesAt(p).indexOf(first).coerceAtLeast(0)
         LazyGridState(i - i % 2)
     }
 }
@@ -105,6 +110,8 @@ internal class TrSheet(val maxD: Double, current: String) {
 fun openTransition(ed: EditorState, id: String) {
     val f = ed.project.find(id) ?: return; val prev = ed.project.rowsAt(f.path).getOrNull(f.ti)?.clips?.getOrNull(f.ci - 1) ?: return
     if (ed.playing) ed.pause(); val t0 = ed.t
+    TrPins.load(ed.app.ctx)
+    val had = f.c.trans != null && f.c.trans?.type != "none"
     val maxD = (max(.3, min(2.0, min(prev.dur, f.c.dur))) * 100).roundToInt() / 100.0
     if (f.c.trans == null) ed.modify(id) { it.copy(trans = Trans("slide", min(.8, maxD))) }
     val st = TrSheet(maxD, ed.clipOf(id)?.trans?.type ?: "none")
@@ -114,6 +121,7 @@ fun openTransition(ed: EditorState, id: String) {
             ed.clipOf(id)?.let { if (it.trans?.type == "none") ed.modify(id) { c -> c.copy(trans = null) } }; ed.commit(); ed.seekTo(t0)
         }, fromDock = false, dp = SHEET_EFFECTS_DP, flat = true, morph = true) { TransitionPanel(ed, id, st) }.also { it.layer = 1 },
     )
+    if (had) openTrAdjust(ed, id, st)   // sudah punya transisi: langsung ke Adjust-nya
 }
 
 /** Pasang transisi [type] ("none" = tanpa). Memilih yang sedang dipakai tidak menyentuh apa pun (parameternya tetap). */
@@ -262,8 +270,13 @@ internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
     val pics = rememberTrPics()
     val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val find = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    var pin by remember { mutableStateOf<String?>(null) }
 
-    fun choose(type: String) { ed.hap.click(); trPick(ed, id, st, type); st.restart++ }
+    fun choose(type: String) {
+        ed.hap.click(); TrPins.remember(type, st.cats[pager.currentPage])
+        trPick(ed, id, st, type); st.restart++
+    }
+    fun tap(type: String) { if (type == cur && type != "none") { ed.hap.tick(); openTrAdjust(ed, id, st) } else choose(type) }
     fun search() {
         val sheet = panel[0].rootRect() ?: return; val button = find[0].rootRect() ?: return
         ed.hap.tick()
@@ -276,11 +289,11 @@ internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.fillMaxSize().trNav()) {
                 Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TrRoundBtn(Sym.Search, "Search transitions", false, Modifier.onGloballyPositioned { find[0] = it }) { search() }
-                    Spacer(Modifier.width(6.dp))
-                    TrRoundBtn(Sym.Block, "None", cur == "none", Modifier) { choose("none") }
-                    Spacer(Modifier.width(8.dp))
-                    TrTabs(st.cats.map(::trShortName), st.cats, pager, Modifier.weight(1f))
+                    TrHalf(Sym.Search, "Search transitions", false, true, Modifier.onGloballyPositioned { find[0] = it }) { search() }
+                    Spacer(Modifier.width(2.dp))
+                    TrHalf(Sym.Block, "None", cur == "none", false, Modifier) { choose("none") }
+                    Spacer(Modifier.width(10.dp))
+                    TrTabs(st.cats.map(::trShortName), pager, Modifier.weight(1f))
                 }
                 HorizontalPager(
                     pager, Modifier.weight(1f).fillMaxWidth(), key = { st.cats[it] },
@@ -292,157 +305,71 @@ internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(types, key = { it }) { type -> TrCard(type, transName(type), cur == type, pics, Modifier) { choose(type) } }
+                        items(types, key = { it }) { type ->
+                            TrCard(type, transName(type), cur == type, pics, Modifier.animateItem(), { ed.hap.confirm(); pin = type }, true) { tap(type) }
+                        }
+                        if (types.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text("Tahan lama sebuah transisi untuk menambahkannya ke sini", Modifier.fillMaxWidth().padding(top = 40.dp, start = 24.dp, end = 24.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center)
+                        }
                     }
                 }
-                TrDurationBar(ed, id, st)
             }
         }
     }
+    pin?.let { TrPinSheet(it, pics) { pin = null } }
 }
 
-/** Tombol ikon di baris tab (Search, None): terpilih = membulat penuh + warna utama. */
+/** Separuh kapsul (connected button group M3E): sisi luar bulat, sisi dalam kecil; terpilih = membulat penuh. */
 @Composable
-private fun TrRoundBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun TrHalf(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, on: Boolean, start: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
-    val jelly = rememberJelly(src, .86f)
-    val r by animateDpAsState(if (on) 22.dp else 15.dp, spring(.5f, 420f), label = "trb-r")
-    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(180), label = "trb-bg")
+    val jelly = rememberJelly(src, .9f)
+    val inner = animateDpAsState(if (on) 22.dp else 6.dp, spring(.55f, 420f), label = "half-r").value.coerceAtLeast(0.dp)
+    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(180), label = "half-bg")
+    val shape = if (start) RoundedCornerShape(22.dp, inner, inner, 22.dp) else RoundedCornerShape(inner, 22.dp, 22.dp, inner)
     Box(
-        modifier.size(44.dp).jellyScale(jelly).clip(RoundedCornerShape(r.coerceAtLeast(0.dp))).background(bg)
-            .clickable(src, null, onClick = onClick).semantics { contentDescription = desc; selected = on },
+        modifier.size(46.dp, 44.dp).jellyScale(jelly).clip(shape).background(bg)
+            .clickable(src, LocalIndication.current, onClick = onClick).semantics { contentDescription = desc; selected = on },
         Alignment.Center,
     ) { Ic(icon, tint = if (on) cs.onPrimary else cs.onSurface, size = 22.dp) }
 }
 
-/* ================= tab kategori ================= */
-
-/**
- * Tab yang bisa digeser. Indikatornya mengikuti jari di pager: tepi depan melesat lebih dulu, tepi belakang menyusul,
- * jadi pilnya meregang lalu mengumpul, sudutnya ikut berubah di tengah jalan.
- */
+/** Kategori sebagai connected button group: bentuk dan warna tiap segmen mengikuti jari di pager. */
 @Composable
-private fun TrTabs(names: List<String>, keys: List<String>, pager: PagerState, modifier: Modifier) {
+private fun TrTabs(names: List<String>, pager: PagerState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val hap = LocalHaptics.current
     val sc = rememberScrollState()
-    val n = names.size
-    val lefts = remember { mutableStateListOf<Float>().apply { repeat(n) { add(0f) } } }
-    val rights = remember { mutableStateListOf<Float>().apply { repeat(n) { add(0f) } } }
+    val mids = remember { mutableStateListOf<Float>().apply { repeat(names.size) { add(0f) } } }
     var view by remember { mutableIntStateOf(0) }
-    var tap by remember { mutableIntStateOf(-1) }
-    val jump = remember { Animatable(1f) }
-    val from = remember { FloatArray(2) }
-    val clock = rememberClock()
-    fun pos() = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, (n - 1).toFloat())
-    fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
-    fun fast(q: Float) = if (q < 1f) 1f - (1f - q) * (1f - q) else q
-    fun slow(q: Float) = if (q < 1f) q * q else q
-    /** tepi kiri, tepi kanan, seberapa "di tengah jalan" (0..1) */
-    fun edges(): Triple<Float, Float, Float> {
-        val t = tap
-        if (t >= 0) {
-            val q = jump.value.coerceAtLeast(0f); val fwd = lefts[t] >= from[0]
-            val l = mix(from[0], lefts[t], if (fwd) slow(q) else fast(q))
-            val r = mix(from[1], rights[t], if (fwd) fast(q) else slow(q))
-            return Triple(l, r, q.coerceIn(0f, 1f))
-        }
-        val p = pos(); val i = floor(p).toInt().coerceIn(0, n - 1); val j = min(i + 1, n - 1); val f = p - i
-        return Triple(mix(lefts[i], lefts[j], slow(f)), mix(rights[i], rights[j], fast(f)), f)
+    val target = pager.targetPage
+    LaunchedEffect(target, mids[target], view) {
+        if (view > 0) sc.animateScrollTo((mids[target] - view / 2f).roundToInt().coerceAtLeast(0), spring(.9f, 380f))
     }
-    fun go(i: Int) {
-        if (i == pager.currentPage && tap < 0) return
-        hap.click()
-        scope.launch {
-            val e = edges(); from[0] = e.first; from[1] = e.second
-            jump.snapTo(0f); tap = i
-            try {
-                val a = launch { jump.animateTo(1f, spring(.78f, 420f)) }
-                pager.animateScrollToPage(i, animationSpec = spring(.92f, 420f))
-                a.join()
-            } finally { if (tap == i) tap = -1 }
+    Row(modifier.onSizeChanged { view = it.width }.horizontalScroll(sc).padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        names.forEachIndexed { i, name ->
+            val on = i == target
+            val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, tween(160), label = "tab-fg")
+            val src = remember { MutableInteractionSource() }
+            val jelly = rememberJelly(src, .92f)
+            Box(
+                Modifier.onGloballyPositioned { val m = it.positionInParent().x + it.size.width / 2f; if (mids[i] != m) mids[i] = m }
+                    .height(44.dp).jellyScale(jelly)
+                    .drawBehind {
+                        val k = (1f - abs(pager.currentPage + pager.currentPageOffsetFraction - i)).coerceIn(0f, 1f)
+                        val full = size.height / 2f; val r = 6.dp.toPx() + (full - 6.dp.toPx()) * k
+                        val l = CornerRadius(if (i == 0) full else r); val e = CornerRadius(if (i == names.lastIndex) full else r)
+                        val p = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, l, e, e, l)) }
+                        drawPath(p, lerp(cs.surfaceContainerHigh, cs.primary, k))
+                    }
+                    .clickable(src, null) { hap.click(); scope.launch { pager.animateScrollToPage(i, animationSpec = spring(.9f, 420f)) } }
+                    .semantics { selected = on }.padding(horizontal = 18.dp),
+                Alignment.Center,
+            ) { Text(name, color = fg, fontSize = 14.sp, fontWeight = FontWeight(if (on) 800 else 650), maxLines = 1, softWrap = false) }
         }
-    }
-    val sel = if (tap >= 0) tap else pager.currentPage
-    val target = if (tap >= 0) tap else pager.targetPage
-    LaunchedEffect(target, rights[target], view) {
-        if (view > 0 && rights[target] > 0f) sc.animateScrollTo(((lefts[target] + rights[target]) / 2f - view / 2f).roundToInt().coerceAtLeast(0), spring(.9f, 380f))
-    }
-    val pill = cs.secondaryContainer
-    Box(modifier.fillMaxHeight().onSizeChanged { view = it.width }.horizontalScroll(sc), Alignment.CenterStart) {
-        Row(
-            Modifier.drawBehind {
-                val (l, r, f) = edges()
-                if (r - l > 1f) {
-                    val mid = sin(PI.toFloat() * f.coerceIn(0f, 1f))
-                    val h = 40.dp.toPx() - 6.dp.toPx() * mid
-                    val rad = h / 2f - (h / 2f - 11.dp.toPx()) * mid
-                    drawRoundRect(pill, Offset(l, (size.height - h) / 2f), Size(r - l, h), CornerRadius(rad))
-                }
-            }.padding(end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            names.forEachIndexed { i, name ->
-                val on = i == sel
-                val fg by animateColorAsState(if (on) cs.onSecondaryContainer else cs.onSurfaceVariant, tween(160), label = "tab-fg")
-                val src = remember { MutableInteractionSource() }
-                val jelly = rememberJelly(src, .9f)
-                Row(
-                    Modifier.onGloballyPositioned {
-                        val x = it.positionInParent().x; val r = x + it.size.width
-                        if (lefts[i] != x) lefts[i] = x
-                        if (rights[i] != r) rights[i] = r
-                    }.height(40.dp).jellyScale(jelly).clip(CircleShape).clickable(src, null) { go(i) }
-                        .semantics { selected = on }.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TrShapeIcon(keys[i], fg, clock, { (1f - abs((if (tap >= 0) tap.toFloat() else pos()) - i)).coerceIn(0f, 1f) })
-                    Text(name, Modifier.padding(start = 7.dp), color = fg, fontSize = 14.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
-                }
-            }
-        }
-    }
-}
-
-/** Bentuk expressive per kategori: jari-jari sebagai fungsi sudut (0..1). */
-private fun trRadius(cat: String): (Float) -> Float = when (cat) {
-    "Popular" -> { a -> .8f + .2f * cos(5f * a) }
-    "Wipe" -> { a -> .8f / (abs(cos(a)).pow(4) + abs(sin(a)).pow(4)).pow(.25f) }
-    "Slide & push" -> { a -> .68f / sqrt((.68f * cos(a)).pow(2) + sin(a).pow(2)) }
-    "Zoom" -> { a -> .9f + .1f * cos(9f * a) }
-    "3D & spin" -> { a -> .9f + .075f * cos(6f * a) }
-    "Glitch" -> { a -> .66f + .34f * abs(cos(2f * a)).pow(3) }
-    "Light" -> { a -> .85f + .15f * cos(12f * a) }
-    "Dissolve" -> { a -> .8f + .2f * cos(4f * a) }
-    "Nature" -> { a -> .72f + .28f * abs(cos(3f * a)).pow(.6f) }
-    "Shapes" -> { a -> .84f + .16f * cos(3f * a) }
-    else -> { a -> .86f + .14f * cos(8f * a) }
-}
-
-private val TR_SPIN = listOf("Popular", "Wipe", "Slide & push", "Zoom", "3D & spin", "Glitch", "Light", "Dissolve", "Nature", "Shapes", "More")
-
-/** Ikon tab: diam = berputar pelan; terpilih = membesar, berputar, dan morph ke bentuk tetangganya lalu kembali. */
-@Composable
-private fun TrShapeIcon(cat: String, color: Color, clock: () -> Float, amount: () -> Float) {
-    val own = remember(cat) { trRadius(cat) }
-    val next = remember(cat) { trRadius(TR_SPIN[(TR_SPIN.indexOf(cat) + 3) % TR_SPIN.size]) }
-    val path = remember { Path() }
-    Canvas(Modifier.size(16.dp)) {
-        val t = clock(); val s = amount()
-        val m = s * (.5f - .5f * cos(t * 2.6f))
-        val turn = t * .35f + s * 1.6f
-        val r = size.minDimension / 2f * (.92f + .16f * s)
-        path.reset()
-        for (i in 0 until 64) {
-            val a = (i * 2.0 * PI / 64).toFloat()
-            val k = (own(a) + (next(a) - own(a)) * m) * r
-            val x = center.x + cos(a + turn) * k; val y = center.y + sin(a + turn) * k
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        path.close()
-        drawPath(path, color)
     }
 }
 
@@ -461,8 +388,12 @@ internal fun rememberTrPics(): TrPics {
  * Satu transisi. Ditekan mengecil lalu memantul (juga bila sudah terpilih). Terpilih = bingkainya morph jadi bulat dan
  * namanya menebal; tidak ada garis tepi, cincin, centang, atau lapisan warna.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TrCard(type: String, name: String, on: Boolean, pics: TrPics, modifier: Modifier, onClick: () -> Unit) {
+internal fun TrCard(
+    type: String, name: String, on: Boolean, pics: TrPics, modifier: Modifier,
+    onLong: (() -> Unit)? = null, adjustHint: Boolean = false, onClick: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
     val jelly = rememberJelly(src, .9f)
@@ -470,7 +401,7 @@ internal fun TrCard(type: String, name: String, on: Boolean, pics: TrPics, modif
     val weight by animateIntAsState(if (on) 850 else 550, tween(160), label = "trc-w")
     val ink by animateColorAsState(if (on) cs.onSurface else cs.onSurfaceVariant, tween(160), label = "trc-ink")
     Column(
-        modifier.fillMaxWidth().jellyScale(jelly).clickable(src, null, onClick = onClick).semantics { selected = on },
+        modifier.fillMaxWidth().jellyScale(jelly).combinedClickable(src, null, onLongClick = onLong, onClick = onClick).semantics { selected = on },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -481,6 +412,15 @@ internal fun TrCard(type: String, name: String, on: Boolean, pics: TrPics, modif
         ) {
             if (type.startsWith(GL_TR)) TransitionThumbImage(type.removePrefix(GL_TR), Modifier.fillMaxSize())
             else TrLivePreview(type, pics, Modifier.fillMaxSize())
+            // terpilih: agak gelap + Adjust; ketuk sekali lagi untuk membukanya
+            val k by animateFloatAsState(if (on && adjustHint) 1f else 0f, spring(.7f, 420f), label = "trc-adj")
+            if (k > .01f) Column(
+                Modifier.matchParentSize().graphicsLayer { alpha = k.coerceIn(0f, 1f) }.background(Color.Black.copy(.52f)),
+                Arrangement.Center, Alignment.CenterHorizontally,
+            ) {
+                Ic(Sym.Tune, Modifier.graphicsLayer { val s = .6f + .4f * k; scaleX = s; scaleY = s }, tint = Color.White, size = 26.dp)
+                Text("Adjust", Modifier.padding(top = 4.dp), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight(800))
+            }
         }
         Text(name, Modifier.fillMaxWidth().padding(top = 5.dp, start = 6.dp, end = 6.dp), color = ink, fontSize = 12.sp, fontWeight = FontWeight(weight),
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
@@ -543,47 +483,14 @@ private fun DrawScope.trLayer(img: ImageBitmap, fx: Fx?, path: Path) {
     }
 }
 
-/* ================= durasi + Adjust ================= */
-
-@Composable
-private fun TrDurationBar(ed: EditorState, id: String, st: TrSheet) {
-    val cs = MaterialTheme.colorScheme
-    val tr = ed.clipOf(id)?.trans
-    val cur = tr?.type ?: "none"
-    // bawaan tidak punya pengaturan; transisi pustaka punya easing (dan sering parameter lain)
-    val adjust = cur.startsWith(GL_TR)
-    val k by animateFloatAsState(if (adjust) 1f else 0f, spring(.72f, 420f), label = "adj-k")
-    val def = min(.8, st.maxD)
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp).height(60.dp).trLag(1), verticalAlignment = Alignment.CenterVertically) {
-        TrDurationSlider(
-            value = tr?.dur ?: def, min = .1, max = max(.25, st.maxD), step = .05, def = def, enabled = cur != "none",
-            onChange = { v -> if (ed.clipOf(id)?.trans != null) ed.modify(id) { it.copy(trans = it.trans!!.copy(dur = v)) } },
-            onEnd = { st.restart++; ed.commit() },
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-        )
-        if (adjust || k > .01f) Box(Modifier.shrinkW { k }) {
-            val src = remember { MutableInteractionSource() }
-            val jelly = rememberJelly(src, .9f)
-            Row(
-                Modifier.padding(start = 8.dp).height(60.dp).jellyScale(jelly)
-                    .graphicsLayer { alpha = k.coerceIn(0f, 1f) }.clip(RoundedCornerShape(22.dp)).background(cs.primaryContainer)
-                    .clickable(src, null, enabled = adjust) { ed.hap.tick(); openTrAdjust(ed, id, st) }
-                    .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Ic(Sym.Tune, tint = cs.onPrimaryContainer, size = 22.dp)
-                Text("Adjust", Modifier.padding(start = 8.dp), color = cs.onPrimaryContainer, fontSize = 16.sp, fontWeight = FontWeight(750), maxLines = 1, softWrap = false)
-            }
-        }
-    }
-}
+/* ================= durasi (dipakai sheet Adjust) ================= */
 
 /**
  * Slider durasi tebal (Material 3 Expressive): trek terisi + gagang batang + trek sisa. Angkanya ada di dalam bagian terisi
  * dan pindah ke seberang gagang bila bagian itu terlalu sempit. Geser relatif; ketuk dua kali = bawaan.
  */
 @Composable
-private fun TrDurationSlider(
+internal fun TrDurationSlider(
     value: Double, min: Double, max: Double, step: Double, def: Double, enabled: Boolean,
     onChange: (Double) -> Unit, onEnd: () -> Unit, modifier: Modifier,
 ) {

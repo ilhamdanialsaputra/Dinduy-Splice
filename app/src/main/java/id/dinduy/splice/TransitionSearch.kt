@@ -1,5 +1,10 @@
 package id.dinduy.splice
 
+import kotlin.math.min
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -99,14 +104,14 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
                 withTimeoutOrNull(700) { snapshotFlow { ime.getBottom(d) <= nav.getBottom(d) }.first { it } }
             }
             focus.clearFocus()
-            p.animateTo(0f, if (m.reduced) tween(120) else tween(320, 0, CubicBezierEasing(.2f, 0f, 0f, 1f)))
+            p.animateTo(0f, if (m.reduced) tween(120) else tween(360, 0, CubicBezierEasing(.2f, 0f, 0f, 1f)))
             ed.trSearch = null
         }
     }
     BackHandler { close() }
     LaunchedEffect(origin != null) {
         if (origin == null) return@LaunchedEffect
-        p.animateTo(1f, if (m.reduced) tween(140) else spring(.9f, 340f, .001f))
+        p.animateTo(1f, if (m.reduced) tween(140) else spring(.8f, 300f, .001f))
         if (!closing) runCatching { fr.requestFocus() }
     }
     LaunchedEffect(dragged) { if (dragged) keyboard?.hide() }
@@ -117,30 +122,35 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
         if (s.isEmpty()) req.items else req.items.filter { it.name.contains(s, true) || it.type.contains(s, true) || it.cat.contains(s, true) }
     }
     val cur = ed.clipOf(req.id)?.trans?.type ?: "none"
+    var pin by remember { mutableStateOf<String?>(null) }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         val o = origin ?: return@BoxWithConstraints
         val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
         fun px(x: Dp) = with(d) { x.toPx() }
         val sheet = req.sheet.translate(-o.x, -o.y); val button = req.button.translate(-o.x, -o.y)
         fun t() = p.value.coerceIn(0f, 1f)
-        fun top() = trMix(sheet.top, 0f, t())
         fun barTop() = status.getTop(d) + px(8.dp)
         // editor di belakang meredup; sentuhan tidak tembus
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = t() }.background(Color.Black.copy(.32f)).clickable(remember { MutableInteractionSource() }, null) {})
-        Box(Modifier.trPlace { Rect(0f, top(), w, h) }.graphicsLayer { alpha = sstep(0f, .2f, t()) }.background(cs.surface)
-            .clickable(remember { MutableInteractionSource() }, null) {})
-        // hasil
         Box(Modifier.trPlace {
-            val from = sheet.top + px(96.dp)
-            Rect(0f, trMix(from, barTop() + px(60.dp), t()), w, h - maxOf(ime.getBottom(d), nav.getBottom(d)))
-        }.graphicsLayer { alpha = sstep(.15f, .75f, t()) }) {
+            val x = t()
+            Rect(trMix(button.left, 0f, x), trMix(button.top, 0f, x), trMix(button.right, w, x), trMix(button.bottom, h, x))
+        }.graphicsLayer { alpha = sstep(0f, .1f, t()); shape = RoundedCornerShape(40.dp.toPx() * (1f - t())); clip = true }
+            .background(cs.surface).clickable(remember { MutableInteractionSource() }, null) {})
+        // hasil
+        Box(Modifier.trPlace { Rect(0f, barTop() + px(60.dp), w, h - maxOf(ime.getBottom(d), nav.getBottom(d))) }) {
             LazyVerticalGrid(
                 GridCells.Fixed(2), Modifier.fillMaxSize(), state = grid,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(shown, key = { it.type }) { item ->
-                    TrCard(item.type, item.name, item.type == cur, req.pics, Modifier.animateItem()) { ed.hap.tick(); close(item.type) }
+                itemsIndexed(shown, key = { _, it -> it.type }) { i, item ->
+                    // baris demi baris naik mengikuti wadah
+                    val lag = min(i / 2, 3) * .09f
+                    TrCard(item.type, item.name, item.type == cur, req.pics, Modifier.animateItem().graphicsLayer {
+                        val k = sstep(.3f + lag, .73f + lag, t())
+                        alpha = k; translationY = (1f - k) * 48.dp.toPx(); scaleX = .9f + .1f * k; scaleY = scaleX
+                    }, { ed.hap.confirm(); focus.clearFocus(); pin = item.type }) { ed.hap.tick(); close(item.type) }
                 }
             }
             if (shown.isEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -159,7 +169,9 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
             val l = trMix(button.left, px(60.dp), x); val tp = trMix(button.top, barTop(), k)
             Rect(l, tp, trMix(button.right, w - px(12.dp), x), tp + trMix(button.height, px(52.dp), x))
         }.drawBehind {
-            drawRoundRect(cs.surfaceContainerHigh, cornerRadius = CornerRadius(trMix(15.dp.toPx(), size.height / 2f, t())))
+            val full = size.height / 2f
+            val a = CornerRadius(trMix(22.dp.toPx(), full, t())); val b = CornerRadius(trMix(6.dp.toPx(), full, t()))
+            drawPath(Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, a, b, b, a)) }, cs.surfaceContainerHigh)
         }) {
             Row(Modifier.fillMaxSize().padding(start = 11.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Ic(Sym.Search, Modifier.graphicsLayer { translationX = 7.dp.toPx() * t() }, tint = cs.onSurface, size = 22.dp)
@@ -175,4 +187,5 @@ private fun TransSearch(ed: EditorState, req: TrSearchReq) {
             }
         }
     }
+    pin?.let { TrPinSheet(it, req.pics) { pin = null } }
 }

@@ -67,9 +67,30 @@ private fun trChild(ed: EditorState, layer: Int, content: @Composable () -> Unit
 
 internal fun openTrAdjust(ed: EditorState, id: String, st: TrSheet) {
     val type = ed.clipOf(id)?.trans?.type ?: return
-    if (!type.startsWith(GL_TR)) return
-    if (FxAssets.paramsOf(type.removePrefix(GL_TR)).isEmpty()) trChild(ed, 2) { TrEasingPage(ed, id, null) }
-    else trChild(ed, 2) { TrAdjustHub(ed, id) }
+    if (type == "none") return
+    val spec = PanelSpec(.46f, fromDock = false, dp = SHEET_EFFECTS_DP, flat = true, morph = true, doneBack = true) { TrAdjustHub(ed, id, st) }
+    spec.layer = 2
+    spec.middle = { TrReset(ed, id, st) }   // sebaris Back / undo / redo
+    ed.openChild(spec)
+}
+
+@Composable
+private fun TrReset(ed: EditorState, id: String, st: TrSheet) {
+    val cs = MaterialTheme.colorScheme
+    val tr = ed.clipOf(id)?.trans ?: return
+    val def = min(.8, st.maxD)
+    val any = tr.p.isNotEmpty() || abs(tr.dur - def) > 1e-6
+    val a by animateFloatAsState(if (any) 1f else .4f, label = "tr-reset-a")
+    Row(
+        Modifier.height(48.dp).graphicsLayer { alpha = a }.clip(CircleShape).background(cs.surfaceContainerHigh)
+            .clickable(enabled = any) {
+                ed.modify(id) { x -> x.copy(trans = x.trans?.copy(dur = def, p = emptyMap())) }; ed.commit(); ed.hap.confirm(); st.restart++
+            }.padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ic(Sym.Refresh, tint = cs.onSurface, size = 20.dp)
+        Text("Reset", Modifier.padding(start = 8.dp), color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(700), maxLines = 1, softWrap = false)
+    }
 }
 
 private fun trPut(ed: EditorState, id: String, k: String, v: Double) {
@@ -86,7 +107,7 @@ private fun TrPage(ed: EditorState, id: String, title: String, restart: Int, bod
     val c = ed.clipOf(id)
     val tr = c?.trans
     val page = LocalPage.current
-    if (c == null || tr == null || !tr.type.startsWith(GL_TR)) {
+    if (c == null || tr == null || tr.type == "none" || (title != "Adjust" && !tr.type.startsWith(GL_TR))) {
         // mis. setelah undo: transisinya tidak punya pengaturan lagi, naik satu halaman
         if (page == null || page.isB) LaunchedEffect(Unit) { if (c == null) ed.closePanel() else ed.sheetBack() }
         return
@@ -100,7 +121,7 @@ private fun TrPage(ed: EditorState, id: String, title: String, restart: Int, bod
             Column(Modifier.fillMaxSize().trNav().padding(start = 16.dp, end = 16.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, color = cs.onSurface, fontSize = 22.sp, fontWeight = FontWeight(800), letterSpacing = (-.3).sp, maxLines = 1)
-                    Text(spacedName(name), Modifier.weight(1f).padding(start = 12.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(600),
+                    Text(transName(tr.type), Modifier.weight(1f).padding(start = 12.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight(600),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 body(tr, name)
@@ -112,15 +133,21 @@ private fun TrPage(ed: EditorState, id: String, title: String, restart: Int, bod
 /* ================= Adjust (induk wizard) ================= */
 
 @Composable
-private fun TrAdjustHub(ed: EditorState, id: String) {
-    var restart by remember { mutableIntStateOf(0) }
+private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet) {
     val clock = rememberClock()
-    TrPage(ed, id, "Adjust", restart) { tr, name ->
+    TrPage(ed, id, "Adjust", st.restart) { tr, name ->
         val cs = MaterialTheme.colorScheme
-        val params = remember(name) { FxAssets.paramsOf(name) }
-        val groups = TrGroup.values().filter { it == TrGroup.Easing || trParamsOf(params, it).isNotEmpty() }
+        val lib = tr.type.startsWith(GL_TR)   // bawaan hanya punya durasi
+        val params = remember(name) { if (lib) FxAssets.paramsOf(name) else emptyList() }
+        TrDurationSlider(
+            value = tr.dur, min = .1, max = max(.25, st.maxD), step = .05, def = min(.8, st.maxD), enabled = true,
+            onChange = { v -> ed.modify(id) { it.copy(trans = it.trans?.copy(dur = v)) } },
+            onEnd = { st.restart++; ed.commit() },
+            modifier = Modifier.fillMaxWidth().height(56.dp).trLag(0),
+        )
+        val groups = TrGroup.values().filter { lib && it == TrGroup.Easing || trParamsOf(params, it).isNotEmpty() }
         // jumlah ganjil: Easing selebar penuh, sisanya berpasangan
-        val rows = if (groups.size % 2 == 1) listOf(listOf(groups[0])) + groups.drop(1).chunked(2) else groups.chunked(2)
+        val rows = if (groups.isEmpty()) emptyList() else if (groups.size % 2 == 1) listOf(listOf(groups[0])) + groups.drop(1).chunked(2) else groups.chunked(2)
         Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             rows.forEachIndexed { r, row ->
                 Row(Modifier.weight(1f).fillMaxWidth().trLag(r), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -156,21 +183,6 @@ private fun TrAdjustHub(ed: EditorState, id: String) {
                     }
                 }
             }
-        }
-        val any = tr.p.isNotEmpty()
-        val dim by animateFloatAsState(if (any) 1f else .4f, label = "tr-reset-a")
-        val src = remember { MutableInteractionSource() }
-        val jelly = rememberJelly(src, .95f)
-        Row(
-            Modifier.fillMaxWidth().height(52.dp).trLag(rows.size).jellyScale(jelly).graphicsLayer { alpha = dim }
-                .clip(CircleShape).background(cs.surfaceContainerHigh)
-                .clickable(src, LocalIndication.current, enabled = any) {
-                    ed.modify(id) { x -> x.copy(trans = x.trans?.copy(p = emptyMap())) }; ed.commit(); ed.hap.confirm(); restart++
-                },
-            Arrangement.Center, Alignment.CenterVertically,
-        ) {
-            Ic(Sym.Refresh, tint = cs.onSurface, size = 20.dp)
-            Text("Reset to default", Modifier.padding(start = 8.dp), color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(700))
         }
     }
 }

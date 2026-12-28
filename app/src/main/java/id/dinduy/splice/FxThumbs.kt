@@ -1,5 +1,10 @@
 package id.dinduy.splice
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.foundation.Canvas
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -37,11 +42,37 @@ internal object FxThumbs {
     private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "splice-fxthumb").apply { isDaemon = true } }.asCoroutineDispatcher()
     private val cache = object : LruCache<String, ImageBitmap>(20 * 1024 * 1024) { override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 }
 
+    /** bingkai animasi: kecil (132 px, RGB_565) supaya puluhan transisi muat di 16 MB */
+    private val anim = object : LruCache<String, Array<ImageBitmap>>(16 * 1024 * 1024) { override fun sizeOf(key: String, value: Array<ImageBitmap>) = value.size * 132 * 132 * 2 }
+    private val programs = HashSet<String>()
+
+    private fun draw(g: Gl, name: String, p: Double): ImageBitmap? {
+        // program transisi menumpuk bila seluruh pustaka digulir: buang berkala
+        if (programs.add(name) && programs.size > 40) { g.tr.release(); g.tr = GlTransitions(g.quad); programs.clear(); programs.add(name) }
+        g.begin()
+        val unit = floatArrayOf(0f, 0f, 1f, 1f)
+        return if (g.tr.draw(GL_TR + name, g.a, g.b, p, emptyMap(), unit, unit, 1f)) g.read() else null
+    }
+
+    /** dirender satu bingkai per giliran, jadi banyak kartu berbagi thread GL dan bisa dibatalkan saat tergulir */
+    suspend fun frames(ctx: Context, name: String): Array<ImageBitmap>? {
+        anim.get(name)?.let { return it }
+        val out = ArrayList<ImageBitmap>()
+        for (i in 0 until 14) {
+            out += withContext(thread) {
+                val g = gl(ctx) ?: return@withContext null
+                try {
+                    draw(g, name, i / 13.0)?.let { Bitmap.createScaledBitmap(it.asAndroidBitmap(), 132, 132, true).copy(Bitmap.Config.RGB_565, false).asImageBitmap() }
+                } catch (t: Throwable) { Diag.warn("animasi transisi $name gagal", t); null }
+            } ?: return null
+        }
+        return out.toTypedArray().also { anim.put(name, it) }
+    }
+
     private class Gl(ctx: Context) {
         val egl = EglCore()
         val quad: GlQuad; val fx = GlFxLib(); var tr: GlTransitions
         val a: Int; val b: Int; val fbo: Int
-        var trCount = 0
         init {
             check(egl.makePbuffer()) { "pbuffer" }
             quad = GlQuad(); tr = GlTransitions(quad)
@@ -106,12 +137,7 @@ internal object FxThumbs {
     suspend fun transition(ctx: Context, name: String): ImageBitmap? = cache.get("t:$name") ?: withContext(thread) {
         val g = gl(ctx) ?: return@withContext null
         try {
-            // program transisi menumpuk bila seluruh pustaka digulir: buang berkala
-            if (++g.trCount > 40) { g.tr.release(); g.tr = GlTransitions(g.quad); g.trCount = 0 }
-            g.begin()
-            val unit = floatArrayOf(0f, 0f, 1f, 1f)
-            if (!g.tr.draw(GL_TR + name, g.a, g.b, .45, emptyMap(), unit, unit, 1f)) null
-            else g.read().also { cache.put("t:$name", it) }
+            draw(g, name, .45)?.also { cache.put("t:$name", it) }
         } catch (t: Throwable) { Diag.warn("thumbnail transisi $name gagal", t); null }
     }
 }
@@ -131,9 +157,18 @@ internal fun FxThumbImage(type: String, modifier: Modifier) {
 internal fun TransitionThumbImage(name: String, modifier: Modifier) {
     val ctx = LocalContext.current
     val img by produceState(FxThumbs.peek("t:$name"), name) { value = FxThumbs.peek("t:$name") ?: FxThumbs.transition(ctx, name) }
-    // sudah ada di cache = langsung penuh; baru dirender = memudar masuk
-    val a by animateFloatAsState(if (img != null) 1f else 0f, tween(180), label = "tr-thumb")
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        img?.let { Image(it, null, Modifier.matchParentSize(), alpha = a, contentScale = ContentScale.Crop) }
+    val still = LocalMotion.current.reduced
+    val frames by produceState<Array<ImageBitmap>?>(null, name, still) { if (!still) value = FxThumbs.frames(ctx, name) }
+    val clock = rememberClock()
+    val phase = remember(name) { (name.hashCode() and 1023) / 1023f * 3.2f }   // tiap kartu bergerak sendiri
+    Canvas(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        val f = frames
+        val pic = if (f == null) img ?: return@Canvas else {
+            val c = (clock() + phase) % 3.2f   // tahan A, maju, tahan B, mundur
+            val x = when { c < .35f -> 0f; c < 1.45f -> (c - .35f) / 1.1f; c < 1.95f -> 1f; c < 3.05f -> 1f - (c - 1.95f) / 1.1f; else -> 0f }
+            f[(x.coerceIn(0f, 1f) * (f.size - 1)).roundToInt()]
+        }
+        val h = (pic.width * size.height / size.width).roundToInt().coerceIn(1, pic.height)
+        drawImage(pic, IntOffset(0, (pic.height - h) / 2), IntSize(pic.width, h), IntOffset.Zero, IntSize(size.width.roundToInt(), size.height.roundToInt()))
     }
 }
