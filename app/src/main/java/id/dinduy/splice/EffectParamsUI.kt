@@ -54,7 +54,7 @@ import kotlin.math.*
 
 /* =====================================================================================
  * EffectParamsUI.kt — halaman satu efek (wizard bertingkat):
- *   bar Nyala | Hapus  +  Amount besar  +  ubin parameter / baris grup
+ *   Amount besar  +  ubin parameter / baris grup   (hapus ada di bilah bawah; nyala / mati di daftar efek)
  *   ubin / baris diketuk -> membelah jadi slider besar / daftar slider grup (cucu)
  *   Filter: kartu look -> kisi look. LUT: kartu file -> daftar .cube. Curves: kanal tegak + bidang kurva.
  * ===================================================================================== */
@@ -63,7 +63,7 @@ import kotlin.math.*
 internal fun openEffect(ed: EditorState, id: String, eid: String, layer: Int = (ed.panel?.layer ?: 1) + 1) {
     val scroll = ScrollState(0)
     val tiles = HashMap<String, Rect>()
-    fxChild(ed, split = false, layer = layer) { EffectPage(ed, id, eid, scroll, tiles) }
+    fxChild(ed, split = false, layer = layer, trash = { efxEdit(ed, id) { removeEfx(it, eid) } }) { EffectPage(ed, id, eid, scroll, tiles) }
 }
 
 /** Sheet cucu: [key] = "p:<param>" | "g:<grup>" | "looks" | "files". */
@@ -102,10 +102,9 @@ private fun EffectPage(ed: EditorState, id: String, eid: String, scroll: ScrollS
         val cs = MaterialTheme.colorScheme
         FxPage(ed, id, c.type, def?.name ?: "Effect", still = true) {
             if (e.type == EFX_CURVE) CurveEditor(ed, id, c, e)
-            else Column(Modifier.fillMaxSize()) {
-                FxActions(ed, id, e) {}
+            else {
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+                    Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val params = def?.params.orEmpty()
@@ -171,31 +170,6 @@ private fun DetailPage(ed: EditorState, id: String, eid: String, key: String, or
                 }
             }
         }
-    }
-}
-
-/* ================= bar aksi ================= */
-
-/** Nyala / mati dan hapus di tempat yang jelas, di atas parameter. */
-@Composable
-private fun FxActions(ed: EditorState, id: String, e: Effect, extra: @Composable RowScope.() -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    fun toggle() = efxEdit(ed, id) { toggleEfx(it, e.id) }
-    val bg by animateColorAsState(if (e.on) cs.primaryContainer else cs.surfaceContainerHigh, spring(1f, 500f), label = "on-bg")
-    val radius by animateDpAsState(if (e.on) 24.dp else 16.dp, spring(.5f, 450f), label = "on-r")
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp).height(48.dp).fxLag(0),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(radius.coerceAtLeast(0.dp))).background(bg).clickable { toggle() }.padding(start = 18.dp, end = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(if (e.on) "On" else "Off", Modifier.weight(1f), color = if (e.on) cs.onPrimaryContainer else cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1)
-            DSwitch(e.on) { toggle() }
-        }
-        extra()
-        IBtn(Sym.Delete, { efxEdit(ed, id) { removeEfx(it, e.id) } }, bg = cs.errorContainer, tint = cs.onErrorContainer)
     }
 }
 
@@ -557,7 +531,7 @@ private fun LutFiles(ed: EditorState, id: String, e: Effect, origin: FxOrigin) {
 
 /**
  * COLOR Curves (kurva nada). BUKAN Motion curve. Kanal All / R / G / B di kolom tegak, lima titik bisa digeser dan
- * di-keyframe. Nyala, reset, easing, dan hapus ada di bar atas.
+ * di-keyframe. Reset ada di bawah kolom kanal, easing di pojok bidang, hapus di bilah bawah.
  */
 @Composable
 private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
@@ -579,16 +553,8 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
     val tm = rememberTextMeasurer(cacheSize = 16)
     val hint = remember(cs.onSurfaceVariant) { TextStyle(fontFamily = UiFont, color = cs.onSurfaceVariant.copy(alpha = .75f), fontSize = 10.sp, fontWeight = FontWeight(650)) }
     val readStyle = remember(line) { TextStyle(fontFamily = UiFont, color = line, fontSize = 12.sp, fontWeight = FontWeight(800)) }
-    Column(Modifier.fillMaxSize()) {
-        FxActions(ed, id, e) {
-            IBtn(Sym.Refresh, {
-                val flat = List(CURVE_PTS) { it / (CURVE_PTS - 1.0) }
-                ed.editCurve(id, e.id, ch) { cl, t -> setCurveChannel(cl, e.id, ch, flat, flat, t) }
-                active = -1; ed.hap.click(); ed.commit()
-            }, tonal = true)
-            if (seg != null) IBtn(Sym.ShowChart, { openCurve(ed, id, seg.first, seg.second) }, sel = true)
-        }
-        Row(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fxLag(1), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Box(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).fxLag(1), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.width(48.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 CURVE_CHANNELS.forEach { k ->
                     val on = k == ch
@@ -604,6 +570,14 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
                             fontSize = 14.sp, fontWeight = FontWeight(800), maxLines = 1)
                     }
                 }
+                Box(
+                    Modifier.fillMaxWidth().weight(1f).melar().clip(CircleShape).clickable {
+                        val flat = List(CURVE_PTS) { it / (CURVE_PTS - 1.0) }
+                        ed.editCurve(id, e.id, ch) { cl, t -> setCurveChannel(cl, e.id, ch, flat, flat, t) }
+                        active = -1; ed.hap.click(); ed.commit()
+                    },
+                    Alignment.Center,
+                ) { Ic(Sym.Refresh, tint = cs.onSurfaceVariant, size = 22.dp) }
             }
             Canvas(
                 Modifier.weight(1f).fillMaxHeight().pointLoupe(-56f) { loupe }.clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh)
@@ -678,5 +652,7 @@ private fun CurveEditor(ed: EditorState, id: String, c: Clip, e: Effect) {
                 }
             }
         }
+        if (seg != null) IBtn(Sym.ShowChart, { openCurve(ed, id, seg.first, seg.second) },
+            Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 32.dp), sel = true, size = 40.dp)
     }
 }

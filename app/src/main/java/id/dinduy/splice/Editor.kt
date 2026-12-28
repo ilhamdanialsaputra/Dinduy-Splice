@@ -169,6 +169,8 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
     var layer: Int = 0
     /** true = halaman ini membelah keluar dari kartu di sheet induknya (lihat LocalPageSplit) */
     var split = false
+    /** tombol hapus di kanan bilah bawah (sebaris Back / undo / redo); null = tidak ada */
+    var trash: (() -> Unit)? = null
     /** sheet titik (PointEdit.kt): header SELALU satu baris (seperti sheet menggepeng), tinggi tetap, pegangan sv diabaikan */
     var compact = false
     /** rantai undo: sheet dengan [undoKey] sama berbagi satu "awal sesi" (undo muncul bila ada perubahan sejak sheet pertama rantai itu dibuka). Anak mewarisi dari induk. null = sheet sendiri. */
@@ -4261,7 +4263,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                             // SATU bilah bawah untuk seluruh rantai sheet: Batal -> Back, Selesai menyusut, undo / redo tumbuh (tidak diganti, tidak diulang animasinya)
                             if (!spec.page) {
                                 val cur = shownSp
-                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways, cur.action, cur.bare, cur.middle, ed.barSearch.lastOrNull { it.owner === cur })
+                                SheetBar(ed, sch, cur.parent != null, { ed.live(orig); ed.commit(); ed.closePanel() }, { ed.back() }, { ed.closePanel() }, cur.undoKey ?: cur, cur.undoAlways, cur.action, cur.bare, cur.middle, ed.barSearch.lastOrNull { it.owner === cur }, trash = cur.trash)
                             }
                         }
                     }
@@ -4391,7 +4393,7 @@ private fun MiniSeek(ed: EditorState, modifier: Modifier = Modifier) {
 private class MidHold { var f: (@Composable () -> Unit)? = null }
 
 @Composable
-private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false, action: SheetAction? = null, bare: Boolean = false, middle: (@Composable () -> Unit)? = null, search: BarSearch? = null) {
+private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCancel: () -> Unit, onBack: () -> Unit, onDone: () -> Unit, key: Any, histAlways: Boolean = false, action: SheetAction? = null, bare: Boolean = false, middle: (@Composable () -> Unit)? = null, search: BarSearch? = null, trash: (() -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme; val hap = LocalHaptics.current; val mo = LocalMotion.current
     // s: 0 = sheet induk, 1 = sheet anak (pegas cepat, hampir kritis: berbobot tapi tidak goyang)
     val s by animateFloatAsState(if (solo) 1f else 0f, if (mo.reduced) tween(120) else spring(.86f, 620f), label = "bar-solo")
@@ -4420,6 +4422,7 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
     val findK by animateFloatAsState(if (search != null) 1f else 0f, if (mo.reduced) tween(120) else spring(.72f, 420f), label = "bar-find")
     val lastFind = remember { arrayOfNulls<BarSearch>(1) }; if (search != null) lastFind[0] = search
     val find = if (search != null || findK > .02f) lastFind[0] else null
+    val trashK by animateFloatAsState(if (trash != null) 1f else 0f, if (mo.reduced) tween(120) else spring(.62f, 420f), label = "bar-trash")
     val backAt = remember { arrayOfNulls<LayoutCoordinates>(1) }; val doneAt = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Box(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(start = (16f - 6f * sc).dp, end = (16f - 4f * sc).dp, top = 12.dp, bottom = 12.dp + navBottom()),
@@ -4439,6 +4442,10 @@ private fun SheetBar(ed: EditorState, sch: MorphChannel?, solo: Boolean, onCance
         Row(Modifier.zIndex(2f), verticalAlignment = Alignment.CenterVertically) {
             UndoSlot(showUndo, Sym.Undo) { undone = true; ed.undo() }
             UndoSlot(showRedo, Sym.Redo) { ed.redo() }
+            if (trash != null || trashK > .02f) Box(Modifier.zIndex(1f).shrinkW { trashK }.padding(start = 6.dp).graphicsLayer { val k = trashK.coerceAtLeast(0f); scaleX = k; scaleY = k; alpha = k.coerceIn(0f, 1f) }) {
+                Box(Modifier.size(48.dp).melar().clip(CircleShape).background(cs.errorContainer)
+                    .then(if (trash != null) Modifier.clickable { trash() } else Modifier), Alignment.Center) { Ic(Sym.Delete, tint = cs.onErrorContainer, size = 22.dp) }
+            }
             if (find != null) Box(Modifier.shrinkW { findK }.padding(end = (8f * rk()).dp).graphicsLayer { val k = findK.coerceAtLeast(0f); scaleX = .6f + .4f * k; scaleY = .6f + .4f * k; alpha = k.coerceIn(0f, 1f) }) {
                 Row(Modifier.height(48.dp).onGloballyPositioned { find.capsule = it }.melar().clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer)
                     .then(if (search != null) Modifier.clickable { hap.click(); find.back = backAt[0]; find.done = if (rk() > .6f) doneAt[0] else null; find.onClick(find) } else Modifier).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {

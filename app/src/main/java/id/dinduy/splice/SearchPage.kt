@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -77,7 +79,13 @@ internal class SearchReq(
     val pickAfterClose: Boolean,
     val onPick: (String) -> Unit,
     val cell: @Composable (key: String, onClick: () -> Unit) -> Unit,
-)
+) {
+    /** Opsional: isi sheet yang BEDA dari kisi hasil, morph ke / dari kisi. Selama tampil, kisi asli disembunyikan. */
+    var intro: (@Composable (SearchMorph) -> Unit)? = null
+}
+
+/** Keadaan untuk [SearchReq.intro]; lambda dibaca di fase layout / gambar. [gridTop] = tepi atas viewport kisi (px, koordinat halaman). */
+internal class SearchMorph(val p: () -> Float, val shown: List<String>, val scroll: Int, val gridTop: () -> Float, val origin: Offset)
 
 internal fun LayoutCoordinates?.rootRect(): Rect? = this?.takeIf { it.isAttached }?.boundsInRoot()
 
@@ -148,8 +156,12 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
     val scroll = rememberScrollState(req.scroll)
     val ime = WindowInsets.ime; val nav = WindowInsets.navigationBars; val status = WindowInsets.statusBars
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    fun matches(s: String) = req.items.filter { s.isEmpty() || it.name.contains(s, true) || it.tags.contains(s, true) }.map { it.key }
+    // yang sedang terlihat saat menutup: itulah yang dilipat kembali oleh intro
+    var snap by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
     fun close(picked: String? = null) {
         if (closing) return
+        snap = matches(q.trim()) to scroll.value
         closing = true
         scope.launch {
             // keyboard ditutup LEBIH DULU, sama persis dengan menutupnya manual. Selama ia bergerak fokus dan teks tidak
@@ -174,10 +186,8 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
     // hanya saat kata kunci BERUBAH: gulir awal harus tetap sama dengan posisi di sheet
     val lastQ = remember { arrayOf("") }
     LaunchedEffect(q) { if (q != lastQ[0]) { lastQ[0] = q; if (!closing) scroll.animateScrollTo(0) } }
-    val shown = remember(q) {
-        val s = q.trim()
-        req.items.filter { s.isEmpty() || it.name.contains(s, true) || it.tags.contains(s, true) }.map { it.key }
-    }
+    val shown = remember(q) { matches(q.trim()) }
+    val introOn by remember { derivedStateOf { p.value < .999f } }
     val keys = remember { req.items.map { it.key } }
     val headerOn by remember { derivedStateOf { p.value < .5f } }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
@@ -199,7 +209,7 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
         Box(Modifier.rect {
             Rect(0f, mixF(grid.top, status.getTop(d) + px(64.dp), t()), w, rowTop() - px(12.dp))
         }.clipToBounds()) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = req.gridTop, bottom = 16.dp)) {
+            Column(Modifier.fillMaxSize().graphicsLayer { alpha = if (req.intro != null && p.value < .999f) 0f else 1f }.verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = req.gridTop, bottom = 16.dp)) {
                 SlideGrid(keys, shown, req.cellH) { _, k -> // font: pilih lalu tetap di sini (ditutup manual lewat Back). Efek: menutup, lalu sheet berganti ke editornya.
                     req.cell(k) { if (req.pickAfterClose) close(k) else req.onPick(k) } }
             }
@@ -212,6 +222,13 @@ private fun SearchPage(ed: EditorState, req: SearchReq) {
                     Ic(Sym.SearchOff, tint = cs.onSurfaceVariant, size = 40.dp)
                     Text("No results", Modifier.padding(top = 10.dp), color = cs.onSurface, fontSize = 16.sp, fontWeight = FontWeight(700))
                 }
+            }
+        }
+        val intro = req.intro
+        if (intro != null && introOn) {
+            fun gridTop() = mixF(grid.top, status.getTop(d) + px(64.dp), t())
+            Box(Modifier.fillMaxSize().drawWithContent { clipRect(0f, gridTop(), size.width, rowTop() - px(12.dp)) { this@drawWithContent.drawContent() } }) {
+                intro(SearchMorph({ t() }, snap?.first ?: shown, snap?.second ?: req.scroll, { gridTop() }, o))
             }
         }
         // seekbar + play milik sheet, memudar sambil ikut naik
