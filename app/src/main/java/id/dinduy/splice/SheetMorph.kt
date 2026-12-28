@@ -312,6 +312,10 @@ val LocalPage = staticCompositionLocalOf<PageRole?> { null }
 val LocalPageDeeper = compositionLocalOf { false }
 /** Kedalaman terbesar dari pasangan transisi (2 = induk <-> anak, 3 = anak <-> cucu). */
 val LocalPagePeak = compositionLocalOf { 0 }
+/** true bila pasangan transisinya induk -> cucu yang membelah dari kartu (bukan geser). Dipakai sheet Effects. */
+val LocalPageSplit = compositionLocalOf { false }
+/** true = judul header diam di tempat saat pindah halaman (judul kedua halaman sama). */
+val LocalTitleStill = compositionLocalOf { false }
 
 /** Elemen yang sama persis di induk dan anak: salinan sisi asal tak terlihat, salinan tujuan diam di tempat. */
 @Composable
@@ -376,6 +380,7 @@ fun Modifier.pageStagger(i: Int = 0): Modifier {
 @Composable
 fun Modifier.pageTitle(): Modifier {
     val r = LocalPage.current ?: return this
+    if (LocalTitleStill.current) return pageShared()
     return graphicsLayer {
         val p = r.ch.p()
         if (r.isB) { val u = ((p - .04f) / .96f).coerceIn(0f, 1.1f); alpha = sstep(0f, .6f, u.coerceAtMost(1f)); translationY = (1f - u.coerceAtMost(1f)) * 10f * density; val k = .94f + .06f * u; scaleX = k; scaleY = k }

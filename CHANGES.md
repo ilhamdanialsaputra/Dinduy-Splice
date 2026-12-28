@@ -1,3 +1,16 @@
+# Rombak sheet Effects (Material 3 Expressive)
+
+Belum dikompilasi (tanpa Android SDK / kotlinc) dan belum diuji di HP. Baru dicek dengan baca kode dan cek pasangan kurung.
+
+- Induk: daftar berkelompok (ikon, nama, sakelar). Ketuk = buka, tahan lalu geser = urutkan (ikut gulir otomatis), geser ke kiri = hapus. Add effect di bawah. Kosong = jalan pintas Motion / Color / Glitch.
+- Add effect: kisi 3x3 dengan gambar bergerak per kategori (`FxCategoryArt.kt`), hanya tiga ubin bergerak sekaligus. Jumlah efek tetap tampil.
+- Isi kategori: preview shader asli + nama, pindah kategori lewat tab bawah atau geser, Search mencari semua efek.
+- Parameter: bar On + hapus di atas, Amount besar, ubin parameter / baris grup yang membelah jadi halaman cucu. Kartu "Effect" lama dibuang. Pilihan jadi tombol kisi, bukan deretan pil.
+- Curves: kanal tegak, bidang kurva datar. Filter: kartu Look + kisi 3 kolom (tidak ada lagi "Original" di sini, pakai tombol hapus). LUT: kartu file + daftar .cube.
+- Transisi: induk <-> anak geser horizontal, anak <-> cucu kartu membelah, judul dan preview diam.
+- File: `EffectsUI.kt` (ditulis ulang), `EffectParamsUI.kt` dan `FxCategoryArt.kt` (baru). Tambahan kecil di `Editor.kt` (`PanelSpec.split`) dan `SheetMorph.kt` (`LocalPageSplit`, `LocalTitleStill`).
+- Model data, shader, sheet Motion, sheet Filters, dan komponen bersama (PropRail, CardHub, SlideGrid, halaman Search, FilterPicker) tidak diubah.
+
 # Motion: transisi baru (geser, belah kartu, dok melebur)
 
 Belum dikompilasi (tanpa Android SDK) dan belum diuji di HP.

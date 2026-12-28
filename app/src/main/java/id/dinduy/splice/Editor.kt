@@ -167,6 +167,8 @@ class PanelSpec(val frac: Float = .46f, val onClose: () -> Unit = {}, val fromDo
     var wizIdx: Int? = null
     /** > 0 = halaman ikut container transform (kedalaman: induk 1, anak 2, cucu 3); halaman sendiri yang menggambar morph-nya */
     var layer: Int = 0
+    /** true = halaman ini membelah keluar dari kartu di sheet induknya (lihat LocalPageSplit) */
+    var split = false
     /** sheet titik (PointEdit.kt): header SELALU satu baris (seperti sheet menggepeng), tinggi tetap, pegangan sv diabaikan */
     var compact = false
     /** rantai undo: sheet dengan [undoKey] sama berbagi satu "awal sesi" (undo muncul bila ada perubahan sejak sheet pertama rantai itu dibuka). Anak mewarisi dari induk. null = sheet sendiri. */
@@ -4238,7 +4240,11 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                                     val other = if (isB) prevSp else shownSp
                                     val deeper = remember { BooleanArray(1) }
                                     val peak = remember { IntArray(1) }
-                                    if (other != null && other !== sp) { deeper[0] = sp.layer > other.layer; peak[0] = maxOf(sp.layer, other.layer) }
+                                    val split = remember { BooleanArray(1) }
+                                    if (other != null && other !== sp) {
+                                        deeper[0] = sp.layer > other.layer; peak[0] = maxOf(sp.layer, other.layer)
+                                        split[0] = (sp.split && sp.parent === other) || (other.split && other.parent === sp)
+                                    }
                                     // pv milik halaman ini sendiri (halaman titik selalu padat = 1, lainnya ikut pegangan sv); halaman tujuan meluncur dari pv asal (pvFrom)
                                     val pagePv: () -> Float = remember(sp, isB) {
                                         {
@@ -4246,7 +4252,7 @@ private fun MorphPanel(ed: EditorState, spec: PanelSpec, sub: Animatable<Float, 
                                             if (isB) { val q = pc.value.coerceIn(0f, 1f); pvFrom[0] + (own - pvFrom[0]) * q } else own
                                         }
                                     }
-                                    CompositionLocalProvider(LocalPage provides role, LocalPageDeeper provides deeper[0], LocalPagePeak provides peak[0], LocalWizTitle provides sp.wizIdx, LocalSheetPv provides pagePv) {
+                                    CompositionLocalProvider(LocalPage provides role, LocalPageDeeper provides deeper[0], LocalPagePeak provides peak[0], LocalPageSplit provides split[0], LocalWizTitle provides sp.wizIdx, LocalSheetPv provides pagePv) {
                                         // ada elemen yang terbang ke halaman tujuan: halaman asal memudar sedikit lebih lambat supaya elemen itu tetap terlihat selama terbang
                                         Box(Modifier.fillMaxSize().zIndex(if (deeper[0] && sp.layer > 0) 1f else 0f).graphicsLayer { if (!isB && !(sp.layer > 0 && shownSp.layer > 0)) alpha = 1f - (if (pcCh.anyPaired()) sstep(.14f, .42f, pc.value) else sstep(0f, .26f, pc.value)) }.deadTouch(!isB)) { sp.content() }
                                     }
