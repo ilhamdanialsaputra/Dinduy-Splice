@@ -82,7 +82,7 @@ internal object FxThumbs {
     private fun drawFx(g: Gl, ctx: Context, info: FxInfo, k: Float, t: Float): ImageBitmap? {
         val v = info.params.map { it.init.toFloat() }.toMutableList()
         // "amt" selalu parameter pertama dan 0 = efek mati
-        if (info.params.firstOrNull()?.key == "amt") v[0] = v[0] * k
+        if (info.params.firstOrNull()?.k == "amt") v[0] = v[0] * k
         val src = g.photo(ctx)
         g.begin()
         val unit = floatArrayOf(0f, 0f, 1f, 1f)
