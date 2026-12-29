@@ -169,6 +169,8 @@ val PAL: List<Int> = listOf(
 
 class ShapeDef(val name: String, val build: (Path) -> Unit, val starStroke: Boolean = false)
 
+const val NULL_SHAPE = "null"
+
 private fun polar(n: Int, fn: (Double) -> Double): (Path) -> Unit = { p ->
     for (i in 0 until n) {
         val a = i.toDouble() / n * PI * 2; val r = fn(a)
@@ -205,9 +207,11 @@ val SHAPES: Map<String, ShapeDef> = linkedMapOf(
     "pill" to ShapeDef("Pill", { it.addRoundRect(-46f, -24f, 46f, 24f, 24f, 24f, Path.Direction.CW) }),
     // shape titik vektor (diedit user): bentuknya dibangun dari ShapeExt.vp, bukan dari builder ini (hanya penampung supaya SHAPES[k] tidak null)
     "path" to ShapeDef("Path", { it.addCircle(0f, 0f, 44f, Path.Direction.CW) }),
+    // null object: opasitas dipaksa 0 di renderFrame; bentuk ini hanya memberi kotak seleksi di stage
+    NULL_SHAPE to ShapeDef("Null object", { it.addRect(-40f, -40f, 40f, 40f, Path.Direction.CW) }),
 )
 /** Shape preset yang boleh dipilih user di picker (tanpa "path": itu hasil Edit points). */
-val PRESET_SHAPES: List<String> = SHAPES.keys.filter { it != "path" }
+val PRESET_SHAPES: List<String> = SHAPES.keys.filter { it != "path" && it != NULL_SHAPE }
 val LOADER_FNS: List<(Double) -> Double> = listOf(
     { a -> 38 + 5 * cos(9 * a) }, { a -> 26 + 19 * abs(cos(2.5 * a)) },
     { a -> 35 + 9 * abs(cos(4 * a)).pow(.55) }, { a -> 37 + 7 * cos(6 * a) },
@@ -248,6 +252,10 @@ fun evalEase(e: Ease?, u0: Double): Double {
     if (e == null || e.t == "bezier") { val p = e?.p ?: E_STD; return bez(p[0], p[1], p[2], p[3], u) }
     when (e.t) {
         "hold" -> return if (u >= 1) 1.0 else 0.0
+        "elastic" -> {
+            if (u <= 0) return 0.0; if (u >= 1) return 1.0
+            return 2.0.pow(-10 * u) * sin((u * 10 - .75) * 2 * PI / 3) + 1
+        }
         "bounce" -> {
             val n = 7.5625; val d = 2.75; var x = u
             if (x < 1 / d) return n * x * x

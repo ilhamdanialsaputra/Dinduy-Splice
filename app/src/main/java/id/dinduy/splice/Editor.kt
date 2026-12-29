@@ -901,6 +901,21 @@ class EditorState(override val app: AppState, first: Project) : ExportHost {
     fun addClip(c: Clip, mode: String) {
         project = placeNew(project, c, mode, scope); commit(); sel = ClipSel(c.id); hap.confirm()
     }
+    /** Buat null object (layer kosong) sepanjang klip [childId] dan jadikan induknya. Pose awal netral, jadi anak tidak melompat. */
+    fun parentToNull(childId: String) {
+        val c = clipOf(childId) ?: return
+        if (project.isLockedId(childId)) { lockedToast(); return }
+        val n = cShape(NULL_SHAPE, c.start, c.dur)
+        project = placeNew(project, n, "overlay", scope).mapClip(childId) { it.copy(par = ParentLink(n.id, 0.0, 0.0, 1.0, 0.0)) }
+        commit(); sel = ClipSel(n.id); hap.confirm()
+    }
+    /** Seperti CapCut: potong sisa footage yang kurang di sambungan transisi, klip sesudahnya merapat (lihat TransTime.kt). */
+    fun overlapTransition(id: String) {
+        if (project.isLockedId(id)) { lockedToast(); return }
+        val next = project.overlapTransition(id, scope)
+        if (next == null) { Toasts.show("Clips are too short to overlap"); return }
+        project = next; commit(); hap.confirm()
+    }
     fun addText() { val c = cText("Your text", tc, 3.0); addClip(c, "overlay"); openInspector(this, c.id, tab = 1, focus = true, fromDock = false) }
     fun addShape() { val c = cShape("cookie", tc, 3.0).let { it.copy(sh = it.sh!!.copy(fill = PAL[(Math.random() * 8).toInt()])) }; addClip(c, "overlay"); openInspector(this, c.id, section = "shape", fromDock = false) }
     fun addAssets(list0: List<Asset>) {

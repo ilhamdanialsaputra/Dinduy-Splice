@@ -1,3 +1,13 @@
+# Transisi jalan terus, mask pen tajam, Motion tile ikut gerak, paket efek JJ (belum dikompilasi, belum diuji di HP)
+
+- Transisi: video di kedua sisi tetap berjalan (pakai sisa footage; bila tidak ada, diregangkan halus). Durasi timeline tetap.
+- Mask pen: tepi dihitung per piksel, ujung runcing tidak lagi berantakan.
+- Motion tile mengikuti transform layer (dock Motion, parent, keyframe) dan motion blur.
+- Efek baru: Oscillate, Swing, Random displacement, Blink. Swing / Oscillate shader lama disembunyikan dari pemilih, proyek lama tetap dirender.
+- Distorsi dulu baru motion blur; Motion tile pada group; mask bertumpuk persis; silang suara dan tombol Overlap di transisi.
+- Null object, kurva Elastic, parameter baru. Rincian dan batasan: `AUDIT_JJ.md`.
+- Shader sudah compile dan link di Mesa GLES 3.2; Kotlin dan test baru belum dijalankan.
+
 # Thumbnail efek bergerak, gradient khusus Transisi, sheet Type tidak menutup sendiri
 
 Belum dikompilasi (tanpa Android SDK / kotlinc) dan belum diuji di HP.

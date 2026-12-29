@@ -264,6 +264,27 @@ fun penSdfPoints(nodes: List<PenNode>, tw: Int, th: Int): FloatArray {
     return out
 }
 
+/** lebar maksimum tekstur titik (minimum yang dijamin GLES 3) */
+const val PEN_EXACT_MAX = 2048
+
+/**
+ * Poligon halus untuk hitungan tepi per piksel di shader, satuan texel kisi tw x th (sama dengan [penSdfPoints]).
+ * Kurva dipecah lebih rapat (dibagi rata antar sisi lengkung); sisi lurus tetap satu titik, jadi sudutnya persis.
+ */
+fun penExactPoints(nodes: List<PenNode>, tw: Int, th: Int): FloatArray {
+    val n = nodes.size
+    if (n < 3) return FloatArray(0)
+    var curved = 0
+    for (i in 0 until n) {
+        val a = nodes[i]; val b = nodes[(i + 1) % n]
+        if (a.ox != 0.0 || a.oy != 0.0 || b.ix != 0.0 || b.iy != 0.0) curved++
+    }
+    val poly = penPolyline(nodes, (480 / max(curved, 1)).coerceIn(10, 40), true)
+    val m = poly.size / 2
+    if (m < 3 || m > PEN_EXACT_MAX) return FloatArray(0)
+    return FloatArray(m * 2) { i -> (poly[i] + .75f) / 1.5f * (if (i % 2 == 0) tw else th) }
+}
+
 /**
  * Signed distance (texel; negatif = di dalam) tiap texel ke jalur pen. Jarak ke segmen persis + winding number; dijepit +-60 texel.
  * Hasilnya BIT-SAMA dengan versi brute force lama (diuji terhadap implementasi lama pada ratusan poligon acak), tapi jauh lebih cepat:

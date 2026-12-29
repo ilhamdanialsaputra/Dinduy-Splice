@@ -70,7 +70,24 @@ class GroupFx(val id: String, val dx: Double, val dy: Double, val dr: Double, va
               /** blend mode group (kode BM_*): hasil group dihitung utuh dulu, baru di-blend dengan isi di bawahnya */
               val bm: Int = BM_NORMAL,
               /** group sedang dalam transisi pustaka (gl:...) */
-              val trn: TrnTag? = null)
+              val trn: TrnTag? = null) {
+    /** diisi bila efek group dikerjakan di ruang group (Motion tile, atau distorsi + motion blur): lihat [groupSpace] */
+    var space: DoubleArray? = null
+    /** [space] pada tiap sub-waktu motion blur (urutan sama dengan [Layer.mb]) */
+    var spaceMb: Array<DoubleArray>? = null
+}
+
+/** Efek klip ini perlu dikerjakan di ruang layer / group supaya urutannya distorsi -> tile -> motion blur. */
+fun needsLayerSpace(c: Clip): Boolean {
+    var tile = false; var blur = false; var warp = false
+    for (e in c.efx) {
+        if (!e.on) continue
+        if (e.type == FX_TILE) tile = true
+        else if (e.type == EFX_MOBLUR) blur = true
+        else if (fxInfo(e.type)?.cat == "Distort") warp = true
+    }
+    return tile || (blur && warp)
+}
 
 /** Satu sisi transisi pustaka: [pair] = id klip yang masuk (sama untuk kedua sisi), [p] = progres 0..1. */
 class TrnTag(val pair: String, val type: String, val p: Double, val incoming: Boolean, val params: Map<String, Double>)
@@ -82,7 +99,7 @@ class TrnTag(val pair: String, val type: String, val p: Double, val incoming: Bo
  */
 class Layer(
     val c: Clip, var x: Double, var y: Double, var s: Double, var r: Double, var o: Double,
-    var dx: Double, var dy: Double, var dr: Double, var sm: Double, val clip: TrClip?, var z: Int,
+    var dx: Double, var dy: Double, var dr: Double, var sm: Double, var clip: TrClip?, var z: Int,
     val tl: Double, val srcT: Double, val ts: Double, val tw: Double, val ss: Double, val sw: Double,
     val path: List<String> = emptyList(), var gfx: List<GroupFx> = emptyList(),
     /** crop bingkai media [l, t, r, b, q] (pecahan kotak media) atau null = tanpa crop. `var`: mode edit crop mematikannya di preview supaya bagian terpotong tetap terlihat. */
@@ -104,6 +121,10 @@ class Layer(
     var mb: Array<DoubleArray>? = null
     /** [shutter dtk, jumlah sampel] bila klip / leluhurnya memakai efek Motion blur */
     var mbCfg: DoubleArray? = null
+    /** skala asli untuk memilih resolusi raster teks / shape saat pose diganti sementara (Motion tile); 0 = pakai pose sekarang */
+    var rsMag = 0.0
+    /** waktu animasi (stiker, teks); sama dengan [tl] kecuali di sekitar transisi, lihat TransTime.kt */
+    var atl = tl
     /** Matriks linear layer (tanpa efek transisi): R · K(skx, sky) · S(s, s·ar). */
     fun lin(): DoubleArray = linOf(s, s * ar, skx, sky, r)
     /** Matriks linear akhir untuk digambar: efek transisi (putar `dr`, skala `sm`) dikerjakan DI LUAR transform layer. */
@@ -123,8 +144,21 @@ private fun mblurOf(c: Clip, tl: Double, fps: Int): DoubleArray? {
     val angle = evalProp(c, efxKey(e.id, "shutter"), tl)
     if (angle < 1.0) return null
     val n = evalProp(c, efxKey(e.id, "samples"), tl).roundToInt().coerceIn(4, 24)
-    return doubleArrayOf(angle / 360.0 / fps.coerceAtLeast(1), n.toDouble())
+    val tune = evalProp(c, efxKey(e.id, "tune"), tl).coerceIn(0.0, 4.0)
+    if (angle * tune < 1.0) return null
+    var on = 0
+    if (evalProp(c, efxKey(e.id, "pos"), tl) >= .5) on = on or MB_POS
+    if (evalProp(c, efxKey(e.id, "scl"), tl) >= .5) on = on or MB_SCALE
+    if (evalProp(c, efxKey(e.id, "ang"), tl) >= .5) on = on or MB_ANGLE
+    if (on == 0) return null
+    return doubleArrayOf(angle * tune / 360.0 / fps.coerceAtLeast(1), n.toDouble(), on.toDouble())
 }
+
+private const val MB_POS = 1
+private const val MB_SCALE = 2
+private const val MB_ANGLE = 4
+/** komponen [poseOf] per saklar: x y s r dx dy dr sm ar skx sky */
+private val MB_OF = intArrayOf(MB_POS, MB_POS, MB_SCALE, MB_ANGLE, MB_POS, MB_POS, MB_ANGLE, MB_SCALE, MB_SCALE, MB_ANGLE, MB_ANGLE)
 
 private fun poseOf(l: Layer) = doubleArrayOf(l.x, l.y, l.s, l.r, l.dx, l.dy, l.dr, l.sm, l.ar, l.skx, l.sky)
 
@@ -135,15 +169,26 @@ private fun fillMotionBlur(p: Project, rows: List<Track>, t: Double, res: List<L
     for ((key, group) in wanted.groupBy { it.mbCfg!![0] to it.mbCfg!![1].toInt() }) {
         val (shutter, n) = key
         val poses = group.map { l -> arrayListOf(poseOf(l)) }
+        // group yang efeknya dikerjakan di ruang group: transformnya dicatat pada sub-waktu yang sama
+        val spaced = group.flatMap { it.gfx }.filter { it.space != null }.distinctBy { it.id }
+        val spaceAt = spaced.map { ArrayList<DoubleArray>(n) }
         for (i in 0 until n) {
             val ts = t + shutter * (i / (n - 1.0) - .5)
             val ctx = RCtx(p.canvas.w.toDouble(), p.canvas.h.toDouble(), p.fps, poseOnly = true)
             renderRows(ctx, rows, ts, emptyList(), IntArray(0), 0, emptyList())
             val byId = ctx.out.associateBy { it.c.id }
             group.forEachIndexed { j, l -> poses[j].add(byId[l.c.id]?.let { poseOf(it) } ?: poses[j][0]) }
+            spaced.forEachIndexed { g, fx ->
+                val at = ctx.out.firstNotNullOfOrNull { l -> l.gfx.firstOrNull { it.id == fx.id }?.space }
+                spaceAt[g].add(at ?: fx.space!!)
+            }
         }
+        spaced.forEachIndexed { g, fx -> fx.spaceMb = spaceAt[g].toTypedArray() }
         group.forEachIndexed { j, l ->
             val c = poses[j][0]
+            // komponen yang dimatikan ditahan di pose tengah, jadi tidak ikut mengaburkan
+            val on = l.mbCfg!![2].toInt()
+            for (a in poses[j]) for (k in a.indices) if (on and MB_OF[k] == 0) a[k] = c[k]
             val moving = poses[j].any { a -> a.indices.any { k -> abs(a[k] - c[k]) > (if (k == 2 || k == 7 || k == 8) .002 else .25) } }
             if (moving) { poses[j].removeAt(0); l.mb = poses[j].toTypedArray() }
         }
@@ -191,12 +236,15 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
             if (!(t >= v0 && t < v1)) return@forEachIndexed
             if (c.hidden || c.isAudioOnly) return@forEachIndexed   // klip audio tidak punya gambar: hanya didengar (mixer)
             val tl = (t - c.start).coerceIn(0.0, c.dur)
+            // waktu SUMBER selama transisi (kedua klip tetap berjalan, lihat TransTime.kt); keyframe tetap memakai tl
+            val pad = transPad(prev, c, next)
+            val atl = transLocal(c, t - c.start, pad, footage = false)   // stiker, teks, efek, dock Motion: ikut tidak berhenti
             var dx = 0.0; var dy = 0.0; var dr = 0.0; var sm = 1.0; var clip: TrClip? = null
             for (k in 0..1) { val fx = if (k == 0) fi else fo
                 if (fx != null) { val r = trFx(fx.first, fx.second, if (k == 0) "in" else "out", cw); dx += r.dx; dy += r.dy; dr += r.dr; sm *= r.sm; if (r.clip != null) clip = r.clip }
             }
             val key = zpre + intArrayOf((n - ti) * 10 + (if (fi != null) 2 else if (fo != null) 0 else 1))
-            val motion = motionPose(c.mo, tl, c.dur, cw, ctx.ch)
+            val motion = procPose(c, atl, cw, ctx.ch, ctx.fps)
             // transisi pustaka: dua sisi ditandai, dicampur shader di GlCompositor
             var trn: TrnTag? = null
             if (fi != null && fi.first.startsWith(GL_TR) && ct != null) trn = TrnTag(c.id, fi.first, fi.second.coerceIn(0.0, 1.0), true, ct.p)
@@ -204,17 +252,18 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
             if (c.type == GROUP) {
                 if (depth >= MAX_DEPTH) return@forEachIndexed
                 val gp = applyPose(propsAt(c, tl), motion)
-                val tau = tl.coerceIn(0.0, max(0.0, c.dur - 1e-4)) + c.inn
+                val tau = transLocal(c, t - c.start, pad).coerceIn(0.0, max(0.0, c.dur - 1e-4)) + c.inn
                 val start = ctx.out.size
                 renderRows(ctx, c.children, tau, parents + (c to gp), key, depth + 1, path + c.id)
                 val count = ctx.out.size - start
                 if (count > 0) {
                     val needFx = clip != null || dr != 0.0 || sm != 1.0 || trn != null
-                    val gefx = effectsAt(c, tl)   // ikut dihitung di sampel motion blur: keputusan FBO harus sama
+                    val gefx = effectsAt(c, tl, atl)   // ikut dihitung di sampel motion blur: keputusan FBO harus sama
                     val gbm = c.bmCode
                     // blend mode wajib lewat FBO: isi group harus jadi SATU gambar dulu sebelum di-blend
                     val viaFbo = needFx || gefx != null || gbm != BM_NORMAL || (gp.o < .999 && count >= 2)
                     val fx = if (viaFbo) GroupFx(c.id, dx, dy, dr, sm, clip, gp.o, gefx, gbm, trn) else null
+                    if (fx != null && gefx != null && needsLayerSpace(c)) fx.space = groupSpace(parents + (c to gp))
                     val gmb = if (ctx.poseOnly) null else mblurOf(c, tl, ctx.fps)
                     for (i in start until ctx.out.size) {
                         val l = ctx.out[i]
@@ -225,9 +274,10 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 }
                 return@forEachIndexed
             }
-            var q = applyPose(parented(rows, c, t), motion)
+            var q = applyPose(parented(rows, c, t, live = ParentMotion(cw, ctx.ch, ctx.fps)), motion)
+            if (c.sh?.shape == NULL_SHAPE) q = q.copy(o = 0.0)   // null object: hanya induk transform, tidak pernah tergambar
             for (k in parents.indices.reversed()) { val (g, gp) = parents[k]; q = composeGroupP(g, gp, q) }
-            val src = c.m?.let { min(it.srcDur, clipSrcAt(c, tl)) } ?: 0.0
+            val src = if (c.m != null) transSrc(c, t - c.start, pad) else 0.0
             var cp = if (c.type == "media") cropAt(c, tl) else null
             var fxSrc = c
             // lapisan baseOffset (pan / zoom user) di ATAS animasi: bingkai tetap, isi yang bergeser
@@ -237,9 +287,9 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
                 if (c.type == "text") valOf(c, "ts", tl) else 0.0, if (c.type == "text") valOf(c, "tw", tl) else 0.0,
                 if (c.type == "shape") valOf(c, "ss", tl) else 0.0, if (c.type == "shape") valOf(c, "sw", tl) else 0.0, path,
                 cp = cp, fx = if (c.type == "media" && !ctx.poseOnly) fxAt(fxSrc, tl) else null,
-                ar = q.ar, skx = q.skx, sky = q.sky, efx = if (ctx.poseOnly) null else effectsAt(c, tl), bm = c.bmCode,
-                sty = if ((c.type == "text" || c.type == "shape") && !ctx.poseOnly) styleAt(c, tl) else null, trn = trn)
-                .also { if (!ctx.poseOnly) it.mbCfg = mblurOf(c, tl, ctx.fps) })
+                ar = q.ar, skx = q.skx, sky = q.sky, efx = if (ctx.poseOnly) null else effectsAt(c, tl, atl), bm = c.bmCode,
+                sty = if ((c.type == "text" || c.type == "shape") && !ctx.poseOnly) styleAt(c, tl, atl) else null, trn = trn)
+                .also { it.atl = atl; if (!ctx.poseOnly) it.mbCfg = mblurOf(c, tl, ctx.fps) })
             ctx.keys.add(key)
         }
     }
@@ -767,14 +817,14 @@ class Painter {
     private fun drawMedia(cv: android.graphics.Canvas, l: Layer, bw: Float, bh: Float, fp: FrameProvider, thumb: Boolean) {
         val m = l.c.m!!
         cv.save(); cv.clipRect(-bw / 2, -bh / 2, bw / 2, bh / 2)
-        if (m.kind == "sample") { drawSample(cv, m.hue, l.c.inn + l.tl * l.c.speed, bw, bh, thumb); cv.restore(); return }
+        if (m.kind == "sample") { drawSample(cv, m.hue, l.c.inn + l.atl * l.c.speed, bw, bh, thumb); cv.restore(); return }
         val bmp = fp.frame(l)
         if (bmp != null) {
             val cover = m.fit != "contain"; val kx = bw / bmp.width; val ky = bh / bmp.height; val k = if (cover) max(kx, ky) else min(kx, ky)
             val sp = spriteOf(m.path)
             if (sp == null) { val w = bmp.width * k; val h = bmp.height * k; dst.set(-w / 2, -h / 2, w / 2, h / 2); cv.drawBitmap(bmp, null, dst, bmpP) }
             else {
-                val f = spriteFrame(sp, l.tl); val fw = bmp.width / sp[0]; val fh = bmp.height / sp[1]
+                val f = spriteFrame(sp, l.atl); val fw = bmp.width / sp[0]; val fh = bmp.height / sp[1]
                 val src = android.graphics.Rect((f % sp[0]) * fw, (f / sp[0]) * fh, (f % sp[0] + 1) * fw, (f / sp[0] + 1) * fh)
                 val kk = if (cover) max(bw / fw, bh / fh) else min(bw / fw, bh / fh)
                 dst.set(-fw * kk / 2, -fh * kk / 2, fw * kk / 2, fh * kk / 2); cv.drawBitmap(bmp, src, dst, bmpP)
@@ -984,7 +1034,13 @@ uniform vec2 uClipR;
 uniform int uCropOn;
 uniform vec4 uCrop;
 uniform float uCropRad;
-uniform sampler2D uMaskTex;
+uniform highp sampler2D uMaskTex;
+uniform highp sampler2D uMaskPts;
+uniform int uMaskM;
+uniform int uStackN;          // mask bertumpuk: jumlah mask yang tepinya dihitung persis (0 = pakai tekstur saja)
+uniform vec4 uStackA[8];      // jumlah titik, lunak (px), inversi, opasitas
+uniform int uStackOp[8];
+uniform float uStackInit;
 uniform int uMaskT;
 uniform vec4 uMaskA;
 uniform vec4 uMaskB;
@@ -1037,11 +1093,76 @@ float sdPolyQ(vec2 q, float n) {
     float bn = mod(a, 2.0 * an) - an;
     return length(q) * cos(bn) - cos(an);
 }
+// jarak bertanda persis (texel) ke poligon pen: dipakai di sekitar tepi, supaya sudut runcing tetap runcing
+float penExact(vec2 p) {
+    float best = 1.0e12;
+    int wn = 0;
+    vec2 a = texelFetch(uMaskPts, ivec2(uMaskM - 1, 0), 0).xy;
+    for (int s = 0; s < uMaskM; s++) {
+        vec2 b = texelFetch(uMaskPts, ivec2(s, 0), 0).xy;
+        vec2 e = b - a;
+        vec2 w = p - a;
+        float t = clamp(dot(w, e) / max(dot(e, e), 1.0e-9), 0.0, 1.0);
+        vec2 q = w - e * t;
+        best = min(best, dot(q, q));
+        if ((a.y <= p.y) != (b.y <= p.y)) {
+            float xi = a.x + (p.y - a.y) / (b.y - a.y) * e.x;
+            if (xi > p.x) wn += (b.y > a.y) ? 1 : -1;
+        }
+        a = b;
+    }
+    return wn != 0 ? -sqrt(best) : sqrt(best);
+}
+// cakupan seluruh tumpukan pada titik p (px ruang kotak): aturan yang sama dengan pembangun tekstur (GlMask.COV_FS)
+float stackExact(vec2 p, float aa) {
+    float acc = uStackInit;
+    for (int k = 0; k < uStackN; k++) {
+        int m = int(uStackA[k].x);
+        float best = 1.0e30;
+        bool inside = false;
+        if (m > 0) {
+            vec2 a = texelFetch(uMaskPts, ivec2(m - 1, k), 0).xy;
+            for (int s = 0; s < m; s++) {
+                vec2 b = texelFetch(uMaskPts, ivec2(s, k), 0).xy;
+                vec2 e = b - a;
+                vec2 w = p - a;
+                float t = clamp(dot(w, e) / max(dot(e, e), 1.0e-6), 0.0, 1.0);
+                vec2 d = w - e * t;
+                best = min(best, dot(d, d));
+                if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + e.x * (p.y - a.y) / e.y) inside = !inside;
+                a = b;
+            }
+        }
+        float dist = sqrt(best);
+        float v = clamp(0.5 - (inside ? -dist : dist) / max(uStackA[k].y, aa), 0.0, 1.0);
+        if (uStackA[k].z > 0.5) v = 1.0 - v;
+        v *= uStackA[k].w;
+        if (uStackOp[k] == 1) acc = acc * (1.0 - v);
+        else if (uStackOp[k] == 2) acc = acc * v;
+        else acc = acc + v - acc * v;
+    }
+    return acc;
+}
 float maskDist() {
     vec2 p = vLoc - uMaskA.xy;
     float cs = cos(uMaskB.x); float sn = sin(uMaskB.x);
     p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y);
-    if (uMaskT == 6) return 0.5 - texture(uMaskTex, vLoc * uMaskD.xy + 0.5).r;
+    if (uMaskT == 6) {
+        vec2 at = vLoc * uMaskD.xy + 0.5;
+        float cov = texture(uMaskTex, at).r;
+        if (uStackN > 0) {
+            // tekstur hanya dipercaya di daerah rata; di sekitar tepi (tetangga berbeda) dihitung persis
+            float aa = max(length(fwidth(vLoc)), 0.001);
+            vec2 texel = 1.0 / vec2(textureSize(uMaskTex, 0));
+            float lo = cov, hi = cov;
+            for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+                float c = texture(uMaskTex, at + vec2(float(i), float(j)) * texel).r;
+                lo = min(lo, c); hi = max(hi, c);
+            }
+            if (hi - lo > 0.004) cov = stackExact(vLoc, aa);
+        }
+        return 0.5 - cov;
+    }
     if (uMaskT == 1) {
         vec2 h = uMaskA.zw;
         float r = min(uMaskB.y, min(h.x, h.y));
@@ -1066,6 +1187,8 @@ float maskDist() {
     vec2 ex = max(abs(uv - 0.5) - 0.5, 0.0);
     float d = texture(uMaskTex, clamp(uv, 0.0, 1.0)).r;
     d += length(ex * uMaskE);
+    // tekstur jarak kasar (±1 texel = beberapa piksel): di dekat tepi diganti hitungan persis
+    if (uMaskM > 2 && abs(d) < 1.6) d = mix(penExact(uv * uMaskE), d, smoothstep(1.1, 1.6, abs(d)));
     return d * uMaskD.z * sc;
 }
 float keySel(vec3 rgb) {
@@ -1253,6 +1376,7 @@ internal class GlProg(oes: Boolean, inline: Boolean = false) {
     val cropOn: Int; val crop: Int; val cropRad: Int
     val maskTex: Int; val maskT: Int; val maskA: Int; val maskB: Int; val maskC: Int; val maskD: Int; val maskE: Int
     val keyT: Int; val keyAct: Int; val keyA: Int; val keyB: Int; val keyC: Int; val edit: Int; val pat: Int; val warpOn: Int
+    val maskM: Int; val stackN: Int; val stackA: Int; val stackOp: Int; val stackInit: Int
     init {
         val vs = glShader(GLES20.GL_VERTEX_SHADER, GL_VS); val fs = glShader(GLES20.GL_FRAGMENT_SHADER, glFs(oes, inline))
         val p = GLES20.glCreateProgram(); GLES20.glAttachShader(p, vs); GLES20.glAttachShader(p, fs); GLES20.glLinkProgram(p)
@@ -1266,6 +1390,9 @@ internal class GlProg(oes: Boolean, inline: Boolean = false) {
         cropOn = u("uCropOn"); crop = u("uCrop"); cropRad = u("uCropRad")
         maskTex = u("uMaskTex"); maskT = u("uMaskT"); maskA = u("uMaskA"); maskB = u("uMaskB"); maskC = u("uMaskC"); maskD = u("uMaskD"); maskE = u("uMaskE")
         keyT = u("uKeyT"); keyAct = u("uKeyAct"); keyA = u("uKeyA"); keyB = u("uKeyB"); keyC = u("uKeyC"); edit = u("uEdit"); pat = u("uPat"); warpOn = u("uWarpOn")
+        maskM = u("uMaskM"); stackN = u("uStackN"); stackA = u("uStackA"); stackOp = u("uStackOp"); stackInit = u("uStackInit")
+        // sampler beda jenis wajib beda unit (uTex = 0 bisa samplerExternalOES), juga untuk pemakai yang tidak pernah memasang mask (proxy)
+        GLES20.glUseProgram(p); GLES20.glUniform1i(maskTex, 1); GLES20.glUniform1i(u("uMaskPts"), 4)
         if (inline) {
             fxN = u("uFxN"); fxOp = u("uFxOp"); fxV = u("uFxV"); fxAm = u("uFxAm"); fxLutMin = u("uFxLutMin"); fxLutScale = u("uFxLutScale"); fxLutSize = u("uFxLutSize")
             GLES20.glUseProgram(p); GLES20.glUniform1i(u("uFxCurve"), 2); GLES20.glUniform1i(u("uFxLut"), 3); GLES20.glUniform1i(fxN, 0)

@@ -241,6 +241,16 @@ internal fun rememberJelly(src: MutableInteractionSource, down: Float = .9f): ()
 
 internal fun Modifier.jellyScale(k: () -> Float): Modifier = graphicsLayer { val v = k(); scaleX = v; scaleY = v }
 
+@Composable
+private fun OverlapNotice(onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("No spare footage: clips slow down at the cut", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Overlap", Modifier.clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp), fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
 /* ================= induk ================= */
 
 @Composable
@@ -289,6 +299,8 @@ internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
 
     Column(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }) {
         Spacer(Modifier.height(10.dp))
+        // kurang sisa footage: tawarkan overlap (klip dipotong sedikit, total durasi berkurang) supaya tetap 1x
+        if (cur != "none" && transShort(ed.project, id, ed.scope) > .01) OverlapNotice { ed.overlapTransition(id) }
         MorphPart(LocalSheetMorph.current, "rail", true, Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.fillMaxSize().trNav()) {
                 Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {

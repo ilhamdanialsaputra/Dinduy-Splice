@@ -408,6 +408,9 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
     private val voices = HashMap<String, Voice>()
     private var startT = 0.0
     private var g = 0L
+    // silang suara di sambungan transisi (dihitung ulang hanya bila proyek berganti)
+    private var crossFor: Project? = null
+    private var crosses = HashMap<String, AudioCross>()
     private val acc = FloatArray(BLOCK * 2 * 4)
     private val tmp = ShortArray(BLOCK * 2 * 4)
     private val vb = FloatArray(BLOCK * 2 * 4)
@@ -421,16 +424,21 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
         java.util.Arrays.fill(acc, 0, frames * 2, 0f)
         val p = project
         if (p != null) {
+            if (p !== crossFor) { crosses = audioCrosses(p); crossFor = p }
             for (c in p.leafClips()) {
                 val m = c.m ?: continue
                 if (c.type != "media" || (m.kind != "video" && m.kind != "audio")) continue
                 if (c.isFrozen) { if (voices.isNotEmpty()) voices.remove(c.id); continue }   // klip beku (freeze frame) senyap
                 val gs = Math.round((c.start - startT) * MIX_RATE)
                 val ge = Math.round((c.start + c.dur - startT) * MIX_RATE)
-                if (ge <= g || gs >= g + frames) { if (voices.isNotEmpty()) voices.remove(c.id); continue }
+                // di sambungan transisi klip berbunyi sedikit lebih lama / lebih awal (sisa footage) sambil bersilang
+                val cross = crosses[c.id]
+                val from = if (cross == null) gs else Math.round((c.start - cross.inExt - startT) * MIX_RATE)
+                val to = if (cross == null) ge else Math.round((c.start + c.dur + cross.outExt - startT) * MIX_RATE)
+                if (to <= g || from >= g + frames) { if (voices.isNotEmpty()) voices.remove(c.id); continue }
                 val path = m.path ?: continue
-                val s0 = max(0L, gs - g).toInt()
-                val e0 = min(frames.toLong(), ge - g).toInt()
+                val s0 = max(0L, from - g).toInt()
+                val e0 = min(frames.toLong(), to - g).toInt()
                 val n = e0 - s0
                 if (n <= 0) continue
                 val sig = path + "|" + c.start + "|" + c.dur + "|" + c.inn + "|" + c.speed + "|" + c.au.pit + "|" + c.au.keep + "|" + (c.tm?.hashCode() ?: 0)
@@ -459,7 +467,10 @@ internal class AudioMixCore(private val pcmFor: (String) -> PcmFile?) {
                 }
                 // gain: volume (+ keyframe + kurva) x fade x mute, ditarik linear sepanjang blok (tanpa "klik")
                 val tl0 = (g + s0 - gs).toDouble() / MIX_RATE
-                val g0 = clipGain(c, tl0).toFloat(); val g1 = clipGain(c, tl0 + n.toDouble() / MIX_RATE).toFloat()
+                val tl1 = tl0 + n.toDouble() / MIX_RATE
+                var g0 = clipGain(c, if (cross == null) tl0 else tl0.coerceIn(0.0, max(0.0, c.dur - 1e-3))).toFloat()
+                var g1 = clipGain(c, if (cross == null) tl1 else tl1.coerceIn(0.0, max(0.0, c.dur - 1e-3))).toFloat()
+                if (cross != null) { g0 *= crossGain(cross, c.start + tl0).toFloat(); g1 *= crossGain(cross, c.start + tl1).toFloat() }
                 val base = s0 * 2
                 if (g0 == g1) { if (g0 != 0f) for (i in 0 until n * 2) acc[base + i] += vb[i] * g0 }
                 else {

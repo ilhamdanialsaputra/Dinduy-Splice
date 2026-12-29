@@ -262,6 +262,9 @@ internal class GlEffects(private val quad: GlQuad) {
         return b
     }
 
+    /** Buffer tujuan shader ubin (Motion tile ruang layer), terpisah dari ping-pong efek. */
+    fun tileTarget(vw: Int, vh: Int): Pair<Int, Int>? = buf("tile", vw, vh)?.let { it.fbo to it.tex }
+
     /** Framebuffer tangkapan untuk satu layer sebelum diberi efek. Mengembalikan (fbo, tekstur). */
     fun capture(vw: Int, vh: Int): Pair<Int, Int>? = buf("cap", vw, vh)?.let { it.fbo to it.tex }
 

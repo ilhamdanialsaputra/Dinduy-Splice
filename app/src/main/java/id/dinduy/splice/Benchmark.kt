@@ -48,7 +48,7 @@ private fun texts(s: Double, d: Double, id: String): Rows = (0 until 6).map { i 
 private fun shapes(s: Double, d: Double, id: String): Rows = (0 until 16).map { i ->
     val k = "$id-s$i"
     val x = -420.0 + (i % 8) * 120; val y = if (i < 8) -170.0 else 170.0
-    val kinds = SHAPES.keys.filter { it != "path" }
+    val kinds = SHAPES.keys.filter { it != "path" && it != NULL_SHAPE }
     val vp = if (i == 15) listOf(VNode("${k}a", -.5, -.4), VNode("${k}b", .5, -.2, ox = .2, oy = .3), VNode("${k}c", 0.0, .5)) else emptyList()
     val ext = ShapeExt(listOf(grad("${k}f", i), grad("${k}g", i + 1, true)), listOf(StrokeSpec("${k}k", grad("${k}p", i + 3), w = 12.0,
         dash = if (i % 2 == 0) 18.0 else 0.0, gap = 8.0, cap = listOf("butt", "round", "square")[i % 3], join = listOf("miter", "round", "bevel")[i % 3])),

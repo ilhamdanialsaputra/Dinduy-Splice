@@ -185,7 +185,7 @@ private fun Sig.nodes(n: List<PenNode>?): Sig {
 }
 
 /** Gaya layer teks / shape pada waktu lokal tl, atau null untuk klip lama (tanpa data baru) = jalur gambar lama persis. */
-fun styleAt(c: Clip, tl: Double): StyleFrame? {
+fun styleAt(c: Clip, tl: Double, anim: Double = tl): StyleFrame? {
     val tx = c.tx?.ext
     if (c.type == "text" && tx != null) {
         val fill = tx.fill?.let { fillNow(c, it, tl) }
@@ -193,11 +193,11 @@ fun styleAt(c: Clip, tl: Double): StyleFrame? {
         val shadow = tx.shadow?.let { shadowNow(c, it, tl) }
         val path = if (tx.onPath && tx.path.size >= 2) nodesAtList(c, tx.path, tl) else null
         val align = when (tx.align) { "left" -> 0; "right" -> 2; "justify" -> 3; else -> 1 }
-        val st = TextStyleNow(align, ev(c, "t:ls", tx.ls, tl).toFloat(), ev(c, "t:lh", tx.lh, tl).coerceIn(.3, 4.0).toFloat(), fill, stroke, shadow, path, tx.anim, tl, c.dur, tx.over)
+        val st = TextStyleNow(align, ev(c, "t:ls", tx.ls, tl).toFloat(), ev(c, "t:lh", tx.lh, tl).coerceIn(.3, 4.0).toFloat(), fill, stroke, shadow, path, tx.anim, anim, c.dur, tx.over)
         val g = Sig().i(align).f(st.ls).f(st.lh).fill(fill).stroke(stroke).nodes(path).i(if (tx.over) 1 else 0)
         if (shadow != null) g.i(shadow.color).f(shadow.dx).f(shadow.dy).f(shadow.blur).f(shadow.op) else g.i(-4)
         val an = tx.anim
-        if (an != null) g.s(an.unit).s(an.style).s(an.dir).s(an.order).s(an.loop).d(an.amp).d(an.speed).d(an.dur).d(an.stagger).d(an.dist).i(if (an.out) 1 else 0).d(tl).d(c.dur).s(an.ease.t).d(an.ease.z).also { s -> an.ease.p.forEach { s.d(it) } }
+        if (an != null) g.s(an.unit).s(an.style).s(an.dir).s(an.order).s(an.loop).d(an.amp).d(an.speed).d(an.dur).d(an.stagger).d(an.dist).i(if (an.out) 1 else 0).d(anim).d(c.dur).s(an.ease.t).d(an.ease.z).also { s -> an.ease.p.forEach { s.d(it) } }
         return StyleFrame(st, null, g.out())
     }
     val sh = c.sh; val sx = sh?.ext

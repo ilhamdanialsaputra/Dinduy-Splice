@@ -48,6 +48,29 @@ val FX_CATALOG: List<FxInfo> = listOf(
     FxInfo(EFX_MOBLUR, "Motion blur", "Motion", "", 0, listOf(
         EfxParam("shutter", "Shutter angle", 0.0, 720.0, 1.0, 0.0, 180.0, "d", "Main"),
         EfxParam("samples", "Quality", 4.0, 24.0, 1.0, 10.0, 10.0, "i", "Main"),
+        EfxParam("tune", "Tune", 0.0, 4.0, .05, 1.0, 1.0, "x", "Main"),
+        EfxParam("pos", "Position", 0.0, 1.0, 1.0, 1.0, 1.0, "c=Off,On", "Apply to"),
+        EfxParam("scl", "Scale", 0.0, 1.0, 1.0, 1.0, 1.0, "c=Off,On", "Apply to"),
+        EfxParam("ang", "Angle", 0.0, 1.0, 1.0, 1.0, 1.0, "c=Off,On", "Apply to"),
+    )),
+    // gerak prosedural tanpa shader: bagian dari transform (lihat ProcMotion.kt). def = nilai netral, init = nilai saat ditambahkan.
+    FxInfo(EFX_OSC, "Oscillate", "Motion", "", 0, listOf(
+        EfxParam("mag", "Magnitude px", 0.0, 500.0, 1.0, 0.0, 60.0, "i", "Main"),
+        EfxParam("freq", "Frequency Hz", 0.0, 20.0, .05, 2.0, 2.0, "f", "Main"),
+        EfxParam("angle", "Angle", -180.0, 180.0, 1.0, 0.0, 0.0, "d", "Main"),
+    )),
+    FxInfo(EFX_PSWING, "Swing", "Motion", "", 0, listOf(
+        EfxParam("freq", "Frequency Hz", 0.0, 12.0, .05, 1.5, 1.5, "f", "Main"),
+        EfxParam("a1", "Angle 1", -180.0, 180.0, 1.0, 0.0, -20.0, "d", "Main"),
+        EfxParam("a2", "Angle 2", -180.0, 180.0, 1.0, 0.0, 20.0, "d", "Main"),
+    )),
+    FxInfo(EFX_RSHAKE, "Random displacement", "Motion", "", 0, listOf(
+        EfxParam("mag", "Magnitude px", 0.0, 300.0, 1.0, 0.0, 40.0, "i", "Main"),
+        EfxParam("evo", "Evolution", 0.0, 1000.0, 1.0, 0.0, 0.0, "i", "Main"),
+        EfxParam("seed", "Seed", 0.0, 100.0, 1.0, 1.0, 1.0, "i", "Main"),
+    )),
+    FxInfo(EFX_BLINK, "Blink", "Motion", "", 0, listOf(
+        EfxParam("freq", "Frequency Hz", 0.0, 30.0, .5, 0.0, 8.0, "f", "Main"),
     )),
     fx("shake", "Camera shake", "Motion", "motion", 1, .6, "Shake=speed:Speed:0:3:1:x;rot:Rotation:0:1:0.3:p;zoom:Zoom in:0:1:0.5:p;seed:Seed:0:100:3:i|$MB"),
     fx("wiggle", "Wiggle", "Motion", "motion", 2, .6, "Wiggle=speed:Speed:0:4:1:x;rot:Rotation:0:1:0.3:p|$MB"),
@@ -115,14 +138,14 @@ val FX_CATALOG: List<FxInfo> = listOf(
     /* ---------------- distort ---------------- */
     fx("tile", "Motion tile", "Distort", "distort", 1, 1.0, "Tile=tiles:Tiles:0.2:8:2:x;angle:Angle:-180:180:0:d;stagger:Stagger:0:1:0:p;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat|Position=offx:Offset X:-2:2:0:f;offy:Offset Y:-2:2:0:f;scrollx:Scroll X / s:-3:3:0:f;scrolly:Scroll Y / s:-3:3:0:f"),
     fx("offset", "Offset / scroll", "Distort", "distort", 11, 1.0, "Offset=offx:Offset X:-1:1:0:f;offy:Offset Y:-1:1:0:f;scrollx:Scroll X / s:-3:3:0.25:f;scrolly:Scroll Y / s:-3:3:0:f;edge:Edges:0:3:3:c=Mirror,Stretch,Clear,Repeat"),
-    fx("wave", "Wave warp", "Distort", "distort", 2, .5, "Wave=freq:Waves:0.5:20:4:f;speed:Speed:-3:3:0.6:f;angle:Angle:-180:180:90:d;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat"),
-    fx("ripple", "Ripple", "Distort", "distort", 3, .6, "Ripple=freq:Rings:1:30:9:f;speed:Speed:-4:4:1:f;decay:Fade out:0:8:2:f|Center=cx:Center X:0:1:0.5:p;cy:Center Y:0:1:0.5:p;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat"),
-    fx("turbulence", "Turbulence", "Distort", "distort", 9, .5, "Flow=scale:Scale:0.5:20:3:f;speed:Speed:0:5:0.6:f;seed:Seed:0:100:1:i;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat"),
+    fx("wave", "Wave warp", "Distort", "distort", 2, .5, "Wave=freq:Waves:0.5:20:4:f;speed:Speed:-3:3:0.6:f;angle:Angle:-180:180:90:d;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat;phase:Phase:-360:360:0:d;pin:Pin edges:0:1:0:c=Off,On"),
+    fx("ripple", "Ripple", "Distort", "distort", 3, .6, "Ripple=freq:Rings:1:30:9:f;speed:Speed:-4:4:1:f;decay:Fade out:0:8:2:f|Center=cx:Center X:0:1:0.5:p;cy:Center Y:0:1:0.5:p;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat;radius:Radius:0.05:3:3:f"),
+    fx("turbulence", "Turbulent displace", "Distort", "distort", 9, .5, "Flow=scale:Scale:0.5:20:3:f;speed:Speed:0:5:0.6:f;seed:Seed:0:100:1:i;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat;evo:Evolution:0:100:0:f;oct:Octaves:1:5:3:i|Offset=offx:Offset X:-2:2:0:f;offy:Offset Y:-2:2:0:f"),
     fx("heathaze", "Heat haze", "Distort", "distort", 14, .6, "Haze=scale:Scale:2:60:18:f;speed:Speed:0:3:1:x;from:Start height:-0.2:1:-0.2:p"),
     fx("randomdisp", "Random blocks", "Distort", "distort", 10, .5, "Blocks=size:Block px:2:120:24:i;speed:Speed:0:3:1:x;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat"),
     fx("fisheye", "Fisheye", "Distort", "distort", 4, .7, "Lens=dir:Direction:-1:1:1:f;edge:Edges:0:3:0:c=Mirror,Stretch,Clear,Repeat"),
     fx("bulge", "Bulge / pinch", "Distort", "distort", 5, .7, "Bulge=dir:Bulge or pinch:-1:1:1:f;radius:Radius:0.05:1.5:0.4:p;cx:Center X:0:1:0.5:p;cy:Center Y:0:1:0.5:p"),
-    fx("swirl", "Swirl", "Distort", "distort", 6, .5, "Swirl=radius:Radius:0.05:1.5:0.5:p;speed:Spin / s:-8:8:0:f;cx:Center X:0:1:0.5:p;cy:Center Y:0:1:0.5:p"),
+    fx("swirl", "Swirl", "Distort", "distort", 6, .5, "Swirl=radius:Radius:0.05:1.5:0.5:p;speed:Spin / s:-8:8:0:f;cx:Center X:0:1:0.5:p;cy:Center Y:0:1:0.5:p;dir:Direction:-1:1:1:f"),
     fx("mirror", "Mirror", "Distort", "distort", 7, 1.0, "Mirror=mode:Side:0:4:0:c=Left,Right,Top,Bottom,Quad;pos:Position:0:1:0.5:p"),
     fx("kaleido", "Kaleidoscope", "Distort", "distort", 8, 1.0, "Shape=segments:Segments:2:24:6:i;zoom:Zoom:0.2:4:1:x;angle:Angle:-180:180:0:d;speed:Spin:-3:3:0.2:f|Center=cx:Center X:0:1:0.5:p;cy:Center Y:0:1:0.5:p"),
     fx("cylinder", "Cylinder roll", "Distort", "distort", 12, .9, "Roll=speed:Spin / s:-2:2:0:f;depth:Depth:0:1:0.6:p;shade:Shading:0:1:0.7:p;edge:Edges:0:3:2:c=Mirror,Stretch,Clear,Repeat"),
@@ -169,6 +192,10 @@ val FX_CATALOG: List<FxInfo> = listOf(
 )
 
 private val FX_BY_TYPE: Map<String, FxInfo> = FX_CATALOG.associateBy { it.type }
+/** Versi shader lama (tidak menyatu dengan transform): tetap dirender di proyek lama, tidak ditawarkan lagi di pemilih efek. */
+val FX_LEGACY: Set<String> = setOf("oscillate", "swing")
+/** Efek tanpa shader meminjam thumbnail efek shader yang mirip. */
+val FX_THUMB_ALIAS: Map<String, String> = mapOf(EFX_MOBLUR to "dirblur", EFX_OSC to "oscillate", EFX_PSWING to "swing", EFX_RSHAKE to "shake", EFX_BLINK to "flash")
 fun fxInfo(type: String): FxInfo? = FX_BY_TYPE[type]
 
 /** Kategori untuk pemilih efek. Efek bawaan (blur, warna, LUT) ikut kategorinya. */

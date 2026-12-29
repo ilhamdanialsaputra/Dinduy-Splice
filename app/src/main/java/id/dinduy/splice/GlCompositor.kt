@@ -48,10 +48,14 @@ internal class PvRaster {
     var slot = -1; var cw = 0; var ch = 0; var noAtlasFrame = -1L
 }
 
+/** mask bertumpuk yang tepinya dihitung persis; sama dengan ukuran array uStackA di shader layer */
+private const val STACK_EXACT_MAX = 8
+
 internal class PvImg { var tex = 0; var w = 0; var h = 0; var state = 0; var tries = 0 }
 
 /** SDF jalur pen (tekstur R16F) untuk satu klip */
-internal class PvPen { var tex = 0; var sig = 0; var tw = 0; var th = 0; /** isi yang sedang terunggah (SdfKey) */ var key: Any? = null }
+internal class PvPen { var tex = 0; var sig = 0; var tw = 0; var th = 0; /** isi yang sedang terunggah (SdfKey) */ var key: Any? = null
+    /** titik poligon untuk tepi persis (RG32F, satu baris) */ var ptsTex = 0; var ptsN = 0; var ptsKey: Any? = null }
 
 private val RASTER_POOL = java.util.concurrent.Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() - 2).coerceIn(1, 3)) { r ->
     Thread(r, "splice-raster").apply { isDaemon = true; priority = Thread.NORM_PRIORITY + 1 }
@@ -167,6 +171,11 @@ internal class GlCompositor(private val env: CompEnv) {
     private var effects: GlEffects? = null
     /** transisi pustaka (assets/transitions) */
     private var gltr: GlTransitions? = null
+    private var tiler: GlTile? = null
+    private val tileJob = TileJob()
+    /** transform tambahan [a, b, c, d, tx, ty] saat menggambar isi group di ruang group; [outerMb] = per sampel motion blur */
+    private var outer: DoubleArray? = null
+    private var outerMb: Array<DoubleArray>? = null
     /** kotak kanvas penuh dalam UV viewport (boleh di luar 0..1 saat tampilan diperbesar) */
     private val canvasUv = FloatArray(4)
     /** selama sampel motion blur: raster teks / shape tidak dibangun ulang */
@@ -390,6 +399,7 @@ internal class GlCompositor(private val env: CompEnv) {
         // shader efek gagal dikompilasi -> kompositor tetap jalan, hanya tanpa efek
         effects = runCatching { GlEffects(quad) }.onFailure { Diag.warn("shader efek gagal", it) }.getOrNull()
         gltr = runCatching { GlTransitions(quad) }.getOrNull()
+        tiler = runCatching { GlTile(quad) }.onFailure { Diag.warn("shader tile gagal, memakai ubin kanvas", it) }.getOrNull()
         blender = runCatching { GlBlend(quad) }.onFailure { Diag.warn("shader blend gagal", it) }.getOrNull()
         gpuMask = if (USE_GPU_MASK) runCatching { GlMask(quad).also { it.init() } }.getOrNull()?.takeIf { it.ok } else null
         gpuVec = if (USE_GPU_VEC) runCatching { GlVec(quad).also { it.init() } }.getOrNull()?.takeIf { it.ok } else null
@@ -410,6 +420,7 @@ internal class GlCompositor(private val env: CompEnv) {
         runCatching { effects?.release() }; effects = null
         runCatching { blender?.release() }; blender = null
         runCatching { gltr?.release() }; gltr = null
+        runCatching { tiler?.release() }; tiler = null
         runCatching { gpuMask?.release() }; gpuMask = null
         runCatching { gpuVec?.release() }; gpuVec = null
         runCatching { gpuRich?.release() }; gpuRich = null
@@ -417,7 +428,7 @@ internal class GlCompositor(private val env: CompEnv) {
         freeTex.clear(); ready = false
     }
 
-    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; gltr = null; blender = null; gpuMask = null; gpuVec = null; gpuRich = null; atlas = null; curFbo = 0; curProg = null }
+    fun resetState() { rasters.clear(); imgs.clear(); pens.clear(); freeTex.clear(); fbos.clear(); effects = null; gltr = null; tiler = null; blender = null; gpuMask = null; gpuVec = null; gpuRich = null; atlas = null; curFbo = 0; curProg = null }
 
     /**
      * Gambar satu frame ke framebuffer yang sedang current (viewport vw x vh), tanpa swap.
@@ -611,15 +622,18 @@ internal class GlCompositor(private val env: CompEnv) {
 
     private fun drawGroupBody(run: List<Layer>, fx: GroupFx, depth: Int, W: Float, H: Float, st: GlStage, f: Fbo) {
         val parent = curFbo
-        bindFbo(f.fbo)
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
-        drawSeq(run, depth + 1, W, H, st)
-        bindFbo(parent)
+        val inSpace = drawGroupSpace(run, fx, depth, W, H, st, f)
+        if (inSpace == null) {
+            bindFbo(f.fbo)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+            drawSeq(run, depth + 1, W, H, st)
+            bindFbo(parent)
+        }
         // transformasi group (transisi) baru diterapkan saat komposit: kotak anak bukan kotak hasil -> pakai seluruh kanvas
         if (fx.dx != 0.0 || fx.dy != 0.0 || fx.dr != 0.0 || fx.sm != 1.0 || fx.clip != null) bbFull = true
-        val tex = applyEffects(f.tex, fx.efx, st)
+        val tex = inSpace ?: applyEffects(f.tex, fx.efx, st)
         if (visEmpty()) return
         // komposit tekstur group ke kotak kanvas (efek group: geser/skala/putar/clip/opacity berlaku pada SELURUH isi)
         val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, fx.dx, fx.dy, fx.dr, fx.sm, fx.clip, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
@@ -705,6 +719,16 @@ internal class GlCompositor(private val env: CompEnv) {
     /** Layer ber-efek: gambar dulu ke tangkapan (opacity 1), olah, baru tempel dengan opacity layer. */
     private fun drawWithEffects(l: Layer, W: Float, H: Float, st: GlStage) {
         val bm = if (blender != null) l.bm else BM_NORMAL
+        val tileAt = l.efx?.indexOfFirst { it.type == FX_TILE } ?: -1
+        // motion blur + distorsi: lewat ruang layer juga (walau sedang diam, supaya tampilannya tidak berganti jalur di tengah gerak)
+        val warpBlur = l.efx != null && (l.mbCfg != null || l.c.efx.any { it.on && it.type == EFX_MOBLUR }) && l.efx!!.any { fxInfo(it.type)?.cat == "Distort" }
+        if ((tileAt >= 0 || warpBlur) && tiler != null) {
+            val cap = effects?.capture(vw, vh)
+            if (cap != null) {
+                bbPush()
+                try { if (drawTiled(l, tileAt, W, H, st, cap, bm)) return } finally { endLayerVis() }
+            }
+        }
         if (bm == BM_NORMAL && l.efx != null && l.mb == null) {
             // efek warna saja: dijalankan di shader layer (satu gambar, tanpa tangkapan / pass / komposit)
             val ops = inlineOpsOf(l.efx)
@@ -740,22 +764,237 @@ internal class GlCompositor(private val env: CompEnv) {
         composite(tex, ly, o, W, H, st)
     }
 
+    /** Bagian kanvas yang terlihat dalam koordinat kanvas (pusat = 0, y ke bawah): [x0, y0, x1, y1]; null bila kosong. */
+    private fun visRect(st: GlStage): FloatArray? {
+        val k = st.k
+        val x0 = (sc[0] - st.cx) / k; val x1 = (sc[0] + sc[2] - st.cx) / k
+        val y0 = (vh - sc[1] - sc[3] - st.cy) / k; val y1 = (vh - sc[1] - st.cy) / k
+        return if (x1 - x0 < 1f || y1 - y0 < 1f) null else floatArrayOf(x0, y0, x1, y1)
+    }
+
+    /** Tambah pose ke [job], lewat transform luar [o] ([a, b, c, d, tx, ty]) bila sedang menggambar di dalam ruang group. */
+    private fun addPoseIn(job: TileJob, o: DoubleArray?, lin: DoubleArray, x: Double, y: Double) {
+        if (o == null) job.addPose(lin, x, y)
+        else job.addPose(linMul(doubleArrayOf(o[0], o[1], o[2], o[3]), lin), o[0] * x + o[2] * y + o[4], o[1] * x + o[3] * y + o[5])
+    }
+
+    /** Parameter ubin dari efek "tile" (urutan sama dengan FxCatalog); [p] null = tanpa ubin (hanya transform + blur). */
+    private fun tileParams(job: TileJob, p: FxPass?) {
+        if (p == null) { job.tiles = 1f; job.angle = 0f; job.stagger = 0f; job.edge = 2f; job.offX = 0f; job.offY = 0f; return }
+        fun v(i: Int, d: Float) = p.v.getOrElse(i) { d }
+        val amt = v(0, 1f)
+        job.tiles = 1f + (v(1, 2f) - 1f) * amt
+        job.angle = Math.toRadians((v(2, 0f) * amt).toDouble()).toFloat()
+        job.stagger = v(3, 0f)
+        job.edge = v(4, 0f)
+        job.offX = (v(5, 0f) + v(7, 0f) * p.t) * amt
+        job.offY = (v(6, 0f) + v(8, 0f) * p.t) * amt
+    }
+
+    /**
+     * Dari tangkapan pose diam [content] ke gambar akhir: distorsi (sebelum tile di daftar; semuanya bila tanpa tile) di kotak isi,
+     * lalu ubin + motion blur menurut pose di [job], lalu efek sisanya sesuai urutan daftar. [job] sudah berisi kotak dan pose.
+     */
+    private fun tileStage(content: Int, target: Pair<Int, Int>, job: TileJob, passes: List<FxPass>, tileAt: Int, st: GlStage, canvasW: Float, canvasH: Float): Int {
+        val fxr = effects ?: return content
+        val tl = tiler ?: return content
+        val k = st.k
+        val parent = curFbo
+        val before = if (tileAt >= 0) tileAt else passes.size
+        val pre = passes.filterIndexed { i, q -> i < before && fxInfo(q.type)?.cat == "Distort" }
+        val post = passes.filterIndexed { i, q -> i != tileAt && (i >= before || fxInfo(q.type)?.cat != "Distort") }
+        var tex = content
+        if (pre.isNotEmpty()) {
+            // "kanvas" distorsi = kotak isi di tangkapan, jadi tepi Mirror-nya tepi layer
+            val u0 = (st.cx + (job.srcCx - job.srcW / 2) * k) / vw; val u1 = (st.cx + (job.srcCx + job.srcW / 2) * k) / vw
+            val v0 = (vh - (st.cy + (job.srcCy + job.srcH / 2) * k)) / vh; val v1 = (vh - (st.cy + (job.srcCy - job.srcH / 2) * k)) / vh
+            val inner = floatArrayOf(u0 + .5f / vw, v0 + .5f / vh, u1 - .5f / vw, v1 - .5f / vh)
+            tex = fxr.apply(tex, vw, vh, inner, pre, k, null, floatArrayOf(u0, v0, u1, v1))
+        }
+        bindFbo(target.first)
+        GLES20.glViewport(0, 0, vw, vh)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST); GLES20.glScissor(sc[0], sc[1], sc[2], sc[3])
+        GLES20.glDisable(GLES20.GL_BLEND)
+        tl.draw(tex, job, canvasUv, visibleUv(), canvasW, canvasH)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        curProg = null
+        bindFbo(parent)
+        bbFull = true   // hasil bisa mengisi seluruh kanvas
+        return applyEffects(target.second, if (post.isEmpty()) null else post, st)
+    }
+
+    /**
+     * Layer di RUANG LAYER (Motion tile, atau distorsi + motion blur): tangkap dalam pose diam, lalu [tileStage].
+     * false = tak bisa (pemanggil memakai jalur biasa).
+     */
+    private fun drawTiled(l: Layer, tileAt: Int, W: Float, H: Float, st: GlStage, cap: Pair<Int, Int>, bm: Int): Boolean {
+        val fxr = effects ?: return false
+        if (tiler == null) return false
+        val passes = l.efx ?: return false
+        val out = fxr.tileTarget(vw, vh) ?: return false
+        val k = st.k
+        val vis = visRect(st) ?: return true
+
+        // kotak isi = bingkai layer yang terlihat (crop ikut)
+        val (bw, bh) = painter.boxOf(l, W, H)
+        val rc = FloatArray(5); cropLocalInto(l.cp, bw, bh, rc)
+        val m = l.c.m
+        if (l.c.type == "media" && m != null && m.fit == "contain" && m.w > 0 && m.h > 0) {
+            val f = min(bw / m.w, bh / m.h); val hw = m.w * f / 2; val hh = m.h * f / 2
+            rc[0] = max(rc[0], -hw); rc[1] = max(rc[1], -hh); rc[2] = min(rc[2], hw); rc[3] = min(rc[3], hh)
+        }
+        // tanpa ubin, teks / shape / stiker diberi ruang supaya distorsi dan bayangannya tidak terpotong kotak
+        if (tileAt < 0 && (l.c.type != "media" || spriteOf(m?.path) != null)) {
+            val pad = max(rc[2] - rc[0], rc[3] - rc[1]) * .35f
+            rc[0] -= pad; rc[1] -= pad; rc[2] += pad; rc[3] += pad
+        }
+        val rw = rc[2] - rc[0]; val rh = rc[3] - rc[1]
+        if (rw < .5f || rh < .5f) return true
+
+        // resolusi tangkapan mengikuti skala terbesar di bukaan shutter (dibatasi bidang terlihat): layer kecil tidak bergerigi
+        var mag = linMag(l.drawLin())
+        l.mb?.forEach { a -> mag = max(mag, max(abs(a[2]), abs(a[2] * a[8]))) }
+        val full = min((vis[2] - vis[0]) / rw, (vis[3] - vis[1]) / rh)
+        val fit = min(full, max(mag.toFloat(), full * .05f))
+        val cx = (rc[0] + rc[2]) / 2; val cy = (rc[1] + rc[3]) / 2
+        val srcCx = (vis[0] + vis[2]) / 2; val srcCy = (vis[1] + vis[3]) / 2
+
+        // 1) tangkapan pose diam
+        val parent = curFbo
+        val x = l.x; val y = l.y; val s = l.s; val r = l.r; val dx = l.dx; val dy = l.dy; val dr = l.dr; val sm = l.sm
+        val ar = l.ar; val skx = l.skx; val sky = l.sky; val o = l.o; val clip = l.clip
+        val spaceOuter = outer; val spaceOuterMb = outerMb
+        val natural = l.drawLin(); val px = x + dx; val py = y + dy
+        l.rsMag = linMag(natural)
+        bindFbo(cap.first)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        try {
+            outer = null; outerMb = null
+            l.x = (srcCx - fit * cx).toDouble(); l.y = (srcCy - fit * cy).toDouble(); l.s = fit.toDouble()
+            l.r = 0.0; l.dx = 0.0; l.dy = 0.0; l.dr = 0.0; l.sm = 1.0; l.ar = 1.0; l.skx = 0.0; l.sky = 0.0; l.o = 1.0; l.clip = null
+            drawLayer0(l, W, H, st)
+        } finally {
+            l.x = x; l.y = y; l.s = s; l.r = r; l.dx = dx; l.dy = dy; l.dr = dr; l.sm = sm; l.ar = ar; l.skx = skx; l.sky = sky; l.o = o
+            l.clip = clip; l.rsMag = 0.0; outer = spaceOuter; outerMb = spaceOuterMb
+            bindFbo(parent)
+        }
+
+        val job = tileJob
+        job.n = 0
+        addPoseIn(job, spaceOuter, natural, px, py)
+        l.mb?.let { mb ->
+            for (i in mb.indices) {
+                val a = mb[i]
+                val lin = linOf(a[2], a[2] * a[8], a[9], a[10], a[3])
+                val g = a[7].coerceAtLeast(1e-4)
+                val drawn = if (a[6] == 0.0 && a[7] == 1.0) lin else linMul(linOf(g, g, 0.0, 0.0, a[6]), lin)
+                addPoseIn(job, spaceOuterMb?.takeIf { it.size == mb.size }?.get(i) ?: spaceOuter, drawn, a[0] + a[4], a[1] + a[5])
+            }
+        }
+        if (job.n == 0) return true
+        job.rectCx = cx; job.rectCy = cy; job.rectW = rw; job.rectH = rh
+        job.srcCx = srcCx; job.srcCy = srcCy; job.srcW = rw * fit; job.srcH = rh * fit
+        job.insetX = 1f / max(job.srcW * k, 2f); job.insetY = 1f / max(job.srcH * k, 2f)
+        when (clip) {
+            is Circ -> { job.clipT = 1; job.clipA[0] = (clip.pct / 100 * sqrt((bw * bw + bh * bh) / 2.0)).toFloat() }
+            is Inset -> {
+                job.clipT = 2
+                job.clipA[0] = -bw / 2 + (clip.left / 100 * bw).toFloat(); job.clipA[1] = -bh / 2 + (clip.top / 100 * bh).toFloat()
+                job.clipA[2] = bw / 2 - (clip.right / 100 * bw).toFloat(); job.clipA[3] = bh / 2 - (clip.bottom / 100 * bh).toFloat()
+            }
+            null -> job.clipT = 0
+        }
+        tileParams(job, passes.getOrNull(tileAt))
+
+        val done = tileStage(cap.second, out, job, passes, tileAt, st, W, H)
+        if (visEmpty()) return true
+        if (bm != BM_NORMAL && blendTo(done, bm, o)) return true
+        val ly = Layer(fxClip, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, null, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        composite(done, ly, o, W, H, st)
+        return true
+    }
+
+    /**
+     * Efek group di RUANG GROUP: anak digambar ke [f] tanpa transform group (kanvas group), lalu [tileStage] dengan transform group.
+     * null = tak bisa (pemanggil memakai jalur kanvas).
+     */
+    private fun drawGroupSpace(run: List<Layer>, fx: GroupFx, depth: Int, W: Float, H: Float, st: GlStage, f: Fbo): Int? {
+        val space = fx.space ?: return null
+        val passes = fx.efx ?: return null
+        val fxr = effects ?: return null
+        if (tiler == null) return null
+        val out = fxr.tileTarget(vw, vh) ?: return null
+        val vis = visRect(st) ?: return null
+        val full = min((vis[2] - vis[0]) / W, (vis[3] - vis[1]) / H)
+        var mag = linMag(doubleArrayOf(space[0], space[1], space[2], space[3]))
+        fx.spaceMb?.forEach { mag = max(mag, linMag(doubleArrayOf(it[0], it[1], it[2], it[3]))) }
+        val fit = min(full, max(mag.toFloat(), full * .05f))
+        val cx = (vis[0] + vis[2]) / 2; val cy = (vis[1] + vis[3]) / 2
+        /* dunia -> tangkapan: fit * S^-1 (q) + pusat */
+        fun captureOf(s: DoubleArray): DoubleArray? {
+            val i = linInv(doubleArrayOf(s[0], s[1], s[2], s[3])) ?: return null
+            val a = i[0] * fit; val b = i[1] * fit; val c = i[2] * fit; val d = i[3] * fit
+            return doubleArrayOf(a, b, c, d, cx - (a * s[4] + c * s[5]), cy - (b * s[4] + d * s[5]))
+        }
+        val here = captureOf(space) ?: return null
+        val parent = curFbo
+        val saved = outer; val savedMb = outerMb
+        bindFbo(f.fbo)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        try {
+            outer = here
+            outerMb = fx.spaceMb?.let { mb -> Array(mb.size) { captureOf(mb[it]) ?: here } }
+            drawSeq(run, depth + 1, W, H, st)
+        } finally { outer = saved; outerMb = savedMb; bindFbo(parent) }
+
+        // diisi SESUDAH anak digambar: anak bisa memakai tileJob yang sama
+        val job = tileJob
+        job.n = 0
+        addPoseIn(job, saved, doubleArrayOf(space[0], space[1], space[2], space[3]), space[4], space[5])
+        fx.spaceMb?.let { mb ->
+            for (i in mb.indices) {
+                val s = mb[i]
+                addPoseIn(job, savedMb?.takeIf { it.size == mb.size }?.get(i) ?: saved, doubleArrayOf(s[0], s[1], s[2], s[3]), s[4], s[5])
+            }
+        }
+        if (job.n == 0) return null
+        val k = st.k
+        job.rectCx = 0f; job.rectCy = 0f; job.rectW = W; job.rectH = H
+        job.srcCx = cx; job.srcCy = cy; job.srcW = W * fit; job.srcH = H * fit
+        job.insetX = 1f / max(job.srcW * k, 2f); job.insetY = 1f / max(job.srcH * k, 2f)
+        job.clipT = 0
+        val tileAt = passes.indexOfFirst { it.type == FX_TILE }
+        tileParams(job, passes.getOrNull(tileAt))
+        return tileStage(f.tex, out, job, passes, tileAt, st, W, H)
+    }
+
     /** Motion blur: rata-rata beberapa pose di dalam bukaan shutter (penjumlahan berbobot sama di buffer kosong). */
     private fun drawMotion(l: Layer, W: Float, H: Float, st: GlStage) {
         val poses = l.mb ?: return
         val x = l.x; val y = l.y; val s = l.s; val r = l.r; val dx = l.dx; val dy = l.dy; val dr = l.dr; val sm = l.sm
         val ar = l.ar; val skx = l.skx; val sky = l.sky
+        val saved = outer
+        val perPose = outerMb?.takeIf { it.size == poses.size }
         try {
             l.o = 1.0 / (poses.size + 1)
             drawLayer0(l, W, H, st)     // pose tengah dulu: raster dibangun dari sini
             mbLock = true
             GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
-            for (a in poses) {
+            for (i in poses.indices) {
+                val a = poses[i]
                 l.x = a[0]; l.y = a[1]; l.s = a[2]; l.r = a[3]; l.dx = a[4]; l.dy = a[5]; l.dr = a[6]; l.sm = a[7]
                 l.ar = a[8]; l.skx = a[9]; l.sky = a[10]
+                if (perPose != null) outer = perPose[i]
                 drawLayer0(l, W, H, st)
             }
         } finally {
+            outer = saved
             mbLock = false
             GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             l.x = x; l.y = y; l.s = s; l.r = r; l.dx = dx; l.dy = dy; l.dr = dr; l.sm = sm; l.ar = ar; l.skx = skx; l.sky = sky
@@ -765,7 +1004,7 @@ internal class GlCompositor(private val env: CompEnv) {
     fun clearCaches() {
         for (r in rasters.values) { atlas?.free(r); r.bmp?.recycle(); r.bmp = null; r.valid = false; if (r.tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(r.tex), 0); r.tex = 0 } }
         rasters.clear()
-        for (pn in pens.values) { if (pn.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(pn.tex), 0) }
+        for (pn in pens.values) { if (pn.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(pn.tex), 0); if (pn.ptsTex != 0) GLES20.glDeleteTextures(1, intArrayOf(pn.ptsTex), 0) }
         pens.clear()
         for (g in imgs.values) { if (g.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(g.tex), 0) }
         imgs.clear()
@@ -785,8 +1024,15 @@ internal class GlCompositor(private val env: CompEnv) {
 
 
     private fun setMvp(l: Layer, st: GlStage) {
-        val m = l.drawLin(); val k = st.k
-        val tx = st.cx + (l.x + l.dx).toFloat() * k; val ty = st.cy + (l.y + l.dy).toFloat() * k
+        var m = l.drawLin(); val k = st.k
+        var px = l.x + l.dx; var py = l.y + l.dy
+        val o = outer
+        // di dalam ruang group: konten dipindah dari dunia ke tangkapan; quad komposit (fxClip) tetap di kanvas
+        if (o != null && l.c !== fxClip) {
+            val nx = o[0] * px + o[2] * py + o[4]; val ny = o[1] * px + o[3] * py + o[5]
+            px = nx; py = ny; m = linMul(doubleArrayOf(o[0], o[1], o[2], o[3]), m)
+        }
+        val tx = st.cx + px.toFloat() * k; val ty = st.cy + py.toFloat() * k
         java.util.Arrays.fill(mvp, 0f)
         // kolom 0 = bayangan sumbu u (a, b), kolom 1 = bayangan sumbu v (c, d); y layar menghadap ke bawah
         mvp[0] = (2.0 * m[0] * k / vw).toFloat(); mvp[1] = (-2.0 * m[1] * k / vh).toFloat()
@@ -858,7 +1104,7 @@ internal class GlCompositor(private val env: CompEnv) {
     private fun maskKeyOf(fx: FxFrame, aspect: Float, bw: Float, bh: Float): SdfKey? {
         val d = penSdfDims(aspect)
         return when (fx.mt) {
-            6 -> fx.stack?.let { SdfKey(1, it, d[0] * 8 / 5, d[1] * 8 / 5, bw, bh) }
+            6 -> fx.stack?.let { SdfKey(1, it, d[0] * 4, d[1] * 4, bw, bh) }
             5 -> fx.pen?.let { SdfKey(0, it, d[0], d[1], 0f, 0f) }
             else -> null
         }
@@ -909,6 +1155,79 @@ internal class GlCompositor(private val env: CompEnv) {
         } catch (t: Throwable) { GLES20.glActiveTexture(GLES20.GL_TEXTURE0); null }
     }
 
+    private val stackA = FloatArray(STACK_EXACT_MAX * 4)
+    private val stackOp = IntArray(STACK_EXACT_MAX)
+
+    /** Ikat tekstur titik milik [e] di unit 4 (dibuat bila belum ada). */
+    private fun bindPoints(e: PvPen) {
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE4)
+        if (e.ptsTex == 0) {
+            val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); e.ptsTex = ids[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.ptsTex)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+            e.ptsKey = null
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, e.ptsTex)
+    }
+
+    private fun uploadPoints(pts: FloatArray, w: Int, h: Int) {
+        val fb = java.nio.ByteBuffer.allocateDirect(pts.size * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+        fb.put(pts); fb.position(0)
+        GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RG32F, w, h, 0, GLES30.GL_RG, GLES20.GL_FLOAT, fb)
+    }
+
+    /** Titik poligon pen untuk tepi persis; diambil dari KUNCI tekstur jarak yang sedang terunggah, jadi keduanya selalu bentuk yang sama. */
+    @Suppress("UNCHECKED_CAST")
+    private fun penPoints(e: PvPen): Int {
+        val key = e.key as? SdfKey ?: return 0
+        if (key.kind != 0) return 0
+        bindPoints(e)
+        if (e.ptsKey != key) {
+            val pts = penExactPoints(key.src as List<PenNode>, key.tw, key.th)
+            e.ptsN = pts.size / 2
+            if (e.ptsN > 0) uploadPoints(pts, e.ptsN, 1)
+            e.ptsKey = key
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        return e.ptsN
+    }
+
+    /** Mask bertumpuk: satu baris titik per mask + aturannya sebagai uniform. 0 = terlalu banyak (tekstur saja). */
+    @Suppress("UNCHECKED_CAST")
+    private fun stackPoints(pr: GlProg, e: PvPen): Int {
+        val key = e.key as? SdfKey ?: return 0
+        if (key.kind != 1) return 0
+        val st = key.src as List<Triple<MaskNow, String, Float>>
+        if (st.isEmpty() || st.size > STACK_EXACT_MAX) return 0
+        bindPoints(e)
+        if (e.ptsKey != key) {
+            val polys = st.map { maskPolyPts(it.first, key.bw, key.bh) }
+            val w = polys.maxOf { it.size / 2 }
+            e.ptsN = if (w in 1..PEN_EXACT_MAX) w else 0
+            if (e.ptsN > 0) {
+                val all = FloatArray(w * st.size * 2)
+                for (k in polys.indices) polys[k].copyInto(all, w * k * 2)
+                uploadPoints(all, w, st.size)
+            }
+            e.ptsKey = key
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        if (e.ptsN == 0) return 0
+        for (k in st.indices) {
+            val (mk, op, o) = st[k]
+            stackA[4 * k] = (maskPolyPts(mk, key.bw, key.bh).size / 2).toFloat()
+            stackA[4 * k + 1] = mk.f * .3f * min(key.bw, key.bh)
+            stackA[4 * k + 2] = if (mk.inv) 1f else 0f
+            stackA[4 * k + 3] = o
+            stackOp[k] = when (op) { "sub" -> 1; "int" -> 2; else -> 0 }
+        }
+        GLES20.glUniform4fv(pr.stackA, st.size, stackA, 0)
+        GLES20.glUniform1iv(pr.stackOp, st.size, stackOp, 0)
+        GLES20.glUniform1f(pr.stackInit, if (st[0].second == "add") 0f else 1f)
+        return st.size
+    }
+
     private fun uploadSdf(e: PvPen, data: FloatArray, key: SdfKey) {
         val fresh = e.tex == 0
         if (fresh) { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); e.tex = ids[0] }
@@ -933,7 +1252,9 @@ internal class GlCompositor(private val env: CompEnv) {
 
     /** Kirim efek (mask / key / edit) ke shader. Selalu menulis semua uniform efek, jadi tidak ada sisa dari gambar sebelumnya. */
     private fun setFx(pr: GlProg, fx: FxFrame?, clipId: String, bw: Float, bh: Float, ly: Layer? = null) {
-        if (fx == null) { GLES20.glUniform1i(pr.maskT, 0); GLES20.glUniform1i(pr.keyT, 0); return }
+        if (fx == null) { GLES20.glUniform1i(pr.maskT, 0); GLES20.glUniform1i(pr.maskM, 0); GLES20.glUniform1i(pr.stackN, 0); GLES20.glUniform1i(pr.keyT, 0); return }
+        var exactN = 0
+        var stackN = 0
         var mt = fx.mt
         if (mt != 0) {
             val minD = min(bw, bh)
@@ -948,6 +1269,7 @@ internal class GlCompositor(private val env: CompEnv) {
                 else {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE1); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pt.tex); GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                     GLES20.glUniform4f(pr.maskD, 1f / (1.5f * bw), 1f / (1.5f * bh), 0f, 1f)
+                    stackN = stackPoints(pr, pt)
                 }
             }
             if (mt == 5) {
@@ -957,6 +1279,7 @@ internal class GlCompositor(private val env: CompEnv) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE1); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pt.tex); GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                     GLES20.glUniform4f(pr.maskD, 1f / (1.5f * bw), 1f / (1.5f * bh), 1.5f * bw / pt.tw, max(fx.mw, .01f))
                     GLES20.glUniform2f(pr.maskE, pt.tw.toFloat(), pt.th.toFloat())
+                    exactN = penPoints(pt)
                 }
             }
             GLES20.glUniform1i(pr.maskT, mt)
@@ -967,6 +1290,8 @@ internal class GlCompositor(private val env: CompEnv) {
                 GLES20.glUniform4f(pr.maskC, fx.mn.toFloat(), fx.minner, 0f, 0f)
             }
         } else GLES20.glUniform1i(pr.maskT, 0)
+        GLES20.glUniform1i(pr.maskM, if (mt == 5) exactN else 0)
+        GLES20.glUniform1i(pr.stackN, if (mt == 6) stackN else 0)
         GLES20.glUniform1i(pr.keyT, fx.kt)
         if (fx.kt != 0) {
             GLES20.glUniform1i(pr.keyAct, fx.act)
@@ -1006,7 +1331,7 @@ internal class GlCompositor(private val env: CompEnv) {
             // stiker beranimasi: satu lembar sprite, bingkai dipilih dari waktu klip (preview = export)
             val sp = spriteOf(path)
             val iw = im.w.toFloat() / (sp?.get(0) ?: 1); val ih = im.h.toFloat() / (sp?.get(1) ?: 1)
-            val uv = if (sp == null) GL_FLIP else spriteM.also { spriteMatrix(sp, spriteFrame(sp, l.tl), it) }
+            val uv = if (sp == null) GL_FLIP else spriteM.also { spriteMatrix(sp, spriteFrame(sp, l.atl), it) }
             val kx = mw / iw; val ky = mh / ih; val k = if (m.fit != "contain") max(kx, ky) else min(kx, ky)
             val hw = iw * k / 2; val hh = ih * k / 2
             issue(p2d, false, im.tex, uv, -hw, -hh, hw, hh, 1f, 1f, 1f, alpha, mw / 2, mh / 2, l, mw, mh)
@@ -1061,17 +1386,17 @@ internal class GlCompositor(private val env: CompEnv) {
         when (c.type) {
             "text" -> {
                 val tx = c.tx ?: return false
-                idx = rsIdx(linMag(l.drawLin()) * st.k)
+                idx = rsIdx((if (l.rsMag > 0) l.rsMag else linMag(l.drawLin())) * st.k)
                 sg[0] = 1.0; sg[1] = l.ts; sg[2] = l.tw; sg[3] = tx.color.toDouble(); sg[4] = if (tx.bg) 1.0 else 0.0; a = tx.text; b = tx.font
             }
             "shape" -> {
                 val sh = c.sh ?: return false
-                idx = rsIdx(linMag(l.drawLin()) * st.k)
+                idx = rsIdx((if (l.rsMag > 0) l.rsMag else linMag(l.drawLin())) * st.k)
                 sg[0] = 2.0; sg[1] = l.ss; sg[2] = l.sw; sg[3] = sh.asp; sg[4] = sh.fill.toDouble(); sg[5] = sh.stroke?.toDouble() ?: -1e12; a = sh.shape
             }
             else -> {
                 val m = c.m ?: return false
-                sg[0] = 3.0; sg[1] = if (m.kind == "sample") c.inn + l.tl * c.speed else 0.0; sg[2] = m.hue.toDouble()
+                sg[0] = 3.0; sg[1] = if (m.kind == "sample") c.inn + l.atl * c.speed else 0.0; sg[2] = m.hue.toDouble()
                 sg[3] = if (env.isMissing(l)) 1.0 else 0.0; sg[4] = if (m.kind == "audio") 1.0 else 0.0; sg[5] = W.toDouble(); sg[6] = H.toDouble(); a = m.kind
             }
         }
@@ -1405,7 +1730,7 @@ internal class GlCompositor(private val env: CompEnv) {
         val it = rasters.entries.iterator()
         while (it.hasNext()) { val en = it.next(); if (en.key !in ids) { freeRaster(en.value); it.remove() } }
         val pit = pens.entries.iterator()
-        while (pit.hasNext()) { val en = pit.next(); if (en.key !in ids) { if (en.value.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(en.value.tex), 0); SdfPool.forget(en.key); pit.remove() } }
+        while (pit.hasNext()) { val en = pit.next(); if (en.key !in ids) { if (en.value.tex != 0) GLES20.glDeleteTextures(1, intArrayOf(en.value.tex), 0); if (en.value.ptsTex != 0) GLES20.glDeleteTextures(1, intArrayOf(en.value.ptsTex), 0); SdfPool.forget(en.key); pit.remove() } }
         while (rasters.size > 24) {
             var oldest: String? = null; var ou = Long.MAX_VALUE
             for ((k, v) in rasters) if (v.used < ou) { ou = v.used; oldest = k }

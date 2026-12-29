@@ -11,11 +11,12 @@ vec4 effect(vec2 uv) {
     return edgeTex(q, P_edge);
 #elif VARIANT == 2 // wave warp
     vec2 d = vec2(cos(radians(P_angle)), sin(radians(P_angle)));
-    float w = sin(dot((uv - 0.5) * asp(), d) * P_freq * 6.2831 - uTime * P_speed * 6.2831);
+    float w = sin(dot((uv - 0.5) * asp(), d) * P_freq * 6.2831 - uTime * P_speed * 6.2831 + radians(P_phase));
+    if (P_pin > 0.5) { vec2 e = smoothstep(vec2(0.0), vec2(0.18), min(uv, 1.0 - uv)); w *= e.x * e.y; }
     return edgeTex(uv + vec2(-d.y, d.x) * w * P_amt * 0.08 / asp(), P_edge);
 #elif VARIANT == 3 // ripple
     vec2 q = (uv - vec2(P_cx, P_cy)) * asp(); float r = length(q);
-    float w = sin(r * P_freq * 6.2831 - uTime * P_speed * 6.2831) * exp(-r * P_decay);
+    float w = sin(r * P_freq * 6.2831 - uTime * P_speed * 6.2831) * exp(-r * P_decay) * (1.0 - smoothstep(P_radius * 0.8, P_radius, r));
     return edgeTex(uv + (r > 0.0 ? q / r : q) * w * P_amt * 0.05 / asp(), P_edge);
 #elif VARIANT == 4 // fisheye / lens
     vec2 q = (uv - 0.5) * asp() * 2.0; float r2 = dot(q, q);
@@ -28,7 +29,7 @@ vec4 effect(vec2 uv) {
     return tex(ct + q / asp());
 #elif VARIANT == 6 // swirl
     vec2 ct = vec2(P_cx, P_cy); vec2 q = (uv - ct) * asp(); float r = length(q) / max(P_radius, 0.01);
-    float a = (r < 1.0 ? (1.0 - r) * (1.0 - r) : 0.0) * (P_amt * 6.0 + uTime * P_speed);
+    float a = (r < 1.0 ? (1.0 - r) * (1.0 - r) : 0.0) * (P_amt * 6.0 * P_dir + uTime * P_speed);
     return tex(ct + (rot(a) * q) / asp());
 #elif VARIANT == 7 // mirror
     vec2 q = uv; float m = P_mode;
@@ -44,9 +45,9 @@ vec4 effect(vec2 uv) {
     float seg = 6.2831 / max(2.0, floor(P_segments)); a = abs(mod(a, seg) - seg * 0.5);
     return mix(tex(uv), texM(ct + vec2(cos(a), sin(a)) * r / asp()), P_amt);
 #elif VARIANT == 9 // turbulent displace (FastNoiseLite)
-    fnl_state st = fnlCreateState(int(P_seed)); st.noise_type = FNL_NOISE_OPENSIMPLEX2; st.fractal_type = FNL_FRACTAL_FBM; st.octaves = 3; st.frequency = 1.0;
-    vec2 q = uv * asp() * P_scale;
-    float z = uTime * P_speed;
+    fnl_state st = fnlCreateState(int(P_seed)); st.noise_type = FNL_NOISE_OPENSIMPLEX2; st.fractal_type = FNL_FRACTAL_FBM; st.octaves = int(clamp(P_oct, 1.0, 5.0)); st.frequency = 1.0;
+    vec2 q = (uv * asp() + vec2(P_offx, P_offy)) * P_scale;
+    float z = uTime * P_speed + P_evo;
     vec2 d = vec2(fnlGetNoise3D(st, q.x, q.y, z), fnlGetNoise3D(st, q.x + 31.4, q.y + 7.9, z));
     return edgeTex(uv + d * P_amt * 0.12 / asp(), P_edge);
 #elif VARIANT == 10 // random displacement (blok)

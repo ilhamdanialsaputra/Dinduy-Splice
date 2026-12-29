@@ -385,7 +385,7 @@ private fun EffectList(ed: EditorState, id: String, c: Clip, scroll: ScrollState
 
 /* ================= Add effect: kategori ================= */
 
-private fun effectsOf(cat: String) = EFX_DEFS.filter { efxCategory(it.type) == cat }
+private fun effectsOf(cat: String) = EFX_DEFS.filter { efxCategory(it.type) == cat && it.type !in FX_LEGACY }
 
 /** Isi ubin kategori; dipakai ubin asli dan salinannya yang morph ke halaman cari (harus identik). */
 @Composable
@@ -528,7 +528,7 @@ private fun CategoryPage(ed: EditorState, id: String, cat: String, tiles: HashMa
     val origin = FxOrigin({ tiles[cat] }, fxTone(cat).container)
     FxPage(ed, id, c.type, cat) {
         // cari selalu mencakup semua efek; kategori yang sedang dibuka ada di paling atas (sama dengan yang terlihat)
-        val searchList = remember(cat) { list + EFX_DEFS.filter { efxCategory(it.type) != cat } }
+        val searchList = remember(cat) { list + EFX_DEFS.filter { efxCategory(it.type) != cat && it.type !in FX_LEGACY } }
         EffectSearch(ed, id, cat, searchList, panel, scroll, 2)
         Box(Modifier.fillMaxSize().onGloballyPositioned { panel[0] = it }) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {

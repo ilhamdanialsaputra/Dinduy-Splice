@@ -82,6 +82,7 @@ internal val CURVE_TEMPLATES: List<CurveTemplate> = listOf(
     CurveTemplate("Back", "Expressive", bz(.68, -.4, .32, 1.4)),
     CurveTemplate("Spring", "Physical", Ease("spring", E_STD, .45)),
     CurveTemplate("Bounce", "Physical", Ease("bounce")),
+    CurveTemplate("Elastic", "Physical", Ease("elastic")),
     CurveTemplate("Hold", "Physical", Ease("hold")),
 )
 

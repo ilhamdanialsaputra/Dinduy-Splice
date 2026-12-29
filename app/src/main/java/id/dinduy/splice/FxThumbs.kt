@@ -163,7 +163,7 @@ internal object FxThumbs {
     fun peek(key: String): ImageBitmap? = cache.get(key)
 
     suspend fun effect(ctx: Context, type: String): ImageBitmap? = cache.get("e:$type") ?: withContext(thread) {
-        val info = fxInfo(type)
+        val info = fxInfo(FX_THUMB_ALIAS[type] ?: type)
         if (info == null || info.shader.isEmpty()) return@withContext null
         val g = gl() ?: return@withContext null
         try { drawFx(g, ctx.applicationContext, info, 1f, .7f)?.also { cache.put("e:$type", it) } }

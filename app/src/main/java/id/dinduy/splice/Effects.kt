@@ -167,8 +167,8 @@ fun moveCurvePoint(c: Clip, effectId: String, ch: String, i: Int, x: Double, y: 
 /** [a] = radius blur / kekuatan filter, [v] = nilai efek warna, [ref] = LUT. */
 data class FxPass(val type: String, val a: Float = 0f, val v: List<Float> = emptyList(), val ref: String = "", /** waktu lokal klip (dtk) untuk efek shader beranimasi */ val t: Float = 0f)
 
-/** Langkah render pada waktu lokal tl; null bila tidak ada yang perlu digambar. */
-fun effectsAt(c: Clip, tl: Double): List<FxPass>? {
+/** Langkah render pada waktu lokal tl ([anim] = waktu untuk shader beranimasi); null bila tidak ada yang perlu digambar. */
+fun effectsAt(c: Clip, tl: Double, anim: Double = tl): List<FxPass>? {
     if (c.efx.isEmpty()) return null
     var out: ArrayList<FxPass>? = null
     for (e in c.efx) {
@@ -187,7 +187,7 @@ fun effectsAt(c: Clip, tl: Double): List<FxPass>? {
                 val info = fxInfo(e.type)
                 if (info == null || info.shader.isEmpty()) null else {
                     val vals = info.params.map { v(it.k).toFloat() }
-                    if (vals.isEmpty() || vals[0] < .005f) null else FxPass(e.type, vals[0], vals, t = tl.toFloat())
+                    if (vals.isEmpty() || vals[0] < .005f) null else FxPass(e.type, vals[0], vals, t = anim.toFloat())
                 }
             }
         } ?: continue

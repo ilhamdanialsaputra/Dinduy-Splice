@@ -85,6 +85,17 @@ fun composeGroupP(g: Clip, gp: Props, q: Props): Props {
     return Props(nx, ny, d.s, d.r, q.o, d.ar, d.skx, 0.0)
 }
 
+/** Matriks dunia isi group [a, b, c, d, tx, ty]: titik di ruang group terdalam -> kanvas. [chain] = group terluar dulu; setara dengan [composeGroupP]. */
+fun groupSpace(chain: List<Pair<Clip, Props>>): DoubleArray {
+    var m = doubleArrayOf(1.0, 0.0, 0.0, 1.0); var tx = 0.0; var ty = 0.0
+    for (k in chain.indices.reversed()) {
+        val (g, gp) = chain[k]
+        val (nx, ny) = groupPoint(g, gp, tx, ty)
+        m = linMul(linOf(gp), m); tx = nx; ty = ny
+    }
+    return doubleArrayOf(m[0], m[1], m[2], m[3], tx, ty)
+}
+
 /** Group-group di scope (terluar -> terdalam) beserta props-nya pada waktu GLOBAL t. */
 fun scopeFrames(p: Project, scope: List<String>, t: Double): List<Pair<Clip, Props>> {
     val out = ArrayList<Pair<Clip, Props>>(); var rows = p.tracks; var tau = t

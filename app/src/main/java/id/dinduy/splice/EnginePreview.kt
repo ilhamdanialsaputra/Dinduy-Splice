@@ -36,7 +36,8 @@ import kotlin.math.*
 
 /* ================= Sumber video: decoder per layer ================= */
 
-internal class PvSeg(val s: Double, val e: Double, val c: Clip, val srcDur: Double)
+internal class PvSeg(val s: Double, val e: Double, val c: Clip, val srcDur: Double,
+                     /** group leluhur + klip asli beserta transisinya (lihat TransTime.kt) */ val path: List<TimeStep>)
 
 /** Rangkaian klip bersambung (hasil split) dari file yang sama: satu decoder, tanpa seek di sambungan. */
 /** Seberapa awal (dalam frame) sebuah frame boleh digambar: gambar sedikit lebih awal daripada telat, supaya jitter jam di batas frame tidak melompati / mengulang frame. */
@@ -79,8 +80,7 @@ internal class PvChain(val head: String, val path: String, val segs: Array<PvSeg
     fun srcAt(t: Double): Double {
         var sg = segs[0]
         for (g in segs) { if (t >= g.s) sg = g else break }
-        val tl = (t - sg.s).coerceIn(0.0, max(0.0, sg.e - sg.s))
-        return min(sg.srcDur, clipSrcAt(sg.c, tl))
+        return min(sg.srcDur, srcOnPath(sg.path, t))
     }
     /** Klip di waktu t diputar MUNDUR (reverse): decoder / export harus mencari frame tiap langkah, bukan maju. */
     fun backAt(t: Double): Boolean {
@@ -92,6 +92,7 @@ internal class PvChain(val head: String, val path: String, val segs: Array<PvSeg
 
 internal fun buildChains(p: Project): HashMap<String, PvChain> {
     val out = HashMap<String, PvChain>()
+    val paths = timePaths(p)
     for (rowClips in p.leafRows()) {
         var cur = ArrayList<Clip>()
         val flush = {
@@ -99,7 +100,10 @@ internal fun buildChains(p: Project): HashMap<String, PvChain> {
                 val m0 = cur[0].m
                 val path = m0?.path
                 if (m0 != null && path != null) {
-                    val segs = Array(cur.size) { i -> val c = cur[i]; PvSeg(c.start, c.start + c.dur, c, c.m?.srcDur ?: 0.0) }
+                    val segs = Array(cur.size) { i ->
+                        val c = cur[i]
+                        PvSeg(c.start, c.start + c.dur, c, c.m?.srcDur ?: 0.0, paths[c.id] ?: listOf(TimeStep(c, TransPad())))
+                    }
                     val ch = PvChain(cur[0].id, path, segs)
                     ch.mw = m0.w; ch.mh = m0.h
                     for (c in cur) out[c.id] = ch
@@ -141,6 +145,11 @@ private fun sameMapping(a: PvChain, b: PvChain): Boolean {
         if (x.s != y.s || x.e != y.e || x.srcDur != y.srcDur) return false
         val p = x.c; val q = y.c
         if (p.inn != q.inn || p.speed != q.speed || p.dur != q.dur || p.tm != q.tm) return false
+        if (x.path.size != y.path.size) return false
+        for (k in x.path.indices) {
+            val u = x.path[k]; val v = y.path[k]
+            if (u.pad != v.pad || u.c.start != v.c.start || u.c.inn != v.c.inn || u.c.dur != v.c.dur || u.c.speed != v.c.speed || u.c.tm != v.c.tm) return false
+        }
     }
     return true
 }

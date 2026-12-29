@@ -13,12 +13,22 @@ import kotlin.math.*
 
 private fun find(rows: List<Track>, id: String) = rows.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id } }
 
-/** Pose dunia klip pada waktu timeline t, termasuk seluruh rantai parent. */
-fun parented(rows: List<Track>, c: Clip, t: Double, q: Props = anchorFold(c, propsAt(c, (t - c.start).coerceIn(0.0, c.dur))), seen: Set<String> = emptySet()): Props {
+/** Ukuran kanvas dan fps: diisi saat RENDER supaya gerak prosedural parent (dock Motion, Oscillate, Swing...) ikut diwarisi anak. */
+class ParentMotion(val cw: Double, val ch: Double, val fps: Int)
+
+/**
+ * Pose dunia klip pada waktu timeline t, termasuk seluruh rantai parent. [q] = pose klip itu sendiri.
+ * [live] null = hanya keyframe (dipakai saat menautkan dan mengonversi geseran jari, supaya guncangan sesaat tidak ikut terekam).
+ */
+fun parented(rows: List<Track>, c: Clip, t: Double, q: Props = anchorFold(c, propsAt(c, (t - c.start).coerceIn(0.0, c.dur))),
+             seen: Set<String> = emptySet(), live: ParentMotion? = null): Props {
     val l = c.par ?: return q
     val p = find(rows, l.id) ?: return q
     if (p.id in seen || p.id == c.id) return q
-    val w = parented(rows, p, t, seen = seen + c.id)
+    val ptl = (t - p.start).coerceIn(0.0, p.dur)
+    var own = anchorFold(p, propsAt(p, ptl))
+    if (live != null) own = applyPose(own, procPose(p, animTimeIn(rows, p, t), live.cw, live.ch, live.fps))
+    val w = parented(rows, p, t, own, seen + c.id, live)
     val k = w.s / l.s.coerceAtLeast(1e-6); val a = Math.toRadians(w.r - l.r)
     val dx = q.x - l.x; val dy = q.y - l.y
     return q.copy(x = w.x + (dx * cos(a) - dy * sin(a)) * k, y = w.y + (dx * sin(a) + dy * cos(a)) * k, s = q.s * k, r = q.r + w.r - l.r)
@@ -56,6 +66,8 @@ fun ParentTool(ed: EditorState, c: Clip) {
         DropdownMenu(open, { open = false }) {
             val (rows, t) = levelOf(ed.project.tracks, c.id, ed.t) ?: return@DropdownMenu
             fun set(l: ParentLink?) { ed.modify(c.id) { it.copy(par = l) }; open = false }
+            // null object = induk kosong: tambahkan gerak / efek di sana, semua anaknya ikut
+            if (c.par == null) DropdownMenuItem({ Text("New null object") }, { ed.parentToNull(c.id); open = false })
             // lepas: anak kembali ke pose miliknya sendiri
             if (c.par != null) DropdownMenuItem({ Text("Unparent") }, { set(null) })
             val list = rows.flatMap { it.clips }.filter { !it.isAudioOnly && !it.isGroup && !descends(rows, it, c.id) }
