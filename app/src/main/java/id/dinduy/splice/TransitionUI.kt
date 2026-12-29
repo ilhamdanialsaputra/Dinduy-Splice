@@ -2,6 +2,7 @@
 
 package id.dinduy.splice
 
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.combinedClickable
@@ -329,12 +330,11 @@ internal fun TransitionPanel(ed: EditorState, id: String, st: TrSheet) {
 private fun TrHalf(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, on: Boolean, start: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
-    val jelly = rememberJelly(src, .9f)
-    val inner = animateDpAsState(if (on) 22.dp else 6.dp, spring(.55f, 420f), label = "half-r").value.coerceAtLeast(0.dp)
+    val inner = animateDpAsState(if (on) 22.dp else 6.dp, spring(1f, 500f), label = "half-r").value.coerceAtLeast(0.dp)
     val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(180), label = "half-bg")
     val shape = if (start) RoundedCornerShape(22.dp, inner, inner, 22.dp) else RoundedCornerShape(inner, 22.dp, 22.dp, inner)
     Box(
-        modifier.size(46.dp, 44.dp).jellyScale(jelly).clip(shape).background(bg)
+        modifier.size(46.dp, 44.dp).clip(shape).background(bg)
             .clickable(src, LocalIndication.current, onClick = onClick).semantics { contentDescription = desc; selected = on },
         Alignment.Center,
     ) { Ic(icon, tint = if (on) cs.onPrimary else cs.onSurface, size = 22.dp) }
@@ -358,10 +358,9 @@ private fun TrTabs(names: List<String>, pager: PagerState, modifier: Modifier) {
             val on = i == target
             val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, tween(160), label = "tab-fg")
             val src = remember { MutableInteractionSource() }
-            val jelly = rememberJelly(src, .92f)
             Box(
                 Modifier.onGloballyPositioned { val m = it.positionInParent().x + it.size.width / 2f; if (mids[i] != m) mids[i] = m }
-                    .height(44.dp).jellyScale(jelly)
+                    .height(44.dp)
                     .drawBehind {
                         val k = (1f - abs(pager.currentPage + pager.currentPageOffsetFraction - i)).coerceIn(0f, 1f)
                         val full = size.height / 2f; val r = 6.dp.toPx() + (full - 6.dp.toPx()) * k
@@ -389,7 +388,7 @@ internal fun rememberTrPics(): TrPics {
 }
 
 /**
- * Satu transisi. Ditekan mengecil lalu memantul (juga bila sudah terpilih). Terpilih = bingkainya morph jadi bulat dan
+ * Satu transisi. Ditekan atau terpilih = bingkainya morph mulus jadi bulat (tanpa pantulan, tanpa skala) dan
  * namanya menebal; tidak ada garis tepi, cincin, centang, atau lapisan warna.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -400,12 +399,13 @@ internal fun TrCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
-    val jelly = rememberJelly(src, .9f)
-    val round = animateFloatAsState(if (on) 1f else 0f, spring(.5f, 380f), label = "trc-r")
+    val pressed by src.collectIsPressedAsState()
+    // redaman penuh (1f): bentuk meluncur ke tujuan tanpa lewat batas
+    val round = animateFloatAsState(if (on) 1f else if (pressed) .35f else 0f, spring(1f, 300f), label = "trc-r")
     val weight by animateIntAsState(if (on) 850 else 550, tween(160), label = "trc-w")
     val ink by animateColorAsState(if (on) cs.onSurface else cs.onSurfaceVariant, tween(160), label = "trc-ink")
     Column(
-        modifier.fillMaxWidth().jellyScale(jelly).combinedClickable(src, null, onLongClick = onLong, onClick = onClick).semantics { selected = on },
+        modifier.fillMaxWidth().combinedClickable(src, null, onLongClick = onLong, onClick = onClick).semantics { selected = on },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -417,7 +417,7 @@ internal fun TrCard(
             if (type.startsWith(GL_TR)) TransitionThumbImage(type.removePrefix(GL_TR), Modifier.fillMaxSize())
             else TrLivePreview(type, pics, Modifier.fillMaxSize())
             // terpilih: agak gelap + Adjust; ketuk sekali lagi untuk membukanya
-            val k by animateFloatAsState(if (on && adjustHint) 1f else 0f, spring(.7f, 420f), label = "trc-adj")
+            val k by animateFloatAsState(if (on && adjustHint) 1f else 0f, spring(1f, 500f), label = "trc-adj")
             if (k > .01f) Column(
                 Modifier.matchParentSize().graphicsLayer { alpha = k.coerceIn(0f, 1f) }.background(Color.Black.copy(.52f)),
                 Arrangement.Center, Alignment.CenterHorizontally,

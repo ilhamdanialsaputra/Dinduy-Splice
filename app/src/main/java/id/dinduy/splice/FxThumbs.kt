@@ -5,16 +5,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.foundation.Canvas
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.util.LruCache
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,7 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
@@ -35,6 +35,14 @@ import java.util.concurrent.Executors
  * ===================================================================================== */
 
 private const val SIDE = 176
+private const val FX_FRAMES = 20       // bingkai per putaran thumbnail efek
+private const val FX_LOOP = 2f         // detik per putaran
+
+/** Kekuatan efek sepanjang satu putaran (0..1): asli -> naik -> tahan -> turun, jadi sambungannya mulus. */
+private fun fxEnvelope(u: Float): Float {
+    val x = when { u < .1f -> 0f; u < .35f -> (u - .1f) / .25f; u < .8f -> 1f; else -> 1f - (u - .8f) / .2f }.coerceIn(0f, 1f)
+    return x * x * (3f - 2f * x)
+}
 
 internal object FxThumbs {
     private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "splice-fxthumb").apply { isDaemon = true } }.asCoroutineDispatcher()
@@ -53,20 +61,42 @@ internal object FxThumbs {
     }
 
     /** dirender satu bingkai per giliran, jadi banyak kartu berbagi thread GL dan bisa dibatalkan saat tergulir */
-    suspend fun frames(art: Samples, name: String): Array<ImageBitmap>? {
-        val key = "${art.key}:$name"
+    private suspend fun animate(key: String, count: Int, frame: (Gl, Int) -> ImageBitmap?): Array<ImageBitmap>? {
         anim.get(key)?.let { return it }
-        val out = ArrayList<ImageBitmap>()
-        for (i in 0 until 14) {
+        val out = ArrayList<ImageBitmap>(count)
+        for (i in 0 until count) {
             out += withContext(thread) {
                 val g = gl() ?: return@withContext null
                 try {
-                    g.use(art)
-                    draw(g, name, i / 13.0)?.let { Bitmap.createScaledBitmap(it.asAndroidBitmap(), 132, 132, true).copy(Bitmap.Config.RGB_565, false).asImageBitmap() }
-                } catch (t: Throwable) { Diag.warn("animasi transisi $name gagal", t); null }
+                    frame(g, i)?.let { Bitmap.createScaledBitmap(it.asAndroidBitmap(), 132, 132, true).copy(Bitmap.Config.RGB_565, false).asImageBitmap() }
+                } catch (t: Throwable) { Diag.warn("animasi thumbnail $key gagal", t); null }
             } ?: return null
         }
         return out.toTypedArray().also { anim.put(key, it) }
+    }
+
+    suspend fun frames(art: Samples, name: String): Array<ImageBitmap>? =
+        animate("${art.key}:$name", 14) { g, i -> g.use(art); draw(g, name, i / 13.0) }
+
+    /** satu bingkai efek pada foto contoh; [k] = kekuatan, [t] = waktu shader */
+    private fun drawFx(g: Gl, ctx: Context, info: FxInfo, k: Float, t: Float): ImageBitmap? {
+        val v = info.params.map { it.init.toFloat() }.toMutableList()
+        // "amt" selalu parameter pertama dan 0 = efek mati
+        if (info.params.firstOrNull()?.key == "amt") v[0] = v[0] * k
+        val src = g.photo(ctx)
+        g.begin()
+        val unit = floatArrayOf(0f, 0f, 1f, 1f)
+        return if (g.fx.draw(g.quad, src, FxPass(info.type, v.firstOrNull() ?: 1f, v, t = t), unit, unit, 620f, 620f)) g.read() else null
+    }
+
+    suspend fun effectFrames(ctx: Context, type: String): Array<ImageBitmap>? {
+        val info = fxInfo(type)
+        if (info == null || info.shader.isEmpty()) return null
+        val app = ctx.applicationContext
+        return animate("fx:$type", FX_FRAMES) { g, i ->
+            val u = i / FX_FRAMES.toFloat()
+            drawFx(g, app, info, fxEnvelope(u), .7f + u * FX_LOOP)
+        }
     }
 
     private class Gl {
@@ -74,6 +104,7 @@ internal object FxThumbs {
         val quad: GlQuad; val fx = GlFxLib(); var tr: GlTransitions
         var a = 0; var b = 0; val fbo: Int
         private var artKey = ""
+        private var photoTex = 0
         init {
             check(egl.makePbuffer()) { "pbuffer" }
             quad = GlQuad(); tr = GlTransitions(quad)
@@ -85,7 +116,12 @@ internal object FxThumbs {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
             GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, target, 0)
         }
-        /** ganti tekstur contoh bila tema berubah */
+        /** foto contoh untuk efek, diunggah sekali */
+        fun photo(ctx: Context): Int {
+            if (photoTex == 0) photoTex = upload(BitmapFactory.decodeResource(ctx.resources, R.drawable.fx_portrait))
+            return photoTex
+        }
+        /** ganti tekstur transisi bila tema berubah */
         fun use(art: Samples) {
             if (artKey == art.key) return
             if (artKey.isNotEmpty()) GLES20.glDeleteTextures(2, intArrayOf(a, b), 0)
@@ -126,18 +162,12 @@ internal object FxThumbs {
 
     fun peek(key: String): ImageBitmap? = cache.get(key)
 
-    suspend fun effect(art: Samples, type: String): ImageBitmap? = cache.get("e:${art.key}:$type") ?: withContext(thread) {
+    suspend fun effect(ctx: Context, type: String): ImageBitmap? = cache.get("e:$type") ?: withContext(thread) {
         val info = fxInfo(type)
         if (info == null || info.shader.isEmpty()) return@withContext null
         val g = gl() ?: return@withContext null
-        try {
-            g.use(art)
-            g.begin()
-            val v = info.params.map { it.init.toFloat() }
-            val unit = floatArrayOf(0f, 0f, 1f, 1f)
-            if (!g.fx.draw(g.quad, g.a, FxPass(type, v.firstOrNull() ?: 1f, v, t = .7f), unit, unit, 620f, 620f)) null
-            else g.read().also { cache.put("e:${art.key}:$type", it) }
-        } catch (t: Throwable) { Diag.warn("thumbnail efek $type gagal", t); null }
+        try { drawFx(g, ctx.applicationContext, info, 1f, .7f)?.also { cache.put("e:$type", it) } }
+        catch (t: Throwable) { Diag.warn("thumbnail efek $type gagal", t); null }
     }
 
     suspend fun transition(art: Samples, name: String): ImageBitmap? = cache.get("t:${art.key}:$name") ?: withContext(thread) {
@@ -149,14 +179,24 @@ internal object FxThumbs {
     }
 }
 
-/** Gambar thumbnail efek katalog; selama dirender tampil blok warna. */
+/** Thumbnail efek katalog yang bergerak; gambar diam dulu, lalu animasi begitu semua bingkainya siap. */
 @Composable
 internal fun FxThumbImage(type: String, modifier: Modifier) {
-    val art = rememberSamples()
-    // saat tema berganti, gambar lama tetap tampil sampai yang baru selesai
-    val img by produceState(FxThumbs.peek("e:${art.key}:$type"), type, art.key) { FxThumbs.effect(art, type)?.let { value = it } }
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        img?.let { Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+    val ctx = LocalContext.current
+    val img by produceState(FxThumbs.peek("e:$type"), type) { value = FxThumbs.peek("e:$type"); if (value == null) value = FxThumbs.effect(ctx, type) }
+    val still = LocalMotion.current.reduced
+    val frames by produceState<Array<ImageBitmap>?>(null, type, still) { value = null; if (!still) value = FxThumbs.effectFrames(ctx, type) }
+    val clock = rememberClock()
+    val phase = remember(type) { (type.hashCode() and 1023) / 1023f * FX_LOOP }   // tiap kartu bergerak sendiri
+    Canvas(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        val f = frames
+        val pic = if (f == null) img ?: return@Canvas
+            else f[(((clock() + phase) % FX_LOOP) / FX_LOOP * f.size).toInt().coerceIn(0, f.size - 1)]
+        // potong tengah mengisi kartu, lebar maupun tinggi
+        val s = maxOf(size.width / pic.width, size.height / pic.height)
+        val w = (size.width / s).roundToInt().coerceIn(1, pic.width)
+        val h = (size.height / s).roundToInt().coerceIn(1, pic.height)
+        drawImage(pic, IntOffset((pic.width - w) / 2, (pic.height - h) / 2), IntSize(w, h), IntOffset.Zero, IntSize(size.width.roundToInt(), size.height.roundToInt()))
     }
 }
 

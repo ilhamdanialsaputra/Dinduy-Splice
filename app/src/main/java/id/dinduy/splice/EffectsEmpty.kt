@@ -1,6 +1,7 @@
 package id.dinduy.splice
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
 
@@ -44,29 +46,41 @@ private fun seg(t: Float, start: Float, dur: Float) = ((t - start) / dur).coerce
 
 private class FxPanes(val base: Bitmap, val layers: List<Bitmap>, val result: Bitmap, val side: Bitmap)
 
-private fun buildPanes(art: Samples, rim: Int, edge: Int, glass: Int): FxPanes {
+/** [shadow] / [light] = dua warna tema untuk perubahan "Color" (duotone). */
+private fun buildPanes(photo: Bitmap, shadow: Int, light: Int, rim: Int, edge: Int, glass: Int): FxPanes {
     val full = SIDE + 2 * PAD
     val box = RectF(PAD.toFloat(), PAD.toFloat(), (PAD + SIDE).toFloat(), (PAD + SIDE).toFloat())
     val round = 34f
     fun blank() = Bitmap.createBitmap(full, full, Bitmap.Config.ARGB_8888)
-    fun android.graphics.Canvas.photo(opacity: Int, swap: Boolean) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        p.shader = BitmapShader(art.bmpA, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-            setLocalMatrix(Matrix().apply { setScale(SIDE.toFloat() / art.bmpA.width, SIDE.toFloat() / art.bmpA.height); postTranslate(PAD.toFloat(), PAD.toFloat()) })
+    // duotone: gelap -> [shadow], terang -> [light]
+    fun channel(c: Int, shift: Int) = ((c shr shift) and 255).toFloat()
+    val duotone = FloatArray(20).also { m ->
+        intArrayOf(16, 8, 0).forEachIndexed { row, shift ->
+            val span = (channel(light, shift) - channel(shadow, shift)) / 255f
+            m[row * 5] = span * .299f; m[row * 5 + 1] = span * .587f; m[row * 5 + 2] = span * .114f; m[row * 5 + 4] = channel(shadow, shift)
         }
-        // putar kanal warna: perubahan "Color" yang langsung terlihat
-        if (swap) p.colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-            0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+        m[18] = 1f
+    }
+    fun android.graphics.Canvas.picture(opacity: Int, toned: Boolean) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        p.shader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(Matrix().apply { setScale(SIDE.toFloat() / photo.width, SIDE.toFloat() / photo.height); postTranslate(PAD.toFloat(), PAD.toFloat()) })
+        }
+        if (toned) p.colorFilter = ColorMatrixColorFilter(ColorMatrix(duotone))
         p.alpha = opacity
         drawRoundRect(box, round, round, p)
     }
     fun android.graphics.Canvas.mosaic(opacity: Int) {
-        val c = SIDE / 5f
+        val n = 8
+        val c = SIDE.toFloat() / n
+        val small = Bitmap.createScaledBitmap(photo, n * 4, n * 4, true)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        for (i in 0..4) for (j in 0..4) {
-            p.color = art.bmpB.getPixel(((i + .5f) * art.bmpB.width / 5f).toInt(), ((j + .5f) * art.bmpB.height / 5f).toInt())
+        for (i in 0 until n) for (j in 0 until n) {
+            val px = small.getPixel(i * 4 + 2, j * 4 + 2)
+            val lum = (channel(px, 16) * .299f + channel(px, 8) * .587f + channel(px, 0) * .114f) / 255f
+            p.color = androidx.core.graphics.ColorUtils.blendARGB(shadow, light, lum)
             p.alpha = if ((i + j) % 2 == 0) opacity else (opacity * .28f).toInt()
-            drawRoundRect(PAD + i * c + 4, PAD + j * c + 4, PAD + (i + 1) * c - 4, PAD + (j + 1) * c - 4, 14f, 14f, p)
+            drawRoundRect(PAD + i * c + 2, PAD + j * c + 2, PAD + (i + 1) * c - 2, PAD + (j + 1) * c - 2, 8f, 8f, p)
         }
     }
     fun android.graphics.Canvas.dots(opacity: Int) {
@@ -85,13 +99,13 @@ private fun buildPanes(art: Samples, rim: Int, edge: Int, glass: Int): FxPanes {
     fun solid(fill: Int) = pane { drawRoundRect(box, round, round, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }) }
 
     return FxPanes(
-        base = pane { photo(255, false) },
+        base = pane { picture(255, false) },
         layers = listOf(
-            pane { photo(240, true); border() },
+            pane { picture(240, true); border() },
             pane { mosaic(240); border() },
             pane { drawRoundRect(box, round, round, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = glass }); dots(245); border() },
         ),
-        result = pane { photo(255, true); mosaic(120); dots(120); border() },
+        result = pane { picture(255, true); mosaic(120); dots(120); border() },
         side = solid(edge),
     )
 }
@@ -177,11 +191,14 @@ private fun DrawScope.ring(k: Scratch, h: Float, size: Float, color: Color, alph
 internal fun EffectsHero(modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     val dark = cs.surface.luminance() < .5f
-    val art = rememberSamples()
+    val ctx = LocalContext.current
+    val photo = remember { BitmapFactory.decodeResource(ctx.resources, R.drawable.fx_portrait) }
     val rim = if (dark) cs.onPrimaryContainer else cs.primary
     val edge = if (dark) cs.primaryContainer else lerp(cs.primary, Color.Black, .35f)
     val glass = if (dark) rim.copy(alpha = .15f) else cs.primary.copy(alpha = .6f)
-    val panes = remember(art, rim, edge, glass) { buildPanes(art, rim.toArgb(), edge.toArgb(), glass.toArgb()) }
+    val shadow = if (dark) cs.primaryContainer else cs.onPrimaryContainer
+    val light = if (dark) cs.tertiary else cs.tertiaryContainer
+    val panes = remember(shadow, light, rim, edge, glass) { buildPanes(photo, shadow.toArgb(), light.toArgb(), rim.toArgb(), edge.toArgb(), glass.toArgb()) }
     val k = remember { Scratch() }
     val still = LocalMotion.current.reduced
     // jam sendiri: selalu mulai dari awal cerita saat sheet dibuka

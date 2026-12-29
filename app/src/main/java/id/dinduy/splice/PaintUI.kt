@@ -123,20 +123,15 @@ internal fun fillColorNow(ed: EditorState, v: Clip, f: Fill): Int {
     return fillNow(v, f, tl)?.colors?.firstOrNull() ?: f.color
 }
 
-/** Dipanggil setelah jenis fill dipilih di sheet "Type". */
-internal var fillTypeDone: () -> Unit = {}
-
 /** Item rel untuk satu fill: jenis, warna / gradient, sudut / pusat, opacity. selKey = kunci paintSel untuk titik gradient terpilih. */
 private fun fillItems(ed: EditorState, id: String, v: Clip, fid: String, tag: String): List<RailItem> {
     val f = findFill(v, fid) ?: return emptyList()
     val out = ArrayList<RailItem>()
     out += RailItem("ftype$tag", f.kind.replaceFirstChar { it.uppercase() }, Sym.Gradient, f.kind != "solid") {
-        val scope = rememberCoroutineScope()
         listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial").forEach { (k, name) ->
             val first = Color(fillColorNow(ed, v, f))
             KindTile(paintBrush(k, listOf(first, Color(partnerColor(first.toArgb())))), name, k == f.kind, Modifier.weight(1f).height(88.dp)) {
                 if (k != f.kind) { ensure(ed, id); ed.modify(id) { setFillKind(it, fid, k) }; ed.commit() }
-                scope.launch { delay(340); fillTypeDone() }
             }
         }
     }
@@ -695,16 +690,19 @@ internal fun editingPaint(ed: EditorState, id: String): Pair<String, List<Color>
 
 /** Tiga kartu tinggi dengan contoh: dipakai saat menambah paint dan saat ganti jenis. */
 @Composable
-internal fun KindCards(first: Color, second: Color, selected: String?, onPick: (String) -> Unit) {
+internal fun KindCards(first: Color, second: Color, selected: String?, stay: Boolean = false, onPick: (String) -> Unit) {
     var picked by remember { mutableStateOf(selected) }
+    // sheet tetap terbuka: undo / redo harus ikut tercermin
+    LaunchedEffect(selected) { picked = selected }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val pick by rememberUpdatedState(onPick)
     Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("solid" to "Solid", "linear" to "Linear", "radial" to "Radial").forEachIndexed { i, (k, name) ->
             KindTile(paintBrush(k, listOf(first, second)), name, k == picked, Modifier.weight(1f).fillMaxHeight().popIn(i)) {
-                // beri waktu kartunya berubah jadi kapsul sebelum sheet berpindah
-                if (!busy) { busy = true; picked = k; scope.launch { delay(340); pick(k); busy = false } }
+                // tetap di sheet: langsung diterapkan. Pindah sheet: beri waktu kartunya berubah jadi kapsul dulu.
+                if (stay) { picked = k; pick(k) }
+                else if (!busy) { busy = true; picked = k; scope.launch { delay(340); pick(k); busy = false } }
             }
         }
     }

@@ -1007,16 +1007,14 @@ private fun ColumnScope.InspBody(ed: EditorState, id: String, type: String, sect
     val typeItem = if (section == "fillType" || wizBase == "styleEdit") raw.firstOrNull { it.key.startsWith("ftype") } else null
     // fill punya jenis: pilih dulu di sini, parameternya di sheet anak. Paint tanpa jenis langsung tampil parameternya.
     if (section == "fillType" && typeItem != null) {
-        fillTypeDone = { ed.sheetBack() }
         val (kind, cols) = editingPaint(ed, id) ?: return
         val first = cols.first()
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = SHEET_BOTTOM_DP.dp + navBottom())) {
-            KindCards(first, cols.getOrNull(1) ?: Color(partnerColor(first.toArgb())), kind) { k ->
+            KindCards(first, cols.getOrNull(1) ?: Color(partnerColor(first.toArgb())), kind, stay = true) { k ->
                 val x = viewOf(c).sh?.ext; val sel = paintSel["$id#s"]
                 val fid = if (x != null) x.strokes.firstOrNull { it.id == sel }?.fill?.id ?: x.fills.firstOrNull { it.id == sel }?.id ?: x.fills.firstOrNull()?.id
                     else viewOf(c).tx?.ext?.let { if (paintSel["$id#t"] == "stroke") it.stroke?.fill?.id else it.fill?.id }
                 if (k != kind && fid != null) { ed.modify(id) { setFillKind(viewOf(it), fid, k) }; ed.commit() }
-                ed.sheetBack()
             }
         }
         return

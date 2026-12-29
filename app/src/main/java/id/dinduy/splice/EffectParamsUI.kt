@@ -425,8 +425,8 @@ private fun LeadIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
 
 @Composable
 private fun LookThumb(pid: String, modifier: Modifier) {
-    val art = rememberSamples()
-    val img by produceState(FilterThumbs.peek(art, pid), pid, art.key) { value = FilterThumbs.load(art, pid) }
+    val ctx = LocalContext.current
+    val img by produceState(FilterThumbs.peek(pid), pid) { value = FilterThumbs.peek(pid) ?: FilterThumbs.load(ctx, pid) }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         img?.let { Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
     }

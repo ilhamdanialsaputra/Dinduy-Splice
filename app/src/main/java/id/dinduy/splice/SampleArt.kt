@@ -10,22 +10,20 @@ import androidx.compose.ui.graphics.luminance
 import kotlin.math.*
 
 /* =====================================================================================
- * SampleArt.kt — "foto contoh" untuk semua thumbnail: gradient abstrak blur dari warna Material You.
+ * SampleArt.kt — gambar A / B untuk thumbnail sheet Transisi: gradient abstrak blur dari warna Material You.
  * Hue diambil dari tema (primary, tertiary), terang-gelapnya diatur sendiri supaya selalu kontras.
  * Titik-titik warna dicampur dengan koordinat yang dipelintir, jadi alirannya tetap terbaca saat
  * diblur, digeser, di-zoom, atau didistorsi.
  * A dan B memakai keluarga warna yang berseberangan supaya pergantian transisi langsung terlihat.
- * [cut] = A dengan dua daerah warnanya dibuang (untuk pratinjau Key).
  * ===================================================================================== */
 
 private const val ART = 256
 private val POINTS_A = floatArrayOf(.14f, .16f, .84f, .22f, .24f, .84f, .80f, .80f, .52f, .50f)
 private val POINTS_B = floatArrayOf(.20f, .24f, .82f, .14f, .14f, .82f, .76f, .74f, .50f, .46f)
 
-internal class Samples(val key: String, val bmpA: Bitmap, val bmpB: Bitmap, bmpCut: Bitmap) {
+internal class Samples(val key: String, val bmpA: Bitmap, val bmpB: Bitmap) {
     val a = bmpA.asImageBitmap()
     val b = bmpB.asImageBitmap()
-    val cut = bmpCut.asImageBitmap()
 }
 
 @Composable
@@ -53,15 +51,15 @@ private object SampleArt {
         val colorsB = intArrayOf(
             tone(.70, .62, .19, h + 125), tone(.91, .87, .15, h + 180), tone(.62, .50, .21, h + 95), tone(.78, .70, .14, h + 245), tone(.95, .93, .07, h + 160),
         )
-        val a = IntArray(ART * ART); val cut = IntArray(ART * ART); val b = IntArray(ART * ART)
-        mesh(colorsA, POINTS_A, .6f, a, cut)
-        mesh(colorsB, POINTS_B, 3.4f, b, null)
+        val a = IntArray(ART * ART); val b = IntArray(ART * ART)
+        mesh(colorsA, POINTS_A, .6f, a)
+        mesh(colorsB, POINTS_B, 3.4f, b)
         fun bitmap(px: IntArray) = Bitmap.createBitmap(ART, ART, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, ART, 0, 0, ART, ART) }
-        return Samples(key, bitmap(a), bitmap(b), bitmap(cut)).also { last = it }
+        return Samples(key, bitmap(a), bitmap(b)).also { last = it }
     }
 
     /** Campuran lima titik warna (bobot 1 / jarak^6) di atas koordinat yang dipelintir gelombang sinus. */
-    private fun mesh(colors: IntArray, pts: FloatArray, phase: Float, out: IntArray, cut: IntArray?) {
+    private fun mesh(colors: IntArray, pts: FloatArray, phase: Float, out: IntArray) {
         val w = FloatArray(colors.size)
         for (y in 0 until ART) for (x in 0 until ART) {
             val u = x / (ART - 1f); val v = y / (ART - 1f)
@@ -80,11 +78,6 @@ private object SampleArt {
             }
             val rgb = (r.toInt().coerceIn(0, 255) shl 16) or (g.toInt().coerceIn(0, 255) shl 8) or bl.toInt().coerceIn(0, 255)
             out[y * ART + x] = (0xFF shl 24) or rgb
-            if (cut != null) {
-                val keyed = (w[0] + w[2]) / sum
-                val alpha = ((1f - (keyed - .35f) / .3f).coerceIn(0f, 1f) * 255f).toInt()
-                cut[y * ART + x] = (alpha shl 24) or rgb
-            }
         }
     }
 
