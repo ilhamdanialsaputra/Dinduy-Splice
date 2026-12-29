@@ -82,7 +82,7 @@ internal fun PhotoLabel(text: String, modifier: Modifier) {
 }
 
 /** Salinan kabur: lebar [w] px, [r] = radius box blur, 3 lintasan. Dihitung sekali per gambar. */
-internal fun blurredCopy(src: android.graphics.Bitmap, w: Int, r: Int): android.graphics.Bitmap {
+private fun blurredCopy(src: android.graphics.Bitmap, w: Int, r: Int): android.graphics.Bitmap {
     val h = maxOf(1, w * src.height / src.width)
     val b = android.graphics.Bitmap.createScaledBitmap(src, w, h, true)
     val a = IntArray(w * h); b.getPixels(a, 0, w, 0, 0, w, h)

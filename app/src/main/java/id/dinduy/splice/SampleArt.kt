@@ -1,12 +1,6 @@
 package id.dinduy.splice
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
-import android.graphics.Shader
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -16,14 +10,17 @@ import androidx.compose.ui.graphics.luminance
 import kotlin.math.*
 
 /* =====================================================================================
- * SampleArt.kt — "foto contoh" untuk semua thumbnail: gradient yang digambar dari warna Material You.
- * Hue diambil dari tema, terang-gelapnya diatur sendiri supaya selalu kontras (juga pada tema yang pucat).
- * Tiap gambar punya bentuk tegas: tanpa tepi, geser / zoom / blur / distorsi tidak akan terlihat.
- * A = lingkaran + dua bukit. B = persegi miring + garis diagonal, hue dan kecerahan dibalik dari A.
- * [cut] = bentuk depan A tanpa latar (untuk pratinjau Key).
+ * SampleArt.kt — "foto contoh" untuk semua thumbnail: gradient abstrak blur dari warna Material You.
+ * Hue diambil dari tema (primary, tertiary), terang-gelapnya diatur sendiri supaya selalu kontras.
+ * Titik-titik warna dicampur dengan koordinat yang dipelintir, jadi alirannya tetap terbaca saat
+ * diblur, digeser, di-zoom, atau didistorsi.
+ * A dan B memakai keluarga warna yang berseberangan supaya pergantian transisi langsung terlihat.
+ * [cut] = A dengan dua daerah warnanya dibuang (untuk pratinjau Key).
  * ===================================================================================== */
 
-private const val ART = 384
+private const val ART = 256
+private val POINTS_A = floatArrayOf(.14f, .16f, .84f, .22f, .24f, .84f, .80f, .80f, .52f, .50f)
+private val POINTS_B = floatArrayOf(.20f, .24f, .82f, .14f, .14f, .82f, .76f, .74f, .50f, .46f)
 
 internal class Samples(val key: String, val bmpA: Bitmap, val bmpB: Bitmap, bmpCut: Bitmap) {
     val a = bmpA.asImageBitmap()
@@ -43,13 +40,52 @@ private object SampleArt {
 
     @Synchronized
     fun of(primary: Color, tertiary: Color, dark: Boolean): Samples {
-        val hA = hueOf(primary)
-        // B harus jauh dari A, dan hindari kuning-zaitun (55..135) yang kusam di kecerahan sedang
-        fun good(h: Double) = abs(((h - hA + 540.0) % 360.0) - 180.0) >= 90.0 && h !in 55.0..135.0
-        val hB = listOf(hueOf(tertiary), (hA + 150.0) % 360.0, (hA + 240.0) % 360.0).firstOrNull(::good) ?: ((hA + 180.0) % 360.0)
-        val key = "${if (dark) 'd' else 'l'}${hA.roundToInt()}-${hB.roundToInt()}"
+        val h = hueOf(primary)
+        val t = hueOf(tertiary)
+        // warna kedua A memakai tertiary; bila terlalu dekat dengan primary, dijauhkan
+        val second = if (abs(((t - h + 540.0) % 360.0) - 180.0) >= 40.0) t else h + 70.0
+        val key = "${if (dark) 'd' else 'l'}${h.roundToInt()}-${second.roundToInt()}"
         last?.let { if (it.key == key) return it }
-        return Samples(key, sceneA(hA, dark, true), sceneB(hB, dark), sceneA(hA, dark, false)).also { last = it }
+        fun tone(light: Double, night: Double, c: Double, hue: Double) = oklch(if (dark) night else light, c, (hue + 360.0) % 360.0)
+        val colorsA = intArrayOf(
+            tone(.50, .30, .19, h), tone(.72, .64, .20, second), tone(.84, .76, .14, h - 85), tone(.60, .48, .21, h + 20), tone(.93, .90, .06, h + 40),
+        )
+        val colorsB = intArrayOf(
+            tone(.70, .62, .19, h + 125), tone(.91, .87, .15, h + 180), tone(.62, .50, .21, h + 95), tone(.78, .70, .14, h + 245), tone(.95, .93, .07, h + 160),
+        )
+        val a = IntArray(ART * ART); val cut = IntArray(ART * ART); val b = IntArray(ART * ART)
+        mesh(colorsA, POINTS_A, .6f, a, cut)
+        mesh(colorsB, POINTS_B, 3.4f, b, null)
+        fun bitmap(px: IntArray) = Bitmap.createBitmap(ART, ART, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, ART, 0, 0, ART, ART) }
+        return Samples(key, bitmap(a), bitmap(b), bitmap(cut)).also { last = it }
+    }
+
+    /** Campuran lima titik warna (bobot 1 / jarak^6) di atas koordinat yang dipelintir gelombang sinus. */
+    private fun mesh(colors: IntArray, pts: FloatArray, phase: Float, out: IntArray, cut: IntArray?) {
+        val w = FloatArray(colors.size)
+        for (y in 0 until ART) for (x in 0 until ART) {
+            val u = x / (ART - 1f); val v = y / (ART - 1f)
+            val uu = u + .13f * sin(v * 5.6f + phase) + .05f * sin(v * 11f - u * 4f + phase * 2f)
+            val vv = v + .13f * sin(u * 5f + phase * 1.7f) + .05f * sin(u * 10f + v * 3f + phase)
+            var sum = 0f
+            for (i in colors.indices) {
+                val dx = uu - pts[i * 2]; val dy = vv - pts[i * 2 + 1]
+                val d = dx * dx + dy * dy
+                w[i] = 1f / (d * d * d + .00035f); sum += w[i]
+            }
+            var r = 0f; var g = 0f; var bl = 0f
+            for (i in colors.indices) {
+                val k = w[i] / sum; val c = colors[i]
+                r += k * ((c shr 16) and 255); g += k * ((c shr 8) and 255); bl += k * (c and 255)
+            }
+            val rgb = (r.toInt().coerceIn(0, 255) shl 16) or (g.toInt().coerceIn(0, 255) shl 8) or bl.toInt().coerceIn(0, 255)
+            out[y * ART + x] = (0xFF shl 24) or rgb
+            if (cut != null) {
+                val keyed = (w[0] + w[2]) / sum
+                val alpha = ((1f - (keyed - .35f) / .3f).coerceIn(0f, 1f) * 255f).toInt()
+                cut[y * ART + x] = (alpha shl 24) or rgb
+            }
+        }
     }
 
     private fun hueOf(c: Color): Double {
@@ -61,43 +97,5 @@ private object SampleArt {
         val oa = 1.9779984951 * l - 2.4285922050 * m + .4505937099 * s
         val ob = .0259040371 * l + .7827717662 * m - .8086757660 * s
         return (Math.toDegrees(atan2(ob, oa)) + 360.0) % 360.0
-    }
-
-    private fun gradient(x0: Float, y0: Float, x1: Float, y1: Float, from: Int, to: Int) =
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { shader = LinearGradient(x0, y0, x1, y1, from, to, Shader.TileMode.CLAMP) }
-
-    private fun sceneA(h: Double, dark: Boolean, back: Boolean): Bitmap {
-        val out = Bitmap.createBitmap(ART, ART, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(out)
-        val s = ART.toFloat()
-        fun tone(light: Double, night: Double, c: Double, hue: Double = h) = oklch(if (dark) night else light, c, hue % 360.0)
-        if (back) cv.drawRect(0f, 0f, s, s, gradient(0f, 0f, s, s, tone(.95, .36, .045), tone(.80, .22, .10, h + 40.0)))
-        val sun = h + 75.0
-        cv.drawCircle(250f, 142f, 56f, gradient(200f, 90f, 300f, 195f, tone(.82, .91, .15, sun), tone(.64, .72, .17, sun)))
-        cv.drawPath(
-            Path().apply { moveTo(0f, 250f); cubicTo(70f, 170f, 150f, 170f, 225f, 250f); cubicTo(280f, 305f, 330f, 250f, s, 225f); lineTo(s, s); lineTo(0f, s); close() },
-            gradient(0f, 180f, s, s, tone(.68, .66, .12), tone(.56, .50, .13)),
-        )
-        cv.drawPath(
-            Path().apply { moveTo(0f, 300f); cubicTo(90f, 340f, 160f, 240f, 250f, 265f); cubicTo(310f, 282f, 350f, 310f, s, 300f); lineTo(s, s); lineTo(0f, s); close() },
-            gradient(0f, 250f, s, s, tone(.50, .82, .13), tone(.36, .66, .11)),
-        )
-        return out
-    }
-
-    private fun sceneB(h: Double, dark: Boolean): Bitmap {
-        val out = Bitmap.createBitmap(ART, ART, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(out)
-        val s = ART.toFloat()
-        fun tone(light: Double, night: Double, c: Double, hue: Double = h) = oklch(if (dark) night else light, c, hue % 360.0)
-        cv.drawRect(0f, 0f, s, s, gradient(s, 0f, 0f, s, tone(.68, .80, .13), tone(.46, .60, .14, h + 45.0)))
-        val stripe = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tone(.78, .68, .11); strokeWidth = 30f; strokeCap = Paint.Cap.ROUND }
-        for (i in 0..2) cv.drawLine(210f + i * 66f, 350f, 360f + i * 66f, 200f, stripe)
-        cv.save()
-        cv.rotate(45f, 148f, 185f)
-        cv.drawRoundRect(RectF(78f, 115f, 218f, 255f), 40f, 40f, gradient(78f, 115f, 218f, 255f, tone(.97, .30, .04), tone(.87, .20, .09, h + 30.0)))
-        cv.restore()
-        cv.drawCircle(285f, 118f, 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 18f; color = tone(.96, .28, .05) })
-        return out
     }
 }

@@ -1,10 +1,10 @@
-# Gambar contoh jadi gradient Material You + sheet Effects kosong dibuat ulang
+# Gambar contoh jadi gradient blur Material You + animasi sheet Effects kosong 2.5D
 
-Belum dikompilasi (tanpa Android SDK / kotlinc) dan belum diuji di HP. Baru dicek dengan baca kode.
+Belum dikompilasi (tanpa Android SDK / kotlinc) dan belum diuji di HP.
 
-- Foto contoh (`fx_model.jpg`, `fx_beach.jpg`, `filter_sample.jpg`) dihapus. Gantinya `SampleArt.kt`: gradient digambar dari hue Material You, punya versi terang dan gelap, ikut berganti saat tema berganti.
-- Dipakai di: thumbnail transisi (bawaan dan pustaka), efek, filter / look, Mask, Key, rasio Crop, template kurva.
-- Sheet Effects kosong (`EffectsEmpty.kt`): bentuk amuba dibuang. Kartu pratinjau di atas tumpukan lapisan + chip Color / Blur / Pixel; efek menyapu kartu bergiliran.
+- Foto contoh (`fx_model.jpg`, `fx_beach.jpg`, `filter_sample.jpg`) dihapus. Gantinya `SampleArt.kt`: gradient abstrak blur dengan warna kontras dari hue Material You, versi terang dan gelap.
+- Dipakai di: thumbnail transisi, efek, filter / look, Mask, Key, rasio Crop, template kurva.
+- Sheet Effects kosong (`EffectsEmpty.kt`): klip rebah dalam perspektif, tiga lapisan efek jatuh menghantam, tumpukan merekah sambil berputar satu putaran, lalu menyatu jadi hasil akhir. Digambar 2D (`Matrix.setPolyToPoly`), tanpa chip.
 
 # Stickers: dirombak (belum dikompilasi, belum diuji di HP)
 
