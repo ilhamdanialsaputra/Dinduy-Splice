@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
 
 /* =====================================================================================
  * FilterUI.kt — dua sheet ringkas yang dipecah dari tumpukan Effects (alur gaya YouTube Create):
- *  - Filters : deretan thumbnail (foto contoh di res/drawable-nodpi/filter_sample.jpg) diwarnai
+ *  - Filters : deretan thumbnail (gambar contoh dari SampleArt.kt) diwarnai
  *              PERSIS dengan fungsi preset yang di-bake jadi LUT, + slider kekuatan.
  *  - Adjust  : 10 penyesuaian (Light + Color) langsung sebagai alat, tanpa harus menambah efek dulu.
  *              Efek Light / Color dibuat otomatis saat slider pertama kali digeser.
@@ -51,28 +51,26 @@ import kotlin.math.roundToInt
 internal object FilterThumbs {
     private const val SIDE = 192
     private val cache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
-    @Volatile private var px: IntArray? = null
+    private var px: IntArray? = null
+    private var pxKey = ""
     private var w = 0; private var h = 0
 
-    fun peek(id: String): ImageBitmap? = cache[id]
+    fun peek(art: Samples, id: String): ImageBitmap? = cache["${art.key}:$id"]
 
-    private fun base(ctx: Context): IntArray? {
-        px?.let { return it }
-        synchronized(this) {
-            px?.let { return it }
-            val o = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }
-            val b = BitmapFactory.decodeResource(ctx.resources, R.drawable.filter_sample, o) ?: return null
-            val k = SIDE.toFloat() / min(b.width, b.height)
-            val s = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).roundToInt().coerceAtLeast(1), (b.height * k).roundToInt().coerceAtLeast(1), true) else b
-            val arr = IntArray(s.width * s.height); s.getPixels(arr, 0, s.width, 0, 0, s.width, s.height)
-            w = s.width; h = s.height; px = arr
-            return arr
+    /** piksel gambar contoh yang diperkecil; diganti bila tema berubah */
+    private fun base(art: Samples): Triple<IntArray, Int, Int> = synchronized(this) {
+        var arr = px
+        if (arr == null || pxKey != art.key) {
+            val s = Bitmap.createScaledBitmap(art.bmpA, SIDE, SIDE, true)
+            arr = IntArray(SIDE * SIDE); s.getPixels(arr, 0, SIDE, 0, 0, SIDE, SIDE)
+            w = s.width; h = s.height; px = arr; pxKey = art.key
         }
+        Triple(arr, w, h)
     }
 
     /** "none" = foto asli. Selain itu id preset dari COLOR_PRESETS. Dihitung sekali di thread latar, lalu disimpan. */
-    suspend fun load(ctx: Context, id: String): ImageBitmap? = cache[id] ?: withContext(Dispatchers.Default) {
-        val src = base(ctx) ?: return@withContext null
+    suspend fun load(art: Samples, id: String): ImageBitmap = peek(art, id) ?: withContext(Dispatchers.Default) {
+        val (src, bw, bh) = base(art)
         val f = if (id == "none") null else colorPreset(id)?.apply
         val out = if (f == null) src.copyOf() else IntArray(src.size).also { o ->
             val c = FloatArray(3)
@@ -84,8 +82,8 @@ internal object FilterThumbs {
                     ((c[1] * 255f + .5f).toInt().coerceIn(0, 255) shl 8) or (c[2] * 255f + .5f).toInt().coerceIn(0, 255)
             }
         }
-        val bmp = Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
-        cache[id] = bmp
+        val bmp = Bitmap.createBitmap(out, bw, bh, Bitmap.Config.ARGB_8888).asImageBitmap()
+        cache["${art.key}:$id"] = bmp
         bmp
     }
 }
@@ -95,8 +93,8 @@ private fun presetIdOf(e: Effect?): String = if (e == null || e.ref.isEmpty()) "
 /** Satu ubin filter: foto contoh + nama. Terpilih = membulat penuh (lingkaran), tanpa lencana. Ditekan = melar, tetangganya menyingkir. */
 @Composable
 private fun FilterTile(id: String, label: String, selected: Boolean, mod: Modifier = Modifier, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme; val ctx = LocalContext.current
-    val img by produceState(FilterThumbs.peek(id), id) { if (value == null) value = FilterThumbs.load(ctx, id) }
+    val cs = MaterialTheme.colorScheme; val art = rememberSamples()
+    val img by produceState(FilterThumbs.peek(art, id), id, art.key) { value = FilterThumbs.load(art, id) }
     val src = remember { MutableInteractionSource() }
     val pr by src.collectIsPressedAsState()
     val round = sdp(35f)

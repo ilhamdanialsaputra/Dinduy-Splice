@@ -51,7 +51,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -380,13 +379,13 @@ private fun TrTabs(names: List<String>, pager: PagerState, modifier: Modifier) {
 
 /* ================= kartu ================= */
 
-/** Dua foto contoh yang sama dengan yang dipakai merender thumbnail pustaka. */
+/** Dua gambar contoh yang sama dengan yang dipakai merender thumbnail pustaka (lihat SampleArt.kt). */
 internal class TrPics(val from: ImageBitmap, val to: ImageBitmap)
 
 @Composable
 internal fun rememberTrPics(): TrPics {
-    val a = ImageBitmap.imageResource(R.drawable.fx_model); val b = ImageBitmap.imageResource(R.drawable.fx_beach)
-    return remember(a, b) { TrPics(a, b) }
+    val art = rememberSamples()
+    return remember(art) { TrPics(art.a, art.b) }
 }
 
 /**

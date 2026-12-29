@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -34,7 +33,8 @@ internal fun PhotoTilePicker(
     items: List<Pair<String, String>>, selected: String, isSet: (String) -> Boolean, onPick: (String) -> Unit,
     draw: DrawScope.(ImageBitmap, String, Float) -> Unit,
 ) {
-    val img = ImageBitmap.imageResource(R.drawable.fx_model)
+    val art = rememberSamples()
+    val img = art.a
     val t by rememberInfiniteTransition(label = "fxp").animateFloat(0f, 1f, infiniteRepeatable(tween(1400, 250), RepeatMode.Reverse), label = "t")
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEachIndexed { i, (key, name) ->
@@ -56,7 +56,8 @@ internal fun PhotoTilePicker(
 /** Pilihan jenis Mask / Key: tiap kotak foto contoh dengan animasi hasilnya. */
 @Composable
 internal fun FxTypePicker(types: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
-    PhotoTilePicker(types, selected, { it != "none" && it != "off" }, onPick) { img, key, t -> preview(img, key, t) }
+    val cut = rememberSamples().cut
+    PhotoTilePicker(types, selected, { it != "none" && it != "off" }, onPick) { img, key, t -> preview(img, cut, key, t) }
 }
 
 /**
@@ -86,20 +87,21 @@ private fun DrawScope.cropPreview(img: ImageBitmap, key: String, ratio: Double?,
     drawRect(Color.White, box.topLeft, box.size, style = Stroke(1.5.dp.toPx()))
 }
 
-private fun DrawScope.preview(img: ImageBitmap, key: String, t: Float) {
+private fun DrawScope.preview(img: ImageBitmap, cut: ImageBitmap, key: String, t: Float) {
     val side = minOf(img.width, img.height)
     fun photo(alpha: Float = 1f, f: ColorFilter? = null) = drawImage(img, IntOffset((img.width - side) / 2, 0), IntSize(side, side),
         dstSize = IntSize(size.width.toInt(), size.height.toInt()), alpha = alpha, colorFilter = f)
-    fun keyOut(r: Float, g: Float, b: Float, add: Float) {
+    // Key: latar menghilang jadi papan catur, bentuk depan tetap
+    fun keyOut() {
         val c = size.width / 6
         drawRect(Color(0xFFBDBDBD))
         for (x in 0..5) for (y in 0..5) if ((x + y) % 2 == 0) drawRect(Color.White, Offset(x * c, y * c), Size(c, c))
-        photo(f = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, r, g, b, 1f, add))))
+        photo(1f - t)
+        drawImage(cut, IntOffset((cut.width - side) / 2, 0), IntSize(side, side), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }
     when (key) {
         "none", "off" -> photo()
-        "luma" -> keyOut(-.9f * t, -1.8f * t, -.3f * t, 400f * t)
-        "color", "range", "chroma" -> keyOut(5f * t, 0f, -5f * t, 0f)
+        "luma", "color", "range", "chroma" -> keyOut()
         else -> {
             val c = Offset(size.width / 2, size.height * .45f); val r = size.width * (.28f + .1f * t)
             val box = Rect(c, r)

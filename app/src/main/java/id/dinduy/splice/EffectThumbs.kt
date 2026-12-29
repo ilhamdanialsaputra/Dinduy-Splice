@@ -12,18 +12,17 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Preview efek di atas foto contoh; bergerak bolak-balik antara asli (0) dan efek penuh (1). */
+/** Preview efek di atas gambar contoh; bergerak bolak-balik antara asli (0) dan efek penuh (1). */
 @Composable
-internal fun EffectThumb(type: String, modifier: Modifier, res: Int = R.drawable.fx_model, on: Boolean = true) {
+internal fun EffectThumb(type: String, modifier: Modifier, on: Boolean = true) {
     // efek katalog: dirender dengan shader aslinya (motion blur tidak punya shader: pakai contoh blur searah)
     if (fxInfo(type) != null) { FxThumbImage(if (type == EFX_MOBLUR) "dirblur" else type, modifier); return }
-    val img = ImageBitmap.imageResource(res)
+    val img = rememberSamples().a
     // Blur SUNGGUHAN: kecilkan sedikit (96 px), kaburkan dengan box blur 3 lintasan (mendekati Gaussian), lalu gambar dengan interpolasi halus.
     // Dulu: dikecilkan ke 16 px lalu dibesarkan = kotak-kotak resolusi rendah, bukan blur.
     val soft = remember(img) { blurredCopy(img.asAndroidBitmap(), 96, 5).asImageBitmap() }
@@ -83,7 +82,7 @@ internal fun PhotoLabel(text: String, modifier: Modifier) {
 }
 
 /** Salinan kabur: lebar [w] px, [r] = radius box blur, 3 lintasan. Dihitung sekali per gambar. */
-private fun blurredCopy(src: android.graphics.Bitmap, w: Int, r: Int): android.graphics.Bitmap {
+internal fun blurredCopy(src: android.graphics.Bitmap, w: Int, r: Int): android.graphics.Bitmap {
     val h = maxOf(1, w * src.height / src.width)
     val b = android.graphics.Bitmap.createScaledBitmap(src, w, h, true)
     val a = IntArray(w * h); b.getPixels(a, 0, w, 0, 0, w, h)

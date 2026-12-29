@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -281,7 +280,7 @@ internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all:
     val eases = if (all) allEases(ed, id).ifEmpty { listOf(a.ease) } else listOf(a.ease)
     val mixed = all && eases.any { !sameE(it, eases.first()) }
     val cur: Ease? = if (mixed) null else a.ease
-    val photo = ImageBitmap.imageResource(R.drawable.fx_model)
+    val photo = rememberSamples().a
     var ph by remember { mutableFloatStateOf(0f) }
     var touching by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }

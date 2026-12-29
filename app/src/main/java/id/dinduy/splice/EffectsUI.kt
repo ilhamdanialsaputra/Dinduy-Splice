@@ -423,14 +423,14 @@ private fun PickerPage(ed: EditorState, id: String, tiles: HashMap<String, Rect>
     val panel = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val coords = remember { HashMap<String, LayoutCoordinates>() }
     val scroll = rememberScrollState()
-    val ctx = LocalContext.current
+    val art = rememberSamples()
     // hasil cari: satu wakil tiap kategori dulu (ubinnya membuka jadi kartu itu), sisanya berurutan per kategori
     val searchList = remember {
         val first = FX_CATEGORIES.mapNotNull { cat -> effectsOf(cat).firstOrNull { it.type != EFX_MOBLUR } }
         first + FX_CATEGORIES.flatMap { effectsOf(it) }.filter { it !in first }
     }
     // thumbnail yang akan langsung terlihat saat Search disiapkan lebih dulu, supaya morph tidak menampilkan kartu kosong
-    LaunchedEffect(Unit) { searchList.take(12).forEach { FxThumbs.effect(ctx, it.type) } }
+    LaunchedEffect(art.key) { searchList.take(12).forEach { FxThumbs.effect(art, it.type) } }
     FxPage(ed, id, c.type, "Add effect") {
         EffectSearch(ed, id, "Add effect", searchList, panel, scroll, 1, coords)
         val cats = remember { FX_CATEGORIES.map { it to effectsOf(it).size }.filter { it.second > 0 } }

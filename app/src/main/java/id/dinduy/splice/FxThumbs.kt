@@ -5,9 +5,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.foundation.Canvas
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.opengl.GLES20
 import android.opengl.GLUtils
@@ -26,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
@@ -56,28 +53,30 @@ internal object FxThumbs {
     }
 
     /** dirender satu bingkai per giliran, jadi banyak kartu berbagi thread GL dan bisa dibatalkan saat tergulir */
-    suspend fun frames(ctx: Context, name: String): Array<ImageBitmap>? {
-        anim.get(name)?.let { return it }
+    suspend fun frames(art: Samples, name: String): Array<ImageBitmap>? {
+        val key = "${art.key}:$name"
+        anim.get(key)?.let { return it }
         val out = ArrayList<ImageBitmap>()
         for (i in 0 until 14) {
             out += withContext(thread) {
-                val g = gl(ctx) ?: return@withContext null
+                val g = gl() ?: return@withContext null
                 try {
+                    g.use(art)
                     draw(g, name, i / 13.0)?.let { Bitmap.createScaledBitmap(it.asAndroidBitmap(), 132, 132, true).copy(Bitmap.Config.RGB_565, false).asImageBitmap() }
                 } catch (t: Throwable) { Diag.warn("animasi transisi $name gagal", t); null }
             } ?: return null
         }
-        return out.toTypedArray().also { anim.put(name, it) }
+        return out.toTypedArray().also { anim.put(key, it) }
     }
 
-    private class Gl(ctx: Context) {
+    private class Gl {
         val egl = EglCore()
         val quad: GlQuad; val fx = GlFxLib(); var tr: GlTransitions
-        val a: Int; val b: Int; val fbo: Int
+        var a = 0; var b = 0; val fbo: Int
+        private var artKey = ""
         init {
             check(egl.makePbuffer()) { "pbuffer" }
             quad = GlQuad(); tr = GlTransitions(quad)
-            a = upload(ctx, R.drawable.fx_model); b = upload(ctx, R.drawable.fx_beach)
             val ids = IntArray(1)
             GLES20.glGenTextures(1, ids, 0); val target = ids[0]
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, target); glTexInit(GLES20.GL_TEXTURE_2D)
@@ -86,9 +85,14 @@ internal object FxThumbs {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
             GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, target, 0)
         }
-        /** foto contoh dipotong persegi, diunggah terbalik: baris atas kanvas = V tertinggi, sama seperti di kompositor */
-        private fun upload(ctx: Context, res: Int): Int {
-            val src = BitmapFactory.decodeResource(ctx.resources, res)
+        /** ganti tekstur contoh bila tema berubah */
+        fun use(art: Samples) {
+            if (artKey == art.key) return
+            if (artKey.isNotEmpty()) GLES20.glDeleteTextures(2, intArrayOf(a, b), 0)
+            a = upload(art.bmpA); b = upload(art.bmpB); artKey = art.key
+        }
+        /** gambar contoh (persegi), diunggah terbalik: baris atas kanvas = V tertinggi, sama seperti di kompositor */
+        private fun upload(src: Bitmap): Int {
             val s = minOf(src.width, src.height)
             val m = Matrix().apply { setScale(SIDE.toFloat() / s, -SIDE.toFloat() / s) }
             val sq = Bitmap.createBitmap(src, (src.width - s) / 2, (src.height - s) / 2, s, s, m, true)
@@ -115,30 +119,32 @@ internal object FxThumbs {
 
     private var gl: Gl? = null
     private var broken = false
-    private fun gl(ctx: Context): Gl? {
+    private fun gl(): Gl? {
         if (broken) return null
-        return gl ?: try { Gl(ctx.applicationContext).also { gl = it } } catch (t: Throwable) { broken = true; Diag.warn("thumbnail GL tidak tersedia", t); null }
+        return gl ?: try { Gl().also { gl = it } } catch (t: Throwable) { broken = true; Diag.warn("thumbnail GL tidak tersedia", t); null }
     }
 
     fun peek(key: String): ImageBitmap? = cache.get(key)
 
-    suspend fun effect(ctx: Context, type: String): ImageBitmap? = cache.get("e:$type") ?: withContext(thread) {
+    suspend fun effect(art: Samples, type: String): ImageBitmap? = cache.get("e:${art.key}:$type") ?: withContext(thread) {
         val info = fxInfo(type)
         if (info == null || info.shader.isEmpty()) return@withContext null
-        val g = gl(ctx) ?: return@withContext null
+        val g = gl() ?: return@withContext null
         try {
+            g.use(art)
             g.begin()
             val v = info.params.map { it.init.toFloat() }
             val unit = floatArrayOf(0f, 0f, 1f, 1f)
             if (!g.fx.draw(g.quad, g.a, FxPass(type, v.firstOrNull() ?: 1f, v, t = .7f), unit, unit, 620f, 620f)) null
-            else g.read().also { cache.put("e:$type", it) }
+            else g.read().also { cache.put("e:${art.key}:$type", it) }
         } catch (t: Throwable) { Diag.warn("thumbnail efek $type gagal", t); null }
     }
 
-    suspend fun transition(ctx: Context, name: String): ImageBitmap? = cache.get("t:$name") ?: withContext(thread) {
-        val g = gl(ctx) ?: return@withContext null
+    suspend fun transition(art: Samples, name: String): ImageBitmap? = cache.get("t:${art.key}:$name") ?: withContext(thread) {
+        val g = gl() ?: return@withContext null
         try {
-            draw(g, name, .45)?.also { cache.put("t:$name", it) }
+            g.use(art)
+            draw(g, name, .45)?.also { cache.put("t:${art.key}:$name", it) }
         } catch (t: Throwable) { Diag.warn("thumbnail transisi $name gagal", t); null }
     }
 }
@@ -146,8 +152,9 @@ internal object FxThumbs {
 /** Gambar thumbnail efek katalog; selama dirender tampil blok warna. */
 @Composable
 internal fun FxThumbImage(type: String, modifier: Modifier) {
-    val ctx = LocalContext.current
-    val img by produceState(FxThumbs.peek("e:$type"), type) { if (value == null) value = FxThumbs.effect(ctx, type) }
+    val art = rememberSamples()
+    // saat tema berganti, gambar lama tetap tampil sampai yang baru selesai
+    val img by produceState(FxThumbs.peek("e:${art.key}:$type"), type, art.key) { FxThumbs.effect(art, type)?.let { value = it } }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         img?.let { Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
     }
@@ -156,10 +163,10 @@ internal fun FxThumbImage(type: String, modifier: Modifier) {
 /** Pratinjau transisi pustaka (shader asli); hanya dirender saat benar-benar tampil, lalu memudar masuk. */
 @Composable
 internal fun TransitionThumbImage(name: String, modifier: Modifier) {
-    val ctx = LocalContext.current
-    val img by produceState(FxThumbs.peek("t:$name"), name) { value = FxThumbs.peek("t:$name") ?: FxThumbs.transition(ctx, name) }
+    val art = rememberSamples()
+    val img by produceState(FxThumbs.peek("t:${art.key}:$name"), name, art.key) { FxThumbs.transition(art, name)?.let { value = it } }
     val still = LocalMotion.current.reduced
-    val frames by produceState<Array<ImageBitmap>?>(null, name, still) { if (!still) value = FxThumbs.frames(ctx, name) }
+    val frames by produceState<Array<ImageBitmap>?>(null, name, still, art.key) { if (!still) value = FxThumbs.frames(art, name) }
     val clock = rememberClock()
     val phase = remember(name) { (name.hashCode() and 1023) / 1023f * 3.2f }   // tiap kartu bergerak sendiri
     Canvas(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {

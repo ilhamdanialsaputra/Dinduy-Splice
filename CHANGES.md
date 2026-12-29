@@ -1,3 +1,11 @@
+# Gambar contoh jadi gradient Material You + sheet Effects kosong dibuat ulang
+
+Belum dikompilasi (tanpa Android SDK / kotlinc) dan belum diuji di HP. Baru dicek dengan baca kode.
+
+- Foto contoh (`fx_model.jpg`, `fx_beach.jpg`, `filter_sample.jpg`) dihapus. Gantinya `SampleArt.kt`: gradient digambar dari hue Material You, punya versi terang dan gelap, ikut berganti saat tema berganti.
+- Dipakai di: thumbnail transisi (bawaan dan pustaka), efek, filter / look, Mask, Key, rasio Crop, template kurva.
+- Sheet Effects kosong (`EffectsEmpty.kt`): bentuk amuba dibuang. Kartu pratinjau di atas tumpukan lapisan + chip Color / Blur / Pixel; efek menyapu kartu bergiliran.
+
 # Stickers: dirombak (belum dikompilasi, belum diuji di HP)
 
 - Satu grid 3 kolom: 14 stiker bergerak yang bisa diwarnai (bertitik) + stiker Noto animasi. Search, Your own, satu tombol warna.
