@@ -107,7 +107,7 @@ private fun TrPage(ed: EditorState, id: String, title: String, restart: Int, bod
     val c = ed.clipOf(id)
     val tr = c?.trans
     val page = LocalPage.current
-    if (c == null || tr == null || tr.type == "none" || (title != "Adjust" && title != "Easing" && !tr.type.startsWith(GL_TR))) {
+    if (c == null || tr == null || tr.type == "none" || (title != "Adjust" && !tr.type.startsWith(GL_TR))) {
         // mis. setelah undo: transisinya tidak punya pengaturan lagi, naik satu halaman
         if (page == null || page.isB) LaunchedEffect(Unit) { if (c == null) ed.closePanel() else ed.sheetBack() }
         return
@@ -177,9 +177,9 @@ private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet, from: TrOrigin
                         val hubBg = if (changed) cs.primaryContainer else cs.surfaceContainerHigh
                         val hubSplit = if (from == null) Modifier else Modifier.trSplit(from, hubBg, { r24 }, .05f * (r + 1))
                         TrHubCard(ed, g.title, sub, changed, Modifier.weight(1f).fillMaxHeight().then(hubSplit), { o ->
-                            trChild(ed, 3) {
+                            if (g == TrGroup.Easing) openTrEase(ed, id, o) else trChild(ed, 3) {
                                 when (g) {
-                                    TrGroup.Easing -> TrEasingPage(ed, id, o)
+                                    TrGroup.Easing -> {}
                                     TrGroup.Settings, TrGroup.Axes -> TrSliderPage(ed, id, g, o)
                                     TrGroup.Colors -> TrColorPage(ed, id, o)
                                     TrGroup.Options -> TrOptionPage(ed, id, o)
@@ -311,34 +311,10 @@ private fun TrSwitchArt(on: Color, off: Color, knob: Color, clock: () -> Float, 
 
 /* ================= Easing ================= */
 
-@Composable
-private fun TrEasingPage(ed: EditorState, id: String, origin: TrOrigin?) {
-    var restart by remember { mutableIntStateOf(0) }
-    val clock = rememberClock()
-    TrPage(ed, id, "Easing", restart) { tr, _ ->
-        val cs = MaterialTheme.colorScheme
-        val cur = (tr.p["_ease"] ?: 0.0).roundToInt()
-        TR_EASES.indices.chunked(2).forEachIndexed { r, pair ->
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { mode ->
-                    val on = mode == cur
-                    val custom = if (on) trCustom(tr.p) else null
-                    EaseTile(
-                        ed, custom?.let { templateName(it) } ?: TR_EASES[mode], on, Modifier.weight(1f).fillMaxHeight(),
-                        split = { bg, radius -> val d = LocalDensity.current; Modifier.trSplit(origin, bg, { with(d) { radius.toPx() } }, mode * .04f) },
-                        onPick = {
-                            ed.modify(id) { x -> x.copy(trans = x.trans?.let { t -> t.copy(p = t.p.filterKeys { !it.startsWith("_c") } + ("_ease" to mode.toDouble())) }) }
-                            ed.commit(); restart++
-                        },
-                        onEdit = { from -> openTrEase(ed, id, mode, custom, from) },
-                    ) { color, m -> TrCurveArt(mode, color, clock, m, custom) }
-                }
-            }
-        }
-    }
-}
-
-private fun openTrEase(ed: EditorState, id: String, mode: Int, custom: Ease?, from: TrOrigin) {
+private fun openTrEase(ed: EditorState, id: String, from: TrOrigin) {
+    val p = ed.clipOf(id)?.trans?.p ?: return
+    val mode = (p["_ease"] ?: 0.0).roundToInt().coerceIn(0, TR_EASES.lastIndex)
+    val custom = trCustom(p)
     val init = custom ?: trSeed(mode)
     val range = ed.clipOf(id)?.let { cl -> cl.trans?.dur?.let { d -> ed.toGlobal(cl.start - d / 2) to ed.toGlobal(cl.start + d / 2) } }
     openFreeEase(

@@ -62,7 +62,7 @@ internal fun openFreeEase(
     val sess = CurveSession(init)
     val base = ed.subs.size + 1
     ed.panelSub(onClose = { ed.commit(); ed.seekTo(t0) }, frac = .62f) {
-        EaseGrow(origin) { CurveScaffold(ed, tg, sess, base, "Easing", Sym.ShowChart, listOf(value.value), false, loop = loop) }
+        EaseGrow(origin) { CurveScaffold(ed, tg, sess, base, "Easing", Sym.ShowChart, listOf(value.value), false, loop = loop, header = false) }
     }
 }
 
@@ -82,48 +82,23 @@ private fun EaseGrow(origin: TrOrigin?, content: @Composable () -> Unit) {
     }) { content() }
 }
 
-/**
- * Kotak easing (transisi & motion). Yang terpilih menggelap dengan ikon edit di tengah; ketuk sekali lagi = sheet kurva.
- * [split] = animasi belah milik halaman pemanggil.
- */
+/** Tombol kurva untuk rel: gambar kurva + nama; diketuk langsung membuka sheet kurva. */
 @Composable
-internal fun EaseTile(
-    ed: EditorState, name: String, on: Boolean, modifier: Modifier, split: @Composable (Color, Dp) -> Modifier,
-    onPick: () -> Unit, onEdit: (TrOrigin) -> Unit, compact: Boolean = false, art: @Composable (Color, Modifier) -> Unit,
-) {
+internal fun EaseButton(ed: EditorState, ease: Ease, modifier: Modifier, onOpen: (TrOrigin) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val radius by animateDpAsState(if (on) (if (compact) 28.dp else 40.dp) else (if (compact) 18.dp else 22.dp), spring(.6f, 380f), label = "ez-r")
-    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(200), label = "ez-bg")
-    val k by animateFloatAsState(if (on) 1f else 0f, spring(.62f, 420f), label = "ez-k")
-    val fg = if (on) cs.onPrimary else cs.onSurface
     val src = remember { MutableInteractionSource() }
-    val jelly = rememberJelly(src, .92f)
+    val jelly = rememberJelly(src, .95f)
     val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val density = LocalDensity.current
-    Box(
-        modifier.onGloballyPositioned { at[0] = it }.jellyScale(jelly).then(split(bg, radius))
-            .clip(RoundedCornerShape(radius.coerceAtLeast(0.dp)))
-            .clickable(src, LocalIndication.current) {
-                if (!on) { ed.hap.click(); onPick() }
-                else at[0].rootRect()?.let { r ->
-                    ed.hap.confirm(); onEdit(TrOrigin(r, lerp(bg, Color.Black, .42f), with(density) { radius.toPx() }))
-                }
-            }
-            .semantics { selected = on; if (on) onClick("Edit curve", null) },
+    val radius = 24.dp
+    val radiusPx = with(LocalDensity.current) { radius.toPx() }
+    Row(
+        modifier.onGloballyPositioned { at[0] = it }.jellyScale(jelly).clip(RoundedCornerShape(radius)).background(cs.surfaceContainerHigh)
+            .clickable(src, LocalIndication.current) { at[0].rootRect()?.let { ed.hap.tick(); onOpen(TrOrigin(it, cs.surfaceContainerHigh, radiusPx)) } }
+            .padding(start = 20.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        art(if (on) cs.onPrimary else cs.primary, Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = if (compact) 24.dp else 30.dp))
-        val dim = k.coerceIn(0f, 1f)
-        if (dim > .01f) {
-            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .42f * dim)))
-            Box(
-                Modifier.align(Alignment.Center).padding(bottom = if (compact) 18.dp else 0.dp).graphicsLayer { alpha = dim; val z = .5f + .5f * k; scaleX = z; scaleY = z }
-                    .size(if (compact) 32.dp else 44.dp).clip(CircleShape).background(Color.Black.copy(alpha = .4f)),
-                Alignment.Center,
-            ) { Ic(Sym.Edit, tint = Color.White, size = if (compact) 17.dp else 22.dp) }
-        }
-        Text(
-            name, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-            color = if (on) Color.White else fg, fontSize = 13.sp, fontWeight = FontWeight(if (on) 850 else 650), maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        Canvas(Modifier.size(52.dp, 28.dp)) { drawMiniEase(ease, cs.primary, 3.dp.toPx()) }
+        Text(templateName(ease), Modifier.weight(1f).padding(horizontal = 14.dp), color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight(750), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Ic(Sym.ChevronRight, tint = cs.onSurfaceVariant, size = 22.dp)
     }
 }

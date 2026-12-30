@@ -1435,12 +1435,14 @@ internal fun CurveEditorBody(ed: EditorState, tg: CurveTarget, sess: CurveSessio
         }
         }
         // ---- slider bounce hanya muncul untuk preset Spring ----
+        Column(Modifier.graphicsLayer { val q = sstep(.25f, .9f, appear()); alpha = q; translationY = (1f - q) * 28.dp.toPx() }) {
         AnimatedVisibility(ease.t == "spring" || ease.t == "elastic2" || ease.t == "relastic", enter = androidx.compose.animation.expandVertically(spring(.85f, 420f)) + fadeIn(tween(160)), exit = androidx.compose.animation.shrinkVertically(tween(180, easing = SmoothEase)) + fadeOut(tween(90))) {
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (ease.t == "spring") "Bounce" else "Period", fontWeight = FontWeight(750), fontSize = 13.sp, color = cs.onSurfaceVariant)
                 Text(String.format(java.util.Locale.US, "%.2f", ease.z), Modifier.padding(start = 8.dp), fontWeight = FontWeight(850), fontSize = 14.sp, color = cs.primary)
                 CapsuleSlider(ease.z, .15, .9, .01, .45, { v -> set(ease.copy(z = v)) }, { mark() }, Modifier.weight(1f), compact = true)
             }
+        }
         }
         Spacer(Modifier.height(8.dp))
     }

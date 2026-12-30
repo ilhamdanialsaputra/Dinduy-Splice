@@ -400,6 +400,7 @@ private fun MotionAdjust(ed: EditorState, id: String) {
     val m = c.mo ?: MotionSpec()
     val clock = rememberClock()
     MotionPreview(ed, id, "all", 0)
+    val easeR = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
     MotionPage(ed, id, "Adjust", Nav.SPLIT) {
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val cell = Modifier.weight(1f).fillMaxHeight()
@@ -408,7 +409,7 @@ private fun MotionAdjust(ed: EditorState, id: String) {
             HubTile(ed, "Strength", mulText(m.amt), m.amt != 1.0 || m.speed != 1.0, cell,
                 onOpen = { o -> child(ed, 3) { MotionStrength(ed, id, o) } }) { StrengthArt(cs.primary, m.amt.toFloat(), clock, Modifier.fillMaxSize()) }
             HubTile(ed, "Easing", if (m.ease.startsWith("c:")) templateName(decEase(m.ease)) else motionName(MOTION_EASES, m.ease), m.ease != "smooth", cell,
-                onOpen = { o -> child(ed, 3) { MotionEasing(ed, id, o) } }) { EaseArt(m.ease, cs.primary, clock, Modifier.fillMaxSize().padding(14.dp)) }
+                onOpen = { o -> openMotionEase(ed, id, baseEaseId(m.ease), m.ease, TrOrigin(o.rect, o.color, easeR)) }) { EaseArt(m.ease, cs.primary, clock, Modifier.fillMaxSize().padding(14.dp)) }
         }
         val any = c.mo != null
         val dim by animateFloatAsState(if (any) 1f else .4f, label = "reset-a")
@@ -485,32 +486,6 @@ private fun MotionStrength(ed: EditorState, id: String, origin: Origin) {
             Modifier.weight(1f).fillMaxWidth(), origin, 0f)
         SliderCard(ed, "Loop speed", m.speed, .1, 4.0, .05, 1.0, mulText(m.speed), { v -> setMotion(ed, id) { it.copy(speed = v) } }, { ed.commit() },
             Modifier.weight(1f).fillMaxWidth(), origin, .08f)
-    }
-}
-
-@Composable
-private fun MotionEasing(ed: EditorState, id: String, origin: Origin) {
-    val c = ed.clipOf(id)
-    if (c == null) { LaunchedEffect(Unit) { ed.closePanel() }; return }
-    val cur = (c.mo ?: MotionSpec()).ease
-    var restart by remember { mutableIntStateOf(0) }
-    val clock = rememberClock()
-    MotionPreview(ed, id, "all", restart)
-    MotionPage(ed, id, "Easing", Nav.SPLIT) {
-        MOTION_EASES.chunked(2).forEachIndexed { r, pair ->
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEachIndexed { k, (key, name) ->
-                    val on = key == baseEaseId(cur)
-                    val custom = if (on && cur.startsWith("c:")) decEase(cur) else null
-                    EaseTile(
-                        ed, custom?.let { templateName(it) } ?: name, on, Modifier.weight(1f).fillMaxHeight().melar(),
-                        split = { bg, radius -> Modifier.splitFrom(origin, bg, radius, (r * 2 + k) * .04f) },
-                        onPick = { setMotion(ed, id) { it.copy(ease = key) }; ed.commit(); restart++ },
-                        onEdit = { from -> openMotionEase(ed, id, key, cur, from) },
-                    ) { color, m -> EaseArt(if (on) cur else key, color, clock, m) }
-                }
-            }
-        }
     }
 }
 

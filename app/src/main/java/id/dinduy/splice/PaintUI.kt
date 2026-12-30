@@ -361,12 +361,6 @@ internal fun shapeStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIt
 
 /* ================= teks ================= */
 
-private val EASES: List<Pair<String, Ease>> = listOf(
-    "Smooth" to Ease("bezier", listOf(.2, 0.0, 0.0, 1.0)), "Linear" to Ease("bezier", listOf(0.0, 0.0, 1.0, 1.0)),
-    "Ease in" to Ease("bezier", listOf(.42, 0.0, 1.0, 1.0)), "Ease out" to Ease("bezier", listOf(0.0, 0.0, .58, 1.0)),
-    "Overshoot" to Ease("bezier", listOf(.34, 1.5, .64, 1.0)), "Spring" to Ease("spring", E_STD, .45), "Bounce" to Ease("bounce"),
-)
-
 private fun setAnim(ed: EditorState, id: String, f: (TextAnim?) -> TextAnim?) {
     ensure(ed, id); ed.modify(id) { setTextExt(it) { e -> e.copy(anim = f(e.anim)) } }; ed.commit()
 }
@@ -461,22 +455,12 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
         if (an.style != "type") out += nSlider(ed, id, "adur", "Duration", Sym.Timer, .05, 3.0, .05, .6, { it.tx?.ext?.anim?.dur ?: .6 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(dur = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
         out += nSlider(ed, id, "astag", "Stagger", Sym.Timeline, 0.0, .6, .01, .05, { it.tx?.ext?.anim?.stagger ?: .05 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(stagger = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
         if (an.style != "type") out += RailItem("aease", "Easing", Sym.ShowChart) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                val custom = EASES.none { it.second == an.ease }
-                val list = if (custom) EASES + (templateName(an.ease) to an.ease) else EASES
-                for ((name, ez) in list) EaseTile(
-                    ed, name, an.ease == ez, Modifier.width(92.dp).height(76.dp),
-                    split = { bg, radius -> Modifier.background(bg, RoundedCornerShape(radius.coerceAtLeast(0.dp))) },
-                    onPick = { setAnim(ed, id) { it?.copy(ease = ez) } },
-                    onEdit = { from ->
-                        val start = ed.clipOf(id)?.start ?: 0.0
-                        openFreeEase(
-                            ed, an.ease, from, span = { an.dur }, loop = ed.toGlobal(start) to ed.toGlobal(start + an.dur),
-                            seek = { u -> ed.seekC(start + u * an.dur) },
-                        ) { e -> setAnim(ed, id) { it?.copy(ease = e) } }
-                    },
-                    compact = true,
-                ) { color, m -> Canvas(m) { drawMiniEase(ez, color, 3.dp.toPx()) } }
+            EaseButton(ed, an.ease, Modifier.weight(1f).height(60.dp).padding(horizontal = 16.dp)) { from ->
+                val start = ed.clipOf(id)?.start ?: 0.0
+                openFreeEase(
+                    ed, an.ease, from, span = { an.dur }, loop = ed.toGlobal(start) to ed.toGlobal(start + an.dur),
+                    seek = { u -> ed.seekC(start + u * an.dur) },
+                ) { e -> setAnim(ed, id) { it?.copy(ease = e) } }
             }
         }
         if (an.style in listOf("slide", "rise", "drop", "zoom", "bounce", "scatter")) {

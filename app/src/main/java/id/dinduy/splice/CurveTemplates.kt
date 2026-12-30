@@ -308,7 +308,7 @@ internal class CurveTarget(
 @Composable
 internal fun CurveScaffold(
     ed: EditorState, tg: CurveTarget, sess: CurveSession, base: Int, title: String, icon: ImageVector,
-    eases: List<Ease>, all: Boolean, loop: Pair<Double, Double>? = null, point: Pair<String, String>? = null,
+    eases: List<Ease>, all: Boolean, loop: Pair<Double, Double>? = null, point: Pair<String, String>? = null, header: Boolean = true,
 ) {
     val now = tg.read()
     if (now == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
@@ -359,7 +359,8 @@ internal fun CurveScaffold(
             touching = false
         }
     }) {
-        Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp).morphInAt(if (pairCh == null) grow else null, 0)) {
+        if (!header) Spacer(Modifier.height(10.dp))
+        else Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp).morphInAt(if (pairCh == null) grow else null, 0)) {
             MorphPart(pairCh, "crow", true, Modifier.fillMaxWidth()) { CurveCard(title, icon, eases, all, Modifier.fillMaxWidth()) }
         }
         Box(Modifier.weight(1f).fillMaxWidth().morphInAt(grow, 1).onGloballyPositioned { cvCh.region = it }.drawBehind { cvCh.drawContainers(this) }) {
