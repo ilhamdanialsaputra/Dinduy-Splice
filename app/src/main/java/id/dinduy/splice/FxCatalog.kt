@@ -46,8 +46,8 @@ private fun particle(type: String, name: String, variant: Int, density: Double, 
 val FX_CATALOG: List<FxInfo> = listOf(
     /* ---------------- motion ---------------- */
     FxInfo(EFX_MOBLUR, "Motion blur", "Motion", "", 0, listOf(
-        EfxParam("shutter", "Shutter angle", 0.0, 720.0, 1.0, 0.0, 180.0, "d", "Main"),
-        EfxParam("samples", "Quality", 4.0, 24.0, 1.0, 10.0, 10.0, "i", "Main"),
+        EfxParam("shutter", "Shutter angle", 0.0, 720.0, 1.0, 0.0, 360.0, "d", "Main"),
+        EfxParam("samples", "Quality", 4.0, 24.0, 1.0, 10.0, 18.0, "i", "Main"),
         EfxParam("tune", "Tune", 0.0, 4.0, .05, 1.0, 1.0, "x", "Main"),
         EfxParam("pos", "Position", 0.0, 1.0, 1.0, 1.0, 1.0, "c=Off,On", "Apply to"),
         EfxParam("scl", "Scale", 0.0, 1.0, 1.0, 1.0, 1.0, "c=Off,On", "Apply to"),
