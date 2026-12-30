@@ -462,9 +462,21 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
         out += nSlider(ed, id, "astag", "Stagger", Sym.Timeline, 0.0, .6, .01, .05, { it.tx?.ext?.anim?.stagger ?: .05 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(stagger = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
         if (an.style != "type") out += RailItem("aease", "Easing", Sym.ShowChart) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                val edit = { openFreeEase(ed, an.ease) { e -> setAnim(ed, id) { it?.copy(ease = e) } } }
-                for ((name, ez) in EASES) Chip(name, { if (an.ease == ez) edit() else setAnim(ed, id) { it?.copy(ease = ez) } }, on = an.ease == ez, icon = if (an.ease == ez) Sym.Edit else null, height = 36.dp)
-                if (EASES.none { it.second == an.ease }) Chip("Custom", edit, on = true, icon = Sym.Edit, height = 36.dp)
+                val custom = EASES.none { it.second == an.ease }
+                val list = if (custom) EASES + (templateName(an.ease) to an.ease) else EASES
+                for ((name, ez) in list) EaseTile(
+                    ed, name, an.ease == ez, Modifier.width(92.dp).height(76.dp),
+                    split = { bg, radius -> Modifier.background(bg, RoundedCornerShape(radius.coerceAtLeast(0.dp))) },
+                    onPick = { setAnim(ed, id) { it?.copy(ease = ez) } },
+                    onEdit = { from ->
+                        val start = ed.clipOf(id)?.start ?: 0.0
+                        openFreeEase(
+                            ed, an.ease, from, span = { an.dur }, loop = ed.toGlobal(start) to ed.toGlobal(start + an.dur),
+                            seek = { u -> ed.seekC(start + u * an.dur) },
+                        ) { e -> setAnim(ed, id) { it?.copy(ease = e) } }
+                    },
+                    compact = true,
+                ) { color, m -> Canvas(m) { drawMiniEase(ez, color, 3.dp.toPx()) } }
             }
         }
         if (an.style in listOf("slide", "rise", "drop", "zoom", "bounce", "scatter")) {

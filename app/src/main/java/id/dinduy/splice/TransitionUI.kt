@@ -135,7 +135,7 @@ internal fun trPick(ed: EditorState, id: String, st: TrSheet, type: String) {
 @Composable
 internal fun TransPreview(ed: EditorState, id: String, restart: Int) {
     val page = LocalPage.current
-    val active = (page == null || page.isB) && ed.trSearch == null
+    val active = (page == null || page.isB) && ed.trSearch == null && ed.subs.isEmpty()
     val fresh = remember { booleanArrayOf(true) }
     LaunchedEffect(restart, active) {
         if (!active) return@LaunchedEffect

@@ -1,3 +1,13 @@
+# Easing transisi, motion, dan animasi teks memakai sheet kurva keyframe (belum dikompilasi, belum diuji di HP)
+
+- Sheet kurva bebas lama dibuang. Gantinya sheet yang sama dengan kurva keyframe: kartu kepala, template, Edit, reset / undo / redo.
+- Kotak easing terpilih menggelap dengan ikon edit di tengah; ketuk kedua membuka sheet kurva, tumbuh dari kotak itu.
+- Preview panel induk berhenti selama sheet kurva terbuka (tidak berebut playhead).
+- Tipe Elastic out dan Hold ikut tersimpan di transisi (sebelumnya akan jatuh ke Bezier).
+- Easing animasi teks: chip diganti kotak yang sama (gelap + ikon edit).
+- Preview kurva Motion mengikuti In, atau Out bila In kosong. Tombol Play hanya memutar segmen yang diedit.
+- "Semua" -> "All", "Periode" -> "Period".
+
 # Transisi jalan terus, mask pen tajam, Motion tile ikut gerak, paket efek JJ (belum dikompilasi, belum diuji di HP)
 
 - Transisi: video di kedua sisi tetap berjalan (pakai sisa footage; bila tidak ada, diregangkan halus). Durasi timeline tetap.

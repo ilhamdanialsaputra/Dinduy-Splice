@@ -168,7 +168,7 @@ private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet, from: TrOrigin
                         val ease = (tr.p["_ease"] ?: 0.0).roundToInt().coerceIn(0, TR_EASES.lastIndex)
                         val changed = if (g == TrGroup.Easing) ease != 0 || "_cu" in tr.p else list.any { q -> q.def.indices.any { tr.p.containsKey(q.key(it)) } }
                         val sub = when (g) {
-                            TrGroup.Easing -> if ("_cu" in tr.p) "Custom" else TR_EASES[ease]
+                            TrGroup.Easing -> trCustom(tr.p)?.let { templateName(it) } ?: TR_EASES[ease]
                             TrGroup.Settings -> if (list.size == 1) paramLabel(list[0]) else "${list.size} sliders"
                             TrGroup.Axes -> if (list.size == 1) paramLabel(list[0]) else "${list.size} controls"
                             TrGroup.Colors -> if (list.size == 1) paramLabel(list[0]) else "${list.size} colors"
@@ -318,38 +318,39 @@ private fun TrEasingPage(ed: EditorState, id: String, origin: TrOrigin?) {
     TrPage(ed, id, "Easing", restart) { tr, _ ->
         val cs = MaterialTheme.colorScheme
         val cur = (tr.p["_ease"] ?: 0.0).roundToInt()
-        val density = LocalDensity.current
         TR_EASES.indices.chunked(2).forEachIndexed { r, pair ->
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { mode ->
                     val on = mode == cur
-                    val radius by animateDpAsState(if (on) 44.dp else 22.dp, spring(.45f, 360f), label = "tre-r")
-                    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(200), label = "tre-bg")
-                    val fg = if (on) cs.onPrimary else cs.onSurface
-                    val src = remember { MutableInteractionSource() }
-                    val jelly = rememberJelly(src, .92f)
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight().jellyScale(jelly)
-                            .trSplit(origin, bg, { with(density) { radius.toPx() } }, mode * .04f)
-                            .clip(RoundedCornerShape(radius.coerceAtLeast(0.dp)))
-                            .clickable(src, LocalIndication.current) { ed.hap.click(); if (!on) { ed.modify(id) { x -> x.copy(trans = x.trans?.let { t -> t.copy(p = t.p.filterKeys { !it.startsWith("_c") } + ("_ease" to mode.toDouble())) }) }; ed.commit() }; restart++ }
-                            .semantics { selected = on }.padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        val custom = if (on) trCustom(tr.p) else null
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            TrCurveArt(mode, if (on) cs.onPrimary else cs.primary, clock, Modifier.fillMaxSize(), custom)
-                            if (on) EditDot(fg, Modifier.align(Alignment.TopEnd)) {
-                                openFreeEase(ed, custom ?: trSeed(mode)) { e ->
-                                    ed.modify(id) { x -> x.copy(trans = x.trans?.let { t -> t.copy(p = t.p + ("_ease" to mode.toDouble()) + trCustomMap(e)) }) }
-                                }
-                            }
-                        }
-                        Text(if (custom != null) "Custom" else TR_EASES[mode], color = fg, fontSize = 13.sp, fontWeight = FontWeight(if (on) 850 else 650), maxLines = 1)
-                    }
+                    val custom = if (on) trCustom(tr.p) else null
+                    EaseTile(
+                        ed, custom?.let { templateName(it) } ?: TR_EASES[mode], on, Modifier.weight(1f).fillMaxHeight(),
+                        split = { bg, radius -> val d = LocalDensity.current; Modifier.trSplit(origin, bg, { with(d) { radius.toPx() } }, mode * .04f) },
+                        onPick = {
+                            ed.modify(id) { x -> x.copy(trans = x.trans?.let { t -> t.copy(p = t.p.filterKeys { !it.startsWith("_c") } + ("_ease" to mode.toDouble())) }) }
+                            ed.commit(); restart++
+                        },
+                        onEdit = { from -> openTrEase(ed, id, mode, custom, from) },
+                    ) { color, m -> TrCurveArt(mode, color, clock, m, custom) }
                 }
             }
         }
+    }
+}
+
+private fun openTrEase(ed: EditorState, id: String, mode: Int, custom: Ease?, from: TrOrigin) {
+    val init = custom ?: trSeed(mode)
+    val range = ed.clipOf(id)?.let { cl -> cl.trans?.dur?.let { d -> ed.toGlobal(cl.start - d / 2) to ed.toGlobal(cl.start + d / 2) } }
+    openFreeEase(
+        ed, init, from, loop = range,
+        span = { ed.clipOf(id)?.trans?.dur ?: .8 },
+        seek = { u -> val cl = ed.clipOf(id); val d = cl?.trans?.dur; if (cl != null && d != null) ed.seekC(cl.start - d / 2 + u * d) },
+    ) { e ->
+        ed.modify(id) { x -> x.copy(trans = x.trans?.let { t ->
+            val preset = t.p.filterKeys { !it.startsWith("_c") } + ("_ease" to mode.toDouble())
+            // Reset ke awal tanpa kurva kustom = benar-benar kembali ke preset (bukan "Custom")
+            t.copy(p = if (custom == null && e == init) preset else preset + trCustomMap(e))
+        }) }
     }
 }
 

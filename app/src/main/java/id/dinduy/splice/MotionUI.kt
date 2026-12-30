@@ -282,7 +282,9 @@ private fun MotionPanel(ed: EditorState, id: String) {
 /** Putar ulang bagian yang sedang diatur (awal klip / akhir klip / beberapa detik pertama). */
 @Composable
 private fun MotionPreview(ed: EditorState, id: String, kind: String, restart: Int) {
-    LaunchedEffect(kind, restart) {
+    val covered = ed.subs.isNotEmpty()   // sheet kurva di atas punya pratinjau sendiri: jangan berebut playhead
+    LaunchedEffect(kind, restart, covered) {
+        if (covered) return@LaunchedEffect
         // seek video + decode di tengah transisi membuat morph patah: tunggu dulu
         if (restart == 0) delay(420)
         var ph = 0.0; var last = withFrameNanos { it }
@@ -405,7 +407,7 @@ private fun MotionAdjust(ed: EditorState, id: String) {
                 onOpen = { o -> child(ed, 3) { MotionTiming(ed, id, o) } }) { TimingArt(cs.primary, clock, Modifier.fillMaxSize()) }
             HubTile(ed, "Strength", mulText(m.amt), m.amt != 1.0 || m.speed != 1.0, cell,
                 onOpen = { o -> child(ed, 3) { MotionStrength(ed, id, o) } }) { StrengthArt(cs.primary, m.amt.toFloat(), clock, Modifier.fillMaxSize()) }
-            HubTile(ed, "Easing", if (m.ease.startsWith("c:")) "Custom" else motionName(MOTION_EASES, m.ease), m.ease != "smooth", cell,
+            HubTile(ed, "Easing", if (m.ease.startsWith("c:")) templateName(decEase(m.ease)) else motionName(MOTION_EASES, m.ease), m.ease != "smooth", cell,
                 onOpen = { o -> child(ed, 3) { MotionEasing(ed, id, o) } }) { EaseArt(m.ease, cs.primary, clock, Modifier.fillMaxSize().padding(14.dp)) }
         }
         val any = c.mo != null
@@ -498,29 +500,32 @@ private fun MotionEasing(ed: EditorState, id: String, origin: Origin) {
         MOTION_EASES.chunked(2).forEachIndexed { r, pair ->
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEachIndexed { k, (key, name) ->
-                    val cs = MaterialTheme.colorScheme
                     val on = key == baseEaseId(cur)
-                    val radius by animateDpAsState(if (on) 40.dp else 22.dp, spring(.45f, 360f), label = "ea-r")
-                    val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(200), label = "ea-bg")
-                    val fg = if (on) cs.onPrimary else cs.onSurface
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight().melar().splitFrom(origin, bg, radius, (r * 2 + k) * .04f).clip(RoundedCornerShape(radius.coerceAtLeast(0.dp)))
-                            .clickable { ed.hap.click(); if (!on) { setMotion(ed, id) { it.copy(ease = key) }; ed.commit() }; restart++ }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            EaseArt(if (on) cur else key, if (on) cs.onPrimary else cs.primary, clock, Modifier.fillMaxSize())
-                            if (on) EditDot(fg, Modifier.align(Alignment.TopEnd)) {
-                                openFreeEase(ed, if (cur.startsWith("c:")) decEase(cur) else motionSeed(key)) { e -> setMotion(ed, id) { it.copy(ease = encEase(key, e)) } }
-                            }
-                        }
-                        Text(if (on && cur.startsWith("c:")) "Custom" else name, color = fg, fontSize = 13.sp, fontWeight = FontWeight(if (on) 800 else 650), maxLines = 1)
-                    }
+                    val custom = if (on && cur.startsWith("c:")) decEase(cur) else null
+                    EaseTile(
+                        ed, custom?.let { templateName(it) } ?: name, on, Modifier.weight(1f).fillMaxHeight().melar(),
+                        split = { bg, radius -> Modifier.splitFrom(origin, bg, radius, (r * 2 + k) * .04f) },
+                        onPick = { setMotion(ed, id) { it.copy(ease = key) }; ed.commit(); restart++ },
+                        onEdit = { from -> openMotionEase(ed, id, key, cur, from) },
+                    ) { color, m -> EaseArt(if (on) cur else key, color, clock, m) }
                 }
             }
         }
     }
+}
+
+private fun openMotionEase(ed: EditorState, id: String, key: String, cur: String, from: TrOrigin) {
+    val init = if (cur.startsWith("c:")) decEase(cur) else motionSeed(key)
+    val c = ed.clipOf(id) ?: return
+    val m = c.mo ?: MotionSpec()
+    val useOut = m.enter == "none" && m.exit != "none"
+    val len = min(c.dur, if (useOut) m.outDur else m.inDur)
+    val from0 = if (useOut) c.start + c.dur - len else c.start
+    if (m.enter == "none" && m.exit == "none") Toasts.show("Add an In or Out animation to see this curve")
+    openFreeEase(
+        ed, init, from, span = { len }, loop = ed.toGlobal(from0) to ed.toGlobal(from0 + len),
+        seek = { u -> ed.seekC(from0 + u * max(0.0, len - .001)) },
+    ) { e -> setMotion(ed, id) { it.copy(ease = if (e == init && !cur.startsWith("c:")) cur else encEase(key, e)) } }
 }
 
 /* ================= Motion blur ================= */

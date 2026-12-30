@@ -280,14 +280,45 @@ internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all:
     val c0 = ed.clipOf(id); val arr0 = c0?.kf?.get(k)
     if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val a = arr0[i]; val b = arr0[i + 1]
+    val eases = if (all) allEases(ed, id).ifEmpty { listOf(a.ease) } else listOf(a.ease)
+    val tg = remember(id, k, i, all) {
+        fun key(j: Int) = ed.clipOf(id)?.kf?.get(k)?.getOrNull(j)
+        CurveTarget(
+            read = { if (key(i + 1) == null) null else key(i)?.ease },
+            write = { writeCurveEase(ed, id, k, i, all, it) },
+            span = { (key(i + 1)?.t ?: 1.0) - (key(i)?.t ?: 0.0) },
+            seek = { u -> val cl = ed.clipOf(id); val p = key(i); val q = key(i + 1); if (cl != null && p != null && q != null) ed.seekC(cl.start + p.t + u * (q.t - p.t)) },
+        )
+    }
+    CurveScaffold(
+        ed, tg, sess, base, curveTitle(c0, k, all), curveIcon(c0, k, all), eases, all,
+        loop = ed.toGlobal(c0.start + a.t) to ed.toGlobal(c0.start + b.t), point = if (all) null else id to k,
+    )
+}
+
+/** Yang sedang diedit sheet kurva: segmen keyframe, atau easing bebas (transisi, motion, animasi teks). [read] null = sumbernya hilang. */
+internal class CurveTarget(
+    val read: () -> Ease?,
+    val write: (Ease) -> Unit,
+    val span: () -> Double,
+    val seek: (Double) -> Unit,
+)
+
+/** Badan bersama sheet kurva: kepala, kisi template, editor grafik, bilah bawah. */
+@Composable
+internal fun CurveScaffold(
+    ed: EditorState, tg: CurveTarget, sess: CurveSession, base: Int, title: String, icon: ImageVector,
+    eases: List<Ease>, all: Boolean, loop: Pair<Double, Double>? = null, point: Pair<String, String>? = null,
+) {
+    val now = tg.read()
+    if (now == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val cs = MaterialTheme.colorScheme; val mo = LocalMotion.current
     val bch = LocalSubMorph.current; val sch = LocalSheetMorph.current
     // dari daftar kurva (bch null): kartu & bilah berpasangan dengan baris / dock lewat kanal sheet. Dari inspektur (sub-halaman): tumbuh lewat kanal sub, tanpa pasangan.
     val pairCh = if (bch == null) sch else null
     val grow = bch ?: sch
-    val eases = if (all) allEases(ed, id).ifEmpty { listOf(a.ease) } else listOf(a.ease)
     val mixed = all && eases.any { !sameE(it, eases.first()) }
-    val cur: Ease? = if (mixed) null else a.ease
+    val cur: Ease? = if (mixed) null else now
     val photo = ImageBitmap.imageResource(R.drawable.fx_model)
     var ph by remember { mutableFloatStateOf(0f) }
     var touching by remember { mutableStateOf(false) }
@@ -297,7 +328,7 @@ internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all:
     BackHandler(enabled = editing) { editing = false }
     val cvCh = remember { MorphChannel().also { it.p = { edit.value } } }
     val top = ed.panel != null && ed.subs.size == base
-    val seg = (b.t - a.t).coerceIn(.8, 3.0).toFloat()
+    val seg = tg.span().coerceIn(.8, 3.0).toFloat()
     // satu jam untuk semua thumbnail (dibaca di fase gambar, tanpa recompose); stage ikut memutar segmen ini ~30 fps saat jari tidak di layar (mode template)
     LaunchedEffect(top, editing) {
         if (!top || editing) return@LaunchedEffect
@@ -308,17 +339,16 @@ internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all:
             if (!touching && !ed.playing && now - lastPush >= 30_000_000L) {
                 lastPush = now
                 val x = ((ph % (seg + .5f)) / seg).coerceIn(0f, 1f)
-                val cl = ed.clipOf(id)
-                if (cl != null) ed.seekC(cl.start + a.t + x * (b.t - a.t))
+                tg.seek(x.toDouble())
             }
         }
     }
     SideEffect {
-        ed.curveLoop = if (top) ed.toGlobal(c0.start + a.t) to ed.toGlobal(c0.start + b.t) else null
-        ed.curvePt = if (top && !all) id to k else null
+        ed.curveLoop = if (top) loop else null
+        ed.curvePt = if (top) point else null
     }
     DisposableEffect(Unit) { onDispose { if (ed.playing) ed.pause(); ed.curveLoop = null; ed.curvePt = null } }
-    fun write(e: Ease) = writeCurveEase(ed, id, k, i, all, e)
+    fun write(e: Ease) = tg.write(e)
     fun applyE(e: Ease) { write(e); sess.push(ed, e) }
 
     Column(Modifier.fillMaxSize().pointerInput(Unit) {
@@ -330,7 +360,7 @@ internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all:
         }
     }) {
         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp).morphInAt(if (pairCh == null) grow else null, 0)) {
-            MorphPart(pairCh, "crow", true, Modifier.fillMaxWidth()) { CurveCard(curveTitle(c0, k, all), curveIcon(c0, k, all), eases, all, Modifier.fillMaxWidth()) }
+            MorphPart(pairCh, "crow", true, Modifier.fillMaxWidth()) { CurveCard(title, icon, eases, all, Modifier.fillMaxWidth()) }
         }
         Box(Modifier.weight(1f).fillMaxWidth().morphInAt(grow, 1).onGloballyPositioned { cvCh.region = it }.drawBehind { cvCh.drawContainers(this) }) {
             val gridOn by remember { derivedStateOf { !(editing && edit.value > .999f) } }
@@ -339,12 +369,12 @@ internal fun CurveSheetPage(ed: EditorState, id: String, k: String, i: Int, all:
                 TemplateGrid(cur, photo, { ph }, cvCh, { edit.value }) { e -> applyE(e) }
             }
             if (graphOn) Box(Modifier.fillMaxSize().deadTouch(!editing)) {
-                CurveEditorBody(ed, id, k, i, all, sess, cvCh, top && editing, { edit.value })
+                CurveEditorBody(ed, tg, sess, cvCh, top && editing, { edit.value })
             }
         }
         CurveBar(
             pairCh, grow, editing,
-            canReset = mixed || a.ease != sess.orig, canUndo = sess.hist.isNotEmpty(), canRedo = sess.fut.isNotEmpty(),
+            canReset = mixed || now != sess.orig, canUndo = sess.hist.isNotEmpty(), canRedo = sess.fut.isNotEmpty(),
             onBack = { if (editing) editing = false else ed.back() },
             onEdit = { editing = true },
             onReset = { applyE(sess.orig) },

@@ -569,7 +569,7 @@ internal fun TimelineHost(ed: EditorState, id: String?, open: MutableState<Boole
             CRow(k, i, false, ease, pointLabel(c, k) ?: CURVE_ID[k] ?: def?.l ?: k, def?.icon ?: Sym.Tune)
         }
         // "Semua" = satu kendali untuk semua kurva di segmen ini; [eases] memuat kurva tiap baris supaya kartunya bisa menunjukkan seragam / campuran
-        if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "Semua", Sym.AllInclusive, base.map { it.ease })) + base else base
+        if (base.size > 1) listOf(CRow(base[0].k, base[0].i, true, base[0].ease, "All", Sym.AllInclusive, base.map { it.ease })) + base else base
     }
     // selama Play daftar dibekukan: baris tidak berganti saat playhead menyentuh ujung segmen
     val frozen = remember(ed.playing) { live }
@@ -1242,7 +1242,7 @@ internal fun curveIcon(c: Clip, k: String, all: Boolean): ImageVector =
     if (all) Sym.AllInclusive else (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.icon ?: Sym.Tune
 
 internal fun curveTitle(c: Clip, k: String, all: Boolean): String =
-    if (all) "Semua" else pointLabel(c, k) ?: CURVE_ID[k] ?: (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.l ?: k
+    if (all) "All" else pointLabel(c, k) ?: CURVE_ID[k] ?: (propDef(k) ?: efxPropDef(c, k) ?: stylePropDef(k))?.l ?: k
 
 /** Tulis easing ke segmen i properti k; properti yang berbagi kurva (crop, warp, kanal warna, titik vektor) / [all] ikut di waktu key yang sama. */
 internal fun writeCurveEase(ed: EditorState, id: String, k: String, i: Int, all: Boolean, e: Ease) {
@@ -1278,16 +1278,13 @@ private fun CurvePct(u: () -> Float, ease: () -> Ease) {
  * [live] = halaman ini paling atas & mode edit aktif (loop pratinjau berjalan); [appear] = progres masuk 0..1.
  */
 @Composable
-internal fun CurveEditorBody(ed: EditorState, id: String, k: String, i: Int, all: Boolean, sess: CurveSession, ch: MorphChannel?, live: Boolean, appear: () -> Float) {
-    val c0 = ed.clipOf(id)
-    val arr0 = c0?.kf?.get(k)
-    if (c0 == null || arr0 == null || i + 1 >= arr0.size) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
-    val a = arr0[i]; val b = arr0[i + 1]
+internal fun CurveEditorBody(ed: EditorState, tg: CurveTarget, sess: CurveSession, ch: MorphChannel?, live: Boolean, appear: () -> Float) {
+    val cur = tg.read()
+    if (cur == null) { LaunchedEffect(Unit) { ed.sheetBack() }; return }
     val cs = MaterialTheme.colorScheme; val m = LocalMotion.current; val hap = LocalHaptics.current
-    var ease by remember { mutableStateOf(a.ease) }
+    var ease by remember { mutableStateOf(cur) }
     // undo / redo / reset dari bilah bawah menulis langsung ke proyek: ikuti nilainya supaya grafik ikut berubah
-    LaunchedEffect(a.ease) { if (a.ease != ease) ease = a.ease }
-    val orig = sess.orig; val hist = sess.hist; val fut = sess.fut   // dibagi dengan tingkat 2: undo / redo / reset tidak hilang saat pindah tingkat
+    LaunchedEffect(cur) { if (cur != ease) ease = cur }
     var dragIdx by remember { mutableIntStateOf(-1) }
     var snapX by remember { mutableStateOf<Double?>(null) }; var snapY by remember { mutableStateOf<Double?>(null) }
     var playing by remember { mutableStateOf(true) }
@@ -1296,15 +1293,12 @@ internal fun CurveEditorBody(ed: EditorState, id: String, k: String, i: Int, all
     var touching by remember { mutableStateOf(false) }
     val liftA by animateFloatAsState(if (dragIdx == 0) 1f else 0f, m.bounce(2), label = "la")
     val liftB by animateFloatAsState(if (dragIdx == 2) 1f else 0f, m.bounce(2), label = "lb")
-    // kurva crop / warp / kanal warna dipakai bersama: ditangani writeCurveEase
-    fun write(e: Ease) = writeCurveEase(ed, id, k, i, all, e)
-    fun set(e: Ease) { ease = e; write(e) }
+    fun set(e: Ease) { ease = e; tg.write(e) }
     fun mark() { sess.push(ed, ease) }
-    fun jump(e: Ease) { sess.saved = e; set(e); ed.commit() }
     /** u = 0..1 progres segmen; playhead editor ikut (stage menampilkan gerak dengan kurva ini). */
-    fun seekU(x: Float, push: Boolean = true) { u = x.coerceIn(0f, 1f); if (!push) return; val cl = ed.clipOf(id) ?: return; ed.seekC(cl.start + a.t + u * (b.t - a.t)) }
+    fun seekU(x: Float, push: Boolean = true) { u = x.coerceIn(0f, 1f); if (push) tg.seek(u.toDouble()) }
     // loop preview (berhenti saat pause / scrub, lanjut dari posisi terakhir)
-    val seg = (b.t - a.t).coerceIn(.8, 3.0)
+    val seg = tg.span().coerceIn(.8, 3.0)
     // `alive` false begitu halaman ini ditutup (selama animasi keluar isinya masih terpasang): loop berhenti supaya tidak menimpa seekTo(t0) saat tutup
     val alive = live
     LaunchedEffect(playing, alive) {
@@ -1350,7 +1344,7 @@ internal fun CurveEditorBody(ed: EditorState, id: String, k: String, i: Int, all
                 Spacer(Modifier.weight(1f))
                 IBtn(if (playing) Sym.Pause else Sym.PlayArrow, { hap.click(); playing = !playing }, sel = playing, size = 44.dp)
             }
-            Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(id, i) {
+            Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(tg) {
                 awaitEachGesture {
                     val dn = awaitFirstDown(requireUnconsumed = false)
                     val g = CGeo(size.width.toFloat(), size.height.toFloat(), density)
@@ -1443,7 +1437,7 @@ internal fun CurveEditorBody(ed: EditorState, id: String, k: String, i: Int, all
         // ---- slider bounce hanya muncul untuk preset Spring ----
         AnimatedVisibility(ease.t == "spring" || ease.t == "elastic2" || ease.t == "relastic", enter = androidx.compose.animation.expandVertically(spring(.85f, 420f)) + fadeIn(tween(160)), exit = androidx.compose.animation.shrinkVertically(tween(180, easing = SmoothEase)) + fadeOut(tween(90))) {
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (ease.t == "spring") "Bounce" else "Periode", fontWeight = FontWeight(750), fontSize = 13.sp, color = cs.onSurfaceVariant)
+                Text(if (ease.t == "spring") "Bounce" else "Period", fontWeight = FontWeight(750), fontSize = 13.sp, color = cs.onSurfaceVariant)
                 Text(String.format(java.util.Locale.US, "%.2f", ease.z), Modifier.padding(start = 8.dp), fontWeight = FontWeight(850), fontSize = 14.sp, color = cs.primary)
                 CapsuleSlider(ease.z, .15, .9, .01, .45, { v -> set(ease.copy(z = v)) }, { mark() }, Modifier.weight(1f), compact = true)
             }
