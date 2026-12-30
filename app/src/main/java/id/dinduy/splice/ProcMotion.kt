@@ -48,13 +48,21 @@ fun procPose(c: Clip, tl: Double, cw: Double, ch: Double, fps: Int): Pose? {
             }
             EFX_PSWING -> {
                 val a1 = v("a1"); val a2 = v("a2")
-                p.rot += (a1 + a2) / 2 - (a2 - a1) / 2 * cos(cycles(c, efxKey(e.id, "freq"), tl) * 2 * PI)
+                p.rot += (a1 + a2) / 2 - (a2 - a1) / 2 * cos(cycles(c, efxKey(e.id, "freq"), tl) * 2 * PI + Math.toRadians(v("phase")))
             }
             EFX_RSHAKE -> {
-                // satu posisi acak per frame proyek (preview = export)
-                val n = floor(tl * fps.coerceAtLeast(1) + 1e-6) + floor(v("evo"))
-                val seed = v("seed"); val mag = v("mag")
-                p.dx += hashN(n, seed) * mag; p.dy += hashN(n + 17.17, seed + 3) * mag
+                val seed = v("seed"); val mag = v("mag"); val rate = v("smooth")
+                if (rate > 0.0) {
+                    // mulus gaya Alight Motion: posisi acak disambung halus, digerakkan Evolution
+                    val u = v("evo") * rate
+                    val n = floor(u); val f = u - n; val k = f * f * (3 - 2 * f)
+                    p.dx += (hashN(n, seed) * (1 - k) + hashN(n + 1, seed) * k) * mag
+                    p.dy += (hashN(n + 17.17, seed + 3) * (1 - k) + hashN(n + 18.17, seed + 3) * k) * mag
+                } else {
+                    // satu posisi acak per frame proyek (preview = export)
+                    val n = floor(tl * fps.coerceAtLeast(1) + 1e-6) + floor(v("evo"))
+                    p.dx += hashN(n, seed) * mag; p.dy += hashN(n + 17.17, seed + 3) * mag
+                }
             }
             EFX_BLINK -> {
                 val half = floor(cycles(c, efxKey(e.id, "freq"), tl) * 2 + 1e-6).toLong()

@@ -63,10 +63,12 @@ val FX_CATALOG: List<FxInfo> = listOf(
         EfxParam("freq", "Frequency Hz", 0.0, 12.0, .05, 1.5, 1.5, "f", "Main"),
         EfxParam("a1", "Angle 1", -180.0, 180.0, 1.0, 0.0, -20.0, "d", "Main"),
         EfxParam("a2", "Angle 2", -180.0, 180.0, 1.0, 0.0, 20.0, "d", "Main"),
+        EfxParam("phase", "Phase", -360.0, 360.0, 1.0, 0.0, 0.0, "d", "Main"),
     )),
     FxInfo(EFX_RSHAKE, "Random displacement", "Motion", "", 0, listOf(
         EfxParam("mag", "Magnitude px", 0.0, 300.0, 1.0, 0.0, 40.0, "i", "Main"),
-        EfxParam("evo", "Evolution", 0.0, 1000.0, 1.0, 0.0, 0.0, "i", "Main"),
+        EfxParam("evo", "Evolution", 0.0, 1000.0, .01, 0.0, 0.0, "f", "Main"),
+        EfxParam("smooth", "Smooth rate (0 = jitter)", 0.0, 12.0, .5, 0.0, 0.0, "f", "Main"),
         EfxParam("seed", "Seed", 0.0, 100.0, 1.0, 1.0, 1.0, "i", "Main"),
     )),
     FxInfo(EFX_BLINK, "Blink", "Motion", "", 0, listOf(
