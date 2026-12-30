@@ -227,11 +227,11 @@ private fun renderRows(ctx: RCtx, rows: List<Track>, t: Double, parents: List<Pa
             var v0 = c.start; var v1 = c.start + c.dur; var fi: Pair<String, Double>? = null; var fo: Pair<String, Double>? = null
             val ct = c.trans
             if (ct != null && ct.type != "none" && prev != null && adj(prev, c)) {
-                val d = ct.dur; if (t >= c.start - d / 2 && t <= c.start + d / 2) fi = ct.type to (t - (c.start - d / 2)) / d; v0 -= d / 2
+                val d = ct.dur; if (t >= c.start - d / 2 && t <= c.start + d / 2) fi = ct.type to ((t - (c.start - d / 2)) / d).let { x -> if (ct.type.startsWith(GL_TR)) x else if ("_ease" in ct.p) trEaseOf(ct.p, x) else x }; v0 -= d / 2
             }
             val nt = next?.trans
             if (next != null && nt != null && nt.type != "none" && adj(c, next)) {
-                val d = nt.dur; if (t >= next.start - d / 2 && t <= next.start + d / 2) fo = nt.type to (t - (next.start - d / 2)) / d; v1 += d / 2
+                val d = nt.dur; if (t >= next.start - d / 2 && t <= next.start + d / 2) fo = nt.type to ((t - (next.start - d / 2)) / d).let { x -> if (nt.type.startsWith(GL_TR)) x else if ("_ease" in nt.p) trEaseOf(nt.p, x) else x }; v1 += d / 2
             }
             if (!(t >= v0 && t < v1)) return@forEachIndexed
             if (c.hidden || c.isAudioOnly) return@forEachIndexed   // klip audio tidak punya gambar: hanya didengar (mixer)

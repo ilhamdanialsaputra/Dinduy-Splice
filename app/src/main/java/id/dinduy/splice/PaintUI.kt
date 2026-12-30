@@ -462,7 +462,9 @@ internal fun textStyleItems(ed: EditorState, id: String, c0: Clip): List<RailIte
         out += nSlider(ed, id, "astag", "Stagger", Sym.Timeline, 0.0, .6, .01, .05, { it.tx?.ext?.anim?.stagger ?: .05 }, { cl, v -> setTextExt(cl) { x -> x.copy(anim = x.anim?.copy(stagger = v)) } }) { String.format(java.util.Locale.US, "%.2fs", it) }
         if (an.style != "type") out += RailItem("aease", "Easing", Sym.ShowChart) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                for ((name, ez) in EASES) Chip(name, { setAnim(ed, id) { it?.copy(ease = ez) } }, on = an.ease == ez, height = 36.dp)
+                val edit = { openFreeEase(ed, an.ease) { e -> setAnim(ed, id) { it?.copy(ease = e) } } }
+                for ((name, ez) in EASES) Chip(name, { if (an.ease == ez) edit() else setAnim(ed, id) { it?.copy(ease = ez) } }, on = an.ease == ez, icon = if (an.ease == ez) Sym.Edit else null, height = 36.dp)
+                if (EASES.none { it.second == an.ease }) Chip("Custom", edit, on = true, icon = Sym.Edit, height = 36.dp)
             }
         }
         if (an.style in listOf("slide", "rise", "drop", "zoom", "bounce", "scatter")) {

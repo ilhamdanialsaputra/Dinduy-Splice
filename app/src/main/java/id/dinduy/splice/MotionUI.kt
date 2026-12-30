@@ -405,7 +405,7 @@ private fun MotionAdjust(ed: EditorState, id: String) {
                 onOpen = { o -> child(ed, 3) { MotionTiming(ed, id, o) } }) { TimingArt(cs.primary, clock, Modifier.fillMaxSize()) }
             HubTile(ed, "Strength", mulText(m.amt), m.amt != 1.0 || m.speed != 1.0, cell,
                 onOpen = { o -> child(ed, 3) { MotionStrength(ed, id, o) } }) { StrengthArt(cs.primary, m.amt.toFloat(), clock, Modifier.fillMaxSize()) }
-            HubTile(ed, "Easing", motionName(MOTION_EASES, m.ease), m.ease != "smooth", cell,
+            HubTile(ed, "Easing", if (m.ease.startsWith("c:")) "Custom" else motionName(MOTION_EASES, m.ease), m.ease != "smooth", cell,
                 onOpen = { o -> child(ed, 3) { MotionEasing(ed, id, o) } }) { EaseArt(m.ease, cs.primary, clock, Modifier.fillMaxSize().padding(14.dp)) }
         }
         val any = c.mo != null
@@ -499,18 +499,23 @@ private fun MotionEasing(ed: EditorState, id: String, origin: Origin) {
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEachIndexed { k, (key, name) ->
                     val cs = MaterialTheme.colorScheme
-                    val on = key == cur
+                    val on = key == baseEaseId(cur)
                     val radius by animateDpAsState(if (on) 40.dp else 22.dp, spring(.45f, 360f), label = "ea-r")
                     val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, tween(200), label = "ea-bg")
                     val fg = if (on) cs.onPrimary else cs.onSurface
                     Column(
                         Modifier.weight(1f).fillMaxHeight().melar().splitFrom(origin, bg, radius, (r * 2 + k) * .04f).clip(RoundedCornerShape(radius.coerceAtLeast(0.dp)))
-                            .clickable { ed.hap.click(); setMotion(ed, id) { it.copy(ease = key) }; ed.commit(); restart++ }
+                            .clickable { ed.hap.click(); if (!on) { setMotion(ed, id) { it.copy(ease = key) }; ed.commit() }; restart++ }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        EaseArt(key, if (on) cs.onPrimary else cs.primary, clock, Modifier.weight(1f).fillMaxWidth())
-                        Text(name, color = fg, fontSize = 13.sp, fontWeight = FontWeight(if (on) 800 else 650), maxLines = 1)
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            EaseArt(if (on) cur else key, if (on) cs.onPrimary else cs.primary, clock, Modifier.fillMaxSize())
+                            if (on) EditDot(fg, Modifier.align(Alignment.TopEnd)) {
+                                openFreeEase(ed, if (cur.startsWith("c:")) decEase(cur) else motionSeed(key)) { e -> setMotion(ed, id) { it.copy(ease = encEase(key, e)) } }
+                            }
+                        }
+                        Text(if (on && cur.startsWith("c:")) "Custom" else name, color = fg, fontSize = 13.sp, fontWeight = FontWeight(if (on) 800 else 650), maxLines = 1)
                     }
                 }
             }

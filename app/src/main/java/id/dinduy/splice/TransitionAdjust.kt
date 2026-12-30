@@ -107,7 +107,7 @@ private fun TrPage(ed: EditorState, id: String, title: String, restart: Int, bod
     val c = ed.clipOf(id)
     val tr = c?.trans
     val page = LocalPage.current
-    if (c == null || tr == null || tr.type == "none" || (title != "Adjust" && !tr.type.startsWith(GL_TR))) {
+    if (c == null || tr == null || tr.type == "none" || (title != "Adjust" && title != "Easing" && !tr.type.startsWith(GL_TR))) {
         // mis. setelah undo: transisinya tidak punya pengaturan lagi, naik satu halaman
         if (page == null || page.isB) LaunchedEffect(Unit) { if (c == null) ed.closePanel() else ed.sheetBack() }
         return
@@ -139,7 +139,7 @@ private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet, from: TrOrigin
         val cs = MaterialTheme.colorScheme
         val lib = tr.type.startsWith(GL_TR)   // bawaan hanya punya durasi
         val params = remember(name) { if (lib) FxAssets.paramsOf(name) else emptyList() }
-        val groups = TrGroup.values().filter { lib && it == TrGroup.Easing || trParamsOf(params, it).isNotEmpty() }
+        val groups = TrGroup.values().filter { it == TrGroup.Easing || trParamsOf(params, it).isNotEmpty() }
         // durasi satu-satunya slider di sheet ini: jadikan tokoh utama
         val solo = groups.size <= 2 && TrGroup.Settings !in groups && TrGroup.Axes !in groups
         val r24 = with(LocalDensity.current) { 28.dp.toPx() }
@@ -166,9 +166,9 @@ private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet, from: TrOrigin
                     row.forEach { g ->
                         val list = trParamsOf(params, g)
                         val ease = (tr.p["_ease"] ?: 0.0).roundToInt().coerceIn(0, TR_EASES.lastIndex)
-                        val changed = if (g == TrGroup.Easing) ease != 0 else list.any { q -> q.def.indices.any { tr.p.containsKey(q.key(it)) } }
+                        val changed = if (g == TrGroup.Easing) ease != 0 || "_cu" in tr.p else list.any { q -> q.def.indices.any { tr.p.containsKey(q.key(it)) } }
                         val sub = when (g) {
-                            TrGroup.Easing -> TR_EASES[ease]
+                            TrGroup.Easing -> if ("_cu" in tr.p) "Custom" else TR_EASES[ease]
                             TrGroup.Settings -> if (list.size == 1) paramLabel(list[0]) else "${list.size} sliders"
                             TrGroup.Axes -> if (list.size == 1) paramLabel(list[0]) else "${list.size} controls"
                             TrGroup.Colors -> if (list.size == 1) paramLabel(list[0]) else "${list.size} colors"
@@ -187,7 +187,7 @@ private fun TrAdjustHub(ed: EditorState, id: String, st: TrSheet, from: TrOrigin
                             }
                         }) { art ->
                             when (g) {
-                                TrGroup.Easing -> TrCurveArt(ease, cs.primary, clock, art)
+                                TrGroup.Easing -> TrCurveArt(ease, cs.primary, clock, art, trCustom(tr.p))
                                 TrGroup.Settings -> TrSliderArt(cs.primary, clock, art)
                                 TrGroup.Axes -> TrAxesArt(cs.primary, clock, art)
                                 TrGroup.Colors -> TrColorArt(list.map { q -> tr.p[q.name]?.toLong()?.toInt() ?: q.defColor() }, clock, art)
@@ -241,11 +241,11 @@ internal fun TrHubCard(
 /* ---------- gambar kartu (bentuk geometris bergerak) ---------- */
 
 @Composable
-private fun TrCurveArt(ease: Int, color: Color, clock: () -> Float, modifier: Modifier) {
+private fun TrCurveArt(ease: Int, color: Color, clock: () -> Float, modifier: Modifier, custom: Ease? = null) {
     val path = remember { Path() }
     Canvas(modifier) {
         val w = size.width; val h = size.height
-        fun pt(p: Float) = Offset(w * (.08f + .84f * p), h * (.86f - .72f * trEase(ease.toDouble(), p.toDouble()).toFloat()))
+        fun pt(p: Float) = Offset(w * (.08f + .84f * p), h * (.86f - .72f * (custom?.let { evalEase(it, p.toDouble()) } ?: trEase(ease.toDouble(), p.toDouble())).toFloat()))
         path.reset()
         for (i in 0..32) { val q = pt(i / 32f); if (i == 0) path.moveTo(q.x, q.y) else path.lineTo(q.x, q.y) }
         drawPath(path, color.copy(alpha = .5f), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -332,12 +332,20 @@ private fun TrEasingPage(ed: EditorState, id: String, origin: TrOrigin?) {
                         Modifier.weight(1f).fillMaxHeight().jellyScale(jelly)
                             .trSplit(origin, bg, { with(density) { radius.toPx() } }, mode * .04f)
                             .clip(RoundedCornerShape(radius.coerceAtLeast(0.dp)))
-                            .clickable(src, LocalIndication.current) { ed.hap.click(); if (!on) { trPut(ed, id, "_ease", mode.toDouble()); ed.commit() }; restart++ }
+                            .clickable(src, LocalIndication.current) { ed.hap.click(); if (!on) { ed.modify(id) { x -> x.copy(trans = x.trans?.let { t -> t.copy(p = t.p.filterKeys { !it.startsWith("_c") } + ("_ease" to mode.toDouble())) }) }; ed.commit() }; restart++ }
                             .semantics { selected = on }.padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        TrCurveArt(mode, if (on) cs.onPrimary else cs.primary, clock, Modifier.weight(1f).fillMaxWidth())
-                        Text(TR_EASES[mode], color = fg, fontSize = 13.sp, fontWeight = FontWeight(if (on) 850 else 650), maxLines = 1)
+                        val custom = if (on) trCustom(tr.p) else null
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            TrCurveArt(mode, if (on) cs.onPrimary else cs.primary, clock, Modifier.fillMaxSize(), custom)
+                            if (on) EditDot(fg, Modifier.align(Alignment.TopEnd)) {
+                                openFreeEase(ed, custom ?: trSeed(mode)) { e ->
+                                    ed.modify(id) { x -> x.copy(trans = x.trans?.let { t -> t.copy(p = t.p + ("_ease" to mode.toDouble()) + trCustomMap(e)) }) }
+                                }
+                            }
+                        }
+                        Text(if (custom != null) "Custom" else TR_EASES[mode], color = fg, fontSize = 13.sp, fontWeight = FontWeight(if (on) 850 else 650), maxLines = 1)
                     }
                 }
             }

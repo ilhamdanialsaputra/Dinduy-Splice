@@ -38,7 +38,7 @@ val MOTION_LOOP: List<Pair<String, String>> = listOf(
 
 class Pose(var dx: Double = 0.0, var dy: Double = 0.0, var sx: Double = 1.0, var sy: Double = 1.0, var rot: Double = 0.0, var alpha: Double = 1.0)
 
-internal fun motionEase(e: String, p: Double): Double = when (e) {
+internal fun motionEase(e: String, p: Double): Double = if (e.startsWith("c:")) evalEase(decEase(e), p) else when (e) {
     "linear" -> p
     "snappy" -> if (p >= 1.0) 1.0 else 1.0 - 2.0.pow(-10.0 * p)
     "overshoot" -> { val q = p - 1.0; 1.0 + 2.70158 * q * q * q + 1.70158 * q * q }

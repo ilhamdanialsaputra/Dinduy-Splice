@@ -141,7 +141,7 @@ internal class GlTransitions(private val quad: GlQuad) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, toTex)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fromTex)
         GLES20.glUniform1i(pr.from, 0); GLES20.glUniform1i(pr.to, 1)
-        GLES20.glUniform1f(pr.progress, trEase(params["_ease"] ?: 0.0, progress).toFloat())
+        GLES20.glUniform1f(pr.progress, trEaseOf(params, progress).toFloat())
         GLES20.glUniform1f(pr.ratio, ratio)
         GLES20.glUniform4f(pr.bounds, canvas[0], canvas[1], canvas[2], canvas[3])
         GLES20.glUniform4f(pr.clamp, clamp[0], clamp[1], clamp[2], clamp[3])

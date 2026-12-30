@@ -256,6 +256,12 @@ fun evalEase(e: Ease?, u0: Double): Double {
             if (u <= 0) return 0.0; if (u >= 1) return 1.0
             return 2.0.pow(-10 * u) * sin((u * 10 - .75) * 2 * PI / 3) + 1
         }
+        "elastic2" -> {
+            if (u <= 0) return 0.0; if (u >= 1) return 1.0
+            val per = .15 + e.z * .5
+            return 2.0.pow(-10 * u) * sin((u - per / 4) * 2 * PI / per) + 1
+        }
+        "relastic" -> return 1 - evalEase(e.copy(t = "elastic2"), 1 - u)
         "bounce" -> {
             val n = 7.5625; val d = 2.75; var x = u
             if (x < 1 / d) return n * x * x

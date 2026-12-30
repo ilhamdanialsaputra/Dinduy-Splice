@@ -266,6 +266,11 @@ Belum dikompilasi.
 
 Belum dikompilasi dan belum dilihat di layar (tidak ada toolchain Kotlin / Android di sini): kirim log `e:` bila build gagal. Jalur GPU baru dijaga self-test terhadap Skia saat init; gagal -> otomatis memakai jalur lama.
 
+## Kurva easing bebas
+
+- Editor keyframe: template Elastic+ (periode bisa diatur) dan Elastic rev.
+- Transisi (pustaka & bawaan), motion efek, animasi teks: ikon edit di preset terpilih membuka editor kurva (bezier overshoot, spring, elastic, elastic reverse, bounce).
+
 ## Optimasi preview, export, template
 
 - Preview jeda: draf resolusi adaptif saat parameter/playhead digeser, frame tajam 180 ms setelah diam. Resolusi adaptif saat putar bereaksi lebih cepat.
