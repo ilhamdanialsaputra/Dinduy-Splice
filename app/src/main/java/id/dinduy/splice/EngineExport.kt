@@ -207,7 +207,7 @@ private class ExpSource(val chain: PvChain, private val path: String, private va
 /** Drain encoder video -> muxer, sisipkan sampel audio berurutan waktu (satu thread penulis). */
 private class ExportDrain(
     private val enc: MediaCodec, private val mux: MediaMuxer, private val audioFmt: MediaFormat?, private val audio: List<EncSample>,
-    private val fps: Int, private val overridePts: Boolean,
+    private val fps: Int, private val encFps: Int, private val overridePts: Boolean,
 ) : Thread("SpliceExportDrain") {
     @Volatile var error: Throwable? = null
     @Volatile var finished = false
@@ -237,6 +237,7 @@ private class ExportDrain(
                     if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0
                     if (info.size > 0 && muxStarted && buf != null) {
                         if (overridePts) info.presentationTimeUs = n * 1_000_000L / fps
+                        else if (encFps != fps) info.presentationTimeUs = info.presentationTimeUs * encFps / fps
                         n++
                         while (a < audio.size && audio[a].ptsUs <= info.presentationTimeUs + 300_000L) writeAudio(audio[a++])
                         buf.position(info.offset); buf.limit(info.offset + info.size)
@@ -257,6 +258,7 @@ private class ExportSession(
     private val ctx: Context, private val p: Project, private val res: Int, private var fps: Int,
     private val job: Job, private val report: (ExportState.Run) -> Unit,
 ) {
+    private var encFps = fps
     private val t0 = SystemClock.elapsedRealtime()
     @Volatile private var curPhase = ExportPhase.Preparing
     @Volatile private var progMax = 0f
@@ -341,16 +343,19 @@ private class ExportSession(
         var (w, h) = pxDims(p.canvas.rw, p.canvas.rh, res)
         var rr = res
         val ladder = intArrayOf(2160, 1440, 1080, 720, 540, 480)
-        var f = fps
+        // fps proyek TIDAK diturunkan. Export bukan realtime: bila encoder hanya mengaku sanggup 30 fps di ukuran ini, ia diberi timeline yang
+        // direntangkan (30 fps) lalu timestamp dipadatkan lagi ke 60 fps saat muxing. Semua frame tetap ada.
         var adj = false
-        while (!DeviceCaps.encoderSupports(w, h, f)) {
+        while (true) {
+            val e = intArrayOf(fps, 30, 24).firstOrNull { it <= fps && DeviceCaps.encoderSupports(w, h, it) }
+            if (e != null) { encFps = e; break }
             adj = true
-            if (f > 30) { f = 30; continue }
             val next = ladder.firstOrNull { it < rr } ?: throw ExportException("This device's encoder can't encode this video size.")
             rr = next; val d = pxDims(p.canvas.rw, p.canvas.rh, rr); w = d.first; h = d.second
         }
-        if (adj) { note = "Adjusted to ${w}x$h at $f fps (this device's encoder limit)"; Diag.exportLog(note!!) }
-        W = w; H = h; fps = f
+        if (adj) { note = "Adjusted to ${w}x$h at $fps fps (this device's encoder limit)"; Diag.exportLog(note!!) }
+        W = w; H = h
+        Diag.exportLog("fps output=$fps encoder=$encFps")
         total = ceil(p.dur() * fps).toInt().coerceAtLeast(1)
         bitrate = (W.toLong() * H * fps * .12).toInt().coerceIn(2_000_000, 80_000_000)   // .12 bit/piksel/frame: gerak cepat + tepi tajam (logo, teks) membuat rate-control .08 menjatuhkan frame
         estBytes = (bitrate.toLong() / 8) * ceil(p.dur()).toLong().coerceAtLeast(1L) + 128_000L / 8 * ceil(p.dur()).toLong().coerceAtLeast(1L)
@@ -451,7 +456,7 @@ private class ExportSession(
         fun fmt(level: Int): MediaFormat {
             val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H)
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate); f.setInteger(MediaFormat.KEY_FRAME_RATE, fps); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            f.setInteger(MediaFormat.KEY_BIT_RATE, (bitrate.toLong() * encFps / fps).toInt()); f.setInteger(MediaFormat.KEY_FRAME_RATE, encFps); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, max(1, fps / encFps))
             if (level >= 1) {
                 f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
                 // VBR: adegan motion graphic berganti-ganti rumit / sederhana; mode bitrate tetap (CBR) menjatuhkan frame saat gerak cepat, hasilnya patah.
@@ -493,13 +498,13 @@ private class ExportSession(
         var ok = false
         publish(ExportPhase.Preparing, max(progMax, 0.08f), true)
         Diag.exportLog("encode mode=${if (canvasMode) "canvas" else "gl"} ${W}x$H @$fps total=$total")
-        val hint = Perf.hint(intArrayOf(android.os.Process.myTid()), 33_000_000L)
+        val hint = Perf.hint(intArrayOf(android.os.Process.myTid()), 8_000_000L)   // target pendek: CPU tetap di clock tinggi selama export
         try {
             val pr = makeEncoder(); val e = pr.first; enc = e; lease = pr.second
             val sf = e.createInputSurface(); surface = sf; e.start()
             ExportBus.abortHook = { runCatching { e.release() } }
             val m = MediaMuxer(tmp.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4); mux = m
-            val dr = ExportDrain(e, m, audioFmt, audio, fps, canvasMode); drain = dr
+            val dr = ExportDrain(e, m, audioFmt, audio, fps, encFps, canvasMode); drain = dr
             dr.start()
             renderStart = SystemClock.elapsedRealtime(); lastProgressAt = renderStart
             val wd = Thread({
@@ -620,7 +625,7 @@ private class ExportSession(
                 val w0 = System.nanoTime()
                 curT = f.toDouble() / fps; frameNo = f
                 cp.render(p, renderFrame(p, curT), stage, W, H)
-                EGLExt.eglPresentationTimeANDROID(core.dpy, ws, f * 1_000_000_000L / fps)
+                EGLExt.eglPresentationTimeANDROID(core.dpy, ws, f * 1_000_000_000L / encFps)
                 if (!core.swap(ws)) throw IllegalStateException("eglSwapBuffers failed (frame $f, EGL 0x${Integer.toHexString(EGL14.eglGetError())})")
                 // lepas decoder yang tak dipakai > 1 dtk
                 if (f % 15 == 0 && sources.isNotEmpty()) {

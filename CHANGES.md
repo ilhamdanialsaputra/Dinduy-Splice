@@ -266,6 +266,12 @@ Belum dikompilasi.
 
 Belum dikompilasi dan belum dilihat di layar (tidak ada toolchain Kotlin / Android di sini): kirim log `e:` bila build gagal. Jalur GPU baru dijaga self-test terhadap Skia saat init; gagal -> otomatis memakai jalur lama.
 
+## Optimasi preview, export, template
+
+- Preview jeda: draf resolusi adaptif saat parameter/playhead digeser, frame tajam 180 ms setelah diam. Resolusi adaptif saat putar bereaksi lebih cepat.
+- Export: fps tidak lagi diturunkan (encoder diberi timeline direntangkan, timestamp dipadatkan saat mux). Kartu export diam. Target PerformanceHint 8 ms.
+- Template: audio disiapkan sebelum diputar.
+
 ## Shape polos diraster di GPU (`GlVec`)
 - Preset shape (square, circle, cookie, sunny, flower, heart, star, pill) dengan fill + garis solid dan rasio 1 kini diraster di GPU ke tekstur RGBA8 premultiplied yang sama dengan jalur Skia, jadi kode penggambaran layer sesudahnya tidak berubah. Poligon dikirim sebagai deretan titik (`Path.approximate`, sudut garis lurus dipertahankan persis, galat kurva <= 0,08 px); fragment shader menghitung cakupan fill (jarak bertanda) dan garis (jarak ke poligon, sambungan bulat = `strokeJoin ROUND` di Painter). Dulu tiap perubahan ukuran / lebar garis = gambar Skia di CPU + unggah bitmap sampai 2048x2048 per frame per layer.
 - Berjalan di AWAL frame (`prepareShapes`, seperti `prepareMasks`): pergantian framebuffer di tengah adegan memecah render pass GPU tile-based. Keputusan "perlu raster ulang?" dibagi dengan jalur Skia (`rasterPlan` / `planStale` / `planCommit`), jadi kunci cache identik.

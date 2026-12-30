@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -215,7 +216,8 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
     var t by remember { mutableDoubleStateOf(0.0) }
     var failed by remember { mutableStateOf(false) }
     fun pause() { if (playing) { playing = false; engine.pause()?.let { t = it } } }
-    fun play() { if (p.dur() > 0) { if (t >= s.project.dur() - .05) t = 0.0; playing = true; engine.play(s.project, t) } }
+    var audioReady by remember { mutableStateOf(false) }
+    fun play() { if (audioReady && p.dur() > 0) { if (t >= s.project.dur() - .05) t = 0.0; playing = true; engine.play(s.project, t) } }
     fun seek(v: Double) { pause(); t = v.coerceIn(0.0, s.project.dur()); engine.setPausedT(t) }
     fun focus(slot: TemplateSlot) = seek(slot.start + slot.clips.first().dur / 2)
 
@@ -233,7 +235,17 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
     }
     LaunchedEffect(engine) { launch { ExportBus.state.collect { engine.setSuspended(it is ExportState.Run) } } }
     LaunchedEffect(p) { engine.setProject(p); engine.ensureProxies(p) }
-    LaunchedEffect(Unit) { play() }
+    // Siapkan audio (PCM) dulu, baru putar: tanpa ini musik baru terdengar setelah proyek pernah dibuka di editor.
+    LaunchedEffect(p) {
+        withContext(Dispatchers.IO) {
+            val cx = coroutineContext
+            val paths = p.leafClips().mapNotNull { c -> c.m?.takeIf { c.type == "media" && (it.kind == "video" || it.kind == "audio") }?.path }.distinct()
+            for (path in paths) try { ProxyStore.ensureAudioBlocking(ctx.applicationContext, path, { cx.ensureActive() }) { } }
+                catch (e: Throwable) { if (e is kotlin.coroutines.cancellation.CancellationException) throw e; Diag.warn("audio template gagal", e) }
+        }
+        val first = !audioReady; audioReady = true
+        if (first) play() else if (playing) engine.play(s.project, t)
+    }
     LaunchedEffect(playing) {
         while (playing) {
             val now = withFrameNanos { if (engine.clock.running) engine.clock.now(it) else -1.0 }
@@ -398,6 +410,7 @@ fun TemplatePreviewScreen(s: TemplateSession, onClose: () -> Unit, onEdit: (Proj
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(120); runCatching { fr.requestFocus() } }
         }
         androidx.activity.compose.BackHandler(menu) { menu = false }
+        if (!audioReady) CircularProgressIndicator(Modifier.align(Alignment.Center))
         if (menu) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menu = false } })
         val origin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f)
         androidx.compose.animation.AnimatedVisibility(menu, Modifier.align(Alignment.TopEnd).padding(top = statusTop() + 6.dp, end = 12.dp),

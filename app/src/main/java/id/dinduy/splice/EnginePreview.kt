@@ -521,8 +521,22 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         override fun onSurfaceTextureUpdated(s: SurfaceTexture) { onFirstFrame?.let { onFirstFrame = null; it() } }
     }
 
-    fun setProject(p: Project) { proj = p; audio.setProject(p); requestRender() }
-    fun setPausedT(t: Double) { pausedT = t; if (!clock.running) { handler.post(wakeRun) } }
+    /* Draf interaktif: saat parameter / playhead digeser beruntun dan frame-nya berat, gambar sementara di resolusi lebih kecil; begitu jari diam, frame penuh yang tajam digambar ulang. Export tidak tersentuh. */
+    @Volatile private var editAt = 0L
+    @Volatile private var scrubbing = false
+    @Volatile private var measureSharp = false
+    private var sharpCostMs = 0f
+    private val settleRun = java.lang.Runnable { scrubbing = false; measureSharp = true; dirty = true; schedule() }
+    private fun noteEdit() {
+        if (clock.running || closing) return
+        val now = SystemClock.uptimeMillis()
+        if (now - editAt < 250L) scrubbing = true
+        editAt = now
+        handler.removeCallbacks(settleRun); handler.postDelayed(settleRun, 180L)
+    }
+
+    fun setProject(p: Project) { proj = p; audio.setProject(p); noteEdit(); requestRender() }
+    fun setPausedT(t: Double) { pausedT = t; noteEdit(); if (!clock.running) { handler.post(wakeRun) } }
     @Volatile private var cropEdit: String? = null
     fun setCropEdit(id: String?) { cropEdit = id; requestRender() }
 
@@ -766,7 +780,7 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
         if (d > pace * 3 / 2) resSlow++      // terlambat dibanding interval frame yang dituju (vsync, atau fps proyek bila dibatasi)
         if (!tick) return                    // vsync yang sengaja dilewati pembatas frame tidak dihitung sebagai frame
         resFrames++
-        if (resFrames < 30) return
+        if (resFrames < 30 && resSlow < 6) return   // transisi pendek: turun segera, tidak menunggu 30 frame
         val now = SystemClock.uptimeMillis()
         val slow = resSlow; resFrames = 0; resSlow = 0
         if (slow >= 6) {
@@ -1054,8 +1068,12 @@ class PreviewEngine(private val ctx: Context, private val audio: AudioSync) {
                 gpuTimer.begin()
             }
             try {
-                val rs = if (running && !resOff && p.id != BENCH_ID) min(resScale, thermalResCap(thHold)) else 1f
+                val rs = if (running && !resOff && p.id != BENCH_ID) min(resScale, thermalResCap(thHold))
+                    else if (!running && !resOff && scrubbing && sharpCostMs > 18f) kotlin.math.sqrt(16f / sharpCostMs).coerceIn(.5f, 1f) else 1f
+                val measure = !running && measureSharp && rs >= .99f
+                val m0 = if (measure) { GLES20.glFinish(); System.nanoTime() } else 0L
                 if (rs >= .99f || !renderScaled(p, ls, rs)) comp.render(p, ls, stage, vw, vh)
+                if (measure) { GLES20.glFinish(); sharpCostMs = (System.nanoTime() - m0) / 1e6f; measureSharp = false }
             } catch (t2: Throwable) { lsCache = null; throw t2 }
             finally { if (bench) gpuTimer.end() }
             q2 = System.nanoTime()

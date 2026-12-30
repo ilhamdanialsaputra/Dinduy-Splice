@@ -445,7 +445,6 @@ private fun ExportStage(ed: ExportHost, boxW: Dp, boxH: Dp, boxR: Dp, gutter: Dp
         Box(Modifier.align(Alignment.Center).size(boxW, boxH).clip(RoundedCornerShape(boxR)).background(c.surfaceContainerHigh)) {
             // gambar diam (bingkai pertama) selalu ada di bawah; klip bergerak memudar masuk di atasnya begitu frame siap
             ProjectThumb(ed.app, ed.project, Modifier.fillMaxSize(), cover = true)
-            LiveFrames(ed.project, !done)
             if (done && uri != null) ResultVideo(uri, ratio)
         }
     }
